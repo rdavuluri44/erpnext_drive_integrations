@@ -76,7 +76,7 @@ class FakeDocker:
             key = unquote(re.search(r'/forgotten/([^/]+)/', inner[-1]).group(1))
             assert inner[-1].startswith('http://localhost/'), inner[-1]
             return self.parked[key]
-        if inner == ['python3', es.CORRECTIONS, '--which']:
+        if inner == ['python3', '-I', es.CORRECTIONS, '--which']:
             return b'ours sdk-all.js=0123456789ab\n'
         if inner[-1] == es.CORRECTIONS:
             if self.corrections is None:

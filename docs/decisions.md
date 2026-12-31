@@ -18,6 +18,9 @@ discussion that led to a decision is not repeated here.
 - **All or nothing:** the two files belong together, and the server must run the same script as the browsers.
 - **The built files are in the repository** once for each version meant for a site, not for each trial, because every copy stays in the history.
 - **One table for each release:** `faults.py` says for every fault whether the untouched editor has it, whether ours repairs it, and so whether ours is still needed.
+- **No step back on the way:** the built files go into the repository, and to a site, only with all repairs a site has today. The patch for what a filter leaves behind (OFFICE-19) comes with the
+  one for rows that follow their records (OFFICE-22); without it that fault would return.
+- **"Gone" must be proven:** a trial that was cut off, lacks a case or left an error in the server's log never counts as a repaired fault.
 - **State:** built, tried in the real editor on GitHub with made-up files; not on the test site.
 - **Where:** `integrations/onlyoffice/source/`, `integrations/onlyoffice/editor/`, `integrations/onlyoffice/faults.py`; register OFFICE-25; guide `docs/guides/office-editor.md`.
 

@@ -5,6 +5,8 @@
     use.py --check    writes nothing; says as a list what the running editor lacks: [] when it is ours
     use.py --which    writes nothing; says which build runs: ours, the image's own, or neither
 
+Started with python3 -I, so that nothing in this folder is taken for a part of Python; a file that does not belong here is refused all the same.
+
 This folder holds the two built files, packed, and build.json with their checksums and those of the image's own files. The two belong together (names
 of one are used in the other), and the server must run the same script as the browsers, so its compiled copy and the packed copies for the web server
 go with them. A stop half-way is put right at the next start: the image's own files are kept beside ours until the container is made anew.
@@ -23,6 +25,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('ONLYOFFICE_ROOT', '/var/www/onlyoffice/documentserver'))
 NAMES = ('sdk-all-min.js', 'sdk-all.js')
 CACHES = ('sdk-all.bin', 'sdk-all.cache')
+BELONGS = {'use.py', 'build.json', '__pycache__', *(name + '.xz' for name in NAMES)}
 MODE = 0o444                         # as the image's own files
 DONE = 'sdk-all.in-use.json'         # written last: the checksums of everything put there
 
@@ -119,6 +122,9 @@ def unpacked(record):
 
 
 def use():
+    if strange := sorted(p.name for p in HERE.iterdir() if p.name not in BELONGS):
+        print('editor script: files that do not belong in ' + str(HERE) + ': ' + ', '.join(strange) + '. Render the editor stack again', file=sys.stderr)
+        return 1
     record = json.loads((HERE / 'build.json').read_text(encoding='utf-8'))
     now = state(record)
     if now == 'ours' and settled():

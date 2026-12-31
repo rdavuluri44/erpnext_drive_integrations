@@ -60,7 +60,7 @@
       "name": "Office editor",
       "paths": ["integrations/onlyoffice/editor-wopi.ejs", "integrations/onlyoffice/editor/**", "deployment/config/onlyoffice-local-production-linux.json", "deployment/stacks/editor-onlyoffice.compose.json"],
       "stacks": ["editor"],
-      "steps": ["render the editor stack", "tools/editor_safety.py open, right before the redeploy: go on only at exit 0 (no file is open; open tabs keep the old script) and note the script address", "redeploy the editor stack", "tools/editor_safety.py address --not OLD, with the address noted before: exit 0 (another address, so no browser takes the old script from its store)", "people load the editor page again", "tools/editor_safety.py watch says that our build runs"],
+      "steps": ["before: the built script is proven again from main, and a changed source/lock.json is compared with the publisher (register OFFICE-25, \"Before a release, by hand\")", "render the editor stack", "tools/editor_safety.py open, right before the redeploy: go on only at exit 0 (no file is open; open tabs keep the old script) and note the script address", "redeploy the editor stack", "tools/editor_safety.py address --not OLD, with the address noted before: exit 0 (another address, so no browser takes the old script from its store)", "people load the editor page again", "only now the host's own tools/editor_safety.py, when it changed too: the new one asks for editor/use.py, which the editor of before does not have", "tools/editor_safety.py watch says that our build runs"],
       "restart": ["editor (it saves open documents first; up to five minutes)"]
     },
     {
@@ -283,7 +283,7 @@
       "name": "Host checks and watches",
       "paths": ["tools/host_check.py", "tools/send_alert.py", "tools/render_host_checks.py", "deployment/host-checks.example.json", "tools/editor_safety.py", "integrations/onlyoffice/editor-safety.*", "tools/upstream_watch.py", "tools/upstream_posts.py", "deployment/upstream-watch*", "tools/upstream_copies.py", "tools/truenas_versions.py", "deployment/upstream-copies.*", "deployment/licence-policy.json", "tools/drift_check.py", "deployment/drift-check.*", "integrations/backup/**", "integrations/monitoring/**", "tools/export_snapshot.py", "tools/backup_to_snapshot.py", "tools/snapshot_archive.py", "deployment/cloud-alerts.example.json", "deployment/mail-retention-purge.*", "deployment/mail-retention-drafts.*", "deployment/mail-archive-check.*", "deployment/alert-watch.*", "tools/alert_watch_host.py"],
       "stacks": ["host"],
-      "steps": ["update the installed copy on each server that runs it (host checks, alert sender, editor safety, upstream watch, upstream copies, drift check, backup, snapshot export)", "when a check's unit file changed: install it and systemctl daemon-reload (the alert sender in /opt/cloud-alerts and the cloud-alerts group must exist first, see the admin-alerts README)"]
+      "steps": ["update the installed copy on each server that runs it (host checks, alert sender, editor safety, upstream watch, upstream copies, drift check, backup, snapshot export); when a release changes the editor too, the editor goes first and tools/editor_safety.py after it", "when a check's unit file changed: install it and systemctl daemon-reload (the alert sender in /opt/cloud-alerts and the cloud-alerts group must exist first, see the admin-alerts README)"]
     },
     {
       "name": "Test site and refresh",

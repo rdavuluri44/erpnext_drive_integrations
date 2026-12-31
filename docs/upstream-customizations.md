@@ -3810,7 +3810,9 @@ on the pinned image 26 November 2026).
 - **What and why:** `Filters.Write_ToBinary2` (`cell/model/WorkbookElems.js`) writes the words of a filter with `WriteLong`, so each becomes 0. A sheet view made while
   Default or another view is filtered by words was saved with the filter "0": at the next opening it hid every row. Seen on 30 December 2026.
 - **How:** `integrations/onlyoffice/source/20-filters-kept.patch` (OFFICE-25): text is written and read. The count is written below zero to say so; a record in the old form is still read.
-- **It changes the bytes of the change record:** a tab with the old script cannot read the new form. On a site only with no file open, every tab loaded again.
+- **It changes the bytes of the change record.** Browsers and server must run the same script. The untouched script reads a count below zero as no words at all, and then reads the rest of
+  the record from the wrong place: not only the words but what follows them is wrong. On a site only with no file open, every tab loaded again.
+- **From the corrections of before (`patch_sdkjs.py`) to the built script and back** this is safe: both write and read the same form. Going back to ONLYOFFICE's own script is not.
 - **Limit:** a view already saved with "0" stays as it is; clear its filter.
 - **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE writes text.
 
@@ -3831,7 +3833,9 @@ on the pinned image 26 November 2026).
 - **ONLYOFFICE's own, on their untouched page and script:** the leftover rows in a view with a plain range (29 December 2026); in Default switching off and on leaves
   nothing behind. A range filter laid over a table (its headings and the cells beside them selected), saved and opened again: the same filter once more shows all rows, in
   Default too (30 December 2026).
-- **How:** `patch_sdkjs.py`, `LEFT_CHANGES`, all or none:
+- **In the script built from source** (OFFICE-25) all three points are in `10-filter-follows.patch` (with OFFICE-22), not in 20, 30 or 50. A site must not get a built script without it: OFFICE-19
+  would come back there. Tried by `filter_trial.py made` and, one case or more for each point, `follow_trial.py left`.
+- **How, before:** `patch_sdkjs.py`, `LEFT_CHANGES`, all or none:
   1. before a filter is put on a table or range, marks on rows with no filter over them are taken away (`ufMarks`). They don't count at that moment, so no screen
      changes; rows hidden by hand or in a closed group under a filter carry the same mark and keep it;
   2. a recorded filter, or the clearing of one, that names a view which is gone is left out; by the code, the filter was applied to Default for everybody, and the
@@ -3889,12 +3893,16 @@ on the pinned image 26 November 2026).
 - **The patches,** in this order: `20-filters-kept` (OFFICE-2, 8, 15, 17, 21), `30-headings-stay` (OFFICE-20), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not
   faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
-  built files are put there only for a version meant for a site (`build_cell.py pack`); `tools/prepare_runtime.py` refuses a revision without them.
+  built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
+  a revision without them, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
 - **Taken into use wholly or not at all:** `use.py` runs before every start. It replaces both files, the packed copies for browsers and the server's compiled copy, and keeps the image's own
   beside them. If it is stopped half-way, the next start puts it right; the editor never starts with one file of each kind. An image whose files are not the ones we built for is left alone.
 - **Which build runs:** `use.py --which`. `tools/editor_safety.py watch` writes it down every five minutes; the image's own script where ours should be is an alarm.
 - **Only the spreadsheet editor.** A change in the shared part (`common/`) reaches spreadsheets only; texts and presentations keep ONLYOFFICE's own files.
 - **On a site only with no file open, and every tab loaded again afterwards,** as OFFICE-15. **Way back:** the revision of before, the same way; the container is made anew.
+- **Before a release, by hand:** a pull request can change the built files and their proof together. So: 1. start "Editor source trial" from **main**, on the commit to be released; its step
+  "The files kept for the sites are what source and patches give" must say so. 2. If `source/lock.json` changed since the last release, compare it with the publisher: the tag and its commit on
+  ONLYOFFICE's GitHub page, the compiler's checksum with the package at npm. Write both into the release record.
 - **Upgrade:** 1. `faults.py --image NEW --untouched` says which faults the new release still has; drop the patches it no longer needs. 2. Set tag, commit and version in `lock.json`; the
   unchanged build must be the new image's own files. If not, their compiler or its settings changed: find them first. 3. Apply the patches; one that does not apply is adapted by hand in
   readable code. 4. `faults.py` for the whole table, then the stress trial. 5. `pack`, and the test site.

@@ -191,7 +191,7 @@ def uncorrected(editor):
     runs our build of the script, else which one runs. At the start it is only said in the container's output, which nobody reads (register OFFICE-15). A start script from before `--check` must
     not be run here: it would patch the running editor. It is replaced with the editor's next release."""
     out = editor.text('sh', '-c', '[ -f "$1" ] || { echo \'["all: the start script is not there"]\'; exit 0; }; '
-                      'grep -q -e --check "$1" || { echo null; exit 0; }; exec python3 "$1" --check', 'sh', CORRECTIONS)
+                      'grep -q -e --check "$1" || { echo null; exit 0; }; exec python3 -I "$1" --check', 'sh', CORRECTIONS)
     return json.loads(out.strip().splitlines()[-1])
 
 
@@ -276,7 +276,7 @@ def watch(config, say=print):
     try:
         lacking = uncorrected(editor)
         if lacking == []:
-            script = editor.text('python3', CORRECTIONS, '--which').strip()
+            script = editor.text('python3', '-I', CORRECTIONS, '--which').strip()
             say('editor script: ' + script)
         if lacking is None:
             say('editor-safety: our corrections cannot be checked: the start script is from before this check')

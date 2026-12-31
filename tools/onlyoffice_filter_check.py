@@ -157,7 +157,7 @@ def main():
              '-e', 'JWT_ENABLED=false', '-e', 'ALLOW_PRIVATE_IP_ADDRESS=true',
              *(('-v', f'{ROOT}/integrations/onlyoffice/editor:/opt/cloud/editor:ro',
                 '--entrypoint', '/bin/sh') if args.corrected else ()), image,
-             *(('-c', 'python3 /opt/cloud/editor/use.py || exit 9; exec /app/ds/run-document-server.sh') if args.corrected
+             *(('-c', 'python3 -I /opt/cloud/editor/use.py || exit 9; exec /app/ds/run-document-server.sh') if args.corrected
                else ()))
         if args.corrected:
             time.sleep(5)

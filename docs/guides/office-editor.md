@@ -232,7 +232,7 @@ saves and recovers stuck files.
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
-| Repairs and own rules in the spreadsheet script (OFFICE-2, 8, 11, 14 to 21) | patches to ONLYOFFICE's source in `integrations/onlyoffice/source/`; built files and `use.py`, run before the editor starts, in `integrations/onlyoffice/editor/`; register OFFICE-25 |
+| Repairs and own rules in the spreadsheet script (OFFICE-2, 8, 11, 14 to 21; 19 comes with the patch for OFFICE-22, and no built script goes to a site without it) | patches to ONLYOFFICE's source in `integrations/onlyoffice/source/`; built files and `use.py`, run before the editor starts, in `integrations/onlyoffice/editor/`; register OFFICE-25 |
 | Which faults a release has, with and without ours | `integrations/onlyoffice/faults.py`, run by `.github/workflows/editor-source-trial.yml` |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
 | Upstream register | OFFICE-1 to OFFICE-21, OFFICE-25 |

@@ -816,11 +816,13 @@ def main(which, cases=None):
                     seen = run(browser, f'{which}-{number:02}')
                     good = bool(right(seen))
                     break
-                except Exception:
-                    seen, good = {'the trial broke': traceback.format_exc()[-900:]}, False
+                except Exception as error:       # the error's own first lines, and where in the trial
+                    seen, good = {'the trial broke': f'{type(error).__name__}: {error}'[:900] + '\n' + traceback.format_exc()[:900]}, False
                     for page in [page for c in browser.contexts for page in c.pages]:
                         page.screenshot(path=OUT / f'{which}-{number:02}-broke{attempt}.png')
                         page.close()
+            if not which.endswith('fault') and in_log() != before:
+                seen, good, before = {**seen, "the server's log": 'changesError'}, False, in_log()
             print(('ok    ' if good else 'WRONG ') + name + '\n      ' + json.dumps(seen), flush=True)
             if not good:
                 failed.append(name)

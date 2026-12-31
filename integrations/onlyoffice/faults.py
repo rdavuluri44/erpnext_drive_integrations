@@ -9,7 +9,8 @@
     faults.py table FILE ...                       the table from such answers
 
 --kit is the folder with our two built files (default: editor/ beside this file). Never where an editor for people runs: the container is made anew.
-Every case is judged by what is right, the same on both sides. "there" = at least one case of the fault went wrong; "not known" = a case could not be tried.
+Every case is judged by what is right, the same on both sides. "there" = at least one case of the fault went wrong, or the server's log had a changesError in
+that part; "gone" = the trial ended by itself, with all its cases, and those of the fault are right; "not known" = anything else.
 """
 import argparse
 import json
@@ -23,24 +24,29 @@ HERE = Path(__file__).resolve().parent
 ROOT, DS = HERE.parents[1], '/var/www/onlyoffice/documentserver'
 NAME = 'editor'                      # the trials ask for it by this name
 FILTER, TABLE, FOLLOW, UNDO, RULES = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py'
-# register entry: (the fault in one line, the trial and its parts, the cases that show it; none named = all of them)
+# register entry: (the fault in one line, the trials and their parts, the cases that show it; none named = all of them)
 FAULTS = {
-    'OFFICE-2': ('a column of a view with nothing inside: the file does not open', (FILTER, 'view'), ('a column with nothing inside', 'the same, shown to two people')),
-    'OFFICE-8': ('a view made from a date filter: the save fails', (FILTER, 'clean'), ('filtered by a month, a view made from it',)),
-    'OFFICE-11': ('our rule: a typed date shows as 22-Dec-26', (RULES, 'rules'), ('a typed date',)),
-    'OFFICE-14': ('row height counts one line of a merged, wrapped text', (RULES, 'rules'), ('row height of a merged, wrapped text',)),
-    'OFFICE-15': ('a view that does not know the table: a filter stops the editor', (FILTER, 'view'),
+    'OFFICE-2': ('a column of a view with nothing inside: the file does not open', ((FILTER, 'view'),), ('a column with nothing inside', 'the same, shown to two people')),
+    'OFFICE-8': ('a view made from a date filter: the save fails', ((FILTER, 'clean'),), ('filtered by a month, a view made from it',)),
+    'OFFICE-11': ('our rule: a typed date shows as 22-Dec-26', ((RULES, 'rules'),), ('a typed date',)),
+    'OFFICE-14': ('row height counts one line of a merged, wrapped text', ((RULES, 'rules'),), ('row height of a merged, wrapped text',)),
+    'OFFICE-15': ('a view that does not know the table: a filter stops the editor', ((FILTER, 'view'),),
                   ('the view has no entry', 'the entry is from when the table was a range', 'an entry of a table that is gone', 'another person filtered in Default first')),
-    'OFFICE-16': ('our rule: stored private views are left out', (FILTER, 'clean'), ('start clean', 'only private views, one cell typed')),
-    'OFFICE-17': ('a view made from a filter by words shows no rows', (FILTER, 'clean'), ('filtered by words, a view made from it',)),
-    'OFFICE-19': ('filter buttons off and on: the old filter stays in the view', (FILTER, 'made'), ()),
-    'OFFICE-20': ('a table whose file spells out its heading row: the heading is sorted along', (TABLE, 'heading'), ()),
-    'OFFICE-21': ('a table renamed while views filter it: the filter cannot be cleared', (TABLE, 'rename'), ()),
-    'OFFICE-22': ('hidden rows do not follow their records', (FOLLOW, 'one', 'two', 'more'), ()),
-    'OFFICE-23': ('table rows deleted under a filter take hidden rows along', (FOLLOW, 'stay'), ()),
-    'OFFICE-24': ("undo with two people changes the other's cells", (UNDO, 'cases'), ()),
+    'OFFICE-16': ('our rule: stored private views are left out', ((FILTER, 'clean'),), ('start clean', 'only private views, one cell typed')),
+    'OFFICE-17': ('a view made from a filter by words shows no rows', ((FILTER, 'clean'),), ('filtered by words, a view made from it',)),
+    'OFFICE-19': ('filter buttons off and on: the old filter stays in the view', ((FILTER, 'made'), (FOLLOW, 'left')), ()),
+    'OFFICE-20': ('a table whose file spells out its heading row: the heading is sorted along', ((TABLE, 'heading'),), ()),
+    'OFFICE-21': ('a table renamed while views filter it: the filter cannot be cleared', ((TABLE, 'rename'),), ()),
+    'OFFICE-22': ('hidden rows do not follow their records', ((FOLLOW, 'one'), (FOLLOW, 'two'), (FOLLOW, 'more')), ()),
+    'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'),), ()),
+    'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached')), ()),
 }
+# How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
+CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14,
+         (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'stay'): 8}
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
+SERVER = "the server's log has a changesError"
+WORSE = ('ok', 'broke', 'WRONG')
 
 
 def pinned():
@@ -65,7 +71,7 @@ def start(side, image, kit):
     if side != 'plain':
         mounts[HERE / 'editor-wopi.ejs'] = DS + '/web-apps/apps/api/wopi/editor-wopi.ejs'
     if side == 'ours':
-        mounts[Path(kit).resolve()], first = '/opt/cloud/editor', 'python3 /opt/cloud/editor/use.py || exit 9; '
+        mounts[Path(kit).resolve()], first = '/opt/cloud/editor', 'python3 -I /opt/cloud/editor/use.py || exit 9; '
     docker('run', '-d', '--name', NAME, '--label', 'faults=trial', '--add-host', 'office-collaboration:172.17.0.1', '-p', '127.0.0.1:8080:80', '-e', 'JWT_ENABLED=false', '-e', 'JWT_SECRET=made-up', '-e', 'WOPI_ENABLED=true',
            '-e', 'GENERATE_FONTS=false', '--entrypoint', '/bin/sh', *(x for a, b in mounts.items() for x in ('-v', f'{a}:{b}:ro')), image,
            '-c', first + 'exec /app/ds/run-document-server.sh')
@@ -83,23 +89,37 @@ def start(side, image, kit):
     time.sleep(15)
     found = re.search(r'Version: ([\d.]+) \(build:(\d+)\)', docker('exec', NAME, 'head', '-c', '1500', DS + '/sdkjs/cell/sdk-all-min.js'))
     version = '.'.join(found.groups()) if found else 'unknown'
-    runs = docker('exec', NAME, 'python3', '/opt/cloud/editor/use.py', '--which') if side == 'ours' else 'image'
+    runs = docker('exec', NAME, 'python3', '-I', '/opt/cloud/editor/use.py', '--which') if side == 'ours' else 'image'
     print(f'editor {version}, script: {runs}', flush=True)
     if side == 'ours' and not runs.startswith('ours'):
         raise SystemExit('our build is not made for this image: build it from its source first (source/build_cell.py)')
     return version
 
 
+def own_error(line):
+    """Did the editor's own script throw it? The first place in the error decides: a call of the trial that the editor does not know fails in the trial."""
+    first = re.search(r'\\n\s+at (.*?)(?:\\n|"|$)', line)
+    return '/sdkjs/cell/sdk-all' in (first[1] if first else line)
+
+
 def read(lines):
-    """What each case said, from a trial's lines: ok, WRONG or 'broke' (it could not be tried). An error out of the editor's own script is a wrong answer."""
-    said, last = {}, None
+    """What each case said, from a trial's lines: ok, WRONG or 'broke' (it could not be tried). Of two answers with one name the worse one stays."""
+    said = []
     for line in lines:
         if found := LINE.match(line.rstrip()):
-            last = found[2].strip()
-            said[last] = 'ok' if found[1].startswith('ok') else 'WRONG'
-        elif last and said[last] == 'WRONG' and 'the trial broke' in line and '/sdkjs/cell/sdk-all' not in line:
-            said[last] = 'broke'
-    return said
+            said.append([found[2].strip(), 'ok' if found[1].startswith('ok') else 'WRONG'])
+        elif said and said[-1][1] == 'WRONG' and 'the trial broke' in line and not own_error(line):
+            said[-1][1] = 'broke'
+    worst = {}
+    for case, answer in said:
+        worst[case] = max(answer, worst.get(case, 'ok'), key=WORSE.index)
+    return worst
+
+
+def closing(lines, part, code):
+    """The trial's last word, 'all right' or 'wrong: ...'; None when it did not come to its end or its exit code says something else."""
+    ends = [line.strip()[len(f'RESULT {part} '):] for line in lines if line.startswith(f'RESULT {part} ')]
+    return ends[0] if len(ends) == 1 and code == (0 if ends[0] == 'all right' else 1) else None
 
 
 def answers(script, part):
@@ -109,15 +129,14 @@ def answers(script, part):
     for line in run.stdout:
         print(line, end='', flush=True)
         lines.append(line)
-    run.wait()
-    return read(lines)
+    return {'cases': read(lines), 'end': closing(lines, part, run.wait())}
 
 
 def chosen(only, parts=()):
     """The parts to run, each once; a trial that is not in this revision is left out."""
     want = {}
-    for entry, (_, (script, *names), _) in FAULTS.items():
-        for part in names:
+    for entry, (_, trials, _) in FAULTS.items():
+        for script, part in trials:
             if (not only or entry in only) and (not parts or part in parts) and (HERE / script).is_file():
                 want[script, part] = True
     return list(want)
@@ -134,18 +153,24 @@ def attempt(side, image, kit, only=(), parts=()):
 
 
 def verdict(founds, side, entry):
-    """'there', 'gone' or 'not known', and the cases that say so."""
-    _, (script, *parts), cases = FAULTS[entry]
-    said = {}
-    for part in parts:
-        for found in founds:
-            if found['side'] == side:
-                said.update({(part, case): x for case, x in found['said'].get(f'{script} {part}', {}).items() if not cases or case in cases})
-    wrong = [case for (_, case), x in said.items() if x == 'WRONG']
-    if wrong:
-        return 'there', wrong
-    whole = {part for part, _ in said} == set(parts) and (not cases or {case for _, case in said} == set(cases))
-    return ('gone' if whole and all(x == 'ok' for x in said.values()) else 'not known'), [case for (_, case), x in said.items() if x == 'broke']
+    """'there', 'gone' or 'not known', and what says so."""
+    _, trials, cases = FAULTS[entry]
+    wrong, open_ = [], []
+    for script, part in trials:
+        tried = [found['said'][f'{script} {part}'] for found in founds if found['side'] == side and f'{script} {part}' in found['said']]
+        if not tried:
+            open_.append(f'{part}: not tried')
+        for one in tried:
+            said = {case: x for case, x in one['cases'].items() if not cases or case in cases}
+            wrong += [case for case, x in said.items() if x == 'WRONG']
+            open_ += [case for case, x in said.items() if x == 'broke'] + [f'{case}: not tried' for case in cases if case not in said]
+            if SERVER in (one['end'] or ''):
+                wrong.append(f'{part}: {SERVER}')
+            if not one['end']:
+                open_.append(f'{part}: the trial did not come to its end')
+            elif len(one['cases']) != CASES.get((script, part)):
+                open_.append(f'{part}: {len(one["cases"])} cases, not {CASES.get((script, part))}')
+    return ('there', wrong) if wrong else ('not known', open_) if open_ else ('gone', [])
 
 
 def table(founds, only=()):

@@ -5,7 +5,7 @@
       "entrypoint": [
         "/bin/sh",
         "-c",
-        "rm -f /var/run/supervisord.pid; python3 /opt/cloud/editor/use.py || { sleep 20; exit 1; }; exec /app/ds/run-document-server.sh"
+        "rm -f /var/run/supervisord.pid; python3 -I /opt/cloud/editor/use.py || { sleep 20; exit 1; }; exec /app/ds/run-document-server.sh"
       ],
       "restart": "unless-stopped",
       "environment": {

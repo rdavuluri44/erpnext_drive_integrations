@@ -18,6 +18,7 @@ import sys
 from pathlib import Path
 
 LOCK = json.loads((Path(__file__).resolve().parent / 'lock.json').read_text(encoding='utf-8'))     # source and compiler, pinned
+IMAGE = json.loads((Path(__file__).resolve().parents[1] / 'filter-view-check.json').read_text(encoding='utf-8'))['image']      # the editor image we pin
 VERSION, NUMBER, COMPILER = LOCK['version'], LOCK['build'], LOCK['compiler']
 NAMES = ('sdk-all-min.js', 'sdk-all.js')
 
@@ -76,7 +77,7 @@ def checksums(folder, names=NAMES):
 
 def recipe(patches):
     """What the built files are made from."""
-    return {'version': f'{VERSION} (build:{NUMBER})', 'source': LOCK['source'], 'compiler': {name: COMPILER[name] for name in ('name', 'version', 'jar_sha256')},
+    return {'version': f'{VERSION} (build:{NUMBER})', 'docker_image': IMAGE, 'source': LOCK['source'], 'compiler': {name: COMPILER[name] for name in ('name', 'version', 'jar_sha256')},
             'patches': {Path(p).name: hashlib.sha256(Path(p).read_bytes().replace(b'\r\n', b'\n')).hexdigest() for p in patches}}
 
 

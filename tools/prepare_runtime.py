@@ -5,10 +5,12 @@ Run on the Linux deployment host. Operator profile, secrets, generated vendor
 artifacts and persistent data must be outside Git. Existing data is never reset.
 """
 import argparse
+import hashlib
 import ipaddress
 import html
 import importlib.util
 import json
+import lzma
 import os
 from pathlib import Path
 import re
@@ -63,6 +65,25 @@ def call_auth_hosts(hosts):
     if not re.fullmatch(r'[a-z0-9.-]+', name):
         raise ValueError('Invalid call host name')
     return [name + ':host-gateway']
+
+def editor_kit(folder, image):
+    """What is wrong with the editor's built spreadsheet script (P61, register OFFICE-25); None when it is whole and made for this image."""
+    names = {name + '.xz': name for name in ('sdk-all-min.js', 'sdk-all.js')}
+    there = {p.name for p in Path(folder).iterdir()} - {'__pycache__'}
+    if lacking := {'use.py', 'build.json', *names} - there:
+        return 'not in this revision: ' + ', '.join(sorted(lacking))
+    if strange := there - {'use.py', 'build.json', *names}:
+        return 'files that do not belong there: ' + ', '.join(sorted(strange))
+    try:
+        record = json.loads((Path(folder)/'build.json').read_text(encoding='utf-8'))
+        if record['docker_image'] != image:
+            return 'made for another editor image than the one in the stack'
+        for packed, name in names.items():
+            if hashlib.sha256(lzma.decompress((Path(folder)/packed).read_bytes())).hexdigest() != record['ours'][name]:
+                return packed + ' does not have its checksum'
+    except (ValueError, KeyError, TypeError, EOFError, lzma.LZMAError) as problem:
+        return f'cannot be read ({type(problem).__name__})'
+
 
 def write_private(path, value):
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -605,9 +626,11 @@ def prepare(source, output, profile):
         elif item['stack'] == 'editor' and target in runtime_mounts.editor_dirs:
             # an editor plugin folder (P253): copied as it is, readable by the editor's web server
             origin = source/runtime_mounts.editor_dirs[target]
-            if target == '/opt/cloud/editor' and not all((origin/name).is_file() for name in ('build.json', 'sdk-all-min.js.xz', 'sdk-all.js.xz')):
-                raise SystemExit('the editor\'s built script is not in this revision (integrations/onlyoffice/source/build_cell.py pack): the editor would not start')
-            shutil.copytree(origin, path, dirs_exist_ok=True)
+            if target == '/opt/cloud/editor':
+                stack = json.loads((source/'deployment/stacks/editor-onlyoffice.compose.json').read_text())
+                if wrong := editor_kit(origin, stack['services']['onlyoffice']['image']):
+                    raise SystemExit(f'the editor\'s built script: {wrong} (integrations/onlyoffice/source/build_cell.py pack). Nothing to deploy')
+            shutil.copytree(origin, path, dirs_exist_ok=True, ignore=shutil.ignore_patterns('__pycache__'))
             for item_path in [path, *path.rglob('*')]:
                 item_path.chmod(0o755 if item_path.is_dir() else 0o644)
         elif item['stack'] == 'editor':

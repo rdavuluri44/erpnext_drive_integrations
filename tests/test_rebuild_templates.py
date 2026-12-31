@@ -1,6 +1,8 @@
 """Check portable graph, database isolation and native runtime generation."""
 import importlib.util
+import hashlib
 import json
+import lzma
 import re
 import yaml
 from pathlib import Path
@@ -72,11 +74,15 @@ class Reconstruction(unittest.TestCase):
                 'settings':{'CI_MAIL_WEBMAIL_OAUTH_CLIENT_ID':'office-mail'}}
             # our build of the editor's script is kept in the repository only for a version meant for a site: a made-up one here
             kit=Path(folder)/'kit';kit.mkdir()
-            for name in ('build.json','sdk-all-min.js.xz','sdk-all.js.xz'):(kit/name).write_text('made-up')
+            image=json.loads((ROOT/'deployment/stacks/editor-onlyoffice.compose.json').read_text())['services']['onlyoffice']['image']
+            built={name:b'made-up '+name.encode() for name in ('sdk-all-min.js','sdk-all.js')}
+            for name,data in built.items():(kit/(name+'.xz')).write_bytes(lzma.compress(data))
+            record={'docker_image':image,'ours':{name:hashlib.sha256(data).hexdigest() for name,data in built.items()}}
+            (kit/'build.json').write_text(json.dumps(record));(kit/'use.py').write_text('made-up')
             output=Path(folder)/'runtime'
             with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':'docs'}),self.assertRaises(SystemExit):prepare(ROOT,Path(folder)/'r1',profile)
             with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':str(kit)}):prepare(ROOT,output,profile)
-            self.assertEqual((output/'mounts/editor_onlyoffice_2/build.json').read_text(),'made-up')
+            self.assertEqual(json.loads((output/'mounts/editor_onlyoffice_2/build.json').read_text()),record)
             editor=json.loads((output/'compose/editor.json').read_text())['services']
             self.assertEqual(list(editor),['onlyoffice'])
             self.assertRegex(editor['onlyoffice']['image'],r'^onlyoffice/documentserver@sha256:[0-9a-f]{64}$')

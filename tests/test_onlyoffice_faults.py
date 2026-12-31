@@ -1,5 +1,6 @@
 """The table of faults per ONLYOFFICE version: what is said from which answers (P61, integrations/onlyoffice/faults.py)."""
 import ast
+import json
 import sys
 import unittest
 from pathlib import Path
@@ -11,35 +12,76 @@ import faults  # noqa: E402
 WORDS = 'filtered by words, a view made from it'
 
 
+OTHERS = {f'case {n}': 'ok' for n in range(10)}                                 # `clean` has 11 cases
+
+
 class VerdictTests(unittest.TestCase):
-    def say(self, answers, entry='OFFICE-17'):
-        return faults.verdict([{'side': 'image', 'version': 'x', 'said': {'filter_trial.py clean': answers}}], 'image', entry)
+    def say(self, answers, entry='OFFICE-17', end='all right'):
+        return faults.verdict([{'side': 'image', 'version': 'x', 'said': {'filter_trial.py clean': {'cases': answers, 'end': end}}}], 'image', entry)
 
     def test_one_wrong_case_means_there(self):
-        self.assertEqual(self.say({WORDS: 'WRONG'}), ('there', [WORDS]))
+        self.assertEqual(self.say({WORDS: 'WRONG'}, end='wrong: ' + WORDS), ('there', [WORDS]))
+        self.assertEqual(self.say({WORDS: 'WRONG'}, end=None)[0], 'there')              # seen wrong stays seen, also in a trial that was cut off
 
     def test_every_case_right_means_gone(self):
-        self.assertEqual(self.say({WORDS: 'ok', 'another case': 'WRONG'})[0], 'gone')
+        self.assertEqual(self.say({**OTHERS, WORDS: 'ok', 'case 3': 'WRONG'}, end='wrong: case 3'), ('gone', []))
+
+    def test_a_trial_that_was_cut_off_proves_nothing(self):
+        self.assertEqual(self.say({**OTHERS, WORDS: 'ok'}, end=None)[0], 'not known')
+        self.assertEqual(self.say({WORDS: 'ok'})[0], 'not known')                       # its other cases are missing
+
+    def test_an_error_in_the_servers_log_is_a_wrong_answer(self):
+        self.assertEqual(self.say({**OTHERS, WORDS: 'ok'}, end='wrong: ' + faults.SERVER), ('there', ['clean: ' + faults.SERVER]))
 
     def test_a_case_that_broke_or_was_not_tried_proves_nothing(self):
-        self.assertEqual(self.say({WORDS: 'broke'})[0], 'not known')
+        self.assertEqual(self.say({**OTHERS, WORDS: 'broke'}, end='wrong: ' + WORDS)[0], 'not known')
         self.assertEqual(self.say({})[0], 'not known')
-        self.assertEqual(self.say({'start clean': 'ok'}, 'OFFICE-16')[0], 'not known')          # one of its two cases is missing
+        self.assertEqual(self.say({**OTHERS, 'start clean': 'ok'}, 'OFFICE-16')[0], 'not known')          # one of its two cases is missing
         self.assertEqual(faults.verdict([], 'image', 'OFFICE-20')[0], 'not known')
+
+    def test_a_trials_last_word(self):
+        self.assertEqual(faults.closing(['ok    one\n', 'RESULT clean all right\n'], 'clean', 0), 'all right')
+        self.assertEqual(faults.closing(['RESULT clean wrong: one\n'], 'clean', 1), 'wrong: one')
+        for lines, code in ((['ok    one\n'], 0), (['RESULT clean all right\n'], 1), (['RESULT clean all right\n'], -9), (['RESULT clean wrong: one\n'], 0), (['RESULT view all right\n'], 0)):
+            self.assertIsNone(faults.closing(lines, 'clean', code), (lines, code))
+
+    def broke(self, error):
+        return ['WRONG one\n', '      ' + json.dumps({'the trial broke': error}) + '\n']
 
     def test_the_lines_of_a_trial(self):
         self.assertEqual(faults.read(['ok    one\n', '      {"a": 1}\n', 'WRONG two: x\n', '      {}\n', 'WRONG three\n', '      {"the trial broke": "..."}\n', '  WRONG not a case\n']),
                          {'one': 'ok', 'two: x': 'WRONG', 'three': 'broke'})
 
+    def test_the_worse_of_two_answers_stays(self):
+        self.assertEqual(faults.read(['WRONG one\n', '      {}\n', 'ok    one\n']), {'one': 'WRONG'})
+        self.assertEqual(faults.read([*self.broke('Timeout'), 'ok    one\n']), {'one': 'broke'})
+
     def test_the_editors_own_error_is_the_fault_and_not_a_broken_trial(self):
-        self.assertEqual(faults.read(['WRONG one\n', '      {"the trial broke": "TypeError: x at y (http://localhost:8080/1/sdkjs/cell/sdk-all.js:1:2)"}\n']), {'one': 'WRONG'})
+        place = '(http://localhost:8080/1/sdkjs/cell/sdk-all.js:1:2)'
+        self.assertEqual(faults.read(self.broke(f'Error: Page.evaluate: TypeError: x is null\n    at y {place}\n    at eval (<anonymous>:1:1)')), {'one': 'WRONG'})
+        # a call of the trial that the editor does not have
+        self.assertEqual(faults.read(self.broke(f'Error: Page.evaluate: TypeError: z is not a function\n    at eval (<anonymous>:1:1)\n    at y {place}')), {'one': 'broke'})
+
+    def test_the_number_of_cases_is_the_trials_own(self):
+        for (script, part), number in faults.CASES.items():
+            path = ROOT / 'integrations/onlyoffice' / script
+            if script not in (faults.FILTER, faults.TABLE, faults.RULES):
+                continue
+            tree = ast.parse(path.read_text(encoding='utf-8'))
+            named = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
+
+            def count(d):
+                return sum(1 if key else len(named[value.generators[0].iter.id].keys) for key, value in zip(d.keys, d.values))
+            found = [count(v) for n in ast.walk(tree) if isinstance(n, ast.Dict) for k, v in zip(n.keys, n.values)
+                     if isinstance(k, ast.Constant) and k.value == part and isinstance(v, ast.Dict)]
+            self.assertEqual(found, [number], f'{script} {part}')
 
     def test_every_named_case_exists_in_its_trial(self):
-        for entry, (_, (script, *parts), cases) in faults.FAULTS.items():
+        for entry, script, part, cases in ((e, s, p, c) for e, (_, trials, c) in faults.FAULTS.items() for s, p in trials):
             path = ROOT / 'integrations/onlyoffice' / script
             if path.is_file():                                  # the trials of OFFICE-22 to 24 come with their own patches
                 words = {n.value for n in ast.walk(ast.parse(path.read_text(encoding='utf-8'))) if isinstance(n, ast.Constant)}
-                for word in (*parts, *cases):
+                for word in (part, *cases):
                     self.assertIn(word, words, f'{entry}: {script}')
 
 

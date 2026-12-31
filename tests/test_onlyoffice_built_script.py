@@ -6,12 +6,15 @@ import json
 import lzma
 import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+from prepare_runtime import editor_kit  # noqa: E402
 FOLDER = ROOT / 'integrations/onlyoffice/editor'
 NAMES = ('sdk-all-min.js', 'sdk-all.js')
 
@@ -75,6 +78,11 @@ class SwapTests(unittest.TestCase):
         self.assertEqual(self.use.main([]), 0)                # the container is only restarted: nothing is done again
         self.assertEqual(self.compiled, 1)
         self.assertEqual(self.use.which()[0], 'ours')
+
+    def test_a_file_that_does_not_belong_is_refused(self):
+        (self.kit / 'json.py').write_text('raise SystemExit(0)')
+        self.assertEqual(self.use.main([]), 1)
+        self.whole(self.own)
 
     def test_another_compiled_copy_is_made_anew(self):
         self.use.main([])
@@ -169,6 +177,35 @@ class SwapTests(unittest.TestCase):
             (self.cell / 'sdk-all.js.gz').write_bytes(gzip.compress(b'old'))   # the browsers would get another script than the server
             self.use.main(['--check'])
             self.assertIn('an unknown script runs', said.call_args[0][0])
+
+
+class RenderTests(unittest.TestCase):
+    """What tools/prepare_runtime.py refuses to put on a site."""
+    def setUp(self):
+        self.kit = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.kit, ignore_errors=True)
+        built = {name: b'made-up ' + name.encode() for name in NAMES}
+        for name, data in built.items():
+            (self.kit / (name + '.xz')).write_bytes(lzma.compress(data))
+        (self.kit / 'use.py').write_text('')
+        (self.kit / 'build.json').write_text(json.dumps({'docker_image': 'editor@sha256:1', 'ours': {n: sha(d) for n, d in built.items()}}))
+
+    def test_a_whole_kit_for_this_image(self):
+        self.assertIsNone(editor_kit(self.kit, 'editor@sha256:1'))
+
+    def test_another_image(self):
+        self.assertIn('another editor image', editor_kit(self.kit, 'editor@sha256:2'))
+
+    def test_a_file_missing_changed_or_too_many(self):
+        (self.kit / 'gzip.py').write_text('')
+        self.assertIn('gzip.py', editor_kit(self.kit, 'editor@sha256:1'))
+        (self.kit / 'gzip.py').unlink()
+        (self.kit / 'sdk-all.js.xz').write_bytes(lzma.compress(b'another'))
+        self.assertIn('checksum', editor_kit(self.kit, 'editor@sha256:1'))
+        (self.kit / 'sdk-all.js.xz').write_bytes(b'half')
+        self.assertIn('cannot be read', editor_kit(self.kit, 'editor@sha256:1'))
+        (self.kit / 'sdk-all.js.xz').unlink()
+        self.assertIn('not in this revision', editor_kit(self.kit, 'editor@sha256:1'))
 
 
 if __name__ == '__main__':

@@ -2031,7 +2031,7 @@
         "custom-hr (P298: tools/site_map, the per-site map file)"
       ],
       "status": "adopted",
-      "note": "agreed: owner, 24 December 2026 (#225, 8029228636); roads, water and green areas of the box, in the file's metadata; our own choice, not part of the owner's answer: never mixed with another source inside one layer, because of the ODbL (a collective database); the credit \"© OpenStreetMap contributors (ODbL, https://www.openstreetmap.org/copyright)\" is in every file that has them",
+      "note": "agreed: owner, 24 December 2026 (#225, 8029228636); roads, water and green areas of the box, in the file's metadata; our own choice, not part of the owner's answer: never mixed with another source inside one layer, because of the ODbL (a collective database); the credit \"\u00a9 OpenStreetMap contributors (ODbL, https://www.openstreetmap.org/copyright)\" is in every file that has them",
       "not_watched": "open data, read from our own regional copy, renewed by hand about every three months"
     },
     {
@@ -2267,9 +2267,7 @@
       "name": "py-tree-sitter (Python bindings of Tree-sitter)",
       "repo": "https://github.com/tree-sitter/py-tree-sitter",
       "licence": "MIT",
-      "used_in": [
-        "deployment"
-      ],
+      "used_in": ["deployment"],
       "status": "adopted",
       "note": "developer tool only: tools/build_code_atlas.py reads the phone app's Kotlin with it. Pinned at 0.27.0 with hashes in tools/code_atlas_requirements.txt; not in the ERP image and not in the APK. Licence file read in the package, 24 December 2026",
       "not_watched": "runs only on a developer PC over this repository's own files; its version is pinned by hash and moved by hand"
@@ -2278,9 +2276,7 @@
       "name": "tree-sitter-kotlin",
       "repo": "https://github.com/tree-sitter-grammars/tree-sitter-kotlin",
       "licence": "MIT",
-      "used_in": [
-        "deployment"
-      ],
+      "used_in": ["deployment"],
       "status": "adopted",
       "note": "developer tool only: the Kotlin grammar for tools/build_code_atlas.py. Pinned at 1.1.0 with hashes in tools/code_atlas_requirements.txt; not in the ERP image and not in the APK. Licence file read in the package, 24 December 2026",
       "not_watched": "runs only on a developer PC over this repository's own files; its version is pinned by hash and moved by hand"
