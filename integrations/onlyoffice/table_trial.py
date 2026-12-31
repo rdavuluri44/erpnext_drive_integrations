@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tables in the real editor we pin, with made-up workbooks (P61): the heading row a file spells out (register OFFICE-20) and a table renamed
-while sheet views filter it (OFFICE-21). GitHub runs it with filter_trial.py (`.github/workflows/editor-filter-trial.yml`); nothing of ours is reached.
+while sheet views filter it (OFFICE-21). GitHub runs it with filter_trial.py (`.github/workflows/editor-source-trial.yml`); nothing of ours is reached.
 
     table_trial.py heading | rename               the editor with every correction
     table_trial.py heading-fault | rename-fault   the same with these two taken out again: the faults must show, and only where expected

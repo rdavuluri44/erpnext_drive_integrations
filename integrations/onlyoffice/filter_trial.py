@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Column filters in sheet views, tried in the real editor we pin, with a made-up workbook (P61, register OFFICE-15 to 18).
 
-GitHub runs it (`.github/workflows/editor-filter-trial.yml`); nothing of ours is reached. A small file host stands in for
+GitHub runs it (`.github/workflows/editor-source-trial.yml`); nothing of ours is reached. A small file host stands in for
 Drive, a headless browser for the people.
 
     filter_trial.py clean | view | made    the editor with every correction of patch_sdkjs.py: each case must filter and save

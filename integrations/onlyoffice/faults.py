@@ -4,7 +4,7 @@
     faults.py                                      everything: the untouched image, then with our build. Needs Docker and Playwright; takes hours
     faults.py --image IMAGE --untouched            another image alone: a new release our build is not made for yet
     faults.py --only OFFICE-20 --only OFFICE-21    some faults
-    faults.py start image|ours                     only starts an editor
+    faults.py start image|ours|plain               only starts an editor
     faults.py try image|ours [part ...]            one side, some parts; the answers go to out/faults-....json
     faults.py table FILE ...                       the table from such answers
 
@@ -55,13 +55,15 @@ def docker(*a, ok=True):
 
 
 def start(side, image, kit):
-    """A fresh editor on localhost:8080, as a site has it; `image`: without our build of the script. Says the version and which build runs."""
+    """A fresh editor on localhost:8080, as a site has it; `image`: without our build of the script; `plain`: without our page too. Says the version and which build runs."""
     if docker('ps', '-aq', '-f', f'name=^{NAME}$') and not docker('ps', '-aq', '-f', f'name=^{NAME}$', '-f', 'label=faults=trial'):
         raise SystemExit(f'a container named {NAME} that is not of this trial runs here')
     docker('rm', '-f', NAME, ok=False)
     mounts = {ROOT / 'deployment/config/onlyoffice-local-production-linux.json': '/etc/onlyoffice/documentserver/local-production-linux.json',
-              HERE / 'editor-wopi.ejs': DS + '/web-apps/apps/api/wopi/editor-wopi.ejs', HERE / 'plugins/visiblecells': DS + '/sdkjs-plugins/visiblecells'}
+              HERE / 'plugins/visiblecells': DS + '/sdkjs-plugins/visiblecells'}
     first = ''
+    if side != 'plain':
+        mounts[HERE / 'editor-wopi.ejs'] = DS + '/web-apps/apps/api/wopi/editor-wopi.ejs'
     if side == 'ours':
         mounts[Path(kit).resolve()], first = '/opt/cloud/editor', 'python3 /opt/cloud/editor/use.py || exit 9; '
     docker('run', '-d', '--name', NAME, '--label', 'faults=trial', '--add-host', 'office-collaboration:172.17.0.1', '-p', '127.0.0.1:8080:80', '-e', 'JWT_ENABLED=false', '-e', 'WOPI_ENABLED=true',
@@ -176,7 +178,7 @@ def main():
     what, rest = asked.what[:1], asked.what[1:]
     if what == ['table']:
         return table([json.loads(Path(p).read_text(encoding='utf-8')) for p in rest], asked.only)
-    if what in (['start'], ['try']) and rest[:1] in (['image'], ['ours']):
+    if what in (['start'], ['try']) and rest[:1] in (['image'], ['ours'], ['plain']):
         start(rest[0], asked.image, asked.kit) if what == ['start'] else attempt(rest[0], asked.image, asked.kit, asked.only, rest[1:])
         return 0
     if what:

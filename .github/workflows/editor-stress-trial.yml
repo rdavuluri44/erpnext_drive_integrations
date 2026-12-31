@@ -1,12 +1,12 @@
 # Two made-up people work in one made-up workbook in the editor we pin (P61, register OFFICE-15): fixed scripts when the editor's own
 # files change, random rounds by hand. File host and browser stand on the runner itself. Nothing private, no server of ours.
-#   gh workflow run editor-stress-trial.yml --ref <branch> [-f under=<commit>] [-f start=<seed>] [-f without_view_correction=true] [-f play='<list>']
+#   gh workflow run editor-stress-trial.yml --ref <branch> [-f under=<commit>] [-f start=<seed>] [-f image_script=true] [-f play='<list>']
 name: Editor stress trial
 on:
   workflow_dispatch:
     inputs:
       under:
-        description: The full id of the commit whose editor page and corrections are tried (empty is the branch itself)
+        description: The full id of the commit whose editor page and script are tried (empty is the branch itself)
         default: ''
       start:
         description: The first of the eight seeds
@@ -14,8 +14,8 @@ on:
       parts:
         description: Which jobs, as a list
         default: '["fixed","0","1","2","3","4","5","6","7"]'
-      without_view_correction:
-        description: Take OFFICE-15 out again, to see that the trial finds its fault
+      image_script:
+        description: Our page with the image's own script, to see that the trial finds its faults
         type: boolean
         default: false
       untouched:
@@ -27,13 +27,13 @@ on:
         default: ''
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/patch_sdkjs.py', 'integrations/onlyoffice/filter_trial*', 'integrations/onlyoffice/stress_trial.py', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-stress-trial.yml']
+    paths: &paths ['integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/faults.py', 'integrations/onlyoffice/filter_trial*', 'integrations/onlyoffice/stress_trial.py', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json', '.github/workflows/editor-stress-trial.yml']
   pull_request:
     paths: *paths
 permissions:
   contents: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.under }}-${{ inputs.start }}-${{ inputs.without_view_correction }}-${{ inputs.parts }}-${{ inputs.untouched }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.under }}-${{ inputs.start }}-${{ inputs.image_script }}-${{ inputs.parts }}-${{ inputs.untouched }}
   cancel-in-progress: true
 jobs:
   trial:
@@ -48,14 +48,14 @@ jobs:
       PART: ${{ matrix.part }}
       START_SEED: ${{ inputs.start }}
       UNDER: ${{ inputs.under }}
-      WITHOUT: ${{ inputs.without_view_correction }}
+      SIDE: ${{ inputs.untouched && 'plain' || inputs.image_script && 'image' || 'ours' }}
       PLAY: ${{ inputs.play }}
       GROUND: ${{ inputs.untouched && 'untouched' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The editor page and corrections of another commit, when asked
+      - name: The editor page and script of another commit, when asked
         if: inputs.under
         run: |
           git fetch -q --depth 1 origin "$UNDER"
@@ -69,29 +69,8 @@ jobs:
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
-      - name: The editor we pin, with our page and corrections
-        run: |
-          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
-          grep -q "$IMAGE" deployment/stacks/editor-onlyoffice.compose.json   # the record and the stack name the same image
-          docker pull -q "$IMAGE"
-          DS=/var/www/onlyoffice/documentserver
-          START="python3 /opt/cloud/patch_sdkjs.py || exit 9"
-          [ "$WITHOUT" != true ] || START="$START; python3 /opt/cloud/filter_trial.py uncorrect $DS/sdkjs/cell/sdk-all.js || exit 9"
-          PAGE=(-v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro")
-          [ "$GROUND" != untouched ] || { START=true; PAGE=(); }
-          docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 \
-            -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
-            -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
-            "${PAGE[@]}" \
-            -v "$PWD/integrations/onlyoffice/patch_sdkjs.py:/opt/cloud/patch_sdkjs.py:ro" \
-            -v "$PWD/integrations/onlyoffice/filter_trial.py:/opt/cloud/filter_trial.py:ro" \
-            -v "$PWD/integrations/onlyoffice/plugins/visiblecells:$DS/sdkjs-plugins/visiblecells:ro" \
-            "$IMAGE" -c "$START; exec /app/ds/run-document-server.sh"
-          up() { docker inspect -f '{{.State.Running}}' editor | grep -q true || { docker logs editor 2>&1 | grep -v '^$' | tail -20; exit 1; }; }
-          for i in $(seq 90); do up; [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
-          # the image starts its services twice; a file opened in between is closed again
-          for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
-          sleep 15; docker logs editor 2>&1 | grep -E "correction|OFFICE-15" || true
+      - name: The editor we pin
+        run: python3 -u integrations/onlyoffice/faults.py start "$SIDE"
       - name: Two people at work
         working-directory: integrations/onlyoffice
         run: |
@@ -108,7 +87,7 @@ jobs:
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: editor-stress-${{ matrix.part }}-${{ inputs.without_view_correction }}
+          name: editor-stress-${{ matrix.part }}-${{ inputs.image_script }}
           path: integrations/onlyoffice/out
           if-no-files-found: ignore
           retention-days: 5
