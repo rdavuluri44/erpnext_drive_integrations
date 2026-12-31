@@ -25,6 +25,7 @@ import openpyxl
 from openpyxl.formatting.rule import CellIsRule
 from openpyxl.styles import PatternFill
 from openpyxl.worksheet.hyperlink import Hyperlink
+from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.table import Table
 from playwright.sync_api import sync_playwright
 
@@ -80,6 +81,10 @@ def book(kind='address', table=False):
             b.active.append([n, 'name%d' % n, 'xy'[n % 2]])
         b.active.add_table(Table(displayName='Data', ref='A1:C%d' % (rows + 1)))
         b.active['H1'], b.active['H2'] = '=SUM(A2:A%d)' % (rows + 1), '=A4*100'
+        b.defined_names['Fifth'] = DefinedName('Fifth', attr_text="'%s'!$A$5" % SHEETS[0])
+        b.active['H3'] = '=Fifth*10'
+        for r in range(2, rows + 2):
+            b.active['G%d' % r] = '=A%d*2' % r
     else:
         for s in b:
             for r in range(28):
@@ -139,14 +144,15 @@ class Person:
         self.go(where, sheet)
         self.js('()=>{Asc.editor.%s}' % code)
 
-    def keys(self, where, key, sheet=0):
+    def clip(self, where, what, sheet=0):
+        """cut, copy or paste: the event that the browser sends for the keys, with a clipboard of our own (a browser without a screen has none)."""
         self.go(where, sheet)
-        self.js('()=>{Asc.editor.asc_enableKeyEvents(true)}')      # clipboard keys count only while the sheet has the focus
-        self.p.keyboard.press(key)
-        self.p.wait_for_timeout(400)
+        self.js("""(what)=>{Asc.editor.asc_enableKeyEvents(true);if(what!=='paste')window.held=new DataTransfer();
+            document.dispatchEvent(new ClipboardEvent(what,{clipboardData:window.held,bubbles:true,cancelable:true}))}""", what)
+        self.p.wait_for_timeout(700)
 
-    def drag(self, where, to, sheet=0):
-        """The selection pulled by its upper border to another place with Ctrl: a copy."""
+    def drag(self, where, to, sheet=0, copy=True):
+        """The selection pulled by its upper border to another place: moved, or with Ctrl copied."""
         spot = '()=>{const c=Asc.editor.asc_getActiveCellCoord();return [c.asc_getX(),c.asc_getY(),c.asc_getWidth(),c.asc_getHeight()]}'
         self.go(to, sheet)
         end = self.js(spot)
@@ -158,13 +164,16 @@ class Person:
             return box['x'] + c[0] + c[2] / 3, box['y'] + c[1]
         self.p.mouse.move(*at(start))
         self.p.wait_for_timeout(200)
-        self.p.keyboard.down('Control')
+        if copy:
+            self.p.keyboard.down('Control')
         self.p.mouse.down()
         self.p.mouse.move(at(end)[0], at(end)[1] + 4, steps=8)
         self.p.mouse.move(at(end)[0], at(end)[1] + 9, steps=3)
         self.p.wait_for_timeout(200)
         self.p.mouse.up()
-        self.p.keyboard.up('Control')
+        if copy:
+            self.p.keyboard.up('Control')
+        self.p.wait_for_timeout(300)
 
     def undo(self):
         self.js('()=>{Asc.editor.asc_Undo()}')
@@ -196,6 +205,14 @@ class Person:
                 if self.js('()=>!!Asc.editor.asc_getCellInfo().%s' % code):
                     found[what].append(where % r)
         found['rule'] = self.js("""()=>Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet,Asc.editor.asc_getActiveWorksheetIndex())[0].map(r=>String(r.asc_getLocation()[1]))""")
+        return found
+
+    def table(self):
+        """Which of the cells A8 to A11 belong to a table."""
+        found = []
+        for r in range(8, 12):
+            self.go('A%d' % r)
+            found.append(self.js('()=>!!Asc.editor.asc_getCellInfo().asc_getFormatTableInfo()'))
         return found
 
     def seen(self):
@@ -268,8 +285,8 @@ def cases(part):
                 b.close()
 
     def rows17(a, b, wait):
-        a.keys('17:18', 'Control+x')
-        a.keys('A29', 'Control+v')
+        a.clip('17:18', 'cut')
+        a.clip('A29', 'paste')
         wait()
         moved = a.read()
         if cell(moved[0], 'A29') != 'A17' or cell(moved[0], 'A17'):
@@ -378,13 +395,13 @@ def cases(part):
             before = [p.seen() for p in (a, b) if p]
             first(a)
             wait()
-            middle = a.read()
+            middle = a.read(), a.table()
             if second:
                 second(b)
                 wait()
             a.undo()
             wait()
-            return {'middle': middle, 'before': before, 'after': [p.seen() for p in (a, b) if p]}
+            return {'middle': middle, 'table': a.table(), 'before': before, 'after': [p.seen() for p in (a, b) if p]}
         return steps
 
     def in_rows(where, what):
@@ -394,7 +411,7 @@ def cases(part):
 
     def back(s, e, m):
         """Everything as before, for both, and each still sees the same rows."""
-        return s == e and m['middle'] != e and m['before'] == m['after']
+        return s == e and m['middle'] != (e, m['table']) and m['before'] == m['after']
 
     def large(a, b, wait):
         took = []
@@ -418,6 +435,8 @@ def cases(part):
                 first(a)
                 wait()
                 middle = a.attached()
+                if middle == before:
+                    raise RuntimeError('the step did nothing')
                 if second:
                     second(b)
                     wait()
@@ -437,7 +456,8 @@ def cases(part):
             case('a column before put in, undo', people, kept(lambda a: a.call('A:A', insert('inscol'))), fits, kind='attached')
             case('their own rows deleted, undo', people, kept(lambda a: a.call('20:22', delete('delrow'))), fits, kind='attached')
             case('cells above deleted, the rest moves up, undo', people, kept(lambda a: a.call('A5:F6', delete('up'))), fits, kind='attached')
-            case('cut and put elsewhere, undo', people, kept(lambda a: (a.keys('B20:F22', 'Control+x'), a.keys('B30', 'Control+v'))), fits, kind='attached')
+            case('cut and put elsewhere, undo', people, kept(lambda a: (a.clip('B20:F22', 'cut'), a.clip('B30', 'paste'))), fits, kind='attached')
+            case('pulled elsewhere, undo', people, kept(lambda a: a.drag('B20:F22', 'B26', copy=False)), fits, kind='attached')
         print('%d wrong' % bad)
         return bad
     if part == 'tables':
@@ -624,11 +644,11 @@ def make(rnd, n, state):
     d = {'ids': ids(r1, c1, r2, c2), 'to': ids(t1, u1, t2, u2), 'texts': texts, 'where': name(t1, u1)}
 
     def by_keys(p):
-        p.keys(area(r1, c1, r2, c2), 'Control+x' if kind == 'move' else 'Control+c', s)
-        p.keys(name(t1, u1), 'Control+v', s)
-    if kind == 'move' or rnd.random() < .5:
+        p.clip(area(r1, c1, r2, c2), 'cut' if kind == 'move' else 'copy', s)
+        p.clip(name(t1, u1), 'paste', s)
+    if rnd.random() < .5:
         return (n, kind, s, d), by_keys
-    return (n, kind, s, dict(d, drag=True)), lambda p: p.drag(area(r1, c1, r2, c2), name(t1, u1), s)
+    return (n, kind, s, dict(d, drag=True)), lambda p: p.drag(area(r1, c1, r2, c2), name(t1, u1), s, kind == 'copy')
 
 
 def without(steps, gone):

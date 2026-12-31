@@ -1,5 +1,5 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..906fb5b 100644
+index 06af40c..d50d43e 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -32,4 +32,6 @@
@@ -89,7 +89,8 @@ index 06af40c..906fb5b 100644
 +					result.push(item);
 +				});
 +			}
-+			let attached = step[0] && step[0].Attached && trace.GetReverseAttached(step[0].Attached, position, count);
++			let param = this.CoEditing.oRedoObjectParam;
++			let attached = step[0] && step[0].Attached && trace.GetReverseAttached(step[0].Attached, position, count, param && param.snapshot);
 +			if (null === attached)
 +				return null;
 +			if (attached) {
@@ -99,7 +100,6 @@ index 06af40c..906fb5b 100644
 +					result.push(item);
 +				});
 +			}
-+			let param = this.CoEditing.oRedoObjectParam;
 +			return trace.UpdateFormulas(this.Changes, param && param.snapshot) ? result : null;
 +		};
 +
@@ -382,10 +382,10 @@ index 05d622d..be1fe03 100644
  	function UndoRedoSparklines(wb) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..4aacea7
+index 0000000..200ac19
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,912 @@
+@@ -0,0 +1,1000 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -1139,12 +1139,15 @@ index 0000000..4aacea7
 +				return [this.Create(change, type, s, change.oRange, res)];
 +			}
 +			case CH.historyitem_Worksheet_Null:
++			// where somebody stood in the sheet: written with every step, and no reason to refuse it
++			case CH.historyitem_Worksheet_SetActiveCell:
++			case CH.historyitem_Worksheet_SetTopLeftCell:
 +				return [];
 +		}
 +		// a property of the whole sheet
 +		if (!INERT_WORKSHEET[type])
 +			return null;
-+		let isPlace = CH.historyitem_Worksheet_ChangeFrozenCell === type || CH.historyitem_Worksheet_SetTopLeftCell === type;
++		let isPlace = CH.historyitem_Worksheet_ChangeFrozenCell === type;
 +		if (this.IsSameChanged(change, seq) || (isPlace && this.IsMoved(s, seq, false)))
 +			return null;
 +		let res = change.CreateReverseChange();
@@ -1178,9 +1181,10 @@ index 0000000..4aacea7
 +	 * @param {[]} attached - the local items of the history, see Workbook.SerializeHistory
 +	 * @param {number} start - the number of the first change of the step
 +	 * @param {number} count - of its changes
++	 * @param snapshot - of the workbook, to rewrite formulas
 +	 * @returns {?[]} the changes, or null: not with certainty
 +	 */
-+	CUndoTrace.prototype.GetReverseAttached = function (attached, start, count) {
++	CUndoTrace.prototype.GetReverseAttached = function (attached, start, count, snapshot) {
 +		let BBox = AscCommonExcel.UndoRedoData_BBox, t = this, res = [];
 +		let step = this.Steps.filter(function (item) {
 +			return item.seq >= start && item.seq < start + count;
@@ -1192,8 +1196,18 @@ index 0000000..4aacea7
 +			let place = t.FollowRigid(sheet, range, start - 1, 0);
 +			return place && place.s === sheet ? new Asc.Range(place.c1, place.r1, Math.min(place.c2, AscCommon.gc_nMaxCol0), Math.min(place.r2, AscCommon.gc_nMaxRow0)) : null;
 +		};
++		let formulas = attached.filter(function (elem) {
++			return window["Asc"]["editor"].wbModel._isFormulaShift(elem.item);
++		});
++		if (formulas.length > 0) {
++			res = this.GetReverseLostFormulas(formulas, start, step, snapshot);
++			if (!res)
++				return null;
++		}
 +		for (let i = 0; i < attached.length; ++i) {
-+			let item = attached[i], data = item.Data, type = item.Type, s = item.SheetId;
++			if (-1 !== formulas.indexOf(attached[i]))
++				continue;
++			let item = attached[i].item, data = item.Data, type = item.Type, s = item.SheetId;
 +			let isShrunkRule = AscCommonExcel.g_oUndoRedoCF === item.Class;
 +			if (isShrunkRule || CH.historyitem_Worksheet_CFRuleDelete === type) {
 +				let isChanged = this.Later.some(function (later) {
@@ -1249,6 +1263,80 @@ index 0000000..4aacea7
 +		return res;
 +	};
 +	/**
++	 * Formulas and names that pointed to what was taken away. Most of them come back by themselves when the cells do (a sum grows again);
++	 * the ones that do not (#REF!, a range that lost its last row) are written again
++	 */
++	CUndoTrace.prototype.GetReverseLostFormulas = function (formulas, start, step, snapshot) {
++		if (!snapshot)
++			return null;
++		let isCell = function (item) {
++			return AscCommonExcel.g_oUndoRedoCell === item.Class;
++		};
++		let isName = function (item) {
++			return AscCommonExcel.g_oUndoRedoWorkbook === item.Class;
++		};
++		let texts = formulas.map(function (elem) {
++			let data = elem.item.Data;
++			return isCell(elem.item) ? {before: data.oOldVal.formula, after: data.oNewVal.formula} : isName(elem.item) ?
++				{before: data.from.ref, after: data.to.ref} : {before: data.oOldVal, after: data.oNewVal};
++		});
++		// what the opposite changes alone make of them
++		let probes = formulas.map(function (elem, index) {
++			let value = new AscCommonExcel.UndoRedoData_CellValueData();
++			value.formula = texts[index].after;
++			return new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCell, CH.historyitem_Cell_ChangeValue, elem.item.SheetId || (step[0] && step[0].change.nSheetId),
++				null, new AscCommonExcel.UndoRedoData_CellSimpleData(0, 0, null, value), false);
++		});
++		let isOtherSheet = false;
++		let opposite = step.map(function (item) {
++			let change = item.change;
++			isOtherSheet = isOtherSheet || !!(change.oData.sheetIdTo && change.oData.sheetIdTo !== change.nSheetId);
++			return change.CreateReverseChange();
++		}).filter(function (change) {
++			return !!change;
++		}).reverse();
++		if (!isOtherSheet && opposite.length > 0)
++			window["Asc"]["editor"].wbModel.transformFormulasByChanges(snapshot, probes, opposite);
++
++		let res = [];
++		let plain = function (text) {
++			return String(text || "").replace(/\s/g, "").toUpperCase();
++		};
++		for (let i = 0; i < formulas.length; ++i) {
++			if (plain(probes[i].oData.oNewVal.formula) === plain(texts[i].before))
++				continue;
++			let item = formulas[i].item, data = item.Data, seq = start + formulas[i].before - 1, change;
++			if (isCell(item)) {
++				let pieces = this.Follow(item.SheetId, data.nRow, data.nCol, data.nRow, data.nCol, seq, WRITE.Value);
++				// somebody has written there since, or has removed the cell: that stays
++				if (!pieces || pieces[0].dead)
++					continue;
++				if (!this.IsKnown(pieces[0].s, seq) || (data.oOldVal.formulaRef && this.IsMoved(null, seq, false)))
++					return null;
++				let value = Object.assign(Object.create(Object.getPrototypeOf(data.oOldVal)), data.oOldVal);
++				change = new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Cell_ChangeValue, pieces[0].s,
++					new Asc.Range(pieces[0].c1, pieces[0].r1, pieces[0].c1, pieces[0].r1),
++					new AscCommonExcel.UndoRedoData_CellSimpleData(pieces[0].r1, pieces[0].c1, clearType(data.oNewVal), value), false);
++			} else if (isName(item)) {
++				let isChanged = this.Later.some(function (later) {
++					return later.seq > seq && AscCommonExcel.g_oUndoRedoWorkbook === later.change.oClass && !later.change.IsReverted() &&
++						CH.historyitem_Workbook_DefinedNamesChange === later.change.nActionType;
++				});
++				if (isChanged)
++					return null;
++				let name = Object.assign(Object.create(Object.getPrototypeOf(data.from)), data.from);
++				change = new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Workbook_DefinedNamesChange, null, null,
++					new AscCommonExcel.UndoRedoData_FromTo(data.to, name), false);
++			} else {
++				// one formula shared by many cells: not written here
++				return null;
++			}
++			this.Formulas.push({change: change, seq: start - 1});
++			res.push(change);
++		}
++		return res;
++	};
++	/**
 +	 * An opposite change is found: the places of the ones after it are counted with it
 +	 */
 +	CUndoTrace.prototype.Accept = function (reverse, change) {
@@ -1299,7 +1387,7 @@ index 0000000..4aacea7
 +	window['AscCommonExcel'].CUndoTrace = CUndoTrace;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 18ef9ef..0365315 100644
+index 18ef9ef..d8f6167 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -32,4 +32,6 @@
@@ -1325,18 +1413,50 @@ index 18ef9ef..0365315 100644
  						aResData.push(data);
  						aResSerializable.push(AscCommon.History.Item_ToSerializable(item));
 +					} else if (this._isAttachedLost(item)) {
-+						attached.push(item);
++						attached.push({item: item, before: aResSerializable.length - firstChange});
  					}
  				}
 +				//not sent; an own undo needs it, see CUndoTrace.GetReverseAttached
 +				if (attached.length > 0 && aResSerializable[firstChange]) {
-+					aResSerializable[firstChange].Attached = attached;
++					aResSerializable[firstChange].Attached = this._filterAttachedLost(attached, aResSerializable, firstChange);
 +				}
  			}
  			this.aCollaborativeActions = [];
-@@ -4605,4 +4615,28 @@
+@@ -4605,4 +4615,63 @@
  		return [aResData, aResSerializable];
  	};
++	/**
++	 * A local item: a formula, a shared formula or a defined name was rewritten because cells moved
++	 */
++	Workbook.prototype._isFormulaShift = function(item) {
++		let data = item.Data;
++		if (AscCommonExcel.g_oUndoRedoCell === item.Class) {
++			return AscCH.historyitem_Cell_ChangeValueUndo === item.Type && !!data.oOldVal && !!data.oOldVal.formula && !!data.oNewVal;
++		}
++		if (AscCommonExcel.g_oUndoRedoWorkbook === item.Class) {
++			return AscCH.historyitem_Workbook_DefinedNamesChangeUndo === item.Type && !!data.from && !!data.from.ref && !!data.to;
++		}
++		return AscCommonExcel.g_oUndoRedoSharedFormula === item.Class && AscCH.historyitem_SharedFormula_ChangeFormula === item.Type;
++	};
++	/**
++	 * References get lost only where cells are taken away or overwritten; elsewhere the opposite change brings them back by itself
++	 */
++	Workbook.prototype._filterAttachedLost = function(attached, changes, first) {
++		let isRemoved = false;
++		for (let i = first; i < changes.length; ++i) {
++			let type = changes[i].nActionType;
++			if (AscCommonExcel.g_oUndoRedoWorksheet === changes[i].oClass && (AscCH.historyitem_Worksheet_RemoveRows === type ||
++				AscCH.historyitem_Worksheet_RemoveCols === type || AscCH.historyitem_Worksheet_ShiftCellsTop === type ||
++				AscCH.historyitem_Worksheet_ShiftCellsLeft === type || AscCH.historyitem_Worksheet_MoveRange === type)) {
++				isRemoved = true;
++				break;
++			}
++		}
++		let t = this;
++		return isRemoved ? attached : attached.filter(function(elem) {
++			return !t._isFormulaShift(elem.item);
++		});
++	};
 +	/**
 +	 * A local item: a merged area, a hyperlink or a rule of conditional formatting went away with its cells or lost a part
 +	 */
@@ -1347,6 +1467,9 @@ index 18ef9ef..0365315 100644
 +			}, 0);
 +		};
 +		let data = item.Data;
++		if (this._isFormulaShift(item)) {
++			return true;
++		}
 +		if (AscCommonExcel.g_oUndoRedoCF === item.Class) {
 +			return AscCH.historyitem_CFRule_SetRanges === item.Type && !!data.from && !!data.to && getArea(data.to) < getArea(data.from);
 +		}
@@ -1363,7 +1486,7 @@ index 18ef9ef..0365315 100644
 +	};
  	Workbook.prototype._getSnapshot = function() {
  		var wb = new Workbook(new AscCommonExcel.asc_CHandlersList(), this.oApi, false);
-@@ -4802,4 +4836,37 @@
+@@ -4802,4 +4871,37 @@
  		}
  	};
 +	/**
@@ -1401,105 +1524,105 @@ index 18ef9ef..0365315 100644
 +	};
  	Workbook.prototype._DeserializeUndoRedoElems = function(aChanges){
  		var oThis = this;
-@@ -8452,5 +8519,5 @@
+@@ -8452,5 +8554,5 @@
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
-@@ -8561,5 +8628,5 @@
+@@ -8561,5 +8663,5 @@
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
-@@ -8648,5 +8715,5 @@
+@@ -8648,5 +8750,5 @@
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
-@@ -8732,5 +8799,5 @@
+@@ -8732,5 +8834,5 @@
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
-@@ -9951,5 +10018,5 @@
+@@ -9951,5 +10053,5 @@
  	Worksheet.prototype._moveMergedAndHyperlinksPrepare = function(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset) {
  		var res = {merged: [], hyperlinks: []};
 -		if (!(false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges))) {
 +		if (!(this.workbook.isShiftAttached())) {
  			return res;
  		}
-@@ -10278,5 +10345,5 @@
+@@ -10278,5 +10380,5 @@
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif );
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
-@@ -10340,5 +10407,5 @@
+@@ -10340,5 +10442,5 @@
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertRows("delCell", oBBox, c_oAscDeleteOptions.DeleteCellsAndShiftTop);
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
-@@ -10389,5 +10456,5 @@
+@@ -10389,5 +10491,5 @@
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif, displayNameFormatTable );
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
-@@ -10486,5 +10553,5 @@
+@@ -10486,5 +10588,5 @@
  
  		this._updateFormulasParents(oActualRange.r1, oActualRange.c1, oActualRange.r2, oActualRange.c2, oBBox, offset, renameRes.shiftedShared);
 -		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
 +		if (this.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
-@@ -21276,5 +21343,5 @@
+@@ -21276,5 +21378,5 @@
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
 +		if (this.worksheet.workbook.isShiftAttached())
  		{
  			AscCommon.History.LocalChange = true;
-@@ -21313,5 +21380,5 @@
+@@ -21313,5 +21415,5 @@
  				this.worksheet._insertColsBefore(oBBox.c1, nWidth);
  		}
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
 +		if (this.worksheet.workbook.isShiftAttached())
  		{
  			AscCommon.History.LocalChange = true;
-@@ -21387,5 +21454,5 @@
+@@ -21387,5 +21489,5 @@
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
 +		if (this.worksheet.workbook.isShiftAttached())
  		{
  			AscCommon.History.LocalChange = true;
-@@ -21424,5 +21491,5 @@
+@@ -21424,5 +21526,5 @@
  				this.worksheet._insertRowsBefore(oBBox.r1, nHeight);
  		}
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
 +		if (this.worksheet.workbook.isShiftAttached())
  		{
  			AscCommon.History.LocalChange = true;
-@@ -22043,5 +22110,5 @@
+@@ -22043,5 +22145,5 @@
  		//only single hyperlinks are sorted, all non-single ones are left as is
  		var aSortedHyperlinks = [], hyp;
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges)) {
 +		if (this.worksheet.workbook.isShiftAttached()) {
  			AscCommon.History.LocalChange = true;
  			var aHyperlinks = this.worksheet.hyperlinkManager.get(this.bbox);
-@@ -22144,5 +22211,5 @@
+@@ -22144,5 +22246,5 @@
  		}
  
 -		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges)) {
