@@ -78,6 +78,14 @@ class VerdictTests(unittest.TestCase):
         for lines, code in ((['ok    one\n'], 0), (['RESULT clean all right\n'], 1), (['RESULT clean all right\n'], -9), (['RESULT clean wrong: one\n'], 0), (['RESULT view all right\n'], 0)):
             self.assertIsNone(faults.closing(lines, 'clean', code), (lines, code))
 
+    def test_cases_that_could_not_be_tried_prove_nothing(self):
+        """undo_trial.py ends so when a page never got ready; those cases have no line of their own."""
+        said = {f'case {n}': 'ok' for n in range(faults.CASES[faults.UNDO, 'cases'] - 1)}
+        for last, code in (('not known: case 13', 2), ('wrong: | not known: case 13', 1)):
+            end = faults.closing([f'RESULT cases {last}\n'], 'cases', code)
+            found = {'side': 'ours', 'version': 'x', 'said': {'undo_trial.py cases': {'cases': said, 'end': end}}}
+            self.assertEqual(faults.verdict([found], 'ours', 'OFFICE-24')[0], 'not known', last)
+
     def broke(self, error):
         return ['WRONG one\n', '      ' + json.dumps({'the trial broke': error}) + '\n']
 
