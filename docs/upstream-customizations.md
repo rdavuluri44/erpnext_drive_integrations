@@ -1988,6 +1988,10 @@ clean upload 200, the EICAR test file 400).
 - **A call is told to the Desk (owner, 31 December 2026):** the module reads Element's list of pop-ups (`window.mxToastStore`: `getToasts`, `dismissToast`, its event `update`; keys that begin with `call_`, priority 100), so
   whatever Element does not ring for is not told. Element does not ring again after its page is loaded again: such a call is looked for once, by the event `org.matrix.msc4075.rtc.notification` and the person's own push rules.
   Join sends Element's `view_room` with `view_call`, `skipLobby` and `voiceOnly` (camera off); Decline presses Element's button or calls `sendRtcDecline`. **Upgrade: re-check** with the same two trials. **Silent** without them.
+- **Two faults of Element that calls meet (31 December 2026, 1.12.38), worked round in the module:** (1) a ring that the browser held back until the first click starts at that click although the call is over, and never ends
+  (`LegacyCallHandler.play` waits for `AudioContext.resume()`, and `pause` finds nothing to stop); the module lets a looping sound go on only while the window on top rings. (2) A call shown in its room covers the window of another
+  incoming call (`#mx_PersistedElement_container` lies above `#matrixchat`), so Decline can't be pressed; the module shows that window in the browser's top layer. Not reported upstream yet. **Upgrade: re-check** both in
+  `integrations/chat/call-test/two_people.py`; retire each once Element has mended it.
 - **The Desk's text size (repaired 31 December 2026):** the module set `baseFontSizeV2`, which Element had already dropped before 1.12.36:
   the Desk's smaller or larger text did nothing in Chat, and nobody was told. Element's setting is now `fontSizeDelta`, the pixels more or less than the browser's own
   size (-2, 0, +2). The trial of the tabs now measures the size and the mode in the real page.

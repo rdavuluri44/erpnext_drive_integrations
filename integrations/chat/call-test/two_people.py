@@ -382,10 +382,12 @@ def more_calls(one, two, site, direct):
     check('the second one is in the call', two.in_call(), two.errors[-3:])
     end = announced(one, direct, 'ring')
     check('the window is seen', until(lambda: not gone(), 15), look())
-    check('Join is grey, Decline is not', look().get('grey') is True and look()['buttons'] == ['Decline', 'Join'], look())
+    check('Join is grey, Decline is not, and the running call covers neither', look().get('grey') is True and look()['buttons'] == ['Decline', 'Join'] and look()['free'] and look()['inside'], look())
     two.page.locator('.mx_IncomingCallToast_buttons').get_by_role('button', name='Join', exact=True).hover(force=True, timeout=5000)
     check('the hint says why', until(lambda: two.page.get_by_text('Ongoing call', exact=True).count() > 0, 5), last[0])
     two.shot('7-in-another-call')
+    two.page.locator('.mx_IncomingCallToast_buttons').get_by_role('button', name='Decline', exact=True).click(timeout=5000)
+    check('Decline sends the window away, and the running call goes on', until(gone, 10) and two.who['user_id'] in in_the_call(one.who, site) and two.frame() is not None, look())
     end()
     for who in (two, one):
         if who.frame() and who.who['user_id'] in in_the_call(one.who, site):
@@ -488,12 +490,12 @@ class Desk(Page):
         self.page.locator('#ph-notice-acts').get_by_text(word, exact=True).click(timeout=5000)
 
 
-def marks(reader, event, room):
-    """Has this person's read mark reached the event, as the other people's pages are told it?"""
+def marks(reader, room):
+    """The events this person's read marks stand at, as the other people's pages are told them."""
     kept = json.dumps({'room': {'rooms': [room], 'timeline': {'limit': 1}}, 'presence': {'types': []}})
     found = ask('GET', '/_matrix/client/v3/sync?' + urllib.parse.urlencode({'filter': kept}), token=reader['other'])[1]
     events = found.get('rooms', {}).get('join', {}).get(room, {}).get('ephemeral', {}).get('events', [])
-    return any(reader['user_id'] in who for e in events if e['type'] == 'm.receipt' for who in e['content'].get(event, {}).values())
+    return sorted(event for e in events if e['type'] == 'm.receipt' for event, kinds in e['content'].items() if any(reader['user_id'] in who for who in kinds.values()))
 
 
 def before_and_after(launch, one, ravi, direct):
@@ -595,6 +597,8 @@ def in_the_desk(one, two, site, direct):
     print('\n8. In the Desk, at work in the ERP', flush=True)
     two.page.click('[data-app-id=erpnext]')
     order = until(lambda: next(f for f in two.page.frames if f.name == 'place-holder-erpnext'), 10)
+    two.page.wait_for_timeout(3000)
+    check('the ring of the call that was declined does not begin now', two.chat().evaluate('window.ringing.size') == 0 and 'ring running' not in [text for _, text in two.told][-1:], two.told[-4:])
     order.evaluate('window.same = 1')
     out_of_reach(two)
     here = "() => { const e = document.activeElement; return e.tagName + (e.name || e.id || '') }"
@@ -604,6 +608,7 @@ def in_the_desk(one, two, site, direct):
     check('the keyboard stays where it was', two.page.evaluate(here) == was and not two.chat().evaluate('document.hasFocus()'), (was, two.page.evaluate(here)))
     two.shot('8-desk-call-erp')
     two.press_box('Join')
+    check('the ringing ends', until(lambda: two.chat().evaluate('window.ringing.size') == 0, 8))
     check('Join opens Chat', until(lambda: two.front() == ['chat'], 5), two.front())
     check("in the call's room", until(lambda: two.chat().evaluate('decodeURIComponent(location.hash)').startswith('#/room/' + direct), 10), two.chat().evaluate('location.hash'))
     check('and the second person is in it', two.in_call() and until(lambda: in_the_call(one.who, direct) == both, 20), (in_the_call(one.who, direct), last[0]))
@@ -622,17 +627,19 @@ def in_the_desk(one, two, site, direct):
     new = lambda: two.chat().evaluate('id => window.mxMatrixClientPeg.get().getRoom(id).getUnreadNotificationCount()', direct)
     before = new()
     was = two.page.evaluate(here)
-    sent = ask('PUT', '/_matrix/client/v3/rooms/%s/send/m.room.message/unseen' % direct, {'msgtype': 'm.text', 'body': 'A message nobody has seen yet'}, one.who['access_token'])[1]['event_id']
+    read = lambda: marks({**two.who, 'other': one.who['access_token']}, direct)
+    stood = read()
+    check('a read mark of the second person is there, of what was read before', stood)
+    ask('PUT', '/_matrix/client/v3/rooms/%s/send/m.room.message/unseen' % direct, {'msgtype': 'm.text', 'body': 'A message nobody has seen yet'}, one.who['access_token'])
     check('it arrives', until(lambda: new() == before + 1, 10), (before, new()))
     two.page.wait_for_timeout(8000)
-    read = lambda: marks({**two.who, 'other': one.who['access_token']}, sent, direct)
     check('and stays unread, though its room is the open one', new() == before + 1, (before, new()))
-    check('nobody sees a read mark', not read())
+    check('nobody sees the read mark move', read() == stood, (stood, read()))
     check('the keyboard stays where it was', two.page.evaluate(here) == was, (was, two.page.evaluate(here)))
     two.page.click('#ph-status [data-status=chat]')
     two.page.mouse.move(700, 400)
     two.page.mouse.click(700, 300)
-    check('read, and marked as read, once the person opens Chat', until(lambda: new() == 0 and read(), 20), (new(), read()))
+    check('read, and marked as read, once the person opens Chat', until(lambda: new() == 0 and read() != stood, 20), (new(), stood, read()))
     two.page.click('[data-app-id=erpnext]')
 
     print('\n8. In the Desk: a call in a room', flush=True)

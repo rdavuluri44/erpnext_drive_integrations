@@ -32,7 +32,9 @@ const STYLE = `
 .mx_UserSettingsDialog,.mx_SpaceCreateMenu_wrapper{display:none!important}
 .mx_ToastContainer:has(.mx_IncomingCallToast){grid-template-columns:minmax(0,1fr);max-width:min(360px,calc(100vw - 24px))}
 .mx_IncomingCallToast_AvatarWithDetails>:last-child{min-width:0}
-.mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child{display:block;unicode-bidi:isolate}
+.mx_IncomingCallToast_AvatarWithDetails>:first-child{flex:none}
+.mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child{display:block;max-width:100%;unicode-bidi:isolate}
+.mx_ToastContainer:popover-open{position:fixed;inset:12px auto auto 62px;width:auto;height:auto;margin:0;padding:0;border:0;overflow:visible;background:none}
 .mx_AuthPage:has(.mx_CompleteSecurity_header){visibility:hidden!important}
 #uf-chat-pane .uf-search{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 10px;padding:7px 10px;border:1px solid var(--cpd-color-border-interactive-secondary);border-radius:8px;background:var(--cpd-color-bg-canvas-default);color:var(--cpd-color-text-secondary);font:var(--cpd-font-body-md-regular);cursor:pointer;text-align:left}
 #uf-chat-pane .uf-search span{flex:1 1 auto}
@@ -418,6 +420,38 @@ const waiting = new Map();     // by the id of the event that announced the call
 let callsHeard = null, callsTimer = 0;
 const callToasts = () => (window.mxToastStore ? window.mxToastStore.getToasts() : [])
     .filter((toast) => toast.priority === CALL_PRIORITY && /^call_/.test(toast.key) && toast.props && toast.props.notificationEvent);
+// Element's ring waits until the browser lets the page make a sound, which can be the first click long after the call is over; then it starts and nothing ends it
+// (LegacyCallHandler.play, 1.12.38). So a sound that goes round and round is heard only while the window on top rings, and only one at a time.
+let ring = null;
+const ringWanted = () => {
+    const top = window.mxToastStore && window.mxToastStore.getToasts()[0];
+    return !!top && callToasts().includes(top) && top.props.notificationEvent.getContent().notification_type === 'ring';
+};
+const quiet = (sound) => {
+    if (ring === sound) ring = null;
+    try { sound.stop(); } catch (_) { /* not started */ }
+};
+if (window.AudioBufferSourceNode) {
+    const { start } = window.AudioBufferSourceNode.prototype;
+    window.AudioBufferSourceNode.prototype.start = function (...when) {
+        start.apply(this, when);
+        if (!this.loop) return;
+        if (ring && ring !== this) quiet(ring);
+        ring = this;
+        if (!ringWanted()) quiet(this);
+    };
+}
+/** A call that is shown in its room lies above everything of Element's page, the window of another call too: that window goes to the browser's top layer. */
+function aboveTheCall() {
+    const box = document.querySelector('.mx_ToastContainer');
+    if (!box || !box.showPopover) return;
+    const up = !!box.querySelector('.mx_IncomingCallToast') && !!document.querySelector('#mx_PersistedElement_container iframe');
+    if (up === box.hasAttribute('popover')) return;
+    if (up) {
+        box.setAttribute('popover', 'manual');
+        box.showPopover();
+    } else box.removeAttribute('popover');
+}
 /** One line of plain words, without signs that turn or hide the text around them. */
 const oneLine = (text) => Array.from(String(text || '').replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '').replace(/[\p{Cc}\s]+/gu, ' ').trim()).slice(0, 80).join('');
 /** When its ringing ends: Element's own reckoning (getNotificationEventSendTs, MAX_RING_TIME_MS), at most ten minutes. */
@@ -449,6 +483,7 @@ function lookAtCalls() {
     const cli = client();
     if (!cli || !cli.getUserId()) return;
     const toasts = callToasts();
+    if (ring && !ringWanted()) quiet(ring);
     for (const [id, call] of waiting) {
         if ((!call.key || toasts.some((toast) => toast.key === call.key)) && !callOver(cli, call)) continue;
         waiting.delete(id);
@@ -787,6 +822,7 @@ function start() {
     const observer = new MutationObserver(() => {
         closeUnwanted();
         cameraOff();
+        aboveTheCall();
         hearCalls();
         noSource();
         narrow();

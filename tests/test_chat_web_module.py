@@ -111,6 +111,12 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
         self.assertIn("if (cameraSeen.has(box)) continue;", MODULE, 'pressed once: what the person chooses afterwards stays')
         self.assertIn("if (box.checked) box.click();", MODULE)
 
+    def test_a_ring_does_not_outlive_its_call(self):
+        """Element starts it at the first click, also when the call is over. In the real page: call-test/two_people.py, section 8."""
+        self.assertIn("if (!ringWanted()) quiet(this);", MODULE)
+        self.assertIn("if (ring && !ringWanted()) quiet(ring);", MODULE)
+        self.assertIn("if (!this.loop) return;", MODULE, 'every other sound is left alone')
+
     def test_a_call_is_told_to_the_desk_and_answered_for_it(self):
         """Owner, 31 December 2026. In the real Element: integrations/chat/tabs-test/trial.py and call-test/two_people.py."""
         for word in ("type: 'call', id, room: room.roomId, name:", "tell({ type: 'call-end', id })", "data.type === 'call-join' && typeof data.id === 'string'",
