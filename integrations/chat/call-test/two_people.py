@@ -28,6 +28,7 @@ STACK = json.loads((HERE.parents[2] / 'deployment/stacks/chat.compose.json').rea
 OUT = Path(sys.argv[1])
 WORK = Path('/tmp/two-people')
 OWN, BRIDGE = '100.64.7.1', '172.17.0.1'      # this machine on the "private network", and Docker's own bridge
+FRONT = '10.99.7.1'                            # where the proxy listens: some of GitHub's machines have a port 443 of their own
 SERVER, WEB, CALLS = 'chat.example.net', 'chat-web.example.net', 'chat-call.example.net'
 SECOND = 'second-' + WEB
 SYNAPSE = 'http://127.0.0.1:8008'
@@ -96,7 +97,7 @@ def certificates():
 
 def proxy():
     """The paths of tools/prepare_ingress.py: the chat server, the chat page, and the two halves of the call host."""
-    site = ('server { listen 443 ssl; server_name %s; ssl_certificate /own/site.pem; ssl_certificate_key /own/site.key; '
+    site = ('server { listen ' + FRONT + ':443 ssl; server_name %s; ssl_certificate /own/site.pem; ssl_certificate_key /own/site.key; '
             'client_max_body_size 50m; %s }\n')
     goes = ('location %s { proxy_pass http://%s; proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header X-Forwarded-Proto https; '
             'proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $up; proxy_read_timeout 600s; } ')
@@ -374,10 +375,11 @@ def main():
     second = sys.argv[2] if len(sys.argv) > 2 else STACK['web']['image']
     OUT.mkdir(parents=True, exist_ok=True)
     WORK.mkdir()
-    for words in ('link add tailscale0 type dummy', 'addr add %s/32 dev tailscale0' % OWN, 'link set tailscale0 up'):
+    print('port 443 before us:', run('ss', '-ltnpH', 'sport = :443', check=False).strip() or 'nobody', flush=True)
+    for words in ('link add tailscale0 type dummy', 'addr add %s/32 dev tailscale0' % OWN, 'addr add %s/32 dev lo' % FRONT, 'link set tailscale0 up'):
         run('ip', *words.split())
     with open('/etc/hosts', 'a') as names:
-        names.write('\n127.0.0.1 %s %s %s %s chat-synapse chat-call-auth\n' % (SERVER, WEB, SECOND, CALLS))
+        names.write('\n%s %s %s %s %s\n127.0.0.1 chat-synapse chat-call-auth\n' % (FRONT, SERVER, WEB, SECOND, CALLS))
     certificates()
     proxy()
     values = servers(second)
