@@ -282,6 +282,11 @@ class Page:
         return found
 
 
+def ask_calls():
+    """The token service's own answer, through the proxy."""
+    return run('curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '--cacert', WORK / 'ca.pem', 'https://%s/livekit/jwt/healthz' % CALLS, check=False)
+
+
 def in_the_call(one, room):
     """Who is in this room's call, as the chat server knows it."""
     state = ask('GET', '/_matrix/client/v3/rooms/%s/state' % room, token=one['access_token'])[1]
@@ -321,10 +326,10 @@ def one_call(one, two, room, words, button, name, rooms):
     return took
 
 
-def freeze():
-    """The second person's Chrome stops at once, as a computer that lost its power: its connections stay open and nothing comes any more."""
+def freeze(mark):
+    """The second person's Chrome (started with this mark) stops at once, as a computer that lost its power: its connections stay open and nothing comes any more."""
     rows = [line.split(None, 2) for line in run('ps', '-eo', 'pid=,ppid=,args=').splitlines()]
-    found = {pid for pid, _, words in rows if '--trial-second' in words and '--type=' not in words}
+    found = {pid for pid, _, words in rows if mark in words and '--type=' not in words}
     while True:
         more = {pid for pid, parent, _ in rows if parent in found} - found
         if not more:
@@ -358,7 +363,7 @@ def tried(launch, browser, asha, ravi, site, direct, same):
     print("\n4. The second one's page is gone without a word", flush=True)
     check('both are in the call', until(lambda: len(in_the_call(asha, site)) == 2, 20), in_the_call(asha, site))
     asked, outside = two.asked(), set(two.outside)
-    stopped = freeze()
+    stopped = freeze('--trial-second')
     gone = time.time()
     check('the place in the call is free within two minutes', until(alone, 120), in_the_call(asha, site))
     print('        after %d seconds' % (time.time() - gone), flush=True)
@@ -372,10 +377,28 @@ def tried(launch, browser, asha, ravi, site, direct, same):
     two = Page(launch('--trial-third'), ravi, SECOND)
     one_call(one, two, direct, '5. A voice call between two people', 'Voice call', '5-direct', ('Ravi', 'Asha'))
 
-    print('\n6. What people were asked, and where the pages went', flush=True)
-    asked += one.asked() + two.asked()
+    print('\n6. The token service is started again during the call', flush=True)
+    here = lambda: in_the_call(asha, direct)
+    before = [who.arrived()['energy'] for who in (one, two)]
+    run('docker', 'restart', 'call-auth')
+    check('it answers again', until(lambda: 'Starting service' in run('docker', 'logs', '--since', '20s', 'call-auth') and ask_calls() == '200', 40))
+    check('nobody is thrown out', here() == sorted((asha['user_id'], ravi['user_id'])), here())
+    for who, heard, word in zip((one, two), before, ('first', 'second')):
+        check('the %s still hears the other' % word, until(lambda: who.arrived()['energy'] > heard, 20), (heard, who.arrived()))
+    two.hang_up()
+    check('who hangs up is out', until(lambda: here() == [asha['user_id']], 20), here())
+    check('and joins again', two.press('Join') and two.in_call(), last[0])
+    check('and hears again', until(lambda: two.arrived()['energy'] > 0, 40))
+    asked += two.asked()
+    outside |= two.outside
+    stopped = freeze('--trial-third')
+    check('who joined again and then vanishes is out within two minutes', until(lambda: here() == [asha['user_id']], 120), here())
+    run('kill', '-KILL', *stopped, check=False)
+
+    print('\n7. What people were asked, and where the pages went', flush=True)
+    asked += one.asked()
     check('no window asked anything', not asked, asked)
-    outside |= one.outside | two.outside
+    outside |= one.outside
     check('no address but ours', outside <= {SERVER, WEB, SECOND, CALLS}, outside)
     print('        page errors:', (one.errors + two.errors)[:6], flush=True)
 
