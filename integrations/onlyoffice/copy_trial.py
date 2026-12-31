@@ -103,7 +103,7 @@ def look(ask, a, b, right, typed=True):
     with_values, with_texts = (openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only).worksheets[0] for only in (True, False))
     ask('saved: what they show', ' '.join(str(with_values[c].value) for c in shown), ' '.join(right[:3] if typed else (right[0], right[2])))
     ask('saved: the table', with_texts.tables['Data'].ref, right[4])
-    # ONLYOFFICE's own, by the code with one person too: the file gets the place a comment had before cells moved it (coords, Serialize.js)
+    # ONLYOFFICE's own: when a table's row or column goes, the file gets the place a comment had before (coords, Serialize.js); with a whole sheet row it is right
     ask('NOTE saved: where the comments are, and where they belong', (' '.join(c for c in PLACES if with_texts[c].comment), right[5]), None)
     print('      saved, their texts:', [with_texts[c].value for c in shown], flush=True)
 
