@@ -30,7 +30,7 @@ jobs:
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
           both = 'clean view made excel several heading rename rules shift speed one+two follow-more stay rows blocks left+again+large follow-speed cases notes undo-speed locks lock-count'
-          ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4'      # the seeds and lists once found a fault
+          ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 versions'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])
           if only:
@@ -137,6 +137,8 @@ jobs:
             undo[0-9]) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py random "${PART#undo}" 15 ;;
             lock-count) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py count ;;             # it tells, and is read by a person
             fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
+            versions) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # with the real Drive and Chrome itself
+              $FAULTS start "$WAY"; $PY $IN/versions_trial.py ;;
             *) $FAULTS try "$WAY" ${PART//+/ } ;;
           esac
       - name: What the server noted
