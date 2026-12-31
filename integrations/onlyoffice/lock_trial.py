@@ -118,7 +118,7 @@ class Person(U.Person):
         self.asking, waited, self.wishes = False, self.wishes, []
         for go in waited:
             go()
-        self.p.wait_for_timeout(400)
+        self.p.wait_for_timeout(20)                       # short: the next one's request has to be there before this one's step is saved
         return len(waited)
 
     def cut(self):
@@ -370,7 +370,7 @@ def chart(people, ask, tell):
 
 
 def waits(how):
-    """The answer comes after three seconds; a colleague's word comes in before it; or the line is lost."""
+    """The answer comes after 1.5 seconds, or after 5 when the undo has given up; a colleague's word comes in before it; or the line is lost."""
     def steps(people, ask, tell):
         book('plain')
         a, b = people(), people('B')
@@ -381,7 +381,7 @@ def waits(how):
         b.undo()
         if how == 'a word':
             a.type('E2', 'word')
-        b.p.wait_for_timeout(1000 if how == 'line' else 3000)
+        b.p.wait_for_timeout({'line': 1000, 'too late': 5000}.get(how, 1500))
         ask('nothing before the answer', b.grid()[5][0], '')
         if how == 'line':
             b.cut()
@@ -394,7 +394,9 @@ def waits(how):
         ask('the rows', b.grid()[5][0], '' if refused else '5')
         goes_on(b, a, ask, 'F2')
         goes_on(a, b, ask, 'F3')
-        if refused:
+        if how == 'too late':                             # the lock that came after all has gone back
+            goes_on(a, b, ask, 'A6')
+        elif refused:
             b.undo()
             b.undo()
             b.p.wait_for_timeout(6000)
@@ -402,6 +404,57 @@ def waits(how):
         people.close(ask)
         ask('in the file', in_file()[2][5], 'more')
     return steps
+
+
+def typed(first):
+    """Both start to type in the same cell. One keeps the text; the other's editor closes."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        both = {'A': a, 'B': b}
+        for who in both.values():
+            who.go('E2')
+            who.asking = True
+            who.p.keyboard.type(who.who.lower())
+        second = 'B' if first == 'A' else 'A'
+        ask('both have asked', [both[who].ask() > 0 for who in (first, second)], [True, True])
+        a.p.wait_for_timeout(2000)
+        for who in (second, first):
+            both[who].p.keyboard.press('Enter')
+        a.p.wait_for_timeout(6000)
+        ask('the text of the first', [who.grid()[1][4] for who in (a, b)], [first.lower()] * 2)
+        goes_on(both[second], both[first], ask, 'F2')
+        people.close(ask)
+        ask('in the file', in_file()[1][4], first.lower())
+    return steps
+
+
+def three(people, ask, tell):
+    """B comes second and presses again before its lock has gone back; the third one is not held up for long."""
+    book('plain')
+    a, b, c = people(), people('B'), people('C')
+    a.asking = b.asking = a.slow = b.slow = True
+    a.call('3:3', U.delete('delrow'))
+    b.call('3:4', U.delete('delrow'))
+    a.p.wait_for_timeout(500)
+    ask('both have asked', [a.ask() > 0, b.ask() > 0], [True, True])
+    b.p.wait_for_timeout(1500)
+    b.agree()
+    b.call('3:4', U.delete('delrow'))
+    b.p.wait_for_timeout(4000)
+    b.agree()
+    ask('B has done nothing', b.grid(), records('1 2 3 4 5 6 7 8'))
+    a.through()
+    for who in (a, b, c):
+        ask('only A went on: ' + who.who, who.grid(), records('1 3 4 5 6 7 8'))
+    goes_on(c, a, ask, 'E9')
+    b.through()
+    goes_on(c, b, ask, 'E3')
+    b.call('3:4', U.delete('delrow'))
+    b.p.wait_for_timeout(6000)
+    for who in (a, b, c):
+        ask('B later: ' + who.who, [row[0] for row in who.grid()[:6]], ['No', '1', '5', '6', '7', '8'])
+    people.close(ask)
 
 
 def listed(where, code, kind='list', other=None):
@@ -524,7 +577,11 @@ def the_asked():
     yield 'a link taken back, a word on its way into the same cell', linked('D3')
     yield 'a link taken back, a word on its way elsewhere', linked('D9')
     yield 'a chart taken back', chart
-    yield 'the answer comes after three seconds', waits('late')
+    yield 'the answer comes after 1.5 seconds', waits('late')
+    yield 'the answer comes after 5 seconds', waits('too late')
+    for first in 'AB':
+        yield 'both type in one cell: %s first' % first, typed(first)
+    yield 'three people, the second presses again before its lock is back', three
     yield 'a word comes in before the answer', waits('a word')
     yield 'the line is lost before the answer', waits('line')
     put_in, gone = U.insert('insrow'), U.delete('delrow')

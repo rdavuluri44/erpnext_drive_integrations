@@ -21,7 +21,7 @@ index c4cf71d..871f776 100644
          if (lockType === c_oAscLockTypeElem.Object) {
            drawing = g_oTableId.Get_ById(lockElem.Element["rangeOrObjectId"]);
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..8fece97 100644
+index 06af40c..dd37516 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -31,6 +31,8 @@
@@ -41,19 +41,60 @@ index 06af40c..8fece97 100644
  
  		/**
  		 * Responsible for collaborative editing
-@@ -244,7 +247,10 @@
+@@ -185,7 +188,7 @@
+ 			return callback;
+ 		};
+ 		CCollaborativeEditing.prototype._addCheckLock = function (lockInfo, callback) {
+-			if (false !== this.getLockIntersection(lockInfo, c_oAscLockTypes.kLockTypeMine, false)) {
++			if (this.isLockedByMe(lockInfo)) {
+ 				// Self editing
+ 				AscCommonExcel.applyFunction(callback, true);
+ 				return c_oAscLockTypes.kLockTypeMine;
+@@ -198,6 +201,18 @@
+ 			this.m_arrCheckLocks.push(lockInfo);
+ 			return c_oAscLockTypes.kLockTypeNone;
+ 		};
++		/**
++		 * Changed by Unformat, 2026-12-31: without the locks of a step that has come second. They are here until the next save, but allow nothing
++		 */
++		CCollaborativeEditing.prototype.isLockedByMe = function (lockInfo) {
++			let all = this.m_arrNeedUnlock2;
++			this.m_arrNeedUnlock2 = all.filter(function (lock) {
++				return !lock.isSteppedBack;
++			});
++			let res = false !== this.getLockIntersection(lockInfo, c_oAscLockTypes.kLockTypeMine, false);
++			this.m_arrNeedUnlock2 = all;
++			return res;
++		};
+ 		CCollaborativeEditing.prototype.onStartCheckLock = function () {
+ 			this.m_arrCheckLocks.length = 0;
+ 		};
+@@ -231,6 +246,10 @@
+ 			this.m_bGlobalLockEditCell = false;
+ 
+ 			if (result["lock"]) {
++				// Changed by Unformat, 2026-12-31: the server compares only the ids of locks, so two people who ask at the same time
++				// for the same cells are both given them. The answer lists all locks of the file: whoever finds another's lock there on
++				// the same place has come second and steps back; the first one never does. The own locks go back with the next save
++				let isSecond = this.isLockedByOthers(this.m_arrCheckLocks);
+ 				// Iterate through the array and mark as locked by us
+ 				var count = this.m_arrCheckLocks.length;
+ 				for (var i = 0; i < count; ++i) {
+@@ -240,11 +259,12 @@
+ 					{
+ 						var oNewLock = new CLock(oItem);
+ 						oNewLock.setType(c_oAscLockTypes.kLockTypeMine);
++						oNewLock.isSteppedBack = isSecond;
+ 						this.addUnlock2(oNewLock);
  					}
  				}
  
 -				asc_applyFunction(callback, true);
-+				// Changed by Unformat, 2026-12-31: the server compares only the ids of locks, so two people who ask at the same time
-+				// for the same cells are both given them. The answer lists all locks of the file: whoever finds another's lock there on
-+				// the same place has come second and steps back; the first one never does. The own locks go back with the next save
-+				asc_applyFunction(callback, !this.isLockedByOthers(this.m_arrCheckLocks));
++				asc_applyFunction(callback, !isSecond);
  			} else if (result["error"]) {
  				if (Asc.editor.frameManager.isLoadingOleEditor) {
  					Asc.editor.sync_closeOleEditor();
-@@ -1022,6 +1028,139 @@
+@@ -1022,6 +1042,142 @@
  			}
  			return res;
  		};
@@ -134,10 +175,12 @@ index 06af40c..8fece97 100644
 +				return;
 +			}
 +			let t = this, isOver = false, timer = null;
-+			let addOwn = function () {
++			// given, but the undo does not use them: they are here only until they go back
++			let addOwn = function (isSteppedBack) {
 +				locks.forEach(function (lock) {
 +					let own = new CLock(lock);
 +					own.setType(c_oAscLockTypes.kLockTypeMine);
++					own.isSteppedBack = isSteppedBack;
 +					t.addUnlock2(own);
 +				});
 +			};
@@ -147,10 +190,11 @@ index 06af40c..8fece97 100644
 +				isOver = true;
 +				clearTimeout(timer);
 +				t.WaitingUndo = null;
-+				if (isGiven)
-+					addOwn();
 +				// the server gives both when two ask at the same time; the one that finds the other's lock has come second
-+				isGiven = isGiven && !t.isLockedByOthers(locks);
++				let isSecond = t.isLockedByOthers(locks);
++				if (isGiven)
++					addOwn(isSecond);
++				isGiven = isGiven && !isSecond;
 +				// not inside the answer of the server: the rest of its list is still to be read
 +				setTimeout(function () {
 +					t.Set_GlobalLock(false);
@@ -167,7 +211,7 @@ index 06af40c..8fece97 100644
 +			}, UNDO_LOCK_TIME);
 +			this.handlers.trigger("askLock", locks, function (result) {
 +				if (isOver && result["lock"])
-+					addOwn();					// too late for the undo: given back with the next save
++					addOwn(true);				// too late for the undo: given back with the next save
 +				end(!!result["lock"]);
 +			}, true);
 +		};
@@ -193,7 +237,7 @@ index 06af40c..8fece97 100644
  		CCollaborativeEditing.prototype.PreUndo = function () {
  			let res = AscCommon.CCollaborativeEditingBase.prototype.PreUndo.apply(this);
  
-@@ -1052,9 +1191,15 @@
+@@ -1052,9 +1208,15 @@
  			}
  			//todo Apply_LinkData inside UndoRedoEnd
  			AscCommon.CollaborativeEditing.Apply_LinkData();
@@ -209,7 +253,7 @@ index 06af40c..8fece97 100644
  		}
  
  		AscCommon.CCollaborativeHistory.prototype.CommuteRelated = function(oClass, oChange, nStartPosition)
-@@ -1073,6 +1218,114 @@
+@@ -1073,6 +1235,114 @@
  			return true;
  		};
  
@@ -324,6 +368,14 @@ index 06af40c..8fece97 100644
  		AscCommon.CCollaborativeHistory.prototype.saveChanges = function(changesToSend)
  		{
  			this.CoEditing.sendChanges(false, true, changesToSend);
+@@ -1089,6 +1359,7 @@
+ 			this.Type = c_oAscLockTypes.kLockTypeNone;
+ 			this.UserId = null;
+ 			this.Element = element;
++			this.isSteppedBack = false;		// Changed by Unformat, 2026-12-31: see isLockedByMe
+ 
+ 			this.init();
+ 
 diff --git a/cell/model/DataValidation.js b/cell/model/DataValidation.js
 index 6bb0944..1112950 100644
 --- a/cell/model/DataValidation.js
