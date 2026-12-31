@@ -1,6 +1,6 @@
 # docker run -d -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true onlyoffice/documentserver:10.0.0.1
 # pip install playwright openpyxl && playwright install chromium
-import io, json, threading, time, urllib.request
+import io, json, re, threading, time, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import openpyxl
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -50,14 +50,21 @@ def offers(p, cell):                                      # the list as it opens
     said = p.f.evaluate('()=>window.offered'); p.keyboard.press('Escape'); p.wait_for_timeout(500)
     return said
 
+def lists_in_file(data):
+    """The lists of the first sheet as the file has them: in its own place, or in the part for newer programs, which openpyxl passes over."""
+    xml = zipfile.ZipFile(io.BytesIO(data)).read('xl/worksheets/sheet1.xml').decode()
+    found = re.findall(r'<(?:x14:)?dataValidation\b.*?</(?:x14:)?dataValidation>', xml, re.S)
+    place = lambda x: re.search(r'sqref="([^"]*)"|<xm:sqref>(.*?)</xm:sqref>', x)
+    source = lambda x: re.search(r'<(?:x14:)?formula1>(?:<xm:f>)?(.*?)<', x)
+    return [((place(x)[1] or place(x)[2]) if place(x) else '?', source(x)[1].lstrip('=') if source(x) else '?') for x in found]
+
 def saved(p):
     p.close(); version = FILE['version']
     for i in range(120):
         if FILE['version'] != version: break
         time.sleep(1)
     else: return 'not known, it was not saved'
-    s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
-    return ' '.join('%s %s' % (v.sqref, v.formula1) for v in s.data_validations.dataValidation)
+    return ' '.join(' '.join(x) for x in lists_in_file(FILE['data'])) or 'no list in the file'
 
 threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
 browser = sync_playwright().start().chromium.launch()
