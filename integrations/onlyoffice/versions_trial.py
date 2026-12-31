@@ -153,11 +153,15 @@ class Site:
 
     def words(self):
         """The words inside the file as Drive has it now."""
-        z = zipfile.ZipFile(io.BytesIO(d.call(PEOPLE['asha'], 'GET', self.at)[2]))
-        return ' '.join(re.sub(r'<[^>]+>', ' ', z.read(n).decode('utf-8', 'replace')) for n in z.namelist() if n.endswith('.xml'))
+        return inside(d.call(PEOPLE['asha'], 'GET', self.at)[2])
 
 
 SITE = None
+
+
+def inside(data):
+    z = zipfile.ZipFile(io.BytesIO(data))
+    return ' '.join(re.sub(r'<[^>]+>', ' ', z.read(n).decode('utf-8', 'replace')) for n in z.namelist() if n.endswith('.xml'))
 
 
 def new_file(kind):
@@ -170,11 +174,10 @@ class Person:
     """Somebody in a browser of their own: signed in to Drive, a file open in the Desk or in Drive alone."""
     def __init__(self, browser, name='asha', desk=True):
         from tests import test_desk_windows_client as wc
-        self.name, self.desk, self.windows, self.copies = name, desk, [], []
+        self.name, self.desk, self.windows = name, desk, []
         self.context = browser.new_context(ignore_https_errors=True, locale='en-US', viewport={'width': 1500, 'height': 900})
         self.page = self.context.new_page()
         self.context.on('page', lambda p: self.windows.append(p.url or 'a window'))
-        self.page.on('response', lambda r: self.copies.append(r.status) if r.request.method == 'COPY' else None)
         steps, self.failed = [], []
         self.page.on('requestfailed', lambda r: self.failed.append(f'{r.url[:90]}: {r.failure}') if r.is_navigation_request() else None)
 
@@ -374,24 +377,31 @@ def not_written(browser, name):
 
 def restored(browser, name):
     """Not changed by us, only written down: a version set back while the file is open in the editor, and after it was closed."""
-    p = Person(browser)
-    p.open(SITE.put(f'{name}.xlsx', t.book()))
+    ident, p, taken = SITE.put(f'{name}.xlsx', t.book()), Person(browser), []
+    p.page.on('response', lambda r: taken.append([r.status, r.url.split('/v/')[-1]]) if r.request.method == 'COPY' else None)
+    p.open(ident)
+
+    def kept():
+        """Drive's versions of the file, newest first, and whether each holds what was typed."""
+        return [[at.split('/v/')[-1], 'typedbyasha' in inside(d.call(PEOPLE['asha'], 'GET', at)[2])] for at in d.versions(PEOPLE['asha'], ident)]
     p.history(text='typedbyasha')
     said, f = {'versions': p.versions(), 'windows': p.windows, 'question': p.question()}, p.drive()
+    old = next(v for v, typed in kept() if not typed)
     f.locator(RESTORE).first.click()
     p.rest(5)
-    said.update({'answer while open': list(p.copies), 'the person is told': re.sub(r'\s+', ' ', ' '.join(f.locator('.oc-notification-message').all_inner_texts()))[:200],
+    said.update({'answer while open': [s for s, _ in taken], 'the person is told': re.sub(r'\s+', ' ', ' '.join(f.locator('.oc-notification-message').all_inner_texts()))[:200],
                  'typed is still in the file': 'typedbyasha' in SITE.words()})
     p.picture(name)
-    p.copies.clear()
+    taken.clear()
     p.page.evaluate("()=>document.querySelectorAll('iframe').forEach(f=>{if(/^place-holder-drive-file/.test(f.name))f.remove()})")
-    for _ in range(12):                          # the editor lets the file go some seconds after it was closed
+    for _ in range(24):                          # the editor lets the file go some seconds after it was closed; the old version is asked for by its name
         p.rest(5)
-        f.locator(RESTORE).first.click()
-        p.rest(2)
-        if p.copies and p.copies[-1] < 300:
+        status = d.call(PEOPLE['asha'], 'COPY', f'/remote.php/dav/meta/{ident}/v/{old}', headers={'Destination': DRIVE + SITE.at})[0]
+        if status < 300:
             break
-    said.update({'answer after closing': p.copies[-1:], 'then in the file': 'typedbyasha' in SITE.words()})
+    said.update({'answer after closing': status, 'kept': kept(), 'then in the file': 'typedbyasha' in SITE.words()})
+    p.rest(30)                                   # nothing of the editor's comes afterwards
+    said.update({'half a minute later': 'typedbyasha' in SITE.words()})
     return said
 
 
@@ -413,7 +423,7 @@ CASES = {
     'the file cannot be written to Drive': (not_written, lambda s: s['the editor says'] and s['tabs'][-1] == ['file', True] and not s['windows']
                                             and s['still there'] == 'typedbyasha' and s['later'] > 0 and s['in the file'] == [True, True]),
     'an old version set back while the file is open': (restored, lambda s: fine(s) and s['answer while open'] == [423] and s['typed is still in the file']
-                                                       and s['answer after closing'] in ([201], [204]) and not s['then in the file']),
+                                                       and s['answer after closing'] in (201, 204) and not s['then in the file'] and not s['half a minute later']),
     'Drive in a tab of its own, without the Desk': (outside, lambda s: fine(s, unsaved=True, **{'in the file': True}) and s['where'].startswith('/files/')),
 }
 
