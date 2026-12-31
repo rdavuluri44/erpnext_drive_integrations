@@ -2668,7 +2668,7 @@ def real_desk(wc):
 
 
 def front_facts(wc):
-    """Measured only: who has the front, moment by moment, as a box closes; and which messages our window gets of it."""
+    """Measured only: why a click on our window, with another program in front, does or does not bring it."""
     desk_again()
     top, others = strip(wc), set(win.windows())
     front = lambda: win.user32.GetForegroundWindow()
@@ -2676,56 +2676,43 @@ def front_facts(wc):
     other = subprocess.Popen(["notepad.exe"])
     pad = until(lambda: next((h for h in win.windows() if win.class_of(h) == "Notepad"), None), 20)
     others.add(pad)
-    who = lambda h: "ours" if h == wc.window else "pad" if h == pad else "nobody" if not h else "box" if h in open_() else win.class_of(h)
-    tid = lambda h: win.user32.GetWindowThreadProcessId(h, None)
-    looks, stop = [], threading.Event()
+    who = lambda h: "ours" if h == wc.window else "pad" if h == pad else "nobody" if not h else "box" if h in open_() else f"{win.class_of(h)}/{win.text_of(h)[:30]}/{win.owner_pid(h)}"
+    print("our pid", wc.process.pid, "mark", main.run("[it.markWindow && !it.markWindow.isDestroyed() && it.markWindow.getNativeWindowHandle().readUInt32LE(0), it.markWindow && !it.markWindow.isDestroyed() && it.markWindow.isVisible()]"))
 
-    def look():
-        last = object()
-        while not stop.is_set():
-            h = front()
-            if h != last:
-                looks.append((round(time.time() * 1000), h))
-                last = h
-            time.sleep(0.0005)
-    threading.Thread(target=look, daemon=True).start()
+    def stack(name):
+        print("STACK", name, [(who(h), win.rect(h), hex(win.style(h)[1])) for h in win.windows()][:14], flush=True)
 
-    works = {}
-
-    def elsewhere_(note=""):
-        """The other program gets the front as a person gives it: a click on it, else Alt+Tab. Which of them did it is printed."""
-        if front() == pad:
-            return True
-        win.user32.SetWindowPos(pad, -1, 40, 500, 500, 300, 0x50)
-        time.sleep(0.2)
-        at = win.root_at(250, 700)
-        win.click(250, 700)
-        way = "click" if until(lambda: front() == pad, 1.5) else ""
-        win.user32.SetWindowPos(pad, -2, 0, 0, 0, 0, 0x13)
-        if not way:
+    def pad_front(name):
+        if front() != pad:
             win.press("alt+tab")
-            way = "alt+tab" if until(lambda: front() == pad, 2) else ""
-        if not way:
-            win.press("alt+escape")
-            way = "alt+escape" if until(lambda: front() == pad, 2) else "none"
-        works[(note, way, win.class_of(at))] = works.get((note, way, win.class_of(at)), 0) + 1
-        return front() == pad
-    print("lock ms:", win.front_lock(), "threads: ours", tid(wc.window), "pad", tid(pad), flush=True)
-    desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
-    main.run("""(() => { const w = it.window; it.seen = []; let from = -Infinity; it.way = 'none'; const E = electron, id = () => E.powerMonitor.getSystemIdleTime();
-      const ways = { none() {}, ours() { delete it.boxes.closed; it.boxes.closed(); }, now() { w.focus(); }, later() { setImmediate(() => w.focus()); }, app() { E.app.focus(); }, show() { w.show(); }, sign() { if (Date.now() - from < 1000) { w.focus(); setImmediate(() => { if (w.isEnabled()) w.focus(); }); } } };
-      for (const m of [0x6, 0x1C, 0x86, 0x7, 0x8, 0xA]) w.hookWindowMessage(m, (a, b) => { it.seen.push([Date.now(), m.toString(16), a.readUInt32LE(0), b.readUInt32LE(0), w.isFocused(), w.isEnabled()]); if (m === 6 && a.readUInt16LE(0) && b.readUInt32LE(0)) from = Date.now(); if (m === 0xA && a.readUInt32LE(0)) ways[it.way](); }); })() && 0""")
-
-    def opens(kind):
-        win.click(700, top + 400)
-        until(lambda: front() == wc.window, 5)
-        if kind == "file":
-            win.click(640, top + 40)
-        else:
-            sites.run("desk", "setTimeout(() => { window.said = confirm('Really?') }, 100); window.said = 'open'; 0")
-        ok = until(lambda: open_() and front() in open_(), 15)
-        time.sleep(1)
+        ok = bool(until(lambda: front() == pad, 3))
+        print("  pad in front:", ok, name, flush=True)
         return ok
+    stack("start")
+    ok = win.user32.SetWindowPos(pad, -1, 40, 500, 500, 300, 0x50)
+    time.sleep(0.5)
+    print("raised:", ok, win.rect(pad), hex(win.style(pad)[1]), "at 250,700:", who(win.root_at(250, 700)), flush=True)
+    stack("raised")
+    win.click(250, 700)
+    time.sleep(1)
+    print("after a click on it:", who(front()), flush=True)
+    main.run("""(() => { it.seen = []; for (const m of [0x21, 0x1C, 0x6, 0xA]) { const old = m; if (m === 0x6 || m === 0xA) continue; it.window.hookWindowMessage(m, (a, b) => it.seen.push([Date.now() % 100000, m.toString(16), a.readUInt32LE(0), b.readUInt32LE(0)])); } })() && 0""")
+    for wait in (0, 0.3, 1, 3, 8):
+        for x, y in ((700, 400), (640, 20), (400, 412), (700, 600)):
+            if not pad_front(f"wait {wait}"):
+                stack("pad did not come")
+            time.sleep(wait)
+            main.run("(() => { it.seen.length = 0 })() && 0")
+            at = who(win.root_at(x, y))
+            win.click(x, top + y)
+            got = [round(time.time() * 1000) % 100000, bool(until(lambda: front() == wc.window, 2))]
+            again = None
+            if not got[1]:
+                win.click(x, top + y)
+                again = bool(until(lambda: front() == wc.window, 2))
+            print("CLICK after", wait, "s at", (x, y), "on", at, "->", got[1], "second:", again, "front", who(front()), "messages", main.run("it.seen.map(m => m.slice())"), flush=True)
+    stack("end")
+    desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\\"position:fixed;left:600px;top:20px;width:200px;height:40px\\">'); 0")
 
     def clear():
         for _ in range(5):
@@ -2736,58 +2723,51 @@ def front_facts(wc):
             if not open_():
                 return
 
-    def case(way, kind, what, tell):
-        clear()
-        elsewhere_()
-        main.run(f"(() => {{ it.way = '{way}' }})() && 0")
-        looks.clear()
-        main.run("(() => { it.seen.length = 0 })() && 0")
-        began = round(time.time() * 1000)
-        if not opens(kind):
-            print("FACT", way, kind, what, "did not open", flush=True)
-            return
-        box = open_()[0]
-        names = {box: "box", wc.window: "ours", pad: "pad", None: "nobody", 0: "nobody"}
-        thread, there = tid(box), None
-        if what != "stays":
-            there = elsewhere_(kind)
-        if what == "typed":
-            win.press("a")
-        if what == "back":      # to the box itself, by its title
-            left, high, right, _ = win.rect(box)
-            win.click((left + right) / 2, high + 12)
-            print("   back by a click on the box:", bool(until(lambda: front() == box, 3)), flush=True)
-        time.sleep(0.5)
-        closing = round(time.time() * 1000)
-        if what in ("stays", "back"):
-            win.press("escape")
-        else:
-            win.user32.PostMessageW(box, 0x10, 0, 0)
-        until(lambda: not open_(), 10)
-        time.sleep(1.2)
-        told = main.run("it.seen.map(m => m.slice())")
-        ends = names.get(front(), win.class_of(front()))
-        print("FACT", way, kind, what, "| the other program had it:", there, "->", ends, "| front:", [(t - closing, names.get(h, win.class_of(h) if h else "nobody")) for t, h in looks if t >= closing - 5], flush=True)
-        if tell:
-            print("   box thread", thread, "looks", [(t - closing, names.get(h, "?")) for t, h in looks], flush=True)
-            print("   messages", [[m[0] - closing, m[1], names.get(m[2], m[2]), names.get(m[3], m[3]), *m[4:]] for m in told] if isinstance(told, list) else told, flush=True)
-    for kind in ("file", "message"):      # with the other program in front: a click on our window behind the box
-        for click in ("none", "front"):
-            main.run("(() => { it.way = 'none'; it.window.hookWindowMessage(0x20, (w, l) => { if (l.readInt16LE(0) === -2 && [0x201, 0x204].includes(l.readUInt16LE(2))) { it.seen.push('click'); " + ("it.boxes.front(); " if click == "front" else "") + "} }) })() && 0")
+    def ours(name):
+        for n in range(4):
+            win.click(700, top + 400)
+            if until(lambda: front() == wc.window, 1):
+                return n + 1
+        print("   ours did not come", name, who(front()), who(win.root_at(700, 400)), flush=True)
+        return 0
+    for kind in ("message", "file"):
+        for what in ("stays", "away", "typed", "back", "behind"):
             for _ in range(3):
-                opened, there = bool(opens(kind)), elsewhere_("click " + kind)
-                main.run("(() => { it.seen.length = 0 })() && 0")
-                win.click(700, top + 400)
-                time.sleep(1.5)
-                print("CLICK", click, kind, "opened", opened, "elsewhere", there, "->", who(front()), "| told of the click:", main.run("it.seen.filter(m => m === 'click').length"), flush=True)
                 clear()
-    for way in ("none", "ours", "sign"):
-        for kind in ("file", "message"):
-            for what in ("stays", "away", "typed", "back"):
-                for n in range(3):
-                    case(way, kind, what, n == 0)
-    print("how the other program got the front:", works, flush=True)
-    stop.set()
+                pad_front("before")
+                time.sleep(1)
+                clicks = ours(kind)
+                if kind == "file":
+                    win.click(640, top + 40)
+                else:
+                    sites.run("desk", "setTimeout(() => { window.said = confirm('Really?') }, 100); window.said = 'open'; 0")
+                until(lambda: open_() and front() in open_(), 6)
+                time.sleep(1)
+                box = (open_() or [None])[0]
+                line = [kind, what, "clicks", clicks, "box in front:", bool(box) and front() == box]
+                if not box:
+                    print("FACT", *line, flush=True)
+                    continue
+                if what != "stays":
+                    line += ["elsewhere:", pad_front("open")]
+                    time.sleep(1)
+                if what == "typed":
+                    win.press("a")
+                if what == "back":
+                    left, high, right, _ = win.rect(box)
+                    win.click((left + right) / 2, high + 12)
+                    line += ["back:", bool(until(lambda: front() == box, 3))]
+                if what == "behind":
+                    win.click(900, top + 600)
+                    line += ["a click on our window brings the box:", bool(until(lambda: front() == box, 3)), who(front())]
+                was = front()
+                if what in ("stays", "back"):
+                    win.press("escape")
+                else:
+                    win.user32.PostMessageW(box, 0x10, 0, 0)
+                until(lambda: not open_(), 6)
+                time.sleep(1.2)
+                print("FACT", *line, "| had it:", "box" if was == box else who(was), "->", who(front()), flush=True)
     other.terminate()
 
 

@@ -172,7 +172,8 @@ class App {
     w.on('blur', () => { this.question.hidden(); this.escapes.clear(); this.switched('cancel'); });
     // After a key that no page got, the engine keeps every release to itself until the next press: Ctrl's comes from the window's own messages (WM_KEYUP, WM_SYSKEYUP).
     for (const m of [0x101, 0x105]) w.hookWindowMessage(m, key => { if (key.readUInt32LE(0) === 0x11 && this.switched('ctrl-up')) this.regain(200); });
-    // WM_ENABLE: the last box over our window closes.
+    // WM_ACTIVATE and WM_ENABLE: the last box over our window closes.
+    w.hookWindowMessage(6, (how, before) => this.boxes.activated(how.readUInt16LE(0) !== 0, before.readBigUInt64LE(0) !== 0n));
     w.hookWindowMessage(0xA, on => { if (on.readUInt32LE(0) && !s.ending) this.boxes.closed(); });
     w.on('resize', () => this.layout());
     w.on('move', () => { if (this.nameMark) this.layout(); });
