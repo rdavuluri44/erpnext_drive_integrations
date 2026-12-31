@@ -4,8 +4,8 @@ name: Editor source trial
 on:
   workflow_dispatch:
   push:
-    branches: ['p61/editor-patch-a', 'p198/**', main]
-    paths: &paths ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/*.py', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/filter-view-check.json', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json']
+    branches: ['p61/editor-patch-a', 'p61/editor-patch-joined', 'p198/**', main]
+    paths: &paths ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/*.py', 'integrations/onlyoffice/failed_lists_trial.json', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/filter-view-check.json', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json']
   pull_request:
     paths: *paths
 permissions:
@@ -29,11 +29,12 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          pairs = [(way, part) for part in 'clean view made heading rename rules shift speed'.split() for way in ('ours', 'image')]
-          pairs += [('ours', part) for part in 'page stress random1 random2 seed71 seed72'.split()] + [('image', 'fault')]     # the seeds: two random lists that once found OFFICE-19
-          only = re.search(r'\[only ([a-z0-9 ]+)\]', os.environ['SAID'])
+          both = 'clean view made heading rename rules shift speed one+two follow-more stay rows blocks left+again+large follow-speed cases notes undo-speed'
+          ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4'      # the seeds and lists once found a fault
+          pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
+          only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])
           if only:
-              pairs = [p for p in pairs if p[1] in only[1].split()]
+              pairs = [p for p in pairs if {p[1], *p[1].split('+')} & set(only[1].split())]
               assert pairs, 'no such part'
           print('matrix=' + json.dumps({'include': [{'way': w, 'part': p} for w, p in pairs]}))
           print('whole=' + ('' if only else 'yes'))
@@ -125,18 +126,22 @@ jobs:
           case "$PART" in
             stress) $FAULTS start "$WAY"; $PY $IN/stress_trial.py fixed ;;
             random*) $FAULTS start "$WAY"; $PY $IN/stress_trial.py random "$((GITHUB_RUN_NUMBER * 10 + ${PART#random}))" 40 ;;
-            shift) if [ "$WAY" = image ]; then $FAULTS start plain; GROUND=untouched $PY $IN/stress_trial.py shift || true      # without our rules about private views
+            shift) if [ "$WAY" = image ]; then $FAULTS start image-bare; GROUND=untouched $PY $IN/stress_trial.py shift || true      # without our rules about private views
               else $FAULTS start ours; $PY $IN/stress_trial.py shift; fi ;;
             seed*) $FAULTS start "$WAY"; $PY $IN/stress_trial.py random "${PART#seed}" 40 ;;
             page) $FAULTS start "$WAY"; $PY $IN/page_trial.py ordinary ;;
             speed) $FAULTS start "$WAY"; $PY $IN/source_trial.py speed ;;
+            lists) $FAULTS start "$WAY"; $PY $IN/stress_trial.py play "$(cat $IN/failed_lists_trial.json)" ;;      # each once made the editor go wrong
+            near|follow-speed) $FAULTS start "$WAY-bare"; $PY $IN/follow_trial.py "${PART#follow-}" "$WAY" ;;             # they tell, and are read by a person
+            undo-speed) $FAULTS start "$WAY-bare"; if [ "$WAY" = image ]; then $PY $IN/undo_trial.py speed || true; else $PY $IN/undo_trial.py speed; fi ;;
+            undo[0-9]) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py random "${PART#undo}" 15 ;;
             fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
-            *) $FAULTS try "$WAY" "$PART" ;;
+            *) $FAULTS try "$WAY" ${PART//+/ } ;;
           esac
       - name: What the server noted
         if: always()
         run: |
-          docker exec editor sh -c 'cat /var/log/onlyoffice/documentserver/docservice/out.log /var/log/onlyoffice/documentserver/converter/out.log' | grep -E "ERROR|TypeError" | cut -c1-700 | tail -30 || true
+          docker exec editor sh -c 'cat /var/log/onlyoffice/documentserver/docservice/out.log /var/log/onlyoffice/documentserver/converter/out.log' | grep -E "ERROR|TypeError|undoOwnStep" | cut -c1-700 | tail -30 || true
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:

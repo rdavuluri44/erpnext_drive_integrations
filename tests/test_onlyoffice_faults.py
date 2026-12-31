@@ -86,6 +86,21 @@ class VerdictTests(unittest.TestCase):
             found = {'side': 'ours', 'version': 'x', 'said': {'undo_trial.py cases': {'cases': said, 'end': end}}}
             self.assertEqual(faults.verdict([found], 'ours', 'OFFICE-24')[0], 'not known', last)
 
+    def test_two_parts_with_one_name_are_told_apart(self):
+        self.assertEqual(faults.chosen([], ['undo-more']), [(faults.UNDO, 'more')])
+        self.assertEqual(faults.chosen([], ['follow-more']), [(faults.FOLLOW, 'more')])
+        self.assertEqual(faults.chosen([], ['stay', 'rows']), [(faults.FOLLOW, 'stay'), (faults.FOLLOW, 'rows')])
+
+    def test_each_trial_gets_the_editor_it_is_made_for(self):
+        """Our page opens a view of one's own at the first filter: the trials of ONLYOFFICE's own screens run without it."""
+        begun = []
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(faults, 'chosen', lambda only, parts: [(faults.FILTER, 'clean'), (faults.FOLLOW, 'stay'), (faults.UNDO, 'cases')]), \
+                mock.patch.object(faults, 'answers', lambda script, part, image: {'cases': {}, 'end': None}), mock.patch('builtins.print'), \
+                mock.patch.object(faults, 'start', lambda side, image, kit, bare: begun.append(bare) or 'x'), mock.patch.object(faults, 'Path', lambda *a: Path(folder, *a)):
+            found = faults.attempt('ours', 'image', 'kit')
+        self.assertEqual(begun, [False, True])
+        self.assertEqual(sorted(found['said']), ['filter_trial.py clean', 'follow_trial.py stay', 'undo_trial.py cases'])
+
     def broke(self, error):
         return ['WRONG one\n', '      ' + json.dumps({'the trial broke': error}) + '\n']
 
@@ -106,7 +121,7 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_is_the_trials_own(self):
         for (script, part), number in faults.CASES.items():
             path = ROOT / 'integrations/onlyoffice' / script
-            if script not in (faults.FILTER, faults.TABLE, faults.RULES):
+            if script == faults.UNDO or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
                 continue
             tree = ast.parse(path.read_text(encoding='utf-8'))
             named = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}

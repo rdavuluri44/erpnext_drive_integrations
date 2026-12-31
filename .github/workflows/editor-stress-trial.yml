@@ -48,7 +48,7 @@ jobs:
       PART: ${{ matrix.part }}
       START_SEED: ${{ inputs.start }}
       UNDER: ${{ inputs.under }}
-      SIDE: ${{ inputs.untouched && 'plain' || inputs.image_script && 'image' || 'ours' }}
+      SIDE: ${{ inputs.untouched && 'image-bare' || inputs.image_script && 'image' || 'ours' }}
       PLAY: ${{ inputs.play }}
       GROUND: ${{ inputs.untouched && 'untouched' || '' }}
     steps:

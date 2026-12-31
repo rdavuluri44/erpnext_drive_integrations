@@ -4,8 +4,8 @@
     faults.py                                      everything: the untouched image, then with our build. Needs Docker and Playwright; takes hours
     faults.py --image IMAGE --untouched            another image alone: a new release our build is not made for yet
     faults.py --only OFFICE-20 --only OFFICE-21    some faults
-    faults.py start image|ours|plain               only starts an editor
-    faults.py try image|ours [part ...]            one side, some parts; the answers go to out/faults-....json
+    faults.py start image|ours|image-bare|ours-bare    only starts an editor; bare: without our page and plugin
+    faults.py try image|ours [part ...]            one side, some parts (undo-more: that of undo_trial.py); the answers go to out/faults-....json
     faults.py table FILE ...                       the table from such answers
 
 --kit is the folder with our two built files (default: editor/ beside this file). Never where an editor for people runs: the container is made anew.
@@ -14,6 +14,7 @@ that part; "gone" = the trial ended by itself, with all its cases, and those of 
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -37,13 +38,17 @@ FAULTS = {
     'OFFICE-19': ('filter buttons off and on: the old filter stays in the view', ((FILTER, 'made'), (FOLLOW, 'left')), ()),
     'OFFICE-20': ('a table whose file spells out its heading row: the heading is sorted along', ((TABLE, 'heading'),), ()),
     'OFFICE-21': ('a table renamed while views filter it: the filter cannot be cleared', ((TABLE, 'rename'),), ()),
-    'OFFICE-22': ('hidden rows do not follow their records', ((FOLLOW, 'one'), (FOLLOW, 'two'), (FOLLOW, 'more')), ()),
+    'OFFICE-22': ('hidden rows do not follow their records', ((FOLLOW, 'one'), (FOLLOW, 'two'), (FOLLOW, 'more'), (FOLLOW, 'again'), (FOLLOW, 'large')), ()),
     'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'),), ()),
-    'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached')), ()),
+    'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes')), ()),
+    'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
-         (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'stay'): 9}
+         (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 19, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
+         (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12}
+# These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
+BARE = (FOLLOW, UNDO)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
 SERVER = "the server's log has a changesError"
 WORSE = ('ok', 'broke', 'WRONG')
@@ -60,19 +65,18 @@ def docker(*a, ok=True):
     return done.stdout.strip()
 
 
-def start(side, image, kit):
-    """A fresh editor on localhost:8080, as a site has it; `image`: without our build of the script; `plain`: without our page too. Says the version and which build runs."""
+def start(side, image, kit, bare=False):
+    """A fresh editor on localhost:8080, as a site has it; `image`: without our build of the script; `bare`: without our page and plugin. Says the version and which build runs."""
     if docker('ps', '-aq', '-f', f'name=^{NAME}$') and not docker('ps', '-aq', '-f', f'name=^{NAME}$', '-f', 'label=faults=trial'):
         raise SystemExit(f'a container named {NAME} that is not of this trial runs here')
     docker('rm', '-f', NAME, ok=False)
-    mounts = {ROOT / 'deployment/config/onlyoffice-local-production-linux.json': '/etc/onlyoffice/documentserver/local-production-linux.json',
-              HERE / 'plugins/visiblecells': DS + '/sdkjs-plugins/visiblecells'}
-    first = ''
-    if side != 'plain':
+    mounts, first = {ROOT / 'deployment/config/onlyoffice-local-production-linux.json': '/etc/onlyoffice/documentserver/local-production-linux.json'}, ''
+    if not bare:
+        mounts[HERE / 'plugins/visiblecells'] = DS + '/sdkjs-plugins/visiblecells'
         mounts[HERE / 'editor-wopi.ejs'] = DS + '/web-apps/apps/api/wopi/editor-wopi.ejs'
     if side == 'ours':
         mounts[Path(kit).resolve()], first = '/opt/cloud/editor', 'python3 -I /opt/cloud/editor/use.py || exit 9; '
-    docker('run', '-d', '--name', NAME, '--label', 'faults=trial', '--add-host', 'office-collaboration:172.17.0.1', '-p', '127.0.0.1:8080:80', '-e', 'JWT_ENABLED=false', '-e', 'JWT_SECRET=made-up', '-e', 'WOPI_ENABLED=true',
+    docker('run', '-d', '--name', NAME, '--label', 'faults=trial', '--add-host', 'office-collaboration:172.17.0.1', '--add-host', 'files:host-gateway', '-p', '127.0.0.1:8080:80', '-e', 'JWT_ENABLED=false', '-e', 'JWT_SECRET=made-up', '-e', 'WOPI_ENABLED=true',
            '-e', 'GENERATE_FONTS=false', '--entrypoint', '/bin/sh', *(x for a, b in mounts.items() for x in ('-v', f'{a}:{b}:ro')), image,
            '-c', first + 'exec /app/ds/run-document-server.sh')
     # the image starts its services twice; a file opened in between is closed again
@@ -122,9 +126,21 @@ def closing(lines, part, code):
     return ends[0] if len(ends) == 1 and code == (0 if ends[0] == 'all right' else 1) else None
 
 
-def answers(script, part):
+def published(image):
+    """The image's own two files in a folder: undo_trial.py gives them to the one person whose tab is older than the server."""
+    folder = Path('out/published').resolve()
+    folder.mkdir(parents=True, exist_ok=True)
+    made = docker('create', image)
+    for name in ('sdk-all.js', 'sdk-all-min.js'):
+        docker('cp', '-L', f'{made}:{DS}/sdkjs/cell/{name}', str(folder / name))
+    docker('rm', made)
+    return str(folder)
+
+
+def answers(script, part, image):
     given = [part] + (['ours'] if script == FOLLOW else [])
-    run = subprocess.Popen([sys.executable, '-u', str(HERE / script), *given], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding='utf-8', errors='replace')
+    environ = {**os.environ, **({'PUBLISHED_SCRIPT': published(image)} if (script, part) == (UNDO, 'more') else {})}
+    run = subprocess.Popen([sys.executable, '-u', str(HERE / script), *given], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environ, text=True, encoding='utf-8', errors='replace')
     lines = []
     for line in run.stdout:
         print(line, end='', flush=True)
@@ -133,20 +149,26 @@ def answers(script, part):
 
 
 def chosen(only, parts=()):
-    """The parts to run, each once; a trial that is not in this revision is left out."""
+    """The parts to run, each once; a trial that is not in this revision is left out. Two trials have a part `more`: undo-more and follow-more name one of them."""
     want = {}
     for entry, (_, trials, _) in FAULTS.items():
         for script, part in trials:
-            if (not only or entry in only) and (not parts or part in parts) and (HERE / script).is_file():
+            if (not only or entry in only) and (not parts or part in parts or f'{script.split("_")[0]}-{part}' in parts) and (HERE / script).is_file():
                 want[script, part] = True
     return list(want)
 
 
 def attempt(side, image, kit, only=(), parts=()):
-    found = {'side': side, 'image': image, 'version': start(side, image, kit), 'said': {}}
-    for script, part in chosen(only, parts):
-        print(f'\n== {side}: {script} {part}', flush=True)
-        found['said'][f'{script} {part}'] = answers(script, part)
+    todo, found = chosen(only, parts), {'side': side, 'image': image, 'version': '', 'said': {}}
+    if not todo:
+        raise SystemExit('no such part')
+    for bare in (False, True):
+        group = [(script, part) for script, part in todo if (script in BARE) == bare]
+        if group:
+            found['version'] = start(side, image, kit, bare)
+        for script, part in group:
+            print(f'\n== {side}: {script} {part}', flush=True)
+            found['said'][f'{script} {part}'] = answers(script, part, image)
     Path('out').mkdir(exist_ok=True)
     Path('out', '-'.join(['faults', side, *parts]) + '.json').write_text(json.dumps(found, indent=1), encoding='utf-8')
     return found
@@ -214,11 +236,12 @@ def main():
     what, rest = asked.what[:1], asked.what[1:]
     if what == ['table']:
         return table([json.loads(Path(p).read_text(encoding='utf-8')) for p in rest], asked.only)
-    if what in (['start'], ['try']) and rest[:1] in (['image'], ['ours'], ['plain']):
-        start(rest[0], asked.image, asked.kit) if what == ['start'] else attempt(rest[0], asked.image, asked.kit, asked.only, rest[1:])
+    side, _, bare = (rest[:1] or [''])[0].partition('-')
+    if side in ('image', 'ours') and (what == ['start'] and bare in ('', 'bare') or what == ['try'] and not bare):
+        start(side, asked.image, asked.kit, bool(bare)) if what == ['start'] else attempt(side, asked.image, asked.kit, asked.only, rest[1:])
         return 0
     if what:
-        parser.error('start image|ours, try image|ours, table, or nothing')
+        parser.error('start image|ours|image-bare|ours-bare, try image|ours, table, or nothing')
     try:
         return table([attempt(side, asked.image, asked.kit, asked.only) for side in (['image'] if asked.untouched else ['image', 'ours'])], asked.only)
     finally:
