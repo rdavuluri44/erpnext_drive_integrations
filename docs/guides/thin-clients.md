@@ -5529,7 +5529,10 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
   and every monitor stays covered until the kiosk (with its sway) has stopped, also when a restart of the kiosk asked
   for meanwhile cuts the stop short; then it starts again. A kiosk that has not stopped after two minutes is killed;
-  if it still does not end, the screens stay covered until the PC is switched off or restarted (in the log). The lock service
+  if it still does not end, the screens stay covered until the PC is switched off or restarted (in the log). While the
+  session ends, the lock still answers at once: asked whether it is locked, it says so and that the session is ending;
+  Lock in the menu then answers "locked" and is kept for nothing, so the next person's session never starts locked. The
+  lock is let go once the end is over and the session open then is not the one that ended. The lock service
   is last for the kernel's out-of-memory killer (its own browser is not). Known limit: if the lock service itself
   ends while the screen is locked, it is started again after about a second; in that second a monitor that is
   switched on again is not covered (other services still cannot bring a window forward), and from its start the
