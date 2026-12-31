@@ -105,7 +105,7 @@ def clean(content, main, may):
         out['rows'][table] = [{'name': row['name'], 'new': bool(row.get('new')), 'values': values(kind, row.get('values')),
                                **({'changed': changed(kind, row['changed'])} if row.get('changed') is not None else {})} for row in rows]
     if content.get('changed') is not None:
-        gone = content.get('gone') or {}
+        gone = {} if content.get('gone') is None else content['gone']
         if not isinstance(gone, dict) or not all(isinstance(names, list) and len(names) <= MOST_ROWS and all(map(_row_name, names)) for names in gone.values()):
             raise Refused('bad_request')
         out['changed'], out['gone'] = changed(main, content['changed']), {table: names for table, names in gone.items() if table in out['rows']}
