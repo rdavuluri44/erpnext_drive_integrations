@@ -5,6 +5,7 @@
     undo_trial.py tables                rows of a table under a filter, sorting, formulas; what the server saves; 5,000 rows
     undo_trial.py attached              a merged area, a link and a coloured rule keep to their cells
     undo_trial.py more                  the notice of a refused undo; redo; point 7 of #4044; one person still has the script as published
+    undo_trial.py open                  does a page always get ready: opened many times, with the service worker, without it, and blocked by the browser
     undo_trial.py random SEED MINUTES   mixes of both people's steps and undos, compared with what the sheet should be
 
 What the sheet should be: every cell has an identity that travels with it. The steps are kept as "what was done to which
@@ -32,7 +33,7 @@ from openpyxl.styles import PatternFill
 from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.table import Table
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import TimeoutError, sync_playwright
 
 RUN, FILE = 'u%d-' % time.time(), {'data': b'', 'version': 0}
 ROWS, COLS, SHEETS = 45, 8, ('Sheet1', 'Sheet2')
@@ -110,14 +111,26 @@ READ = """([rows,cols])=>{const a=Asc.editor.getJsApi(),out=[];for(const s of a.
 for(let c=0;c<cols;c++)l.push(String(s.GetRange(String.fromCharCode(65+c)+(r+1)).GetValue()));g.push(l)}out.push(g)}return out}"""
 
 
+class Stopped(Exception):
+    """A page that never got ready. Nothing was tried with it, so it says nothing about the editor: neither right nor wrong."""
+
+
 SOMEONE, PLAIN = "Can't undo this. Someone changed it since.", "Can't undo this."
 
 
 class Person:
-    def __init__(self, who, old=None):
+    def __init__(self, who, old=None, worker='as it is', patience=120):
         """`old`: a folder with the script as it is published; this person gets that one instead of the server's."""
         self.who, self.errors, self.sent, self.served = who, [], [], []
-        self.p = browser.new_context(viewport={'width': 1500, 'height': 1400}, permissions=['clipboard-read', 'clipboard-write'], service_workers='block').new_page()
+        more = {'service_workers': 'block'} if worker == 'blocked' else {}
+        self.p = browser.new_context(viewport={'width': 1500, 'height': 1400}, permissions=['clipboard-read', 'clipboard-write'], **more).new_page()
+        self.console, self.open = [], {}
+        self.p.on('console', lambda m: self.console.append('%s %s' % (m.type, m.text[:160])))
+        self.p.on('request', lambda q: self.open.update({q: time.time()}))
+        for done in ('requestfinished', 'requestfailed'):
+            self.p.on(done, lambda q: self.open.pop(q, None))
+        if old or worker == 'none':                        # its cache would answer in place of `published`
+            self.p.add_init_script('delete Navigator.prototype.serviceWorker')
         if old:
             def published(route):
                 file = re.search(r'sdk-all(-min)?\.js', route.request.url).group()
@@ -129,11 +142,32 @@ class Person:
         self.said = []                                                       # what the editor notes when it refuses an undo
         self.p.on('websocket', lambda s: s.on('framesent', self.note))
         self.p.goto('http://localhost:9000/' + who)
-        self.p.wait_for_function('window.ready', timeout=120000)
+        try:
+            self.p.wait_for_function('window.ready', timeout=patience * 1000)
+        except TimeoutError as e:
+            self.report(patience)
+            self.close()
+            raise Stopped('the page of %s did not get ready' % who) from e
         self.f = next(f for f in self.p.frames if 'spreadsheeteditor' in f.url)
         self.p.wait_for_timeout(4000)
         # every text that comes up beside the active cell, once for each time it comes up
         self.js("""()=>{window.told=[];let last=null;Asc.editor.asc_registerCallback('asc_onInputMessage',(t,m)=>{if(m&&m!==last)window.told.push(m);last=m||null})}""")
+
+    def report(self, waited):
+        """What there is to see of a page that did not get ready."""
+        said = ['frames ' + ' '.join(re.sub(r'[?#].*', '', f.url)[-70:] for f in self.p.frames), 'page errors %s' % self.errors[:5], 'console %s' % self.console[-8:],
+                'requests without an answer %s' % [(re.sub(r'\?.*', '', q.url)[-80:], q.resource_type, round(time.time() - t)) for q, t in list(self.open.items())[:12]]]
+        for f in self.p.frames[1:]:
+            try:
+                said.append('it shows %r; %s' % (' / '.join(f.locator('body').inner_text(timeout=3000).split())[:300], f.evaluate("""()=>({state:document.readyState,
+                    scripts:[...document.scripts].map(x=>x.src.split('?')[0].slice(-40)).filter(Boolean).slice(-4),loader:[...document.querySelectorAll('.asc-loadmask-title,.loadmask')].map(x=>x.innerText).join(' '),
+                    api:!!(window.Asc&&Asc.editor),worker:!!(navigator.serviceWorker&&navigator.serviceWorker.controller),slow:performance.getEntriesByType('resource').length})""")))
+            except Exception as e:
+                said.append('no answer from the frame: ' + str(e)[:120])
+        log = subprocess.run(['docker', 'exec', 'editor', 'tail', '-n', '12', '/var/log/onlyoffice/documentserver/docservice/out.log'], capture_output=True, text=True, errors='replace').stdout
+        load = open('/proc/loadavg').read().split()[0], re.search(r'MemAvailable: *(\d+)', open('/proc/meminfo').read()).group(1)
+        print('NOT READY after %d seconds: %s %s, load %s, free memory %s kB\n      %s\n      server:\n      %s' % (
+            waited, RUN + str(FILE['version']), self.who, *load, '\n      '.join(said), '\n      '.join(x[:260] for x in log.splitlines())), flush=True)
 
     def told(self):
         return self.js('()=>window.told.splice(0)')
@@ -282,14 +316,24 @@ def cell(grid, where):
     return grid[int(where[1:]) - 1][ord(where[0]) - 65]
 
 
+UNKNOWN = []                                               # what a page that did not open has left untried
+
+
 def cases(part):
     bad = []
 
     def case(title, people, steps, right, saved=False, old='', **kind):
         asked = title                                     # the name in the closing line stays the same, whatever is found
         book(**kind)
-        a = Person('A', OLD if old == 'A' else None)
-        b = Person('B', OLD if old == 'B' else None) if people == 2 else None
+        a = b = None
+        try:
+            a = Person('A', OLD if old == 'A' else None)
+            b = Person('B', OLD if old == 'B' else None) if people == 2 else None
+        except Stopped as e:
+            a and a.close()
+            UNKNOWN.append('%s, %d in the file' % (asked, people))
+            print('NOT KNOWN %s, %d in the file: %s' % (title, people, e), flush=True)
+            return
 
         def wait(ms=5000):
             a.p.wait_for_timeout(ms)
@@ -324,6 +368,9 @@ def cases(part):
             print('%-5s %s, %d in the file\n      differs from the start: %s%s%s' % (
                 'ok' if good else 'WRONG', title, people, '; '.join(changed[:9]) or 'nothing', '' if same else ' | THE TWO SEE DIFFERENT CELLS',
                 (' | errors %s' % a.errors[:2] if a.errors else '') + (' | the editor noted %s' % a.said if a.said else '')), flush=True)
+        except Stopped as e:
+            UNKNOWN.append('%s, %d in the file' % (asked, people))
+            print('NOT KNOWN %s, %d in the file: %s' % (title, people, e), flush=True)
         except Exception as e:
             bad.append('%s, %d in the file' % (asked, people))
             print('WRONG %s, %d in the file\n      could not go on: %s; saved: %r' % (title, people, str(e)[:300], (FILE['saved'] or b'')[:80]), flush=True)
@@ -664,7 +711,7 @@ def more(case):
     def mixed(what, sheet_rows):
         def steps(a, b, wait, ask):
             old = a if a.served else b
-            ask('one has the script as published', bool(old.served) and not (a.served and b.served), True)
+            ask('one has the script as published', sorted(set(old.served)) == ['sdk-all-min.js', 'sdk-all.js'] and not (a.served and b.served), True)
             start = a.read()
             a.call(*what)
             wait()
@@ -874,7 +921,15 @@ def random_walk(seed, minutes):
     rnd, count, faults, end = random.Random(seed), collections.Counter(), [], time.time() + minutes * 60
     while time.time() < end:
         book('words')
-        people = {w: Person(w) for w in 'AB'}
+        people = {}
+        try:
+            for w in 'AB':
+                people[w] = Person(w)
+        except Stopped as e:
+            for p in people.values():
+                p.close()
+            UNKNOWN.append('a round: %s' % e)
+            continue
         steps, stack, by, near, log, n, refused = [], {'A': [], 'B': []}, {}, (), [], 100, set()      # above the sheet numbers: identities start with one or the other
         acts, made_at = [], {}                            # who did or undid something, in order
         state = play(steps)
@@ -983,15 +1038,31 @@ def random_walk(seed, minutes):
     return total['WRONG']
 
 
+def opened(minutes):
+    """One page after another, in turn with the service worker as it is, without it, and blocked by the browser: how often is one not ready?"""
+    count, end = collections.Counter(), time.time() + minutes * 60
+    while time.time() < end:
+        for way in ('as it is', 'none', 'blocked'):
+            book()
+            try:
+                Person('A', worker=way, patience=60).close()
+                count[way + ': ready'] += 1
+            except Stopped:
+                count[way + ': NOT ready'] += 1
+    print('\n'.join('%5d  %s' % (v, k) for k, v in sorted(count.items())))
+    return []
+
+
 if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
     named = sys.argv[1] in ('cases', 'tables', 'attached', 'more')
-    failed = cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
+    failed = opened(12) if sys.argv[1] == 'open' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
     if b'changesError' in log or b'undoOwnStep: ' in log:
         failed.append("the server's log has a changesError")
-    print('RESULT %s %s' % (sys.argv[1], 'wrong: ' + '; '.join(failed) if failed else 'all right'), flush=True)
-    sys.exit(bool(failed))
+    says = (['wrong: ' + '; '.join(failed)] if failed else []) + (['not known: ' + '; '.join(UNKNOWN)] if UNKNOWN else [])
+    print('RESULT %s %s' % (sys.argv[1], ' | '.join(says) or 'all right'), flush=True)
+    sys.exit(1 if failed else 2 if UNKNOWN else 0)

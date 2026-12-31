@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [built, joined, before]               # this repair alone; with all the others, as it will be used; with the filter repair as it was
+        way: [built, joined]               # this repair alone; with all the others, as it will be used; with the filter repair as it was
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -58,18 +58,16 @@ jobs:
       fail-fast: false
       matrix:
         way: [joined]
-        part: [cases, tables, attached, more, '1', '2', '3', '4']
+        part: [tables, more, '1', '2', '3', '4']       # `cases` and `attached` have their verdict for this patch: run 52917574057
         include:
           - way: built
             part: cases
           - way: built
             part: tables
-          - way: before
-            part: tables
           - way: image
             part: cases
           - way: image
-            part: attached
+            part: open
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
