@@ -3,7 +3,8 @@
 
     pace_trial.py MAPS KIND/COMMAND/BLOCKS[/profile|/undo|/alone[/profile]] ...     MAPS: the folder with the source maps of the build, or -
         KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none),
-        rules (as own, and ten coloured rules over the table), inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row or entire
+        rules (as own, and ten coloured rules over the table), inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row, entire,
+        or put (with undo or alone only): a macro puts a whole row in above every second record, all one step; the editor's own command puts in one block at a time
         undo: with two people, then A takes it back; alone: one person, the step, Undo, Redo
     With undo or alone it ends red when a page does not show a step within 20 s, or an Undo is refused.
 """
@@ -158,19 +159,28 @@ def one(kind, command, blocks, maps, look):
 LIMIT, SLOW = 120, 20      # a page that has not got there after so many seconds is stopped; later than that is red as well
 
 
+# a macro in the book, and what it does. Nobody filters here: the rows are named, not chosen
+PUT = """blocks=>{Asc.editor.pluginMethod_SetMacros(JSON.stringify({macrosArray:[{name:'put',guid:'put',autostart:false,
+  value:"const s=Api.GetActiveSheet();for(let r="+(2*blocks+2)+";r>3;r-=2)s.GetRange('A'+r+':XFD'+r).Insert('down')"}],current:0}))}"""
+
+
 def back(kind, command, blocks, two, maps=None):
     """The step, Undo, and alone Redo: how long is each person's page busy with each, and are all records there again? Says how many went wrong."""
     book(kind)
     a, bad = t.Person('A'), 0
     people = [('A', a)] + ([('B', t.Person('B'))] if two else [])
-    a.only('C1', 'y')
+    if command == 'put':
+        a.js(PUT, blocks)
+    else:
+        a.only('C1', 'y')
     a.p.wait_for_timeout(3000)
     a.p.bring_to_front()
-    a.go(f'A4:A{2 * blocks + 2}')
+    a.go('A1' if command == 'put' else f'A4:A{2 * blocks + 2}')
     for _, x in people:
         x.js(t.BUSY, wait=200)
     a.js("()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMessage',(title,text)=>{text&&NOTICE.push([Math.round(performance.now()),text])})}", wait=200)
-    was, last = [0] * len(people), f"Asc.editor.getJsApi().GetActiveSheet().GetRange('A{5002 - blocks}').GetValue()"
+    # the last record, 5000, tells: it stands in row 5001, and in another one after the step
+    was, after = [0] * len(people), 5001 + (blocks if command == 'put' else -blocks)
 
     def busy(x, seconds):
         """None: the page does not answer. An ordinary question would wait for a busy page without an end."""
@@ -178,8 +188,8 @@ def back(kind, command, blocks, two, maps=None):
             return x.f.wait_for_function('()=>[window.BUSY]', timeout=max(1, seconds) * 1000).json_value()[0]
         except t.Late:
             return None
-    for what, code, empty in (('the step', {'row': t.DELETE, 'entire': t.ENTIRE}[command], True), ('Undo', '()=>{Asc.editor.asc_Undo()}', False),
-                              ('Redo', '()=>{Asc.editor.asc_Redo()}', True))[:2 if two else 3]:
+    step = {'row': t.DELETE, 'entire': t.ENTIRE, 'put': "()=>{Asc.editor.asc_runMacros('put')}"}[command]
+    for what, code, row in (('the step', step, after), ('Undo', '()=>{Asc.editor.asc_Undo()}', 5001), ('Redo', '()=>{Asc.editor.asc_Redo()}', after))[:2 if two else 3]:
         tools = [x.p.context.new_cdp_session(x.p) for _, x in people]
         for tool in tools if maps is not None else ():
             tool.send('Profiler.enable')
@@ -192,7 +202,7 @@ def back(kind, command, blocks, two, maps=None):
             there = False
             while not there and time.time() < began + LIMIT and not a.refused:
                 try:
-                    x.f.wait_for_function(f"(empty)=>({last}==='')===empty", arg=empty, polling=200, timeout=2000)
+                    x.f.wait_for_function("(row)=>String(Asc.editor.getJsApi().GetActiveSheet().GetRange('A'+row).GetValue())==='5000'", arg=row, polling=200, timeout=2000)
                     there = True
                 except t.Late:
                     pass

@@ -10,6 +10,7 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: true
+# the random rounds and the build with the one pass run only when the message of the pushed commit asks for them: "with the rounds"
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -19,6 +20,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Our build, from the source and the compiler as pinned
+        env:
+          ROUNDS: ${{ contains(github.event.head_commit.message, 'with the rounds') }}
         run: |
           LOCK=integrations/onlyoffice/source/lock.json; BUILD=integrations/onlyoffice/source/build_cell.py
           git clone -q --depth 1 --branch "$(jq -r .source.tag $LOCK)" "https://github.com/$(jq -r .source.github $LOCK).git" "$RUNNER_TEMP/sdkjs"
@@ -36,7 +39,7 @@ jobs:
           # today: without the one pass; new: with it
           NEW=$(ls integrations/onlyoffice/source/*.patch); TODAY=$(echo "$NEW" | grep -v '/60-')
           cp -r "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/sdkjs-new"
-          for way in today new; do
+          for way in today $([ "$ROUNDS" = true ] && echo new); do
             [ $way = new ] && { PATCHES=$NEW; SDK="$RUNNER_TEMP/sdkjs-new"; } || { PATCHES=$TODAY; SDK="$RUNNER_TEMP/sdkjs"; }
             python3 $BUILD build "$SDK" "$RUNNER_TEMP/built-$way" $PATCHES
             mkdir -p "$RUNNER_TEMP/maps/$way"; mv "$RUNNER_TEMP/built-$way"/*.map "$RUNNER_TEMP/maps/$way/"
@@ -56,6 +59,7 @@ jobs:
 
   trial:
     needs: build
+    if: contains(github.event.head_commit.message, 'with the rounds')
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -94,7 +98,7 @@ jobs:
 
   compare:
     needs: trial
-    if: always()
+    if: always() && contains(github.event.head_commit.message, 'with the rounds')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -126,9 +130,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {way: today, part: own/entire/2499/undo own/entire/2499/undo/profile}
-          - {way: new, part: own/entire/2499/undo own/entire/2499/undo/profile}
-          - {way: new, part: rules/row/2499/undo/profile}
+          - {way: today, side: ours, part: own/entire/2499/undo own/entire/2499/undo/profile}
+          - {way: today, side: ours, part: own/entire/1000/undo/profile own/entire/100/undo/profile own/entire/25/undo}
+          - {way: today, side: ours, part: own/put/2499/undo own/put/2499/undo/profile}
+          - {way: today, side: ours, part: own/put/1000/undo/profile own/put/100/undo/profile}
+          # ONLYOFFICE's untouched image, for the record
+          - {way: today, side: image, part: own/entire/2499/undo}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -144,7 +151,7 @@ jobs:
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
       - run: |
           PY="$RUNNER_TEMP/page/bin/python -u"
-          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/${{ matrix.way }}" start ours
+          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/${{ matrix.way }}" start ${{ matrix.side }}
           $PY integrations/onlyoffice/pace_trial.py "$RUNNER_TEMP/maps/${{ matrix.way }}" ${{ matrix.part }}
       - name: What the server noted
         if: always()

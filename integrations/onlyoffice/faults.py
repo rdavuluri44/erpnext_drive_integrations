@@ -58,6 +58,7 @@ FAULTS = {
 # Faults we know and do not repair yet: always a line of the table, never tried here, no reason for a red round. When the repair joins, its line moves up to FAULTS.
 NOT_REPAIRED = {
     'OFFICE-28': "a coloured rule's formula keeps the old cell when cells move",
+    'OFFICE-41': "each lock of a colleague draws the whole selection again: with thousands of locks the page stands still for minutes",
 }
 # Repairs that no trial here can judge: the fault was never seen, so a green round proves nothing about them.
 NOT_TRIED = {

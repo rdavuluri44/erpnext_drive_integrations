@@ -4021,6 +4021,8 @@ on the pinned image 26 November 2026).
   beside 200 (about 5,000) are taken back, the latter in about 0.1 seconds in node (0.9 before single cells were searched instead of followed step by step, and all formulas were brought back in one replay); 100 blocks beside 5,000 formulas and 1,000 blocks beside 2,000 are refused at once (seen in node; the trial's part `speed` has the three sizes as cases of its own). Putting the changes in place comes after that. Measured by the trial's
   part `speed` with 5,000 records and 2,499 blocks deleted in one step: undo stops the page for about 2.5 seconds, for the colleague about 2.2. The deletion itself takes about 1.3 seconds; with a
   formula beside each record it takes about 24, and its undo is refused. That time is spent in the deletion of the blocks, not in the undo.
+- **With many coloured rules in the sheet the Undo of very many blocks is refused:** ten rules over 5,000 records, 2,499 separate table rows deleted at once, two people: "Can't undo this." after about 3 seconds (runs 53031617487 and
+  53038725583, 31 December 2026 and 1 January 2027). Following each rule's cells back through all blocks, one rule after the other, takes 2.2 of the 2.8 seconds. To be repaired later: all rules in one pass.
 - **When a colleague has deleted every cell of the step,** nothing is left to undo; that is said too.
 - **What the person sees then,** beside the active cell, for about six seconds or until another cell is chosen: "Can't undo this. Someone changed it since.", or "Can't undo this." when no colleague
   is the reason. It uses the editor's own message for data validation: no window, no click, and the cell stays chosen.
@@ -4383,6 +4385,16 @@ on the pinned image 26 November 2026).
 | One person types a formula while another deletes a row above the cells it names: the other person's page keeps the old references, and the saved file too when the deletion reached the server first | seen with two people on the untouched image; https://github.com/ONLYOFFICE/DocumentServer/issues/4063 |
 
 Only the last one is reported to ONLYOFFICE.
+
+### OFFICE-41 Each lock of a colleague draws the whole selection again (1 January 2027; not repaired)
+
+- **What:** the editor of everybody else redraws the selection and all dashed frames for every single lock that arrives (`onLocksAcquired` in `cell/api.js` calls `updateSelection`, which draws the frames of all others,
+  `_drawCollaborativeElements`). With many locks at once each one draws all frames so far; the page doesn't answer until it is through.
+- **Seen:** our Undo of 2,499 deleted whole rows asked for 4,998 locks (OFFICE-24). The other person's page was busy for more than two minutes, about 25 milliseconds for each lock, and had not shown the Undo when the trial stopped it.
+  Profile of 125.4 seconds: 124.2 in `onLocksAcquired`, 114.9 of these in `updateSelection`, 109.0 in drawing the frames (run 53038725583, `pace_trial.py`).
+- **Not tried:** the same with the untouched image, where deleting many separate columns asks for one lock for each block (`_isLockedCells`), so it should do it too. Read in the code, not seen.
+- **What we do:** nothing in ONLYOFFICE's drawing. An Undo of ours asks for fewer locks instead (OFFICE-24). A repair at the cause would draw once after all locks of one message.
+- **Upgrade:** **none**. **Upstream:** not reported yet.
 
 ### OFFICE-37 Ten files of the editors' start name every part they build on (31 December 2026; drop when a release has it)
 
