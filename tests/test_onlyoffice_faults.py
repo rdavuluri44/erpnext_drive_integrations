@@ -3,6 +3,8 @@ import ast
 import io
 import json
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -285,7 +287,7 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_is_the_trials_own(self):
         for (script, part), number in faults.CASES.items():
             path = ROOT / 'integrations/onlyoffice' / script
-            if script in (faults.UNDO, faults.LOCK, faults.COPY, faults.HIDDEN) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
+            if script in (faults.UNDO, faults.LOCK, faults.COPY, faults.HIDDEN, faults.CUT) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
                 continue
             tree = ast.parse(path.read_text(encoding='utf-8'))
             named = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
@@ -299,14 +301,15 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_made_in_loops(self):
         """No page opens here: each case of undo_trial.py is then said to be not known, once. `more` is asked as faults.py asks it, with the published script at hand."""
         # the checks run without the library that writes workbooks; nothing of it is needed for counting, so a stand-in takes its place, here only
-        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py', 'follow_trial.py', 'copy_trial.py')]
+        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py', 'follow_trial.py', 'copy_trial.py', 'cut_trial.py')]
         library = {'openpyxl', 'openpyxl.worksheet'} | {name for text in texts for name in re.findall(r'^(?:from|import) (openpyxl[\w.]*)', text, re.M)}
         modules = mock.patch.dict(sys.modules, {name: mock.MagicMock() for name in library})
         modules.start()
         self.addCleanup(modules.stop)
-        for name in ('lock_trial', 'undo_trial', 'follow_trial', 'copy_trial'):
+        for name in ('lock_trial', 'undo_trial', 'follow_trial', 'copy_trial', 'cut_trial'):
             sys.modules.pop(name, None)
         import copy_trial
+        import cut_trial
         import lock_trial
         import undo_trial as u
 
@@ -318,11 +321,27 @@ class VerdictTests(unittest.TestCase):
                 self.assertEqual(len({name for name, *_ in made}), number, part)
             elif script == faults.COPY:
                 self.assertEqual(len(copy_trial.t.PARTS[part]), number, part)
+            elif script == faults.CUT:
+                self.assertEqual(sum(cut_trial.the_cases().values()), number, part)
             elif script == faults.UNDO:
                 with mock.patch.object(u, 'page', closed), mock.patch.object(u, 'book'), mock.patch.object(u, 'UNKNOWN', []) as unknown, \
                         mock.patch.object(u, 'OLD', str(ROOT)), mock.patch('builtins.print'):
                     self.assertEqual(u.cases(part), [], part)
                     self.assertEqual(len(set(unknown)), number, part)
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_what_a_trial_runs_in_the_page_can_be_read(self):
+        """A slip in a quote is seen here, not after half an hour in the editor (it was, 1 January 2027)."""
+        codes = {}
+        for path in (ROOT / 'integrations/onlyoffice').glob('*_trial.py'):
+            tree = ast.parse(path.read_text(encoding='utf-8'))
+            filled = {id(n.left) for n in ast.walk(tree) if isinstance(n, ast.BinOp)} | {id(v) for n in ast.walk(tree) if isinstance(n, ast.JoinedStr) for v in n.values}
+            codes.update({f'{path.name} {n.lineno}': n.value for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                          and id(n) not in filled and '%s' not in n.value and re.match(r'(async ?)?\([\w\s,\[\]{}]*\)\s*=>', n.value)})
+        self.assertIn('cut_trial.py', {name.split()[0] for name in codes})
+        reader = 'let t="";process.stdin.on("data",d=>t+=d).on("end",()=>{const bad=[];for(const [n,c] of Object.entries(JSON.parse(t)))try{new Function("return ("+c+")")}catch(e){bad.push(n+": "+e.message)}console.log(JSON.stringify(bad))})'
+        said = subprocess.run(['node', '-e', reader], input=json.dumps(codes), capture_output=True, text=True, encoding='utf-8', check=True).stdout
+        self.assertEqual(json.loads(said), [])
 
     def test_every_named_case_exists_in_its_trial(self):
         for entry, script, part, cases in ((e, s, p, c) for e, (_, trials, c) in faults.FAULTS.items() for s, p in trials):

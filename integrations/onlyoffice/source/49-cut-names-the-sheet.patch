@@ -1,0 +1,88 @@
+diff --git a/cell/model/FormulaObjects/parserFormula.js b/cell/model/FormulaObjects/parserFormula.js
+index 64ee5fe..2ac4932 100644
+--- a/cell/model/FormulaObjects/parserFormula.js
++++ b/cell/model/FormulaObjects/parserFormula.js
+@@ -11515,18 +11515,17 @@ function parserFormula( formula, parent, _ws ) {
+ 									elem = elem.to3D(wsTo);
+ 									this.outStack[i] = elem;
+ 								}
++							} else {
++								// Changed by Unformat, 2027-01-01: the formula is cut along with the cells it looks at
++								elem.changeSheet(ws, wsTo);
+ 							}
+ 						}
++						if (sheetId !== opt_sheetIdTo && (elem.type === cElementType.cell3D || elem.type === cElementType.cellsRange3D)) {
++							// Changed by Unformat, 2027-01-01: the sheet's name goes along in every formula, not only for an area in a defined name
++							elem.changeSheet(ws, wsTo);
++						}
+ 						if (elem.type === cElementType.cellsRange3D) {
+ 							elem.bbox = _cellsBbox;
+-							var isDefName;
+-							if (this.parent && this.parent.onFormulaEvent) {
+-								isDefName = this.parent.onFormulaEvent(AscCommon.c_oNotifyParentType.IsDefName);
+-							}
+-							//only if this is defName
+-							if(null === isDefName) {
+-								elem.changeSheet(ws, wsTo);
+-							}
+ 						} else {
+ 							elem.range = _cellsRange.createFromBBox(wsTo, _cellsBbox);
+ 						}
+@@ -12419,13 +12418,13 @@ function parserFormula( formula, parent, _ws ) {
+ 		}
+ 		return val;
+ 	};
+-	parserFormula.prototype.convertTo3DRefs = function (bboxFrom) {
+-		var elem, bbox;
++	// Changed by Unformat, 2027-01-01: the places of the cells that were cut along are new ones by now, so they are told by their sheet (see shiftCells)
++	parserFormula.prototype.convertTo3DRefs = function (wsFrom) {
++		var elem;
+ 		for (var i = 0; i < this.outStack.length; i++) {
+ 			elem = this.outStack[i];
+ 			if (elem.type === cElementType.cell || elem.type === cElementType.cellsRange) {
+-				bbox = elem.getBBox0();
+-				if (!bboxFrom.containsRange(bbox)) {
++				if (wsFrom === elem.getWS()) {
+ 					this.outStack[i] = elem.to3D();
+ 				}
+ 			}
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index fa8bb1f..e13974c 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -10512,7 +10512,7 @@
+ 				cellWithFormula = new CCellWithFormula(wsTo, cell.nRow, cell.nCol);
+ 				formula = formula.clone(null, cellWithFormula, wsTo);
+ 				if (!copyRange) {
+-					formula.convertTo3DRefs(oBBoxFrom);
++					formula.convertTo3DRefs(this);
+ 				}
+ 				formula.moveToSheet(this, wsTo);
+ 				formula.setFormulaString(formula.assemble(true));
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index 3587ebe..cb7cd3d 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -17191,7 +17191,8 @@ function isAllowPasteLink(pastedWb) {
+ 				}
+ 
+ 				var oRangeFrom = new AscCommonExcel.Range(t.model, arnFrom.r1, arnFrom.c1, arnFrom.r2, arnFrom.c2);
+-				var oRangeTo = new AscCommonExcel.Range(t.model, arnTo.r1, arnTo.c1, arnTo.r2, arnTo.c2);
++				// Changed by Unformat, 2027-01-01: the sheet the cells are pasted on, which may be another one
++				var oRangeTo = new AscCommonExcel.Range(wsTo.model, arnTo.r1, arnTo.c1, arnTo.r2, arnTo.c2);
+ 				Asc.editor.wbModel.handleChartsOnMoveRange(oRangeFrom, oRangeTo);
+ 
+ 				// Call the recalculation function for formatted table headers
+diff --git a/common/Drawings/Format/ChartFormat.js b/common/Drawings/Format/ChartFormat.js
+index 0d4d613..240fb08 100644
+--- a/common/Drawings/Format/ChartFormat.js
++++ b/common/Drawings/Format/ChartFormat.js
+@@ -19041,6 +19041,8 @@
+         for(var nRef = 0; nRef < this.aRefs.length; ++nRef) {
+             var oRef = this.aRefs[nRef];
+             if(oRef.worksheet === oRangeFrom.worksheet) {
++                // Changed by Unformat, 2027-01-01: the cells may have been cut to another sheet
++                oRef.worksheet = oRangeTo.worksheet;
+                 oRef.bbox.r2 += nDiffR;
+                 oRef.bbox.c2 += nDiffC;
+                 if (isResize) {
