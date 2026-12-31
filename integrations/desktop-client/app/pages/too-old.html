@@ -13,8 +13,13 @@
 <main>
 <p role="status">This version is too old. Update it to go on.</p>
 <p role="alert" data-when="failed" hidden>It did not work. Nothing was changed.</p>
+<p role="alert" data-when="disk" hidden>The disk is full. Nothing was changed.</p>
+<p role="alert" data-when="network" hidden>No connection. Nothing was changed.</p>
+<p role="alert" data-when="damaged" hidden>The file is damaged. Nothing was changed.</p>
+<p role="alert" data-when="open" hidden>The program is still open. Restart the PC.</p>
+<p role="alert" data-when="busy" hidden>An update is running. Try again in a minute.</p>
 <div class="buttons" data-when="- working" hidden><button type="button" data-act="update_now" data-focus>Update now</button></div>
-<div class="buttons" data-when="failed" hidden><button type="button" data-act="retry" data-focus>Try again</button></div>
+<div class="buttons" data-when="failed disk network damaged open busy" hidden><button type="button" data-act="retry" data-focus>Try again</button></div>
 </main>
 <script src="pages.js"></script>
 </body>

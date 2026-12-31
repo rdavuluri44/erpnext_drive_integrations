@@ -64,8 +64,13 @@ Person, PC name, device name (`wc-` and eight characters), version and date, in 
   operator.
 - **"The program could not start."** Restart; then run the setup file again; then send `engine.log` and `app.log` from the
   program's `data` folder to the operator. They hold no password and no page's text.
+- **"The disk is full."** Free some space, then start it again.
+- **"The file is damaged. Nothing was changed."** Fetch the setup file again and compare its SHA-256. If it says so again, tell the operator.
+- **"The program is still open. Restart the PC."** or **"An update is running. Try again in a minute."** Do that, then start the setup file again.
+- **"This Windows is too old."** Update Windows to 11 23H2 or newer first.
+- **"The update did not work. The earlier version is back."** The person can go on working. Tell the operator the version; it is not offered to this PC again.
 - **Nothing happens after the setup:** `update.log` in `%LOCALAPPDATA%\Programs\<product>` ends with a code; its meaning is in
-  the [updater's README](../../integrations/desktop-client/update/README.md). `windows_too_old`: update Windows first.
+  the [updater's README](../../integrations/desktop-client/update/README.md).
 - **"Phone sign-in is not available on this PC right now."** No Bluetooth: an adapter.
 - **It stays on "Starting" or "Waiting for the network":** check the internet connection, then that the control server is up.
 

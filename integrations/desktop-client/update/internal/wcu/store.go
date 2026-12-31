@@ -32,6 +32,9 @@ type Store struct {
 	Root string
 	Host Host
 	Step func(string) // tests stop the work here, as a power cut would
+	// Left is why an update did not come although the program runs: for the starter's box (Launch), or for update.exe's own
+	// when the app has ended and can say nothing any more (Apply).
+	Left error
 }
 
 // Host is what the updater needs from Windows; tests give a stand-in, so that no test changes this PC.
@@ -63,6 +66,13 @@ type state struct {
 	Paused      bool   `json:"paused,omitempty"`       // every version
 	PausedBelow string `json:"paused_below,omitempty"` // every version older than this one
 	PauseSerial int64  `json:"pause_serial,omitempty"`
+	// Held is the waiting version of which a file could not be read, because another program held it.
+	Held heldFile `json:"held,omitzero"`
+}
+
+type heldFile struct {
+	Version string `json:"version"`
+	Since   string `json:"since"`
 }
 
 // pausedFor says whether this version may not go on. It depends on the version alone, so no way back to an old one escapes.
@@ -159,14 +169,17 @@ func (s *Store) write(path string, data []byte) error {
 	tmp := path + partMark + mark()
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return Error("disk")
+		return disk(err)
 	}
 	_, err = f.Write(data)
-	serr, cerr := f.Sync(), f.Close()
+	err = errors.Join(err, f.Sync(), f.Close())
 	s.step("write " + filepath.Base(path))
-	if err != nil || serr != nil || cerr != nil || move(tmp, path) != nil {
+	if err == nil {
+		err = move(tmp, path)
+	}
+	if err != nil {
 		os.Remove(tmp)
-		return Error("disk")
+		return disk(err)
 	}
 	s.step("wrote " + filepath.Base(path))
 	return nil
@@ -181,7 +194,7 @@ func (s *Store) writeJSON(name string, v any) error {
 }
 
 func (s *Store) readJSON(name string, v any) bool {
-	data, err := os.ReadFile(s.path(name))
+	data, err := read(s.path(name), "not_there")
 	return err == nil && json.Unmarshal(data, v) == nil
 }
 
@@ -205,6 +218,27 @@ func (s *Store) state() state {
 		st.Paused, st.PausedBelow = f.All || f.Below == "", f.Below
 	}
 	return st
+}
+
+// stillHeld notes that a file of the waiting version is held, and tells whether it has been so for a day. Then the version is
+// fetched again, and the next day begins: a file that stays held costs one download a day at most. It needs the lock.
+func (s *Store) stillHeld(v string, now time.Time) bool {
+	st := s.state()
+	since, err := time.Parse(time.RFC3339, st.Held.Since)
+	known := err == nil && st.Held.Version == v && !since.After(now)
+	if known && now.Sub(since) < 24*time.Hour {
+		return false
+	}
+	st.Held = heldFile{v, stamp(now)}
+	return s.writeJSON(stateIn, st) == nil && known
+}
+
+// notHeld needs the lock.
+func (s *Store) notHeld() {
+	if st := s.state(); st.Held != (heldFile{}) {
+		st.Held = heldFile{}
+		s.writeJSON(stateIn, st)
+	}
 }
 
 // cameUp is the version that is known to work here: not one that is still on trial.
@@ -283,11 +317,18 @@ func (s *Store) versions() (out []string) {
 }
 
 func (s *Store) config(v string) (Config, error) {
-	data, err := os.ReadFile(filepath.Join(s.version(v), "config.json"))
+	data, err := read(filepath.Join(s.version(v), "config.json"), "config_missing")
 	if err != nil {
-		return Config{}, Error("config_missing")
+		return Config{}, err
 	}
 	return ParseConfig(data)
+}
+
+func (s *Store) room(total uint64) error {
+	if s.Host.Free(s.Root) < total+100<<20 {
+		return Error("disk_full")
+	}
+	return nil
 }
 
 // stage unpacks a checked package beside the running version and gives it its name at the end.
@@ -300,19 +341,19 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config, ours func(Config) erro
 	if s.verify(l.Version, l.Package.SHA256) == nil {
 		return nil // an earlier try had finished this part
 	}
-	if s.Host.Free(s.Root) < total+100<<20 {
-		return Error("disk_full")
+	if err := s.room(total); err != nil {
+		return err
 	}
 	dir := s.version(l.Version)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return Error("disk")
+		return disk(err)
 	}
 	part := dir + partMark + mark()
 	if err := s.unpack(z, l.Version, l.Package.SHA256, part); err != nil {
 		os.RemoveAll(part)
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(part, "config.json"))
+	data, err := read(filepath.Join(part, "config.json"), "config_missing")
 	if err == nil {
 		var in Config
 		if in, err = ParseConfig(data); err == nil && in.Product != c.Product {
@@ -328,17 +369,20 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config, ours func(Config) erro
 		return err
 	}
 	if _, err := os.Stat(dir); err == nil { // a damaged copy of the same version, or one from another package
-		s.Host.Stop(dir, 0) // also what is left of an app that has ended: it holds the files
+		ended := s.Host.Stop(dir, 0) // also what is left of an app that has ended: it holds the files
 		s.step("move a damaged version away")
-		if move(dir, dir+trashMark+mark()) != nil {
+		if err := move(dir, dir+trashMark+mark()); err != nil { // of a folder with an open file Windows says only "access denied"
 			os.RemoveAll(part)
-			return Error("disk")
+			if !ended {
+				return Error("still_running")
+			}
+			return heldOr(err, "disk")
 		}
 	}
 	s.step("name the version")
-	if move(part, dir) != nil {
+	if err := move(part, dir); err != nil {
 		os.RemoveAll(part)
-		return Error("disk")
+		return disk(err)
 	}
 	s.step("named the version")
 	return nil
@@ -387,9 +431,9 @@ func (s *Store) switchTo(v, sum string) error {
 // setStarter copies the version's own starter to the fixed place. An old starter starts new versions too, so a copy
 // that cannot be replaced right now is no failure, unless there is none.
 func (s *Store) setStarter(v string, must bool) error {
-	data, err := os.ReadFile(filepath.Join(s.version(v), "update.exe"))
+	data, err := read(filepath.Join(s.version(v), "update.exe"), "version_damaged")
 	if err != nil {
-		return Error("version_damaged")
+		return err
 	}
 	if err := s.write(s.path(starter), data); err != nil && must {
 		return err
@@ -464,7 +508,7 @@ func without(list []string, v string) (out []string) {
 // lock lets one program at a time change the folder; Windows gives it back when that program ends, however it ends.
 func (s *Store) lock(name string, wait time.Duration) (func(), error) {
 	if err := os.MkdirAll(s.Root, 0o700); err != nil {
-		return nil, Error("disk")
+		return nil, disk(err)
 	}
 	path, err := windows.UTF16PtrFromString(s.path(name))
 	if err != nil {
@@ -476,7 +520,10 @@ func (s *Store) lock(name string, wait time.Duration) (func(), error) {
 			return func() { windows.CloseHandle(h) }, nil
 		}
 		if time.Now().After(end) {
-			return nil, Error("busy")
+			if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+				return nil, Error("busy")
+			}
+			return nil, disk(err)
 		}
 	}
 }

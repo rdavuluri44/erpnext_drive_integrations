@@ -86,6 +86,57 @@ discussion that led to a decision is not repeated here.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
 - **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.
 
+### A scheduled report's mail holds only the link (owner, 31 December 2026, P182)
+
+- **Decided (owner, 31 December 2026):** "build scheduled reports with only the link, table off by default".
+- **What:** the mail says "{report} is ready." and holds the link to the report's file, which asks for the sign-in. The figures no longer stand in the mail.
+  **Why:** whoever gets the mail forwarded could read them. This answers the point left open on 29 December 2026.
+- **A setting:** `erp_report_in_text` (File Link Settings), default 0 instead of 1. An administrator can put the table back for all scheduled reports.
+- **A site that already runs:** the patch `report_table_off` turns a stored 1 into 0 once, with one line in the migrate output and the change in the page's
+  history. A 1 that somebody chose on purpose looks the same and changes too.
+- **Alternatives:** the table always in the mail, as Frappe does it; a choice for each report, which is easily forgotten.
+- **State:** built, not on the test site yet.
+- **Where:** `erpnext_drive_integrations/file_links/rules.py`, `erpnext_drive_integrations/file_links/erp_senders.py`,
+  `erpnext_drive_integrations/operations/patches/report_table_off.py`; guide `docs/guides/files-and-links.md`; tests `tests/test_mail_erp_links.py`,
+  `tests/test_settings_defaults.py`, `tools/new_site/erp_mails.py`. AI-assisted by Claude Code.
+
+### The restore drill removes its databases' storage (owner, 31 December 2026, P132)
+
+- **Decided (owner, 31 December 2026):** "build the Sunday backup test repair".
+- **What:** the drill removes its databases' storage and fails when something of its own is left. What is left stands by name in the report (`left_behind`).
+- **Only its own:** the drill asks Docker for the storage of each container it started, and removes and checks exactly that. **Alternative:** a general clean-up of unused storage; refused, because it
+  could take something that is not the drill's.
+- **Stopped in the middle:** the drill clears up first. A drill that ends early writes a failed report.
+- **The same in `tools/backup_to_snapshot.py`**, with its two databases; an error that came first is still the one shown.
+- **State:** built, and tried with made-up data on the test server. Installed there on 31 December 2026; its first weekly run is on 3 January 2027.
+- **Where:** `integrations/backup/restore_drill.py`, `tools/backup_to_snapshot.py`; guide `docs/guides/operations-backups-and-recovery.md`; tests `tests/backup/test_backup.py`,
+  `tests/test_backup_to_snapshot.py`. No step of an SOP changes. AI-assisted by Claude Code.
+
+### A thin client that did not start tells the administrator why (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the thin client start text and note into the current build". The person sees one plain sentence; the reason is kept on the stick and goes to
+  the administrator by itself at the next good start.
+- **How it goes:** as a fault report "Did not start" with one of two fixed codes, `refused_start_line` and `refused_check`. The note's words are never sent: a report holds codes only, and
+  what stands on a stick is not trusted. **Alternative:** a field for text in the report; then anything written on a stick would reach the administrator's page.
+- **State:** the ERP knows the two codes; the thin client's part is built with its own update. Not on the test site yet.
+- **Where:** `erpnext_drive_integrations/fault_logs/events.json`; guide `docs/guides/fault-logs.md`; test `tests/test_fault_logs.py`. AI-assisted by Claude Code.
+
+### The Windows client says why it did not start or update (owner, 31 December 2026, P198)
+
+- **Decided (owner, 31 December 2026):** "build the eight texts into the current build". The eight texts are in the guide's table.
+- **After the review:** a setup file whose end is missing says that it is damaged: only `wc.exe` in the product's own folder is the starter. The causes with which `update.exe` ends start at 10, because a program that crashes ends with 2. A file that another program holds is tried again for 2 seconds, and the waiting update is kept. The app now ends itself for an update only when the updater has said yes; with a no, or no answer within 60 seconds, it stays open and says why, after "Restart now" in the Desk in a box with the same sentences. Work that is not saved at the yes is asked about again. A file held for a day is fetched again. Every way in and every answer: the table in `integrations/desktop-client/update/README.md`.
+- **What:** until now every failure said "It did not work. Nothing was changed." or "The program could not start. ...". A full disk, no connection, a damaged file, a program that is still open, an update that
+  runs, a Windows that is too old and a version that gave way to the earlier one now have a sentence of their own. **Why:** a person can do something about most of them.
+- **Named only when known:** by Windows' own error numbers and by our own checks, never by the words of an error. Every other cause keeps its sentence of before. No text says which check refused a file.
+- **"Nothing was changed" only where it is true:** a setup that fails after the switch says "The program could not start. ..." instead, or that the disk is full. A setup
+  file's list of phones counts only with its version: when the switch fails, the list of before is put back as the very same file.
+- **Nothing about approving or checking an update changed.** A file that another program holds is no longer reported as damaged, and a server with a wrong certificate no longer as no connection; both are still refused.
+- **How the app learns the cause:** by the number `update.exe` ends with. Alternative: the last code in `update-status.json`; it is missing exactly when the disk is full or another update runs.
+- **Nobody at the PC:** an update that installs by itself during a pause, and a setup with `--quiet`, show no box when the update does not come.
+- **State:** built, not released. The thin client has other starts and is unchanged.
+- **Where:** `integrations/desktop-client/update/internal/wcu/texts.go`, `integrations/desktop-client/app/pages/too-old.html`, `integrations/desktop-client/app/src/main.js`; guide `docs/guides/desktop-client.md`; SOP
+  `docs/sop/windows-client-install.md`; tests `update/internal/wcu/texts_test.go`, `update/tests/e2e.ps1`. AI-assisted by Claude Code.
+
 ### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".
@@ -300,7 +351,7 @@ discussion that led to a decision is not repeated here.
   rules for mail links; one mail for each recipient. A payslip opens for its employee only. If a PDF cannot be made or Drive is down, the mail waits.
 - **Decided with the coordinator:** an employee without an account gets a code at their own address (the rule for sensitive files, 4 December); Frappe's
   "Attach view link" and "Store sent PDF" stay off; no backup links by mail; "Download your data" asks for the sign-in; a scheduled report's
-  table is a setting, in the mail as Frappe does it, until the owner answers.
+  table is a setting; it was in the mail until the owner answered on 31 December 2026 (entry of that day).
 - **Why one place:** seven parts of the ERP write mails with files, and any app may add one. All end in Frappe's mail queue.
 - **Alternatives:** changing each sender (the next one is forgotten); the mail server's filter (it cannot make a PDF or know whose payslip it is).
 - **Not as before:** 5 December, one shared link for an ordinary file: now one for each recipient. 23 December, the owner kept

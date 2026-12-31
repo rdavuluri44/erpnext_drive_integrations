@@ -3493,6 +3493,131 @@ def paused_fix():
     ready.unlink()
 
 
+def restart_now():
+    """"Restart now" in the Desk, against every answer of the updater, and what a person does while it still looks (the table in update/README.md)."""
+    shutil.copy(build / "update-standin.exe", program / "update.exe")
+    noted, ready = program / "update.log", root / "update-ready.json"
+    no, held, late, silent = (program / f"update.{n}" for n in ("no", "held", "late", "silent"))
+    notes = lambda what: noted.read_text().split().count(what) if noted.exists() else 0
+    press = lambda: desk("desktopClient.restartForUpdate(); 0")
+    box = lambda: next((h for h in win.windows(wc.process.pid) if h != wc.window and win.class_of(h) == "#32770"), None)
+    works = lambda: wc.process.poll() is None and desk("1 + 1") == 2
+
+    def says(name, text, seconds=15):
+        """The box comes with this sentence, and goes with its button."""
+        h = until(box, seconds)
+        got = win.names(h) if h else []
+        check(name, h and any(text in n for n in got) and until(lambda: win.named(h, "OK"), 5), (got, log()[-300:]))
+        if h:
+            for found in win.named(h, "OK")[:1]:
+                win.click(*found[1:])
+        check(f"{name}: then the person works on", until(lambda: not box(), 10) and works())
+
+    def day():
+        sites.jobs.clear()
+        noted.unlink(missing_ok=True)
+        ready.write_text('{"version":"0.2.0"}')
+        configs = len(node.said("config"))
+        wc = Wc()
+        until(lambda: len(node.said("config")) > configs, 20)
+        node.up()
+        check("the Desk is there", until(lambda: "desk" in sites.jobs, 40))
+        until(lambda: main.run(SETTLED) is True, 20)
+        return wc
+
+    def download():
+        at = len(log())
+        desk("{const a = document.createElement('a'); a.href = 'https://desk.example.com/before-update.csv'; document.body.append(a); a.click()} 0")
+        check("a file is downloaded first", logged("download: given to the Desk", at), log()[at:])
+
+    wc = day()
+    download()
+    for number, text in ((10, "The disk is full. Nothing was changed."), (12, "The file is damaged. Nothing was changed."), (14, "An update is running. Try again in a minute."), (1, "It did not work. Nothing was changed.")):
+        no.write_text(str(number))
+        press()
+        says(f"Restart now, and a no with {number}", text)
+    no.unlink()
+    held.touch()
+    press()
+    says("Restart now, and a file stays held", "The program is still open. Restart the PC.")
+    held.unlink()
+    silent.touch()
+    press()
+    says("Restart now, and no answer for a minute", "It did not work. Nothing was changed.", 80)
+    silent.unlink()
+    check("nothing was switched in all of this", notes("apply") == 6 and not notes("yes") and not notes("switched"), noted.read_text())
+
+    late.touch()
+    at = len(log())
+    press()
+    press()
+    time.sleep(2)
+    desk("desktopClient.unsaved(['Drive']); 0")
+    check("new work while the updater looks: at its yes the question comes again", logged("page: unsaved", at, 15) and notes("yes") == 1, log()[at:])
+    check("two presses are one update", notes("apply") == 7, noted.read_text())
+    check("Keep working: the Desk is as it was", wc.press_button("Keep working") and works())
+    time.sleep(10)
+    check("and the updater was ended before it switched", works() and not notes("switched"), noted.read_text())
+
+    desk("addEventListener('beforeunload', (e) => e.preventDefault()); desktopClient.unsaved([]); 0")
+    win.click(700, strip(wc) + 500)      # the engine asks only for a page that somebody has used
+    press()
+    time.sleep(1)
+    desk("desktopClient.unsaved(['Drive']); setTimeout(() => location.reload(), 100); 0")
+    h = until(box, 10)
+    check("the page is left while the updater looks: the engine's question comes", h and any("You have unsaved work in Drive" in n for n in win.names(h)), log()[-300:])
+    time.sleep(17)
+    check("a person who takes long to answer is not ended", wc.process.poll() is None and notes("yes") == 1 and not notes("switched"), noted.read_text())
+    for found in win.named(h, "Keep working")[:1] if h else []:
+        win.click(*found[1:])
+    check("Keep working: the page stays", until(lambda: not box(), 10) and works())
+
+    desk("desktopClient.unsaved(['Drive']); 0")
+    at = len(log())
+    press()
+    check("Restart now with unsaved work asks first", logged("page: unsaved", at) and notes("apply") == 8, noted.read_text())
+    held.touch()
+    wc.press_button("Close anyway")
+    says("Close anyway, and then a no", "The program is still open. Restart the PC.")
+    held.unlink()
+    for way, does in (("Quit", wc.quit_from_tray), ("Restart now", press)):
+        at = len(log())
+        does()
+        check(f"the work is still there, so {way} asks again", logged("page: unsaved", at) and wc.process.poll() is None and notes("apply") == 9, log()[at:])
+        if way == "Quit":
+            wc.press_button("Keep working")
+            time.sleep(1)
+    wc.press_button("Close anyway")
+    until(lambda: notes("apply") == 10, 10)
+    wc.quit_from_tray()
+    check("the program is closed while the updater looks: it ends", wc.ended() == 0)
+    time.sleep(8)
+    check("and nothing starts it again: the update waits for the next start", notes("yes") == 1 and not notes("switched") and ready.exists(), noted.read_text())
+
+    (root / "update-status.json").write_text(json.dumps({"last_good": "2027-03-01T12:00:00Z", "reason": "ok"}), "utf-8")
+    pause(True)
+    noted.unlink()
+    sites.jobs.clear()
+    configs, at = len(node.said("config")), len(log())
+    wc = Wc()
+    check("paused: it installs by itself", until(lambda: notes("apply") == 1, 20))
+    pause(False)
+    main.run("(() => { it.readUpdateFiles() })()")
+    check("the pause ends while the updater looks: that is stopped", logged("update: stopped", at, 5), log()[at:])
+    until(lambda: len(node.said("config")) > configs, 20)
+    node.up()
+    check("the Desk comes back, and stays", until(lambda: "desk" in sites.jobs, 40) and time.sleep(8) is None and works() and not notes("yes") and not box(), noted.read_text())
+    wc.session_ends()
+    wc.ended()
+
+    late.unlink()
+    wc = day()
+    download()
+    press()
+    check("Restart now, and a yes: it ends for the update", wc.ended(20) == 0 and until(lambda: notes("switched") == 1, 15), noted.read_text())
+    ready.unlink()
+
+
 def pause_wait():
     """A pause waits for unsaved work, but not for ever. Here 50 seconds in place of 30 minutes, in the checks' own build."""
     shutil.copy(build / "update-standin.exe", program / "update.exe")
@@ -3587,6 +3712,26 @@ def too_old():
     check("Update now tries, and says so when it fails", wc.press_button("Update now") and logged("update: did not work", at), log()[at:])
     time.sleep(1.5)
     picture("12-too-old")
+    updater = program / "update.exe"
+    before = updater.read_bytes() if updater.exists() else None
+    shutil.copy(build / "update-standin.exe", updater)
+    for end, text in ((10, "The disk is full. Nothing was changed."), (11, "No connection. Nothing was changed."), (12, "The file is damaged. Nothing was changed."),
+                      (13, "The program is still open. Restart the PC."), (14, "An update is running. Try again in a minute."), (2, "It did not work. Nothing was changed.")):
+        (program / "update.end").write_text(str(end))
+        check(f"its cause, by how the updater ends: {text}", wc.press_button("Try again") and until(lambda: wc.named(text), 15), win.names(wc.window))
+        time.sleep(1)
+    (program / "update.end").unlink()
+    ready, held = root / "update-ready.json", program / "update.held"
+    offered = ready.read_bytes() if ready.exists() else None
+    ready.write_text('{"version":"0.2.0"}')
+    held.touch()
+    check("a file of the update stays held: the app says so", wc.press_button("Try again") and until(lambda: wc.named("The program is still open. Restart the PC."), 15), win.names(wc.window))
+    time.sleep(6)
+    check("and it is still open", wc.process.poll() is None and wc.named("The program is still open. Restart the PC."), wc.process.poll())
+    held.unlink()
+    ready.unlink() if offered is None else ready.write_bytes(offered)
+    (program / "update.log").unlink(missing_ok=True)
+    updater.unlink() if before is None else updater.write_bytes(before)
     wc.session_ends()
     check("it ends", wc.ended() == 0)
 
@@ -3916,7 +4061,7 @@ def sign_in_again(wc):
 
 
 PARTS = {"window": (bridge, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "wait": (), "node": ()}
+         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "restart": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
@@ -3965,6 +4110,8 @@ try:
         too_old()
     if "fix" in parts:
         paused_fix()
+    if "restart" in parts:
+        restart_now()
     if "wait" in parts:
         pause_wait()
     if "node" in parts:
