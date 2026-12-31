@@ -2667,6 +2667,93 @@ def real_desk(wc):
         desk_again()
 
 
+def front_facts(wc):
+    """Measured only: who has the front, moment by moment, as a box closes; and which messages our window gets of it."""
+    desk_again()
+    top, others = strip(wc), set(win.windows())
+    front = lambda: win.user32.GetForegroundWindow()
+    open_ = lambda: [h for h in win.windows() if h not in others and win.class_of(h) == "#32770"]
+    other = subprocess.Popen(["notepad.exe"])
+    pad = until(lambda: next((h for h in win.windows() if win.class_of(h) == "Notepad"), None), 20)
+    others.add(pad)
+    who = lambda h: "ours" if h == wc.window else "pad" if h == pad else "nobody" if not h else "box" if h in open_() else win.class_of(h)
+    tid = lambda h: win.user32.GetWindowThreadProcessId(h, None)
+    looks, stop = [], threading.Event()
+
+    def look():
+        last = object()
+        while not stop.is_set():
+            h = front()
+            if h != last:
+                looks.append((round(time.time() * 1000), h))
+                last = h
+            time.sleep(0.0005)
+    threading.Thread(target=look, daemon=True).start()
+
+    def elsewhere_():
+        win.user32.SetWindowPos(pad, -1, 40, 500, 500, 300, 0x40)
+        win.click(250, 700)
+        until(lambda: front() == pad, 5)
+        win.user32.SetWindowPos(pad, -2, 0, 0, 0, 0, 0x13)
+        return front() == pad
+    print("lock ms:", win.front_lock(), "threads: ours", tid(wc.window), "pad", tid(pad), flush=True)
+    desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
+    main.run("""(() => { const w = it.window; it.seen = []; it.way = 'none'; const E = electron, id = () => E.powerMonitor.getSystemIdleTime();
+      const ways = { none() {}, ours() { delete it.boxes.closed; it.boxes.closed(); }, now() { w.focus(); }, later() { setImmediate(() => w.focus()); }, app() { E.app.focus(); }, show() { w.show(); } };
+      for (const m of [0x6, 0x1C, 0x86, 0x7, 0x8, 0xA]) w.hookWindowMessage(m, (a, b) => { it.seen.push([Date.now(), m.toString(16), a.readUInt32LE(0), b.readUInt32LE(0), w.isFocused(), w.isEnabled()]); if (m === 0xA && a.readUInt32LE(0)) ways[it.way](); }); })() && 0""")
+
+    def opens(kind):
+        win.click(700, top + 400)
+        until(lambda: front() == wc.window, 5)
+        if kind == "file":
+            win.click(640, top + 40)
+        else:
+            sites.run("desk", "setTimeout(() => { window.said = confirm('Really?') }, 100); window.said = 'open'; 0")
+        ok = until(lambda: open_() and front() in open_(), 15)
+        time.sleep(1)
+        return ok
+
+    def case(way, kind, what, tell):
+        elsewhere_()
+        main.run(f"(() => {{ it.way = '{way}' }})() && 0")
+        looks.clear()
+        main.run("(() => { it.seen.length = 0 })() && 0")
+        began = round(time.time() * 1000)
+        if not opens(kind):
+            print("FACT", way, kind, what, "did not open", flush=True)
+            return
+        box = open_()[0]
+        names = {box: "box", wc.window: "ours", pad: "pad", None: "nobody", 0: "nobody"}
+        if what != "stays":
+            elsewhere_()
+        if what == "typed":
+            win.press("a")
+        if what == "back":
+            win.click(700, top + 400)
+            until(lambda: front() == box, 5)
+        time.sleep(0.5)
+        closing = round(time.time() * 1000)
+        if what in ("stays", "back"):
+            win.press("escape")
+        else:
+            win.user32.PostMessageW(box, 0x10, 0, 0)
+        until(lambda: not open_(), 10)
+        time.sleep(1.2)
+        told = main.run("it.seen.map(m => m.slice())")
+        ends = names.get(front(), win.class_of(front()))
+        print("FACT", way, kind, what, "->", ends, "| front:", [(t - closing, names.get(h, win.class_of(h) if h else "nobody")) for t, h in looks if t >= closing - 5], flush=True)
+        if tell:
+            print("   box thread", tid(box), "looks", [(t - closing, names.get(h, "?")) for t, h in looks], flush=True)
+            print("   messages", [[m[0] - closing, m[1], names.get(m[2], m[2]), names.get(m[3], m[3]), *m[4:]] for m in told] if isinstance(told, list) else told, flush=True)
+    for way in ("none", "ours", "now", "later", "app", "show"):
+        for kind in ("file", "message"):
+            for what in ("stays", "away", "typed", "back"):
+                for n in range(3 if way in ("none", "ours") else 2):
+                    case(way, kind, what, n == 0)
+    stop.set()
+    other.terminate()
+
+
 def in_order(wc):
     """What the part before left behind: another program's window in front, or our question over the Desk. It is said once and put away, so the next part
     checks its own things. False: the program has ended, and nothing more can be checked."""
@@ -4186,7 +4273,7 @@ def sign_in_again(wc):
 
 
 PARTS = {"window": (bridge, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "restart": (), "wait": (), "node": ()}
+         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (front_facts,), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "restart": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)
