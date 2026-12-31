@@ -78,7 +78,12 @@ const round = (what, all, mine, theirs, alone, when = mine.length) => {
 		const sent = [], pass = (to, s) => { sent.push(...s); to.get(s); }, states = [page(B)], text = [say(B)];
 		mine.forEach((o, i) => {
 			pass(A, B.act(() => go(B, o))); states.push(page(B)); text.push(say(B));
-			if (theirs && i + 1 === when) { pass(B, A.act(() => go(A, theirs))); only.act(() => go(only, alone)); text.push(say(B)); }
+			if (theirs && i + 1 === when) {
+				pass(B, A.act(() => go(A, theirs)));
+				text.push(say(B));
+				const back = theirs.isBack ? A.undo() : [];              // the colleague takes it back
+				if (back.length) { pass(B, back); text.push(say(B)); } else only.act(() => go(only, alone));
+			}
 		});
 		let res = 'right', want = states[mine.length];
 		for (let i = mine.length - 1; i >= 0; i--) {
@@ -134,7 +139,7 @@ for (let k = 0; k < +rounds; k++) {
 	if (rnd(3) && mine.every(o => o.kind === 'line' && o.row)) {
 		const s = rnd(3) ? 0 : 1;
 		let at = rnd(45), isPlain = true;
-		theirs = row(at, 1, rnd(2) > 0, s);
+		theirs = {...row(at, 1, rnd(2) > 0, s), isBack: !rnd(3)};
 		for (const o of mine.slice(0, when).reverse()) if (o.s === s) {
 			if (o.add) { if (at >= o.at - 1 && at <= o.at + o.n) isPlain = false; else if (at > o.at) at -= o.n; } else { if (Math.abs(at - o.at) <= 1) isPlain = false; else if (at > o.at) at += o.n; }
 		}

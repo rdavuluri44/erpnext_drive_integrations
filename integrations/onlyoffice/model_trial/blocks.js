@@ -78,7 +78,7 @@ const count = {right: 0, refused: 0, WRONG: 0, threw: 0}, by = {}, why = {};
 let shown = 0;
 const line = t => t.split('\n').slice(1).map(x => x.replace(/((?:[A-Z]\d+,)*[A-Z]\d+)/, m => { const all = m.split(','); return all.length > 3 ? `[${all.length} cells ${all.map(c => +c.slice(1)).sort((a, b) => a - b)[0]}..${all.map(c => +c.slice(1)).sort((a, b) => b - a)[0]}]` : m; })).join('; ');
 const round = (name, all, mine, theirs, alone) => {
-	const kind = name || mine.map(m => m.kind ? m.kind : m.excl ? 'visible rows out' : m.add ? 'in' : 'out').join('+') + (theirs ? ', a colleague' : '');
+	const kind = name || mine.map(m => m.kind ? m.kind : m.excl ? 'visible rows out' : m.add ? 'in' : 'out').join('+') + (theirs ? ', a colleague' + (theirs.isBack ? ', taken back' : '') : '');
 	const b = by[kind] = by[kind] || [0, 0, 0];
 	try {
 		const [A, B, late] = [0, 1, 2].map(T.make);
@@ -88,10 +88,12 @@ const round = (name, all, mine, theirs, alone) => {
 		const cells = all.isFull && grid(B);
 		pass(A, B.act(() => mine.forEach(o => run(B, o))));
 		if (theirs) pass(B, A.act(() => run(A, theirs)));
+		let isBack = false;
+		if (theirs && theirs.isBack) { const s = A.undo(); isBack = s.length > 0; pass(B, s); }      // the colleague takes it back
 		const before = page(B), u = B.undo();
 		pass(A, u);
 		late.get(sent);
-		const look = t => seen(t, !theirs || !u.length), want = look(u.length ? counted(all, alone) : before), bad = [['mine', look(page(B))], ['theirs', look(page(A))], ['late', look(page(late))]].filter(x => x[1] !== want);
+		const look = t => seen(t, !theirs || !u.length), want = look(u.length ? counted(all, isBack ? null : alone) : before), bad = [['mine', look(page(B))], ['theirs', look(page(A))], ['late', look(page(late))]].filter(x => x[1] !== want);
 		if (all.isFull && u.length) for (const [n, p] of [['cells of mine', B], ['cells of theirs', A], ['cells, late', late]]) if (grid(p) !== cells) bad.push([n, page(p)]);
 		const res = bad.length ? 'WRONG' : u.length ? 'right' : 'refused';
 		count[res]++;
@@ -167,7 +169,7 @@ for (let k = 0; k < +rounds; k++) {
 	mine.forEach(o => { if (o.excl) left = left.filter(r => r < at || r >= at + n || hidden.includes(r)); else if (o.add) left.splice(o.at, 0, ...Array(o.n).fill(null)); else left.splice(o.at, o.n); });
 	let theirs = null, alone = null;
 	if (rnd(3)) {
-		theirs = {at: rnd(46), n: 1 + rnd(2), add: rnd(2) > 0};
+		theirs = {at: rnd(46), n: 1 + rnd(2), add: rnd(2) > 0, isBack: !rnd(3)};
 		const [a, b] = [theirs.at - 1, theirs.at + (theirs.add ? 0 : theirs.n)], part = left.slice(Math.max(a, 0), b + 1);
 		if (part.includes(null) || part.some((r, i) => i && r !== part[i - 1] + 1) || (a < 0 && left[0] !== 0)) { k--; continue; }       // not beside something of mine
 		if (!theirs.add && left.slice(theirs.at, theirs.at + theirs.n).some(r => r === 51 || r === 55)) { k--; continue; }
