@@ -658,6 +658,10 @@ const weakensUs = variable => { const n = variable.toLowerCase(); return WEAK.ha
 // nothing. Everything else ends the program, so a list of dangerous names cannot be too short.
 const badArguments = args => args.filter(a => a !== '--autostart');
 
+// How update.exe ended, as the word of the page "too-old": only a cause that it knows (update/internal/wcu/texts.go has the same numbers).
+const CAUSES = { 2: 'disk', 3: 'network', 4: 'damaged', 5: 'open', 6: 'busy' };
+const updateWord = code => CAUSES[code] || 'failed';
+
 // -1, 0 or 1; "v" in front does not count.
 function compareVersions(a, b) {
   const parts = s => s.replace(/^v/, '').split('.').map(x => parseInt(x, 10) || 0), x = parts(a), y = parts(b);
@@ -774,4 +778,4 @@ const moveBoxes = (boxes, down) => boxes.map(([x, y, w, h]) => { const top = Mat
 
 module.exports = { hasCommand, isReceived, samePerson, keepsThings, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, isSignOut, isServiceSignOut, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
   keyOf, deskWord, route, KeyHold, Switching, EscapeTwice, COVERS, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, RIGHTS_START, RightsTime, parseDeskCall, nameText, NameCover, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
-  pageFileType, SupportQuestion, Notices, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };
+  pageFileType, SupportQuestion, Notices, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, updateWord, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };

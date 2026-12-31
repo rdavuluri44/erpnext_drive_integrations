@@ -118,9 +118,17 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | No Bluetooth | "Phone sign-in is not available on this PC right now. Ask your administrator." | ask |
 | No connection | "No connection. Trying again by itself." With a last copy: "No connection. This is the last copy. Deciding needs a connection." or "… Changing a task needs a connection." | read, wait |
 | Update ready (the Desk's) | "An update is ready. Restart to finish it." | "Restart now", "Later" |
-| Too old | "This version is too old. Update it to go on." Failed: "It did not work. Nothing was changed." | "Update now", "Try again" |
+| Too old | "This version is too old. Update it to go on." Failed: "It did not work. Nothing was changed.", or its cause (below) | "Update now", "Try again" |
 | Settings missing | "This program is not set up on this PC. Ask your administrator." | "Close" |
 | The engine does not start | "The program could not start. Restart the PC. If it happens again, ask your administrator." | "Close" |
+| **The disk is full,** at an update or a setup (this row and the next seven: owner, 31 December 2026) | "The disk is full. Nothing was changed." | "Try again"; "OK" in Windows' own box |
+| The disk is full, at the start | "The disk is full. Free some space." | "OK" |
+| No network during an update | "No connection. Nothing was changed." | "Try again" |
+| The update file or the setup file is damaged | "The file is damaged. Nothing was changed." | "Try again"; "OK" |
+| The program is still open during an update | "The program is still open. Restart the PC." | "Try again"; "OK" |
+| Started while an update, or another start, runs | "An update is running. Try again in a minute." | "OK"; "Try again" |
+| Windows is too old, at the setup | "This Windows is too old." | "OK" |
+| The new version did not start, the old one is back | "The update did not work. The earlier version is back." | "OK" |
 | A LocalSend file arrived (the Desk's) | the same words as on a thin client: "Saved to Drive → Downloads: ..." ([LocalSend](thin-client-localsend.md); owner, 26 December 2026). ~~"The file is in your downloads."~~ | |
 | A page's download (the Desk's) | the same words. It did not come through: "The file was not downloaded. Try again." ~~"The file is in your downloads.", "Open", "Show in folder"~~ (replaced 26 December 2026: nothing is saved on the PC) | "Close" |
 | A download from another site is blocked | "This file was blocked. It is not from one of our sites." | |
@@ -135,6 +143,12 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | A helper sees the window | "<name> is seeing this window." On a page the helper may not see: "<name> can't see this page." | "End now" |
 | Quit, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
 | Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Someone is seeking help." "Sign in again to keep getting notifications." | click it |
+
+**When a cause is named.** Only when Windows or our own check says it for certain, never by the words of an error: the disk is full (Windows' errors 112 and 39), a file is in use (32) or a program
+of ours does not end, there is no connection or it broke off, a signature, checksum or size does not fit. Everything else keeps "It did not work. Nothing was changed." or "The program could not
+start. ...". Which check said no stands only in `update.log`. **After something was changed no text says that nothing was:** a setup that fails after the switch says what the start says.
+An update that the program installs by itself while it is paused, and a setup started with `--quiet`, show none of these boxes when the update does not come. The texts stand once, in
+`integrations/desktop-client/update/internal/wcu/texts.go`; a test compares the page, the program and this table with it.
 
 ## 4. The rules (logic)
 
@@ -461,7 +475,7 @@ Desk's calls to the node on this PC.
 | Update: the list and its approval | `list_missing`, `list_too_large`, `list_damaged`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet`, `chain_broken`, `approval_unknown`, `approval_other`, `approval_damaged`, `approval_clock` |
 | ERP, help | [help inside the Desk](support-help.md), section 3 |
 | ERP, the browser block | [sign-in](sign-in.md) |
-| Update: the download | `not_https`, `redirect`, `network`, `package_missing`, `package_size`, `package_checksum`, `disk`, `disk_full` |
+| Update: the download | `not_https`, `redirect`, `network`, `server_wrong`, `package_missing`, `package_size`, `package_checksum`, `disk`, `disk_full`, `file_in_use` |
 | Update: the package | `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`, `package_channel` |
 | Update: settings | `config_missing`, `config_damaged`, `config_invalid`, `config_key` |
 | Update: switching | `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned`, `other_channel`, `older`, `still_running`, `start`, `register`, `busy`, `not_installed`, `windows_too_old`, `unexpected` |

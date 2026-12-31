@@ -299,7 +299,11 @@ func (s *Store) Apply(grace time.Duration) error {
 		for end := time.Now().Add(15 * time.Second); s.Host.Running(s.path("versions")) > 0 && time.Now().Before(end); {
 			time.Sleep(200 * time.Millisecond)
 		}
+		s.Left = err
 		if s.Host.Running(s.path("versions")) == 0 {
+			if Code(err) == "still_running" { // not any more, and the starter finishes the update
+				s.Left = nil
+			}
 			s.Host.Start(s.path(starter))
 		}
 	}
@@ -328,7 +332,7 @@ func (s *Store) apply(grace time.Duration) error {
 	}
 	free()
 	if _, err := s.Host.Start(s.path(starter)); err != nil {
-		return Error("start")
+		return startFailed(err)
 	}
 	return nil
 }
@@ -383,6 +387,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 			}
 			if err != nil {
 				s.Log("finish", err) // the version that is there still starts
+				s.Left = err
 			}
 		}
 	}
@@ -398,6 +403,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 			}
 			s.registerAgain(p.Previous)
 			s.Log("went back", nil)
+			s.Left = Error("version_failed")
 			return true, nil
 		}
 		if p.Starts == 0 {
@@ -413,7 +419,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 	s.step("start the app")
 	proc, err := s.Host.Start(s.program(p.Current), args...)
 	if err != nil && !watch {
-		return false, Error("start")
+		return false, startFailed(err)
 	}
 	if !watch {
 		return false, nil
@@ -436,6 +442,13 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 		return false, s.writeJSON(pointerIn, now)
 	}
 	return false, nil
+}
+
+func startFailed(err error) error {
+	if full := disk(err); full == Error("disk_full") {
+		return full
+	}
+	return Error("start")
 }
 
 func (s *Store) registerAgain(v string) {
@@ -504,8 +517,14 @@ func (p Payload) Open() (Config, List, error) {
 	return c, l, sameSum(p.Zip, l.Package)
 }
 
-// Setup installs, updates or repairs from a setup file, and starts the app.
-func (s *Store) Setup(p Payload, c Config, l List) error {
+// Setup installs, updates or repairs from a setup file, and starts the app. An error after something was changed says so (changed).
+func (s *Store) Setup(p Payload, c Config, l List) (err error) {
+	done := false
+	defer func() {
+		if err != nil && done {
+			err = changed{err}
+		}
+	}()
 	checking, err := s.lock(checkIn, time.Second)
 	if err != nil { // an update check is under way: this replaces it
 		s.Host.Stop(s.Root, 0)
@@ -522,6 +541,7 @@ func (s *Store) Setup(p Payload, c Config, l List) error {
 	}
 	if !had || Compare(l.Version, old.Current) >= 0 {
 		if err := s.stage(p.Zip, l, c, nil); err != nil {
+			done = had && !s.usable(old.Current) // it was the damaged one, and its place is empty now
 			return err
 		}
 		if err := s.adopt(c); err != nil {
@@ -530,6 +550,7 @@ func (s *Store) Setup(p Payload, c Config, l List) error {
 		if err := s.install(l, p.List, had); err != nil {
 			return err
 		}
+		done = true
 	} // an older setup file changes nothing: it starts what is there
 	now, ok := s.pointer()
 	if !ok {
@@ -540,12 +561,13 @@ func (s *Store) Setup(p Payload, c Config, l List) error {
 		return err
 	}
 	s.step("register")
+	done = true
 	if err := s.Host.Register(inUse, s.Root, now.Current, true); err != nil {
 		return Error("register")
 	}
 	s.step("registered")
 	if _, err := s.Host.Start(s.path(starter)); err != nil {
-		return Error("start")
+		return startFailed(err)
 	}
 	return nil
 }

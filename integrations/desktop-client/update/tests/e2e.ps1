@@ -29,8 +29,39 @@ function Starts { @(Get-Content "$root\data\starts.txt" -ErrorAction SilentlyCon
 function Updater($version, $word) {   # the updater has no console window: its answer comes through a file
   $p = Start-Process "$root\versions\$version\update.exe" $word -RedirectStandardOutput "$work\answer.json" -PassThru
   $null = $p.Handle; if (-not $p.WaitForExit(60000)) { throw "update.exe $word does not end" }   # -Wait would wait for the app too
-  $script:answer = Get-Content "$work\answer.json" -Raw | ConvertFrom-Json
+  $script:answer = Get-Content "$work\answer.json" -Raw | ConvertFrom-Json; $script:ended = $p.ExitCode
   "update.exe $word -> $($p.ExitCode) $($answer | ConvertTo-Json -Compress)"
+}
+
+# Windows' own message box of one program: its text; it is closed as with OK. '' when none comes.
+Add-Type @'
+using System; using System.Text; using System.Runtime.InteropServices;
+public static class Box {
+  delegate bool Each(IntPtr h, IntPtr p);
+  [DllImport("user32.dll")] static extern bool EnumWindows(Each f, IntPtr p);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+  [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr h, int id);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, StringBuilder s);
+  [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+  public static string Take(string path) {
+    string said = "";
+    EnumWindows((h, p) => {
+      uint pid; GetWindowThreadProcessId(h, out pid);
+      var name = new StringBuilder(64); GetClassName(h, name, 64);
+      if (name.ToString() != "#32770") return true;
+      try { if (!string.Equals(System.Diagnostics.Process.GetProcessById((int)pid).MainModule.FileName, path, StringComparison.OrdinalIgnoreCase)) return true; } catch { return true; }
+      var text = new StringBuilder(1024); SendMessage(GetDlgItem(h, 0xFFFF), 0x000D, (IntPtr)1024, text);
+      said = text.ToString(); PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); return false;
+    }, IntPtr.Zero);
+    return said;
+  }
+}
+'@
+function Says($what, $program, $text, $seconds = 60) {
+  $said = ''
+  for ($end = (Get-Date).AddSeconds($seconds); -not $said -and (Get-Date) -lt $end; Start-Sleep -Milliseconds 300) { $said = [Box]::Take($program) }
+  Check "$what ($said)" ($said -ceq $text)
 }
 
 Push-Location $update
@@ -72,6 +103,31 @@ try {
   Add-Type -AssemblyName System.Drawing
   Check 'the setup file has the icon' ([Drawing.Icon]::ExtractAssociatedIcon($setup).Width -gt 0)
 
+  # A disk that is too small, in the place of the program's folder; and a setup file with one changed byte.
+  $disk = "$work\small.vhdx"
+  New-Item -ItemType Directory $root | Out-Null
+  function DiskPart($lines) { $lines | Set-Content "$work\disk.txt"; diskpart /s "$work\disk.txt" | Out-Host; if ($LASTEXITCODE) { throw 'diskpart' } }
+  DiskPart "create vdisk file=`"$disk`" maximum=64", "select vdisk file=`"$disk`"", 'attach vdisk', 'create partition primary', 'format fs=exfat quick', "assign mount=`"$root`""
+  try {
+    $p = Start-Process $setup -PassThru; $null = $p.Handle
+    Says 'the disk is full at the setup' $setup 'The disk is full. Nothing was changed.'
+    $p.WaitForExit(30000) | Out-Null
+    Check 'and nothing was changed' ($p.ExitCode -eq 1 -and -not (Pointer) -and -not (Test-Path "$root\versions\*") -and -not (Test-Path $entry) -and (Get-Content "$root\update.log" -Raw) -match 'setup 1\.0\.0 disk_full')
+    $env:WC_SMALL_DISK = $root
+    Push-Location $update; go test -count=1 -v -run 'TestAFullDisk$' ./internal/wcu | Tee-Object -Variable tested | Out-Host; $bad = $LASTEXITCODE; Pop-Location
+    Check 'a disk without one free byte: a start, and an update' (-not $bad -and "$tested" -match '--- PASS: TestAFullDisk')
+  } finally {
+    $env:WC_SMALL_DISK = $null
+    DiskPart "select vdisk file=`"$disk`"", 'select partition 1', "remove mount=`"$root`"", 'detach vdisk'
+    Remove-Item $root
+  }
+  $bytes = [IO.File]::ReadAllBytes($setup); $at = (Get-Item $setup).Length - 2MB; $bytes[$at] = $bytes[$at] -bxor 1
+  [IO.File]::WriteAllBytes("$work\damaged.exe", $bytes)
+  $p = Start-Process "$work\damaged.exe" -PassThru; $null = $p.Handle
+  Says 'a damaged setup file' "$work\damaged.exe" 'The file is damaged. Nothing was changed.'
+  $p.WaitForExit(30000) | Out-Null
+  Check 'and it installed nothing' ($p.ExitCode -eq 1 -and -not (Test-Path $root))
+
   runas /machine:amd64 /trustlevel:0x20000 "`"$setup`" --quiet"   # an ordinary user's rights
   Await 'installed and started' { (Apps).Count -eq 1 -and (Starts).Count -eq 1 }
   Check "it runs without administrator rights ($(@(Starts)[0]))" (@(Starts)[0] -eq '1.0.0 [a user]')
@@ -106,6 +162,11 @@ try {
   Updater '1.0.0' 'check'; Check 'the update is ready' ($answer.result -eq 'ready' -and $answer.version -eq '1.1.0')
   Check 'the pause stays until it runs' (Test-Path "$root\paused.json")
   Check 'the app still runs, with its helpers' ((Apps).Count -eq 1 -and (Helpers '1.0.0').Count -eq 4)
+  $held = [IO.File]::Open("$root\versions\1.1.0\resources\app.asar", 'Open', 'Read', 'None')
+  Updater '1.0.0' 'apply'
+  $held.Close()
+  Check 'a file in use: the app hears it, runs on, and nothing is switched' ($ended -eq 5 -and $answer.code -eq 'file_in_use' -and (Pointer).current -eq '1.0.0' -and (Apps).Count -eq 1)
+  Updater '1.0.0' 'check'; Check 'the next check gets it ready again' ($answer.result -eq 'ready')
   Updater '1.0.0' 'apply'
   Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
   Check 'nothing of the old version runs beside it' ((Helpers '1.0.0').Count -eq 0)
@@ -116,14 +177,22 @@ try {
   Release '1.2.0' 'bad' @('--paused-below', '1.1.0')
   Updater '1.1.0' 'check'
   Updater '1.1.0' 'apply'
+  Says 'a version that does not start: the starter says that the earlier one is back' "$root\wc.exe" 'The update did not work. The earlier version is back.' 90
   Await 'after two starts that failed the previous version is back' { (Pointer).current -eq '1.1.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
   Check 'exactly two tries' (@(Starts | Where-Object { $_ -like '1.2.0*' }).Count -eq 2)
   Updater '1.1.0' 'check'; Check 'it is not offered again' ($answer.result -eq 'none')
+  Release '1.2.1' 'bad' @('--paused-below', '1.1.0')
+  Updater '1.1.0' 'check'
+  $tries = (Starts).Count
+  $p = Start-Process "$root\versions\1.1.0\update.exe" 'apply', '--quiet' -PassThru; $null = $p.Handle; $p.WaitForExit(60000) | Out-Null
+  Await 'the same without anybody at the PC: the earlier version is back' { (Starts).Count -eq $tries + 3 -and (Pointer).current -eq '1.1.0' -and (Apps).Count -eq 1 }
+  Start-Sleep 5
+  Check 'and no box waits for somebody' (-not [Box]::Take("$root\wc.exe") -and -not @(Get-CimInstance Win32_Process -Filter "Name = 'wc.exe'" | Where-Object ExecutablePath -eq "$root\wc.exe"))
 
   Start-Sleep 2      # the status file counts in whole seconds
   $list = [IO.File]::ReadAllBytes("$pub\updates.list")
   Add-Content "$pub\updates.list" ' '
-  Updater '1.1.0' 'check'; Check 'a changed list is refused' ($answer.code -eq 'list_damaged')
+  Updater '1.1.0' 'check'; Check 'a changed list is refused, as damaged' ($answer.code -eq 'list_damaged' -and $ended -eq 4)
   $status = Get-Content "$root\update-status.json" -Raw | ConvertFrom-Json
   Check "the status file says so ($($status | ConvertTo-Json -Compress))" ($status.version -eq '1.1.0' -and $status.reason -eq 'list_damaged' -and $status.last_good -lt $status.last_try)
 
@@ -149,6 +218,9 @@ try {
   (Start-Process $setup '--quiet' -PassThru).WaitForExit(60000) | Out-Null
   Start-Sleep 3
   Check 'an old setup file changes nothing' ((Pointer).current -eq '1.3.0')
+
+  Stop-Process $server.Id; $server.WaitForExit()
+  Updater '1.3.0' 'check'; Check 'no network' ($answer.code -eq 'network' -and $ended -eq 3 -and (Pointer).current -eq '1.3.0')
 
   cmd /c (Get-ItemProperty $entry).UninstallString
   Await 'the folder is gone' { -not (Test-Path $root) }

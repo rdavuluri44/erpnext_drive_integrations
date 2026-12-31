@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -94,14 +95,14 @@ func CheckZip(r io.ReaderAt, size int64) (*zip.Reader, uint64, error) {
 // unpack writes a checked archive into dir, which must not exist, every file flushed to the disk, the manifest last.
 func (s *Store) unpack(z *zip.Reader, version, sum, dir string) error {
 	if err := os.Mkdir(dir, 0o700); err != nil {
-		return Error("disk")
+		return disk(err)
 	}
 	c := contents{Version: version, Package: sum, Files: map[string]fileInfo{}}
 	for _, f := range z.File {
 		s.step("unpack a file")
 		path := filepath.Join(dir, filepath.FromSlash(f.Name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-			return Error("disk")
+			return disk(err)
 		}
 		in, err := f.Open()
 		if err != nil {
@@ -110,16 +111,19 @@ func (s *Store) unpack(z *zip.Reader, version, sum, dir string) error {
 		out, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 		if err != nil {
 			in.Close()
-			return Error("disk")
+			return disk(err)
 		}
 		h := sha256.New()
 		n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, int64(f.UncompressedSize64)+1))
 		in.Close()
-		serr, cerr := out.Sync(), out.Close()
-		if serr != nil || cerr != nil {
-			return Error("disk")
+		late := errors.Join(out.Sync(), out.Close())
+		if err != nil {
+			return diskOr(err, "package_damaged")
 		}
-		if err != nil || n != int64(f.UncompressedSize64) {
+		if late != nil {
+			return disk(late)
+		}
+		if n != int64(f.UncompressedSize64) {
 			return Error("package_damaged")
 		}
 		c.Files[f.Name] = fileInfo{n, hex.EncodeToString(h.Sum(nil))}
@@ -159,6 +163,9 @@ func (s *Store) verify(version, sum string) error {
 			return Error("version_damaged")
 		}
 		f, err := os.Open(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil && Code(disk(err)) == "file_in_use" { // it could not be read, so nobody knows whether it is damaged
+			return disk(err)
+		}
 		if err != nil {
 			return Error("version_damaged")
 		}

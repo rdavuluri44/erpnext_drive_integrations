@@ -111,3 +111,15 @@ test('signs a fault report by its digest; nothing when the node cannot, is silen
   await node.stop();
   assert.equal(await silent, null);
 });
+
+test('a start that fails: the box names a full disk and nothing else', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-unit-')), folder = path.join(root, 'versions', '1.2.3');
+  fs.mkdirSync(folder, { recursive: true });
+  const box = (at, as) => { const p = spawnSync(process.execPath, [path.join(__dirname, 'main-standin.js'), folder], { encoding: 'utf8', env: { ...process.env, WC_FAILS: at, FAILS_AS: as } }); return [p.status, p.stdout]; };
+  const other = 'The program could not start. Restart the PC. If it happens again, ask your administrator.';
+  for (const at of ['folder', 'ready']) {
+    assert.deepEqual(box(at, 'ENOSPC'), [3, 'The disk is full. Free some space.']);
+    assert.deepEqual(box(at, 'EPERM'), [3, other]);
+  }
+  fs.rmSync(root, { recursive: true });
+});

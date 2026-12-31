@@ -32,6 +32,9 @@ type Store struct {
 	Root string
 	Host Host
 	Step func(string) // tests stop the work here, as a power cut would
+	// Left is why an update did not come although the program runs: for the starter's box (Launch), or for update.exe's own
+	// when the app has ended and can say nothing any more (Apply).
+	Left error
 }
 
 // Host is what the updater needs from Windows; tests give a stand-in, so that no test changes this PC.
@@ -159,14 +162,17 @@ func (s *Store) write(path string, data []byte) error {
 	tmp := path + partMark + mark()
 	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
-		return Error("disk")
+		return disk(err)
 	}
 	_, err = f.Write(data)
-	serr, cerr := f.Sync(), f.Close()
+	err = errors.Join(err, f.Sync(), f.Close())
 	s.step("write " + filepath.Base(path))
-	if err != nil || serr != nil || cerr != nil || move(tmp, path) != nil {
+	if err == nil {
+		err = move(tmp, path)
+	}
+	if err != nil {
 		os.Remove(tmp)
-		return Error("disk")
+		return disk(err)
 	}
 	s.step("wrote " + filepath.Base(path))
 	return nil
@@ -297,7 +303,8 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config, ours func(Config) erro
 	if err != nil {
 		return err
 	}
-	if s.verify(l.Version, l.Package.SHA256) == nil {
+	there := s.verify(l.Version, l.Package.SHA256)
+	if there == nil {
 		return nil // an earlier try had finished this part
 	}
 	if s.Host.Free(s.Root) < total+100<<20 {
@@ -305,7 +312,7 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config, ours func(Config) erro
 	}
 	dir := s.version(l.Version)
 	if err := os.MkdirAll(filepath.Dir(dir), 0o700); err != nil {
-		return Error("disk")
+		return disk(err)
 	}
 	part := dir + partMark + mark()
 	if err := s.unpack(z, l.Version, l.Package.SHA256, part); err != nil {
@@ -328,17 +335,23 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config, ours func(Config) erro
 		return err
 	}
 	if _, err := os.Stat(dir); err == nil { // a damaged copy of the same version, or one from another package
-		s.Host.Stop(dir, 0) // also what is left of an app that has ended: it holds the files
+		ended := s.Host.Stop(dir, 0) // also what is left of an app that has ended: it holds the files
 		s.step("move a damaged version away")
-		if move(dir, dir+trashMark+mark()) != nil {
+		if err := move(dir, dir+trashMark+mark()); err != nil { // of a folder with an open file Windows says only "access denied"
 			os.RemoveAll(part)
-			return Error("disk")
+			switch {
+			case !ended:
+				return Error("still_running")
+			case Code(there) == "file_in_use":
+				return there
+			}
+			return disk(err)
 		}
 	}
 	s.step("name the version")
-	if move(part, dir) != nil {
+	if err := move(part, dir); err != nil {
 		os.RemoveAll(part)
-		return Error("disk")
+		return disk(err)
 	}
 	s.step("named the version")
 	return nil
@@ -464,7 +477,7 @@ func without(list []string, v string) (out []string) {
 // lock lets one program at a time change the folder; Windows gives it back when that program ends, however it ends.
 func (s *Store) lock(name string, wait time.Duration) (func(), error) {
 	if err := os.MkdirAll(s.Root, 0o700); err != nil {
-		return nil, Error("disk")
+		return nil, disk(err)
 	}
 	path, err := windows.UTF16PtrFromString(s.path(name))
 	if err != nil {
@@ -476,7 +489,10 @@ func (s *Store) lock(name string, wait time.Duration) (func(), error) {
 			return func() { windows.CloseHandle(h) }, nil
 		}
 		if time.Now().After(end) {
-			return nil, Error("busy")
+			if errors.Is(err, windows.ERROR_SHARING_VIOLATION) {
+				return nil, Error("busy")
+			}
+			return nil, disk(err)
 		}
 	}
 }

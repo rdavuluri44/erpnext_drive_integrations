@@ -25,11 +25,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// The agreed texts (rows 8 and 10 of the screens' table). Any other text goes to the owner first.
-const (
-	textFailed   = "It did not work. Nothing was changed."
-	textNotStart = "The program could not start. Restart the PC. If it happens again, ask your administrator."
-)
+// nobodyThere is handed on to the starter when the update or the setup was not started by a person: then nobody is told
+// that an update did not come. It is no start argument, because an older starter would hand that one on to the app.
+const nobodyThere = "WC_UPDATE_QUIET"
 
 func main() {
 	windows.SetDefaultDllDirectories(windows.LOAD_LIBRARY_SEARCH_SYSTEM32) // never a library from the Downloads folder
@@ -59,15 +57,23 @@ func run(args []string) int {
 	if len(args) == 1 && args[0] == "--remove" {
 		return remove(s, self)
 	}
+	quiet := os.Getenv(nobodyThere) != ""
+	os.Unsetenv(nobodyThere)
 	if err := s.Launch(args); err != nil {
 		s.Log("start", err)
-		wcu.ShowError(textNotStart, "")
+		wcu.ShowError(wcu.StartText(err), "")
 		return 1
+	}
+	if text := wcu.KnownText(s.Left); text != "" && !quiet {
+		wcu.ShowError(text, "")
 	}
 	return 0
 }
 
 func setup(p wcu.Payload, quiet bool) int {
+	if quiet {
+		os.Setenv(nobodyThere, "1")
+	}
 	c, l, err := p.Open()
 	if err == nil && !wcu.WindowsFits() {
 		err = wcu.Error("windows_too_old")
@@ -82,7 +88,7 @@ func setup(p wcu.Payload, quiet bool) int {
 	}
 	if err != nil {
 		if !quiet {
-			wcu.ShowError(textFailed, c.Name)
+			wcu.ShowError(wcu.UpdateText(err), c.Name)
 		}
 		return 1
 	}
@@ -90,18 +96,23 @@ func setup(p wcu.Payload, quiet bool) int {
 }
 
 // update answers with one line for the app: {"result":"ready","version":"1.2.3"}, {"result":"none"} or
-// {"result":"failed","code":"..."}. The code is for the log, never for a screen.
+// {"result":"failed","code":"..."}. The code is for the log, never for a screen; the app knows the cause by how this ends
+// (wcu.ExitCode). "apply --quiet" is an update that the app installs by itself.
 func update(root string, args []string) int {
 	s := &wcu.Store{Root: root, Host: wcu.Windows{}}
 	answer := map[string]string{"result": "none"}
 	var err error
+	quiet := false
 	switch {
 	case len(args) == 1 && args[0] == "check":
 		var v string
 		if v, err = s.Check(context.Background(), wcu.Fetcher{}, time.Now()); v != "" {
 			answer = map[string]string{"result": "ready", "version": v}
 		}
-	case len(args) == 1 && args[0] == "apply":
+	case len(args) == 1 && args[0] == "apply", len(args) == 2 && args[0] == "apply" && args[1] == "--quiet":
+		if quiet = len(args) == 2; quiet {
+			os.Setenv(nobodyThere, "1")
+		}
 		err = s.Apply(10 * time.Second)
 	default:
 		return 2
@@ -111,10 +122,10 @@ func update(root string, args []string) int {
 	}
 	s.Log(args[0], err)
 	json.NewEncoder(os.Stdout).Encode(answer)
-	if err != nil {
-		return 1
+	if text := wcu.KnownText(s.Left); text != "" && !quiet { // the app has ended: it cannot say it any more
+		wcu.ShowError(text, "")
 	}
-	return 0
+	return wcu.ExitCode(err)
 }
 
 // remove hands over to a copy in the temporary folder: a running program cannot delete itself.

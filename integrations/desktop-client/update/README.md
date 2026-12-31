@@ -53,8 +53,10 @@ library used here is `golang.org/x/sys` (BSD-3-Clause), at the node's version.
 
 From `versions\<version>\` the app finds the others at `..\..\`. The app:
 - calls its neighbour `update.exe check` now and then. It answers with one line, `{"result":"none"}`,
-  `{"result":"ready","version":"1.2.3"}` or `{"result":"failed","code":"..."}`, and ends with 0, or 1 for failed;
-- calls `update.exe apply` after its own question about unsaved work, and then ends itself. After 10 seconds what is left
+  `{"result":"ready","version":"1.2.3"}` or `{"result":"failed","code":"..."}`, and ends with 0, or for failed with the cause:
+  1 none that is known, 2 the disk is full, 3 no connection, 4 damaged, 5 still open, 6 another one runs. The app shows the text by that number;
+- calls `update.exe apply` after its own question about unsaved work, and then ends itself. `update.exe apply --quiet` is the same without
+  a person who asked for it: when the update does not come, no box says so. After 10 seconds what is left
   is ended. A `failed` within 2 seconds means that nothing was changed; a later one starts the app again by itself;
 - starts both outside any job object that ends them together with the app;
 - sets its Windows id (`SetCurrentProcessExplicitAppUserModelID`) to `product`: notifications and a taskbar pin need it.
@@ -200,14 +202,17 @@ downloaded setup file says "unknown publisher" whatever is set here: only a Wind
 - **Approval:** `approval_unknown` (no phone that counts signed it), `approval_other` (signed for another list, call or
   request), `approval_damaged`, `approval_clock` (the phone's clock is more than a day wrong), `chain_broken` (the lists of
   phones do not follow from the one this PC knows)
-- **Download:** `not_https`, `redirect` (to another host), `network`, `package_missing`, `package_size`,
-  `package_checksum`, `disk`, `disk_full`
+- **Download:** `not_https`, `redirect` (to another host), `network` (no connection, or it broke off),
+  `server_wrong` (reached, but its certificate or its answer is not right), `package_missing`, `package_size`,
+  `package_checksum`, `disk`, `disk_full`, `file_in_use` (another program holds one of our files)
 - **Package:** `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`,
   `package_phones` (an update that brings other phones), `package_channel`, `other_channel` (a trial's setup file over a release, or the reverse)
 - **Settings:** `config_missing`, `config_damaged`, `config_invalid`, `config_phones`
 - **Switching:** `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned` (the folder is
   not from the package in the approved list, or that list is gone), `older`, `still_running`, `start`, `register`,
   `busy`, `not_installed`, `windows_too_old` (Windows 11 23H2 is needed), `unexpected`
+
+**The texts** for a person are in `internal/wcu/texts.go` and nowhere else in this module, with the codes that name a cause. `update.log` keeps the code.
 
 ## Tests
 
@@ -216,7 +221,7 @@ downloaded setup file says "unknown publisher" whatever is set here: only a Wind
   loses what it said it had written.
 - `tests/release.ps1`: `build.ps1` with the real node and a stand-in app; it installs nothing. `cmd/testapp` makes the stand-in's folder as the
   app's build leaves the real one, and takes a real `electron.exe` too.
-- `tests/e2e.ps1`: a real installation with a stand-in app, on GitHub's Windows only (`desktop-client-update.yml`).
+- `tests/e2e.ps1`: a real installation with a stand-in app, with a small disk that is full, a damaged setup file, a file in use, no network and a version that does not start, on GitHub's Windows only (`desktop-client-update.yml`).
 
 **What it does not protect against:** a program that runs as the same person can change this folder, as it can change
 anything of that person. And the setup file itself is not signed for Windows, which may warn about it.

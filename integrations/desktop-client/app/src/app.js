@@ -1725,12 +1725,13 @@ class App {
     if (tried && tried.good === good) return;
     if (!win.writeWhole(this.pauseFile, core.pauseTry.write({ good, until: this.away ? String(Math.floor(Date.now() / 1000) + core.STARTS_AWAY_SECONDS) : '' }))) { this.log('update: the try could not be kept, so there is none'); return; }
     this.log('update: installs while paused');
-    this.apply(() => { this.log('update: did not work'); this.faults.update(s.ready); this.forgetAway(); });
+    this.apply(() => { this.log('update: did not work'); this.faults.update(s.ready); this.forgetAway(); }, true);
   }
   // It says no within a moment (nothing ready, a damaged file); otherwise it is waiting for us to end.
-  apply(failed) {
+  // alone: nobody asked for it, so the updater shows no box either.
+  apply(failed, alone) {
     let over = false;
-    win.runQuietly(this.updater, ['apply'], () => { over = true; if (!this.state.ending) failed(); });
+    win.runQuietly(this.updater, alone ? ['apply', '--quiet'] : ['apply'], code => { over = true; if (!this.state.ending) failed(code); });
     setTimeout(() => { if (!over) this.end(); }, 2000);
   }
   // The next start is a person's own, or the window came to the front.
@@ -1752,9 +1753,9 @@ class App {
     if (s.updateState === 'working' && !ready) return;
     s.updateState = 'working';
     this.refresh();
-    const failed = () => { this.log('update: did not work'); this.faults.update(s.ready); s.updateState = 'failed'; this.refresh(); };
+    const failed = code => { this.log('update: did not work'); this.faults.update(s.ready); s.updateState = core.updateWord(code); this.refresh(); };
     if (ready) return this.apply(failed);
-    win.runQuietly(this.updater, ['check'], () => { this.readUpdateFiles(); if (s.ready) this.update(true); else failed(); });
+    win.runQuietly(this.updater, ['check'], code => { this.readUpdateFiles(); if (s.ready) this.update(true); else failed(code); });
   }
 
   quit(ask, update) {
