@@ -4,6 +4,17 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".
+- **What:** a room of version 12 is named by a hash alone, without the server's name. Sending a file there and making a task from a message answered "This is not a chat room." and "That
+  chat message cannot be found." Both kinds of names are accepted now. **Why:** version 12 is what the chat server gives new rooms on the test site.
+- **How strict:** without a server's name exactly the 43 characters of such a hash. Who may read or send is checked as before: the business system and the person must be in the room.
+  **Alternative:** accept anything after the "!"; then a wrong name is only found by asking the chat server.
+- **State:** built, not on the test site yet.
+- **Where:** `erpnext_drive_integrations/file_links/inside_rules.py`, `erpnext_drive_integrations/team_tasks/api.py`; guide `docs/guides/files-and-links.md`; tests `tests/test_chat_files.py`,
+  `tests/test_team_tasks.py`, and `integrations/chat/files-test/trial.py` in the real Element with rooms of version 10 and 12. AI-assisted by Claude Code.
+
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** "build the heading repair into the current build" and "build the rename repair together with the heading repair".

@@ -985,6 +985,16 @@ class SendOnlyToken(unittest.TestCase):
         self.assertTrue(out['ok'])
         self.assertEqual(SITE.store['Team Task'][out['name']]['responsible'], MECH)
 
+    def test_a_chat_message_is_found_in_a_room_of_any_version(self):
+        manager = {'level': next(iter(api.rules.MANAGERS))}
+        twelve = '!Ab_-' + 'x' * 39         # version 12: a hash, without a server's name
+        for room in ('!r:chat.example.com', twelve):
+            self.assertEqual(api.chat_source(manager, room, '$' + 'e' * 43)['key'], f'chat:{room}/$' + 'e' * 43)
+        for room in ('!room', twelve[:-1], twelve + 'x', twelve[:-1] + '/', twelve + '\n', None):
+            with self.assertRaises(api.rules.RuleError, msg=room) as caught:
+                api.chat_source(manager, room, '$' + 'e' * 43)
+            self.assertEqual(caught.exception.code, 'bad_value')
+
     def test_without_the_token_nothing_changes(self):
         self.token = None
         self.as_user(HEAD)
