@@ -29,6 +29,9 @@ class SourcePatches(unittest.TestCase):
         self.assertEqual(1, FOLLOW.count('+\tt.workbook.hideRowsPutBack();'))
         self.assertEqual(3, len(re.findall(r'\n\+[^\n]*this\._moveRowsPutBack\(', FOLLOW)))
 
+    def test_reapply_leaves_closed_groups_and_other_filters_alone(self):
+        self.assertIn('+\t\t\t\t\t\t\treturn inClosedGroups[row] || t._isHiddenByOtherFilter(filter, row);', FOLLOW)
+
     def test_the_table_asks_what_the_sheet_asks(self):
         self.assertIn('bIsExcludeHiddenRows(arn', STAY)
         self.assertIn('_getNoHiddenRowsArr(', STAY)

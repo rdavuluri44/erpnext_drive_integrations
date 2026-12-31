@@ -373,7 +373,7 @@ index 6221305..12f9592 100644
  			} else if (tailHiddenByOther) {
  				if (hiddenObj.h !== null) {
 diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
-index edda8bd..552f05a 100644
+index edda8bd..a5d9d50 100644
 --- a/cell/model/autofilters.js
 +++ b/cell/model/autofilters.js
 @@ -850,7 +850,25 @@
@@ -438,7 +438,7 @@ index edda8bd..552f05a 100644
  					}
  				}
  				if (turnOffHistory) {
-@@ -1423,7 +1444,23 @@
+@@ -1423,7 +1444,59 @@
  				}
  			},
  
@@ -458,24 +458,66 @@ index edda8bd..552f05a 100644
 +				});
 +			},
 +
++			// Changed by Unformat, 2026-12-31: the rows of a range that lie in a closed group; "Reapply" leaves them hidden.
++			// The button of a group is on the first row past it with a lower level: that row is marked when the group is closed.
++			_getRowsInClosedGroups: function (ref) {
++				var worksheet = this.worksheet;
++				var step = worksheet.sheetPr && false === worksheet.sheetPr.SummaryBelow ? 1 : -1;
++				var first = 1 === step ? ref.r1 : ref.r2, last = 1 === step ? ref.r2 : ref.r1;
++				var level, collapsed, closed = [], res = {};
++				var read = function (row) {
++					level = 0;
++					collapsed = false;
++					worksheet._getRowNoEmpty(row, function (rowData) {
++						if (rowData) {
++							level = rowData.getOutlineLevel() || 0;
++							collapsed = rowData.getCollapsed();
++						}
++					});
++				};
++				// a group may reach past the range
++				for (read(first); level > 0 && 0 < first && first < AscCommon.gc_nMaxRow0; read(first)) {
++					first -= step;
++				}
++				for (var row = first; 1 === step ? row <= last : row >= last; row += step) {
++					read(row);
++					for (var i = 1; i <= level; ++i) {
++						if (closed[i]) {
++							res[row] = true;
++							break;
++						}
++					}
++					for (i = level + 1; i <= AscCommonExcel.c_maxOutlineLevel; ++i) {
++						closed[i] = collapsed;
++					}
++				}
++				return res;
++			},
++
 +			reapplyAutoFilter: function (displayName, ignoreUndoRedo, opt_onlyHide) {
 +				var t = this;
  				var worksheet = this.worksheet;
  				var bUndoChanges = worksheet.workbook.bUndoChanges;
  				var bRedoChanges = worksheet.workbook.bRedoChanges;
-@@ -1454,7 +1491,10 @@
+@@ -1450,11 +1523,15 @@
+ 				//open/close rows
+ 				if ((!bUndoChanges && !bRedoChanges) || ignoreUndoRedo) {
+ 					var activeNamedSheetView = worksheet.getActiveNamedSheetViewId();
+-					var opt_columnsFilter;
++					var opt_columnsFilter, inClosedGroups;
  					if (activeNamedSheetView !== null) {
  						opt_columnsFilter = worksheet.getNvsFilterByTableName(displayName);
  					}
 -					var hiddenProps = autoFilter.setRowHidden(worksheet, null, opt_columnsFilter ? opt_columnsFilter.columnsFilter : null);
 +					var hiddenProps = autoFilter.setRowHidden(worksheet, null, opt_columnsFilter ? opt_columnsFilter.columnsFilter : null,
 +						opt_onlyHide ? null : function (row) {
-+							return t._isHiddenByOtherFilter(filter, row);
++							inClosedGroups = inClosedGroups || t._getRowsInClosedGroups(autoFilter.Ref);
++							return inClosedGroups[row] || t._isHiddenByOtherFilter(filter, row);
 +						});
  					minChangeRow = hiddenProps.minChangeRow;
  				}
  
-@@ -1645,6 +1685,11 @@
+@@ -1645,6 +1722,11 @@
  
  			// Redo
  			Redo: function (type, data) {

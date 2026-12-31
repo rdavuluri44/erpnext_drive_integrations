@@ -3921,7 +3921,8 @@ on the pinned image 26 November 2026).
      `_shiftCellsBottom`, `_sortByArray`, `_moveRange`), so menus, macros, undo, redo, a colleague's change and the server's save all come through it. Only filters whose whole width moves are
      concerned; a filter beside keeps its rows. A hidden record that goes away gets a normal "show row" change first, so that undo hides it again;
   2. a new sheet row starts without either mark (`_insertRowsBefore`); a colleague in the same view did not see it;
-  3. "Reapply" shows the rows that match again, and not only hides the others; rows that a filter beside hides stay hidden;
+  3. "Reapply" shows the rows that match again, and not only hides the others. That includes a row hidden by hand inside the filter: the editor has one mark for both, and shows it too when the word is given again; before, "Reapply" left it hidden.
+     Rows that a filter beside hides and rows in a closed group stay hidden (a group whose last row a filter hides counts as closed, as its button shows). "Remove duplicates" shows and hides as before;
   4. OFFICE-19 in the source, in place of `LEFT_CHANGES`;
   5. rows that an undo puts back: `Worksheet.setRowsPutBack` remembers them, `Workbook.hideRowsPutBack` hides those that their filter hides, once all values are in (`CHistory.UndoRedoEnd`): for
      each person by his own filter, and in Default. Used only by the repair of Undo (`40-undo-own-step.patch`); without it nothing calls the first and the second does nothing. It only hides, so a row

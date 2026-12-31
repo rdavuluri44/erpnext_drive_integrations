@@ -843,16 +843,29 @@ def many(code, left):
 
 
 def hand(ask):
-    """Rows hidden by hand, or in a closed group, inside a filter: what do Reapply and the filter given again do with them?"""
+    """A row hidden by hand inside a filter: Reapply shows it, as the filter given again always did."""
     a, _ = two(None, None)
     a.only('C1', 'y')
     a.at('A4', '()=>{Asc.editor.asc_hideRows()}')
     ask('row 4 hidden by hand', a.seen(), '1 5 7')
     a.go('A1')
     a.again()
-    ask('Reapply', a.seen(), '1 5 7')
+    ask('Reapply shows every row that matches', a.seen(), '1 3 5 7')
+    a.at('A4', '()=>{Asc.editor.asc_hideRows()}')
     a.only('C1', 'y')
-    ask('NOTE the same word given again', a.seen(), '')
+    ask('hidden again, the same word given again', a.seen(), '1 3 5 7')
+
+
+def outside(ask):
+    a, _ = two('View1', None)
+    a.only('C1', 'y')
+    for row in ('A10', 'A12'):
+        a.at(row, '()=>{Asc.editor.asc_hideRows()}')
+    ask('rows 10 and 12, under the table, hidden by hand', a.seen(first=9, last=14), '- - -')
+    a.go('A1')
+    a.again()
+    ask('Reapply: the rows under the table', a.seen(first=9, last=14), '- - -')
+    ask('and in it', a.seen(), '1 3 5 7')
 
 
 def group(ask):
@@ -863,14 +876,17 @@ def group(ask):
     ask('rows 4 and 5 in a closed group', a.seen(), '1 5 7')
     a.go('A1')
     a.again()
-    ask('Reapply', a.seen(), '1 5 7')
-    a.only('C1', 'y')
-    ask('NOTE the same word given again', a.seen(), '')
+    ask('Reapply leaves the group closed', a.seen(), '1 5 7')
+    a.at('A4:A6', '()=>{Asc.editor.asc_changeGroupDetails(true)}')
+    ask('the group opened', a.seen(), None)
+    a.go('A1')
+    a.again()
+    ask('Reapply with the group open', a.seen(), '1 3 5 7')
 
 
 PARTS = {
     'speed': {'Delete > Row': many(DELETE, '1'), 'Delete > Entire row': many(ENTIRE, '1')},
-    'hand': {'by hand': hand, 'closed group': group},
+    'again': {'hidden by hand': hand, 'closed group': group, 'outside the filter': outside},
     'one': {'delete in Default': alone(False, DELETE, '1 5 7', 8), 'delete in a view': alone(True, DELETE, '1 5 7', 8),
             'add in Default': alone(False, ABOVE, '1 - 3 5 7', 10), 'add in a view': alone(True, ABOVE, '1 - 3 5 7', 10)},
     'two': {'same view': together('View1', 'View1', 'y', 'y'), 'Default and a view': together(None, 'View1', 'y', 'x'),
@@ -944,7 +960,7 @@ def main(part, ground, names=()):
     if in_log() != before:
         failed.append("the server's log has a changesError")
     print('RESULT', part, 'wrong: ' + '; '.join(failed) if failed else 'all right', flush=True)
-    if part in ('near', 'speed', 'hand'):
+    if part in ('near', 'speed'):
         return 0
     return int(bool(failed)) if ground == 'ours' else int(not failed)
 
