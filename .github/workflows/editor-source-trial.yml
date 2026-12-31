@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['p61/editor-patch-a']
-    paths: ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/source_trial.py']
+    paths: ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/source_trial.py', 'integrations/onlyoffice/table_trial.py', 'integrations/onlyoffice/filter_trial.py']
 permissions:
   contents: read
   actions: read
@@ -60,8 +60,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [image, built]
-        part: [cases, speed]
+        # built: with our repairs, everything must be right. image: untouched, the faults must show.
+        way: [built]
+        part: [clean, view, made, heading, rename, page, stress, speed]
+        include:
+          - {way: image, part: fault}
+          - {way: image, part: heading-fault}
+          - {way: image, part: rename-fault}
+          - {way: image, part: speed}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -87,7 +93,7 @@ jobs:
           docker pull -q "$IMAGE"; mkdir -p "$RUNNER_TEMP/built"
           DS=/var/www/onlyoffice/documentserver
           START="python3 /opt/cloud/build_cell.py put /opt/built || exit 9"; [ "$WAY" != image ] || START=true
-          PAGE=(-v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro"); [ "$PART" != stress ] || PAGE=()
+          PAGE=(-v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro")
           docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 \
             -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
             -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
@@ -102,12 +108,14 @@ jobs:
       - name: Trial
         env:
           PART: ${{ matrix.part }}
-          GROUND: untouched
         run: |
           PY="$RUNNER_TEMP/page/bin/python -u integrations/onlyoffice"
           case "$PART" in
-            stress) $PY/stress_trial.py random 7 14 ;;
-            *) $PY/source_trial.py "$PART" ;;
+            stress) $PY/stress_trial.py fixed ;;
+            page) $PY/page_trial.py ordinary ;;
+            speed) $PY/source_trial.py speed ;;
+            heading*|rename*) $PY/table_trial.py "$PART" ;;
+            *) $PY/filter_trial.py "$PART" ;;
           esac
       - name: What the server noted
         if: always()

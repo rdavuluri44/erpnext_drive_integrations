@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Is an editor built from the public source the same as the image's own? (P61) Made-up workbooks, on GitHub only (`editor-source-trial.yml`).
+"""How fast is an editor built from the public source beside the image's own? (P61) Made-up workbooks, on GitHub only (`editor-source-trial.yml`).
 
-    source_trial.py cases    the same cases on an editor without any correction, each answer printed: to be laid beside another editor's
     source_trial.py speed    opening (first time, then from the browser's store), 5,000 rows, memory, the server's save
 """
 import io
@@ -15,12 +14,7 @@ from http.server import ThreadingHTTPServer
 import openpyxl
 
 import filter_trial as t
-import table_trial
 
-CASES = {**{'clean: ' + k: t.OURS['clean'][k] for k in ('two people at once', 'filtered by words, a view made from it', 'loaded again in the open tab')},
-         **{'view: ' + k: t.OURS['view'][k] for k in ('a plain range', 'the view has no entry', 'a stored sort rule')},
-         **{'fault: ' + k: t.FAULT[k] for k in ('in the own view', 'harmless errors', 'filtered by words, a view made from it')},
-         **{'heading: ' + k: v for k, v in table_trial.CASES['heading-fault'].items()}}
 LOADED = '()=>!!(window.Asc&&Asc.editor&&Asc.editor.asc_getWorksheetsCount&&Asc.editor.asc_getWorksheetsCount()>1)'
 
 
@@ -39,7 +33,7 @@ def large(rows=5000):
 
 
 def opened(where, ident):
-    page, sizes = where.new_page(viewport={'width': 1500, 'height': 900}), {}
+    page, sizes = where.new_page(), {}
 
     def came(r):
         if '/cell/sdk-all' in r.url:
@@ -61,7 +55,7 @@ def opened(where, ident):
 def speed(browser):
     first, again, seen = [], [], {}
     for n in range(4):
-        where = browser.new_context()
+        where = browser.new_context(viewport={'width': 1500, 'height': 900})
         for kind, times in (('first', first), ('again', again)):
             ident = f'speed{n}{kind}'
             t.FILES[ident] = t.book()
@@ -75,7 +69,7 @@ def speed(browser):
     seen.update({'opened the first time, s': first, 'first, middle': statistics.median(first[1:]),
                  'opened again, s': again, 'again, middle': statistics.median(again[1:])})
     t.FILES['large'] = large()
-    page, frame, seen['5,000 rows opened, s'], _ = opened(browser, 'large')
+    page, frame, seen['5,000 rows opened, s'], _ = opened(browser.new_context(viewport={'width': 1500, 'height': 900}), 'large')
     page.wait_for_timeout(8000)
 
     def run(code):
@@ -95,8 +89,6 @@ def speed(browser):
 
 
 if __name__ == '__main__':
-    if sys.argv[1] == 'cases':
-        sys.exit(t.main('source-fault', CASES))
     from playwright.sync_api import sync_playwright
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), t.Host).serve_forever, daemon=True).start()
     with sync_playwright() as p:

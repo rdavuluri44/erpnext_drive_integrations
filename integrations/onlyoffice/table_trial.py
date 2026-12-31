@@ -320,8 +320,11 @@ RIGHT = lambda s: whole(s)
 
 # ---- a table renamed (OFFICE-21) ------------------------------------------------------------------------------------------------
 
-STATE = """()=>{const s=Object.values(Asc.editor.getJsApi().GetActiveSheet()).find(x=>x&&typeof x==='object'&&Array.isArray(x.$e)&&'gf' in x);
-  if(!s)return 'no sheet found';return {tables:s.$e.map(t=>t.Cp),views:Object.fromEntries((s.SQ||[]).map(v=>[v.name,(v.vT||[]).map(f=>f.Vp+': '+(f.wB||[]).length)]))}}"""
+# What the views of the sheet hold. The names inside the editor change with every build, so they are found by what they are: a view has one list (its
+# filters), a filter has one list (its columns) and, beside its own number in braces, one text: the table's name.
+INSIDE = """const list=o=>Object.keys(o).find(k=>Array.isArray(o[k])),table=f=>Object.keys(f).find(k=>typeof f[k]==='string'&&f[k][0]!=='{');"""
+STATE = "()=>{" + INSIDE + """const e=Asc.editor,t=e.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.All).filter(n=>n.asc_getType()===Asc.c_oAscDefNameType.table);
+  return {tables:t.map(n=>n.asc_getName()).sort(),views:Object.fromEntries(e.asc_getNamedSheetViews().map(v=>[v.asc_getName(),v[list(v)].map(f=>f[table(f)]+': '+f[list(f)].length)]))}}"""
 WINDOW = """()=>{const d=document.querySelector('.filter-dlg.autofilter');if(!d)return 'no window';
   const words=[...document.querySelectorAll('#id-dlg-filter-values .item')].map(e=>e.innerText.trim().split('\\n')[0]).filter(Boolean).slice(1);
   const clear=[...d.querySelectorAll('li a')].filter(e=>/^clear/i.test(e.textContent.trim())).map(e=>e.className+' '+e.parentElement.className);
@@ -473,8 +476,7 @@ def leftover(browser, name):
     v.go('J104')
     v.js('()=>{Asc.editor.asc_changeDisplayNameTable(Asc.editor.asc_getCellInfo().asc_getFormatTableInfo().asc_getTableName(),"Other")}', wait=4)
     v.filter()
-    v.js("""()=>{const s=Object.values(Asc.editor.getJsApi().GetActiveSheet()).find(x=>x&&typeof x==='object'&&Array.isArray(x.$e)&&'gf' in x);
-      for(const w of s.SQ){const f=w.vT.find(f=>f.Vp==='Data').clone();f.Vp='Old';w.vT.unshift(f)}}""")
+    v.js("()=>{" + INSIDE + """for(const w of Asc.editor.asc_getNamedSheetViews()){const all=w[list(w)],f=all.find(f=>f[table(f)]==='Data').clone();f[table(f)]='Old';all.unshift(f)}}""")
     v.js('(n)=>{Asc.editor.asc_changeDisplayNameTable("Data",n)}', 'Other', wait=4)      # a live table's name: ONLYOFFICE refuses
     seen['a name in use'] = [v.js(STATE), v.window()]
     v.js('()=>{Asc.editor.asc_changeDisplayNameTable("Other","Old")}', wait=4)

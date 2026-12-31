@@ -670,9 +670,9 @@ def three_steps(together):
                            and not s['windows'] and not s['errors'] and s['file']['H5'] == 'before' and s['file']['default filter'] == [])
 
 
-# The rows and columns of the sheet's own range filter, by this build's short names; null without one.
-RANGE = """()=>{const s=Object.values(Asc.editor.getJsApi().GetActiveSheet()).find(x=>x&&typeof x==='object'&&Array.isArray(x.$e)&&'gf' in x);
-  if(!s)return 'no sheet found';return s.gf&&[s.gf.zb.r1,s.gf.zb.ka,s.gf.zb.sa]}"""
+# The first row and the columns of the sheet's own range filter, counted from 0; null without one.
+RANGE = """()=>{const r=Asc.editor.getJsApi().GetActiveSheet().AutoFilter.GetRange();if(!r)return null;
+  const [a,b]=r.GetAddress(false,false).split(':').map(x=>/([A-Z]+)(\\d+)$/.exec(x)),n=x=>[...x].reduce((s,c)=>s*26+c.charCodeAt(0)-64,0)-1;return [+a[2]-1,n(a[1]),n(b[1])]}"""
 
 
 def hidden_by_hand(browser, name):
