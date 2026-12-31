@@ -2,10 +2,12 @@
 """Where does the time go when many separate table rows are deleted at once (P61, OFFICE-23)? Made-up workbooks, a throwaway editor on this machine.
 
     pace_trial.py MAPS KIND/COMMAND/BLOCKS[/profile] ...     MAPS: the folder with the source maps of the build, or -
-        KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none); COMMAND row or entire
+        KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none),
+        inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row or entire
 """
 import bisect
 import collections
+import io
 import json
 import re
 import sys
@@ -13,6 +15,9 @@ import threading
 import time
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+
+import openpyxl
+from openpyxl.worksheet.table import Table
 
 import follow_trial as t
 
@@ -81,8 +86,25 @@ def spent(profile, maps, who):
                 print(f'      {us / 1000:8.0f}  {name}')
 
 
+def book(kind, rows=5000):
+    if kind not in ('inside', 'named', 'sums'):
+        return t.book(kind, rows=rows)
+    b = openpyxl.Workbook()
+    s = b.active
+    for n in range(rows + 1):
+        s.append([n, 'name%d' % n, 'xy'[n % 2]] if n else ['No', 'Name', 'Town'])
+        if kind != 'sums':
+            s[f'D{n + 1}'] = 'Twice' if not n else '=A%d*2' % (n + 1) if kind == 'inside' else '=Data[[#This Row],[No]]*2'
+    s.add_table(Table(displayName='Data', ref=f"A1:{'C' if kind == 'sums' else 'D'}{rows + 1}"))
+    for n in range(10) if kind == 'sums' else ():
+        s[f'G{n + 1}'] = '=SUM(Data[No])+%d' % n if n % 2 else '=SUM(A2:A%d)+%d' % (rows + 1, n)
+    out = io.BytesIO()
+    b.save(out)
+    t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+
+
 def one(kind, command, blocks, maps, look):
-    t.book(kind, rows=5000)
+    book(kind)
     a, b = t.Person('A'), t.Person('B')
     a.only('C1', 'y')
     b.p.wait_for_timeout(3000)

@@ -57,10 +57,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {way: ours, part: own/row/1 own/row/10 own/row/100 own/row/500 own/row/1000 own/row/2499}
-          - {way: ours, part: own/entire/1 own/entire/100 own/entire/1000 own/entire/2499 table/row/1 table/row/100 table/row/1000 table/row/2499}
-          - {way: ours, part: own/row/2499/profile table/row/2499/profile}
-          - {way: ours, part: own/row/1000/profile own/entire/2499/profile}
+          - {way: ours, part: inside/row/1 inside/row/100 inside/row/1000 inside/row/2499 inside/entire/1000 inside/entire/2499}
+          - {way: ours, part: named/row/1 named/row/100 named/row/1000 named/row/2499 named/entire/1000 named/entire/2499}
+          - {way: ours, part: sums/row/1000 sums/row/2499 sums/entire/2499 inside/row/1000/profile named/row/1000/profile}
     env:
       WAY: ${{ matrix.way }}
       PART: ${{ matrix.part }}
