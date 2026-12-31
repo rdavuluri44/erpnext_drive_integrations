@@ -186,5 +186,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p 'source-*' -D all
-          python3 integrations/onlyoffice/faults.py table --start all/source-ours-start/start.txt all/*/faults-*.json && right=0 || right=1
+          python3 integrations/onlyoffice/faults.py --start all/source-ours-start/start.txt table all/*/faults-*.json && right=0 || right=1
           cat out/faults.md >> "$GITHUB_STEP_SUMMARY"; exit $right

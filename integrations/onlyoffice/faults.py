@@ -317,7 +317,7 @@ def main():
     parser.add_argument('--kit', default=str(HERE / 'editor'))
     parser.add_argument('--only', action='append', default=[], choices=list(FAULTS))
     parser.add_argument('--untouched', action='store_true')
-    parser.add_argument('--start', help='with table: the lines start_trial.py printed; missing or red turns the table red')
+    parser.add_argument('--start', help='before table: the lines start_trial.py printed; missing or red turns the table red')
     asked = parser.parse_args()
     what, rest = asked.what[:1], asked.what[1:]
     if what == ['table']:
