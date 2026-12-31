@@ -2,7 +2,8 @@
 """Does a copy of the workbook, on which the editor works out formulas, leave the real one alone? (P61, OFFICE-33) Made-up workbooks, on GitHub only.
 
     copy_trial.py PART     PART: copies (two people at the same moment), copies-undo (the own Undo with two people, only with our build),
-                           typed (a formula typed while somebody else deletes the cells it looks at; ONLYOFFICE's own fault, not repaired by us)
+                           typed (a formula typed while somebody else deletes the cells it looks at; ONLYOFFICE's own fault, not repaired by us),
+                           renamed (a table's heading renamed while somebody else puts a row or a column in before the table)
 
 A table "Data" of eight records, and formulas under it, outside its rows and columns, that use its name. After each step: what the formulas show for
 both, a formula typed newly, the range behind the table's name, where two comments stand, and the saved file.
@@ -209,7 +210,45 @@ def headed(pushed):
     return steps
 
 
+def renamed(what, first):
+    """B gives the table's last heading another word while A puts a whole row above the table, or a whole column left of it. first: whose change the server
+    gets first, the other's page has it before its own is on its way; None: one after the other. Is it the same column for both, and in the file?"""
+    def steps(ask):
+        a, b = open_book()
+        heading, formula, free = ('C2', 'H22', 'L25') if what == 'row' else ('D1', 'I21', 'M25')
+        put = t.ROW if what == 'row' else '()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)}'
+        late = {'word': a, what: b}.get(first)
+        if late:
+            late.slow = True
+        for x in ((a, b) if late is a else (b, a)):              # the late one first: its change is made before the other's is there
+            a.at('A1', put) if x is a else b.type('C1', 'City')
+            if not late:
+                a.p.wait_for_timeout(5000)
+        a.p.wait_for_timeout(6000)
+        if late:
+            ask('it was on its way', late.arrive() > 0, True)
+        for who, x in (('A', a), ('B', b)):
+            ask(f'the heading: {who}', x.shows([heading]), 'City')
+            ask(f'the formula that names the column: {who}', x.texts([formula]), ['=COUNTA(Data[City])'])
+            ask(f'what it shows: {who}', x.shows([formula]), '8')
+        a.type(free, '=COUNTA(Data[City])+100')
+        a.p.wait_for_timeout(4000)
+        for who, x in (('A', a), ('B', b)):
+            ask(f'one typed now by A: {who}', x.shows([free]), '108')
+        t.saved()
+        with_values, with_texts = (openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only).worksheets[0] for only in (True, False))
+        data = with_texts.tables['Data']
+        ask('saved: the table', data.ref, 'A2:C10' if what == 'row' else 'B1:D9')
+        ask('saved: the columns of the table', [c.name for c in data.tableColumns], ['No', 'Name', 'City'])
+        ask('saved: the headings in the cells', [c.value for c in with_texts[data.ref][0]], ['No', 'Name', 'City'])
+        ask('saved: the formulas', [with_texts[c].value for c in (formula, free)], ['=COUNTA(Data[City])', '=COUNTA(Data[City])+100'])
+        ask('saved: what they show', [str(with_values[c].value) for c in (formula, free)], ['8', '108'])
+    return steps
+
+
 t.PARTS.update({
+    'renamed': {f"a heading renamed, a {what} put in before the table: {words}": renamed(what, first) for what in ('row', 'column')
+                for first, words in ((None, 'one after the other'), (what, f'at once, the {what} arrives first'), ('word', 'at once, the word arrives first'))},
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),
                'a table column deleted while the other types, the typing first': at_once('column', 'B')},

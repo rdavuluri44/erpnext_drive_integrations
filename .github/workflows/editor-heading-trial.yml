@@ -1,0 +1,48 @@
+# A table's heading renamed while somebody else puts a row or a column in before the table (P61): the untouched image, and our build as it was made by the
+# copy trial of c353346f3. Made-up workbooks, no server of ours. Not for joining.
+name: Editor heading trial
+on:
+  workflow_dispatch:
+  push:
+    branches: ['p61/editor-heading-trial']
+    paths: ['.github/workflows/editor-heading-trial.yml', 'integrations/onlyoffice/copy_trial.py']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include: [{way: image, part: renamed}, {way: ours, part: renamed}]
+    env:
+      WAY: ${{ matrix.way }}
+      PART: ${{ matrix.part }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52984824611 -R "$GITHUB_REPOSITORY" -n kits -D "$RUNNER_TEMP/kits"
+      - name: A browser, and a library that writes the made-up workbook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - name: Trial
+        run: |
+          IN=integrations/onlyoffice; PY="$RUNNER_TEMP/page/bin/python -u"
+          if [ "$WAY" = image ]; then $PY $IN/faults.py start image-bare; else $PY $IN/faults.py --kit "$RUNNER_TEMP/kits/$WAY" start ours-bare; fi
+          $PY $IN/copy_trial.py "$PART"
+      - name: What the server noted
+        if: always()
+        run: |
+          docker exec editor cat /var/log/onlyoffice/documentserver/docservice/out.log | grep -E "ERROR|TypeError|undoOwnStep" | cut -c1-600 | tail -20 || true
