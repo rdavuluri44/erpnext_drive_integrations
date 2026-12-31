@@ -903,6 +903,52 @@
           "result": "posted; no existing report found (searched \"conditional formatting\" in titles, and with delete, rows, range, shift); Excel 2021 tried with the same steps: right"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-renamed-heading-shift",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4064",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "A table heading or total label typed while another user's new row or column comes in before the table leaves wrong column names or a missing label in the saved file (our correction OFFICE-36)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-36"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T15:59:35Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; seen on 10.0.0 only, 10.0.5.68 and 10.1.0.7 not tried"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-table-formula-zero",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4067",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "A formula with a structured reference shows 0 after a column or rows are inserted before the table, also in the saved file (our correction OFFICE-23)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-23"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T17:45:39Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; seen on 10.0.0 only, 10.0.5.68 and 10.1.0.7 not tried; #4012 is near, but another fault"
+        }
+      ]
     }
   ]
 }

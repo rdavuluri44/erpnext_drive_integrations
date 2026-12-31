@@ -39,7 +39,7 @@ FAULTS = {
     'OFFICE-20': ('a table whose file spells out its heading row: the heading is sorted along', ((TABLE, 'heading'),), ()),
     'OFFICE-21': ('a table renamed while views filter it: the filter cannot be cleared', ((TABLE, 'rename'),), ()),
     'OFFICE-22': ('hidden rows do not follow their records', ((FOLLOW, 'one'), (FOLLOW, 'two'), (FOLLOW, 'more'), (FOLLOW, 'again'), (FOLLOW, 'large')), ()),
-    'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'),), ()),
+    'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'), (COPY, 'moved')), ()),
     'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes'), (LOCK, 'locks'), (LOCK, 'asked')), ()),
     'OFFICE-27': ('a column left without a filter in a view, two views of one name, or a name too long: Excel refuses the saved file', ((FILTER, 'excel'),), ()),
     'OFFICE-32': ('a deleted view brought back, or a sheet copied: the view holds its tables twice', ((FILTER, 'excel'),),
@@ -49,6 +49,7 @@ FAULTS = {
     'OFFICE-29': ('several views deleted at once: wrong ones go', ((FILTER, 'several'),), ()),
     'OFFICE-30': ('a drop-down list looks at the wrong cells after rows or columns were deleted', ((LOCK, 'sources'),), ()),
     'OFFICE-33': ("a copy of the workbook changes the real one's name of a table", ((COPY, 'copies'), (COPY, 'copies-undo')), ()),
+    'OFFICE-36': ('a heading gets another word while a column comes in before the table: the next column gets it', ((COPY, 'renamed'), (COPY, 'renamed-old')), ()),
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
 # Faults we know and do not repair yet: always a line of the table, never tried here, no reason for a red round. When the repair joins, its line moves up to FAULTS.
@@ -65,7 +66,7 @@ START = ('OFFICE-37', 'a file stays grey when some of the editor\'s scripts come
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 15, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
          (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 38, (LOCK, 'asked'): 41, (LOCK, 'sources'): 54,
-         (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6}
+         (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 12, (COPY, 'renamed-old'): 2, (COPY, 'moved'): 7}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
 BARE = (FOLLOW, UNDO, LOCK, COPY)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
@@ -152,7 +153,7 @@ def closing(lines, part, code):
 
 
 def published(image):
-    """The image's own two files in a folder: undo_trial.py gives them to the one person whose tab is older than the server."""
+    """The image's own two files in a folder: two trials give them to the one person whose tab is older than the server."""
     folder = Path('out/published').resolve()
     folder.mkdir(parents=True, exist_ok=True)
     made = docker('create', image)
@@ -164,7 +165,8 @@ def published(image):
 
 def answers(script, part, image):
     given = [part] + (['ours'] if script == FOLLOW else [])
-    environ = {**os.environ, **({'PUBLISHED_SCRIPT': published(image)} if (script, part) == (UNDO, 'more') else {})}
+    older = {(UNDO, 'more'): 'PUBLISHED_SCRIPT', (COPY, 'renamed-old'): 'OLD_KIT'}.get((script, part))
+    environ = {**os.environ, **({older: published(image)} if older else {})}
     run = subprocess.Popen([sys.executable, '-u', str(HERE / script), *given], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environ, text=True, encoding='utf-8', errors='replace')
     lines = []
     for line in run.stdout:

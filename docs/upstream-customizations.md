@@ -3954,6 +3954,11 @@ on the pinned image 26 November 2026).
 - **How:** `integrations/onlyoffice/source/15-hidden-rows-stay.patch`: `WorksheetView.af_deleteCellsInTable` asks the same question as the sheet's command (`bIsExcludeHiddenRows`) and deletes only the
   rows that show, in one step. As there, a row hidden by hand or in a closed group also stays, but only while a filter is on. A macro that names cells gets exactly these cells, as before.
   A table that becomes longer or shorter now calls only the formulas that name it (`DependencyGraph.tableListeners`); before, every formula pointing at any cell of the table was built again for each block of rows.
+- **It also repairs a wrong sum (ONLYOFFICE's own):** a formula that names a table's column (`=SUM(Data[No])`) is told of the table's new place only if its old cells still touch the table there. A column put
+  in before the table, or ten rows above it, left the sum of the first column at 0, on the page and in the saved file, one person alone. With this patch such a formula is found by the table's name.
+  `copy_trial.py`, part `moved`, run 53007027472, 31 December 2026, untouched image: one column hits the first column's formula, three columns or ten rows all three, one row none. The 0 is in the saved
+  file and still there when it is opened again; a number that changes then repairs the formula of its own column only. With ours every number was right (the run is red all the same: it expected `Data` where the
+  editor writes `Data[]`, the whole table; Excel LTSC 2021 opens that spelling without a complaint). Reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4067.
 - **The change record:** same form; one record for each block of rows.
 - **Time and limit (measured 31 December 2026, 5,000 records with a formula beside each, 2,499 separate rows deleted at once, two people, one run):** the table's "Row" shows after 11 seconds for the one and 21 for the
   other; the editor is busy for 11.9 and 8.2 seconds (10.8 and 7.9 when the formula reads the record under its own). "Entire row": busy for 1.9 and 2.0 (2.1 and 2.2). All formulas and records were right, in the saved file too.
@@ -4044,7 +4049,7 @@ on the pinned image 26 November 2026).
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
 - **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27, 29, 32, 35),
-  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `46-heading-stays` (OFFICE-36), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
   a revision without them, built without that patch, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
@@ -4271,6 +4276,29 @@ on the pinned image 26 November 2026).
 - **Tests:** `filter_trial.py`, part `excel`, the last two cases (the second guards that a table still gets its buttons back, and that a filter by a cell's value still moves to another list); and every workbook a trial saves is looked at (`filter_trial.look_at`).
 - **Upgrade:** **re-apply** (part of patch 20). **Upstream:** not reported yet. **To retire:** yes, when a release passes the case by itself.
 
+### OFFICE-36 A heading gets another word while a column comes in before the table: the next column gets it (31 December 2026; re-apply)
+
+- **What and why:** two people in one workbook. One gives a table's heading another word; before that is sent, the other's new column left of the table comes in. The word stood in the right cell, but the
+  table's own list of column names, on the other's page and in the saved file, had it one column too far left: headings No, Name, City, and the table's columns No, City, Town. Formulas that name a
+  column then look at another one.
+- **Cause (ONLYOFFICE's own):** a change that is not sent yet is moved along with what came in (`applyCollaborative`). `UndoRedoData_AutoFilter` moves its `activeCells`, but not `nRow` and `nCol`, the cell of
+  the heading or of the total.
+- **How:** `integrations/onlyoffice/source/46-heading-stays.patch` (`cell/model/UndoRedo.js`, one place): these two go along as well.
+- **Second cause, in the formulas (ONLYOFFICE's own, reported by somebody else as https://github.com/ONLYOFFICE/DocumentServer/issues/4012, answered as repaired for a coming version):** a formula keeps the
+  number of the column it names beside the name. A new column inside the table changes the numbers, and the formula's stayed as it was (`cStrucTable.changeTableRef`). The next heading that got another word
+  gave such a formula the name of the column that had its old number by then: `Data[Town]` became `Data[Column1]`. One person alone is enough. The same patch looks the number up again by the name
+  (`cell/model/FormulaObjects/parserFormula.js`). **This part goes when a release has their own repair of 4012**; the rest of patch 46 stays until 4064 is repaired as well.
+- **The change record:** the same fields; only the numbers are other ones, in the case that was wrong. A page with the script of before reads it. What such a page sends itself is as wrong as before.
+- **Tests:** `copy_trial.py`, part `renamed`: a heading and a total, a row and a column, each in both orders; both pages, the table in the saved file. Part `renamed-old`: one page with the script of before (`faults.py` takes the untouched image's).
+  Four more cases: a column put in exactly at the heading; two tables side by side; both people looking at another sheet; an undo while the word is being saved, which the editor passes over, and a
+  second one after it. Run 53002438690: tables side by side and the other sheet are right with ours; the other two showed the second cause above and an undo that depended on the moment, now held by the trial.
+  Run 53006798695, 31 December 2026: all twelve cases of `renamed` right with ours, eight wrong on the untouched image. The undo of a changed heading with two people in the file is refused with the notice.
+  A column put in inside the table leaves the cell of its heading empty, while the table in the file calls it Column1 with ours.
+  Run 52988624927, 31 December 2026: on the untouched image the four cases where the word is sent last are wrong, the other four right; with the repair all eight are right, and
+  both cases with an older page. With a row, the untouched image kept the old name Town, and the other person could not use the new one in a formula. The total stood right in the cells on both pages;
+  only the table's own label in the file was missing (an empty one in the column to the left, when a column came in).
+- **Upgrade:** **re-apply**. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4064. **To retire:** yes, when a release passes the part `renamed` by itself.
+
 ### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
 
 | Fault | How we know |
@@ -4279,7 +4307,7 @@ on the pinned image 26 November 2026).
 | Something is pasted over the first cells of a drop-down list or condition, or it is taken away from them (`CDataValidations.clear`): its text is not written anew for the cell that is the first one now, so a source without `$` is off for the cells that keep it | only read in the code |
 | A drop-down list is cut to a place that overlaps its old one (`_moveDataValidation` empties the new place first): cells lose the list | only read in the code |
 | Rows are deleted while hidden rows between them stay: drop-down lists below move by the whole range instead of by the rows that went | only read in the code |
-| A table's heading is given another word, and before that is sent a colleague's new column left of the table comes in: the word goes out with the old column number (`UndoRedoData_AutoFilter.applyCollaborative` moves `activeCells`, not `nRow` and `nCol`). In the colleague's page and in the saved file the column next to it gets the name: headings No, Name, City, but the table's columns No, City, Town. The change of a total row is sent the same way | seen, in the untouched image and in our build alike (`copy_trial.py`, part `renamed`, branch `p61/editor-heading-trial`); a row put in above and the total row only read in the code |
+| A table that is made in the editor stands in the saved file as `$A$1:$B$5`, also its filter; Excel writes `A1:B5` | seen, the same in the untouched image and in our build (run 52988624927); Excel opened both files on 31 December 2026 without a repair note, table at A1:B5: nothing to report |
 | A renamed heading that comes in from a colleague is moved along with one's own unsent rows and columns (`UndoRedoAutoFilters.UndoRedo` writes `nRow` and `nCol` into the record itself, and asks the real workbook also when it works on a copy). If it were tried on a copy first, it would be moved twice | only read in the code; it does not happen today, because one's own unsent changes are passed over there (OFFICE-33). Tried in both orders with a row and a column: the name lands right. Look again when that is repaired |
 | A renamed or new heading is tried on a copy of the workbook (`autofilters._getColumnName`): the copy takes its own language's word for "Column", not the one in the record. Only the copy's own headings differ | only read in the code |
 | One person types a formula while another deletes a row above the cells it names: the other person's page keeps the old references, and the saved file too when the deletion reached the server first | seen with two people on the untouched image; https://github.com/ONLYOFFICE/DocumentServer/issues/4063 |
