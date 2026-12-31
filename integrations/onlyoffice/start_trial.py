@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Does a file open whichever of the editor's scripts come first (P61, register OFFICE-37)? Written with AI assistance (Claude). In Chrome, on an editor that runs on this computer (faults.py start).
 
-    start_trial.py [ROUNDS]     each of the four editors: every part others build on comes last once, then openings with some of the scripts in
+    start_trial.py [ROUNDS]     spreadsheet, text, presentation and PDF editor: every part others build on comes last once, then openings with some of the scripts in
                                 the cache of the editor's own service worker, as people have it, and the others over the network: three times all but one of those
-                                parts, and ROUNDS times (4) a chosen lot. Ends with 1 when a file did not open.
+                                parts, and ROUNDS times (4) a chosen lot. Then what `others` does. Ends with 1 when a file did not open.
+    start_trial.py others       only this: an empty PDF form to fill in and the phone's view of three files, opened once each
     start_trial.py kit FOLDER   a folder for `faults.py start ours --kit FOLDER`: our files of the start, with the image's own spreadsheet script
 
 It takes the example names on the runner itself, as versions_trial.py does, and needs what that one needs.
@@ -15,7 +16,9 @@ import random
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -28,6 +31,11 @@ const cache=await caches.open(name),all=(await cache.keys()).filter(r=>/web-apps
 for(const r of all)if(!keep.includes(r.url))await cache.delete(r);return (await cache.keys()).filter(r=>/web-apps/.test(r.url)&&/\\.js(\\?|$)/.test(r.url)).length}"""
 PDF = (b'%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n'
        b'3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 300]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n')
+
+# a page that opens one file without Drive: which editor and which view is the page's own choice there
+PAGE = """<!DOCTYPE html><body style="margin:0;height:100vh"><div id="e"></div><script src="http://localhost:8080/web-apps/apps/api/documents/api.js"></script><script>
+new DocsAPI.DocEditor("e",Object.assign(%s,{width:"100%%",height:"100%%",events:{onDocumentReady(){window.ready=1},onError(e){window.wrong=JSON.stringify(e.data)}}}))</script>"""
+FILES = {}
 
 
 def kit(folder):
@@ -114,26 +122,77 @@ def filled(p, ident, judge):
     raise RuntimeError(f'the cache did not fill: {len(names)}')
 
 
+class Host(BaseHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+    def do_GET(self):
+        body = FILES.get(self.path.strip('/'), b'')
+        self.send_response(200 if body else 404)
+        self.send_header('Content-Type', 'text/html' if self.path.endswith('.html') else 'application/octet-stream')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers['Content-Length']))
+        FILES['said'] = b'{"error":0}'
+        self.path = '/said'
+        self.do_GET()
+
+
+def others(v, play, judge):
+    """What Drive's list does not open here: which page of the editor came, and did it say that the file is ready? No drawing: we have none that the editor takes."""
+    threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
+    cases = {'an empty form to fill in': ('pdf', 'pdf', v.new_file('pdf'), '/documenteditor/forms/', {'type': 'embedded'}, {'isForm': True, 'permissions': {'fillForms': True, 'edit': False}}),
+             'the same form in the whole editor': ('pdf', 'pdf', v.new_file('pdf'), '/documenteditor/main/', {}, {'isForm': True, 'permissions': {'fillForms': True, 'edit': False}}),
+             **{f'the phone, {kind}': (editor, kind, v.new_file(kind), f'/{path}/mobile/', {'type': 'mobile'}, {}) for editor, kind, path in
+                (('word', 'docx', 'documenteditor'), ('cell', 'xlsx', 'spreadsheeteditor'), ('slide', 'pptx', 'presentationeditor'))}}
+    browser = play.chromium.launch(channel='chrome')
+    for number, (name, (editor, kind, data, wanted, more, document)) in enumerate(cases.items()):
+        file = f'other{number}.{kind}'
+        FILES[file] = data
+        FILES[f'{number}.html'] = (PAGE % json.dumps({'documentType': editor, 'document': {'fileType': kind, 'key': f'other-{number}-{time.time():.0f}', 'title': file, 'url': f'http://files:9000/{file}', **document},
+                                                      'editorConfig': {'callbackUrl': 'http://files:9000/save', 'user': {'id': '1', 'name': 'one'}}, **more})).encode()
+        page, errors = browser.new_context(**(play.devices['Pixel 7'] if more.get('type') == 'mobile' else {})).new_page(), []
+        page.on('pageerror', lambda e, errors=errors: errors.append(str(e)[:120]))
+        page.goto(f'http://localhost:9000/{number}.html')
+        end, ready = time.time() + 60, False
+        while time.time() < end and not ready:
+            page.wait_for_timeout(500)
+            ready = page.evaluate('()=>!!window.ready')
+        came = [f.url.split('/web-apps/apps')[-1].split('?')[0] for f in page.frames if '/web-apps/' in f.url]
+        page.wait_for_timeout(3000)
+        page.screenshot(path=str(v.OUT / f'other-{number}.png'))
+        judge(None, name, {'opened': ready and any(wanted in c for c in came), 'the page': came, 'said': page.evaluate('()=>window.wrong||""'), 'errors': errors[:2]})
+        page.context.close()
+    browser.close()
+
+
 def main(rounds):
     import versions_trial as v
     from playwright.sync_api import sync_playwright
     v.OUT.mkdir(exist_ok=True)
-    v.SITE = v.Site()
-    v.SITE.people()
-    files = {'spreadsheet': ('xlsx', v.t.book()), 'text': ('docx', v.new_file('docx')), 'presentation': ('pptx', v.new_file('pptx')), 'pdf': ('pdf', PDF)}
+    files = {}
+    if rounds:
+        v.SITE = v.Site()
+        v.SITE.people()
+        files = {'spreadsheet': ('xlsx', v.t.book()), 'text': ('docx', v.new_file('docx')), 'presentation': ('pptx', v.new_file('pptx')), 'pdf': ('pdf', PDF)}
     chance, broke, tried, lost = random.Random(SEED), [], 0, []
     with sync_playwright() as play:
-        # the worker, and Chrome's cache, need a certificate Chrome trusts; here it trusts this one key
-        key = subprocess.run('openssl pkey -in key.pem -pubout -outform der | openssl dgst -sha256 -binary | openssl base64', shell=True, cwd=v.WORK, check=True, capture_output=True, text=True).stdout.strip()
-        browser = play.chromium.launch(channel='chrome', args=['--ignore-certificate-errors-spki-list=' + key])
-        print('Chrome', browser.version, flush=True)
+        if files:
+            # the worker, and Chrome's cache, need a certificate Chrome trusts; here it trusts this one key
+            key = subprocess.run('openssl pkey -in key.pem -pubout -outform der | openssl dgst -sha256 -binary | openssl base64', shell=True, cwd=v.WORK, check=True, capture_output=True, text=True).stdout.strip()
+            browser = play.chromium.launch(channel='chrome', args=['--ignore-certificate-errors-spki-list=' + key])
+            print('Chrome', browser.version, flush=True)
 
         def judge(p, name, said):
             nonlocal tried
             tried += 1
             if not said['opened']:
                 broke.append(name)
-                p.page.screenshot(path=str(v.OUT / f'start-{len(broke)}.png'))
+                if p:
+                    p.page.screenshot(path=str(v.OUT / f'start-{len(broke)}.png'))
             print('ok   ' if said['opened'] else 'WRONG', name, said, flush=True)
         for editor, (kind, data) in files.items():
             ident = v.SITE.put(f'start.{kind}', data)
@@ -162,6 +221,7 @@ def main(rounds):
                 if not missing and not 0 < kept < said['scripts'] and said['opened']:
                     lost.append(name + ': the cache was not mixed')
             p.context.close()
+        others(v, play, judge)
     if lost:
         print('could not be tried: ' + '; '.join(lost))
     print(f'RESULT {len(broke)} of {tried} did not open' + (': ' + '; '.join(broke) if broke else ''))
@@ -173,4 +233,4 @@ if __name__ == '__main__':
     if sys.argv[1:2] == ['kit'] and len(sys.argv) == 3:
         kit(sys.argv[2])
     else:
-        sys.exit(main(int(sys.argv[1]) if sys.argv[1:] else 4))
+        sys.exit(main(0 if sys.argv[1:] == ['others'] else int(sys.argv[1]) if sys.argv[1:] else 4))

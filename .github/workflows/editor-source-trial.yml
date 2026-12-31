@@ -151,7 +151,7 @@ jobs:
             fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
             versions) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # with the real Drive and Chrome itself
               $FAULTS start "$WAY"; $PY $IN/versions_trial.py ;;
-            start) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # all four editors, with the built script and our files of the start together
+            start) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # spreadsheet, text, presentation, PDF, a form and the phone's view, with the built script and our files of the start together
               $FAULTS start "$WAY"; docker exec editor python3 -I /opt/cloud/editor/use.py --check | tee "$RUNNER_TEMP/lacks"; [ "$(cat "$RUNNER_TEMP/lacks")" = "[]" ]
               $PY $IN/start_trial.py 4 ;;
             *) $FAULTS try "$WAY" ${PART//+/ } ;;

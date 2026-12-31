@@ -64,6 +64,9 @@ def read(path):
 
 def make(apps):
     sums = {}
+    other = [name for name, (theirs, _) in FILES.items() if not (Path(apps) / name).is_file() or read(Path(apps) / name).count(theirs) != 1]
+    if other:                                                 # nothing is written, and every one of them is said at once
+        raise SystemExit('not the list this was made for:\n' + '\n'.join(other))
     for name in FILES:
         own = read(Path(apps) / name)
         ours = changed(name, own)
