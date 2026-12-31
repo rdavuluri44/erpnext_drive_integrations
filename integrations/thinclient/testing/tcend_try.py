@@ -36,7 +36,7 @@ import tclib  # noqa: E402
 import tcpc  # noqa: E402
 
 NAME = 'end'
-MEMORY_MB = 3072
+MEMORY_MB = int(os.environ.get("TC_END_MEMORY_MB", "3072"))   # the virtual PC's memory (a turn may set it)
 IN_PC = '/run/tc-test'
 FILES = ('tcend_pc.py', 'tcend_layer.py', ('tcbrowser_pc.py', 'tcb.py'), 'desk-real.html', 'tclockpage_probe.py',
          ('../rootfs/usr/share/thinclient/personal-extension', 'personal-extension'))
