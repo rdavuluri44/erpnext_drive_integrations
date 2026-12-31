@@ -2673,7 +2673,7 @@ def person_starts(wc):
     desk_again()
     top, others = strip(wc), set(win.windows())
     front = lambda: win.user32.GetForegroundWindow()
-    open_ = lambda: [h for h in win.windows(wc.process.pid) if win.class_of(h) == "#32770"]
+    open_ = lambda: [h for h in win.windows() if h not in others and win.class_of(h) == "#32770"]
     # The real package beside the running one: Explorer knows nothing of the checks' settings. The same folder above it makes it a second start.
     second = root / "versions" / "0.1.0-second"
     shutil.copytree(package, second)
@@ -2702,9 +2702,25 @@ def person_starts(wc):
         if not check(f"{name}: Explorer has the front", shelf_front(), seen()):
             return
         found = win.named(shelf, "Start ours") or win.named(shelf, "Start ours.lnk")
+        way, stop = [], threading.Event()
+
+        def looks():
+            began, last = time.perf_counter(), None
+            while not stop.is_set():
+                h = front()
+                if h != last:
+                    way.append((round((time.perf_counter() - began) * 1000), "ours" if h == wc.window else win.class_of(h) if h else "none"))
+                    last = h
+                time.sleep(0.001)
+        looker = threading.Thread(target=looks)
+        looker.start()
         win.click(*found[0][1:])
         win.click(*found[0][1:])
-        check(name, until(want, 20), seen())
+        good = until(want, 12)
+        stop.set()
+        looker.join()
+        print("WAY", name, way, flush=True)
+        check(name, good, seen())
         time.sleep(1)
         check(f"{name}: and it stays so", want(), seen())
     started(lambda: front() == wc.window, "a double click on the shortcut brings our window")
@@ -2716,7 +2732,12 @@ def person_starts(wc):
         opens()
         if check(f"{kind} is open", until(lambda: open_() and front() in open_(), 20), seen()):
             time.sleep(1)
-            started(lambda: open_() and front() in open_(), f"{kind} is open: a double click on the shortcut brings it")
+            box = lambda: open_() and front() in open_()
+            for how, js in (("as it is", "it.boxes.front = kept"), ("focus first", "it.boxes.front = () => { it.window.focus(); kept.call(it.boxes); }"), ("focus alone", "it.boxes.front = () => { if (it.window.isFocused()) kept.call(it.boxes); else it.window.focus(); }")):
+                main.run("(() => { const kept = Object.getPrototypeOf(it.boxes).front; " + js + "; })()")
+                for n in (1, 2):
+                    started(box, f"{kind} is open, {how}, {n}: a double click on the shortcut brings it")
+            main.run("(() => { delete it.boxes.front; })()")
         for h in open_():
             win.user32.PostMessageW(h, 0x10, 0, 0)
         until(lambda: not open_(), 10)
