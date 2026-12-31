@@ -177,6 +177,8 @@ saves and recovers stuck files.
   Two views of a sheet never have one name, for the same reason (31 December 2026): a name that is taken, also in other capitals, gets a number behind it, "View1 (2)", as a copy does, and a name over 127 characters is cut. No message says so.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
+- **A drop-down list goes on offering the cells it was made for** when rows or columns are deleted (P61, register OFFICE-30; ONLYOFFICE's own fault). A list that already offers the wrong cells
+  in a saved file stays wrong: set its source anew.
 - **Undo takes back one's own step, also with colleagues in the file** (owner, 31 December 2026: "build the editor patch"; P61, register OFFICE-24). It finds the place again after the
   colleagues' changes and leaves these alone. When that is not certain, nothing changes, and beside the cell stands for a few seconds "Can't undo this. Someone changed it since." or "Can't undo
   this."; the next Ctrl+Z takes the step before. Rows, columns or cells one has put in stay when a
@@ -252,6 +254,7 @@ saves and recovers stuck files.
 | Repairs and own rules in the spreadsheet script (OFFICE-2, 8, 11, 14 to 21; 19 comes with the patch for OFFICE-22, and no built script goes to a site without it) | patches to ONLYOFFICE's source in `integrations/onlyoffice/source/`; built files and `use.py`, run before the editor starts, in `integrations/onlyoffice/editor/`; register OFFICE-25 |
 | Which faults a release has, with and without ours | `integrations/onlyoffice/faults.py`, run by `.github/workflows/editor-source-trial.yml` |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
+| The source of a drop-down list | `integrations/onlyoffice/source/42-lists-follow.patch`; tried by `integrations/onlyoffice/lock_trial.py sources` |
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py` and `lock_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
 | Upstream register | OFFICE-1 to OFFICE-29 |
 

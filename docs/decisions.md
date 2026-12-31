@@ -50,6 +50,8 @@ discussion that led to a decision is not repeated here.
   with different rows. **Alternative, not taken:** refuse the undo of table rows whenever others are in the file; it stays the way back if the locks refuse too often.
 - **A kind of change without a known lock is refused** while others are in the file. **Why:** a refusal without need can be put right by hand; a wrong or half result is not noticed.
 - **The second of two requests steps back in the browser,** also for ordinary steps. **Alternative, not taken:** compare places on the server; the server's program is not changed by this patch.
+- **The source of a drop-down list is repaired in a patch of its own** (`42-lists-follow.patch`, register OFFICE-30), and the two are released together only. **Why:** it is ONLYOFFICE's fault without any undo, and it can
+  be dropped alone when they repair it; without it an undo of lists would sometimes end with a wrong source.
 - **On a site:** server and browsers change together, with no file open, every tab loaded anew. **Way back:** the script of before, in the same way.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
 - **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.

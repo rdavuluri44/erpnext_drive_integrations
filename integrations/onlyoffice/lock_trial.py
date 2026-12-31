@@ -3,6 +3,7 @@
 
     lock_trial.py locks     one takes a step back while the other's step is on its way: nothing is lost, both pages and the file are the same
     lock_trial.py asked     two requests at the same moment, words far from the rows, links, charts, late answers, a lost line, drop-down lists
+    lock_trial.py sources   a drop-down list goes on looking at the cells it was made for (OFFICE-30)
     lock_trial.py fault     the server never hears of the undo's request: the named cases must go wrong, or this trial would not see a missing lock
     lock_trial.py count     how often is an undo refused, and how long does it take, while a colleague types in the same table? It tells, and judges nothing
 
@@ -35,6 +36,8 @@ RULES = """()=>[0,1].map(i=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.w
 
 LISTS = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f;try{f=s.GetRange('F'+r).GetValidation().GetFormula1()}catch(e){}
     if(f)o.push(r+' '+f)}return o}"""
+SOURCES = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(const c of 'DEFGH')for(let r=1;r<=20;r++){let f;try{f=s.GetRange(c+r).GetValidation().GetFormula1()}catch(e){}
+    if(f)o.push(c+r+' '+f)}return o}"""
 BLIND = False                                             # the fault: see `fault`
 
 
@@ -435,6 +438,82 @@ def listed(where, code, kind='list', other=None):
     return steps
 
 
+def sourced(text, wanted, moves, both):
+    """`text`: what the list in F10:F14 looks at; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
+    def lists(first, last, text):
+        return ['%s%d %s' % (first[0], r, text) for r in range(int(first[1:]), int(last[1:]) + 1)]
+
+    def steps(people, ask, tell):
+        b = openpyxl.Workbook()
+        a, other = b.active, b.create_sheet('Sheet2')
+        a.title = 'Sheet1'
+        for sheet in (a, other):
+            for r in range(1, 21):
+                sheet.append(['%s%d' % (c, r) for c in 'abcdef'])
+        b.defined_names['Places'] = DefinedName('Places', attr_text='Sheet1!$C$5:$C$8')
+        a.add_data_validation(DataValidation(type='list', formula1=text, sqref='F10:F14'))
+        out = io.BytesIO()
+        b.save(out)
+        U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+        all_ = [people()] + ([people('B')] if both else [])
+        last, before, after = all_[-1], lists('F10', 'F14', text), lists(*wanted)
+
+        def look(what, right):
+            for p in all_:
+                ask('%s: %s' % (what, p.who), p.js(SOURCES), right)
+
+        def move():
+            for where, code, sheet in moves:
+                last.call(where, code, sheet)
+                last.p.wait_for_timeout(4000)
+        look('at first', before)
+        move()
+        look('moved', after)
+        last.told()
+        for _ in moves:
+            last.undo()
+            last.p.wait_for_timeout(4000)
+        ask('no refusal', last.told(), [])
+        look('taken back', before)
+        if not both:
+            for _ in moves:
+                last.js('()=>{Asc.editor.asc_Redo()}')
+                last.p.wait_for_timeout(1500)
+            look('redone', after)
+            return people.close(ask)
+        move()
+        look('moved again', after)
+        people.close(ask)
+        in_file()
+        sheet = openpyxl.load_workbook(io.BytesIO(U.FILE['saved'])).worksheets[0]
+        ask('in the file', [(str(v.sqref), v.formula1.lstrip('=')) for v in sheet.data_validations.dataValidation], [(wanted[0] + ':' + wanted[1], wanted[2])])
+        U.FILE.update(data=U.FILE['saved'], version=U.FILE['version'] + 1, saved=None)
+        again = people()
+        ask('opened again', again.js(SOURCES), after)
+        again.call('1:1', U.insert('insrow'))
+        again.p.wait_for_timeout(3000)
+        again.undo()
+        again.p.wait_for_timeout(3000)
+        ask('opened again, a row put in and taken back', again.js(SOURCES), after)
+        people.close(ask)
+    return steps
+
+
+def the_sources():
+    source, put_in, gone = '$C$5:$C$8', U.insert('insrow'), U.delete('delrow')
+    for both in (False, True):
+        for what, text, wanted, moves in (
+                ('rows deleted', source, ('F8', 'F12', '$C$3:$C$6'), (('2:3', gone, 0),)),
+                ('rows put in', source, ('F12', 'F16', '$C$7:$C$10'), (('2:3', put_in, 0),)),
+                ('rows deleted, then a row put in', source, ('F9', 'F13', '$C$4:$C$7'), (('2:3', gone, 0), ('1:1', put_in, 0))),
+                ('a column deleted', source, ('E10', 'E14', '$B$5:$B$8'), (('A:A', U.delete('delcol'), 0),)),
+                ('a column put in', source, ('G10', 'G14', '$D$5:$D$8'), (('A:A', U.insert('inscol'), 0),)),
+                ('all it looks at deleted', source, ('F6', 'F10', '#REF!'), (('5:8', gone, 0),)),
+                ('it looks at another sheet, rows deleted here and there', 'Sheet2!' + source, ('F9', 'F13', 'Sheet2!$C$4:$C$7'), (('2:2', gone, 0), ('2:2', gone, 1))),
+                ('it looks at a name', 'Places', ('F8', 'F12', 'Places'), (('2:3', gone, 0),))):
+            yield 'a list and its source, %s: %s' % (what, 'two people' if both else 'one person'), sourced(text, wanted, moves, both)
+
+
 def the_asked():
     for kind in ('two steps', 'an undo and a step', 'two undos'):
         for first in 'AB':
@@ -587,7 +666,7 @@ def count():
 if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), U.Host).serve_forever, daemon=True).start()
     BROWSER = sync_playwright().start().chromium.launch()
-    failed = {'locks': locks, 'asked': lambda: locks(the_asked()), 'fault': fault, 'count': count}[sys.argv[1]]()
+    failed = {'locks': locks, 'asked': lambda: locks(the_asked()), 'sources': lambda: locks(the_sources()), 'fault': fault, 'count': count}[sys.argv[1]]()
     BROWSER.close()
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
     if b'changesError' in log and not BLIND:
