@@ -4,6 +4,7 @@ import hashlib
 import json
 import lzma
 import re
+import shutil
 import yaml
 from pathlib import Path
 import sys
@@ -79,10 +80,14 @@ class Reconstruction(unittest.TestCase):
             for name,data in built.items():(kit/(name+'.xz')).write_bytes(lzma.compress(data))
             record={'docker_image':image,'patches':{'10-filter-follows.patch':'made-up'},'ours':{name:hashlib.sha256(data).hexdigest() for name,data in built.items()}}
             (kit/'build.json').write_text(json.dumps(record));(kit/'use.py').write_text('made-up')
+            shutil.copytree(ROOT/'integrations/onlyoffice/editor/start',kit/'start')     # the files of the editors' start are the real ones (OFFICE-37)
             output=Path(folder)/'runtime'
             with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':'docs'}),self.assertRaises(SystemExit):prepare(ROOT,Path(folder)/'r1',profile)
             with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':str(kit)}):prepare(ROOT,output,profile)
             self.assertEqual(json.loads((output/'mounts/editor_onlyoffice_2/build.json').read_text()),record)
+            start={p.relative_to(kit).as_posix():p.read_bytes() for p in (kit/'start').rglob('*') if p.is_file()}
+            self.assertEqual({p.relative_to(output/'mounts/editor_onlyoffice_2').as_posix():p.read_bytes() for p in (output/'mounts/editor_onlyoffice_2/start').rglob('*') if p.is_file()},start)
+            self.assertEqual(len(start),11)
             editor=json.loads((output/'compose/editor.json').read_text())['services']
             self.assertEqual(list(editor),['onlyoffice'])
             self.assertRegex(editor['onlyoffice']['image'],r'^onlyoffice/documentserver@sha256:[0-9a-f]{64}$')
