@@ -174,11 +174,13 @@ try {
   Check 'the app still runs, with its helpers' ((Apps).Count -eq 1 -and (Helpers '1.0.0').Count -eq 4)
   $held = [IO.File]::Open("$root\versions\1.1.0\resources\app.asar", 'Open', 'Read', 'None')
   $clock = [Diagnostics.Stopwatch]::StartNew()
+  $env:WC_UPDATE_ANSWER = '1'      # as this app asks; the switch below is asked for as by an app from before
   Updater '1.0.0' 'apply'
+  $env:WC_UPDATE_ANSWER = $null
   $took = $clock.Elapsed.TotalSeconds
   while ($clock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 200 }
   $held.Close()
-  Check "a file held for 10 seconds: the app hears it in time ($took s)" ($took -gt 1.5 -and $took -lt 5 -and -not [Box]::Take("$root\versions\1.0.0\update.exe"))
+  Check "a file held for 10 seconds: the app hears a no ($took s)" ($took -gt 1.5 -and $took -lt 30 -and -not [Box]::Take("$root\versions\1.0.0\update.exe"))
   Check 'the app is still open, nothing is switched, and the update still waits' ($ended -eq 13 -and $answer.code -eq 'file_in_use' -and (Pointer).current -eq '1.0.0' -and (Apps).Count -eq 1 -and (Test-Path "$root\update-ready.json"))
   Updater '1.0.0' 'apply'
   Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }

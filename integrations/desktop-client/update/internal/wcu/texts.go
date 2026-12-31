@@ -116,12 +116,20 @@ func disk(err error) error {
 	return Error("disk")
 }
 
-// heldOr: a file could not be opened. While another program holds it, nobody knows whether it is good.
+// heldOr: a file could not be opened, or a read of it broke off. Another program may hold it (a virus scanner, for which
+// Windows also says "access denied"), so nobody knows whether it is good. It is known only for one that is not there, a
+// folder in its place, and a bad place on the disk.
 func heldOr(err error, other Error) error {
-	if disk(err) == Error("file_in_use") {
-		return Error("file_in_use")
+	var at *fs.PathError
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, windows.ERROR_CRC) {
+		return other
 	}
-	return other
+	if errors.As(err, &at) {
+		if info, err := os.Stat(at.Path); err == nil && info.IsDir() {
+			return other
+		}
+	}
+	return Error("file_in_use")
 }
 
 // read is for a file that a virus scanner may hold for a moment.

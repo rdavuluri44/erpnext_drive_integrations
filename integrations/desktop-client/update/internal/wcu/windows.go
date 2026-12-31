@@ -64,6 +64,12 @@ func StarterPlace(file string) bool {
 	return err == nil && os.SameFile(a, b)
 }
 
+// LooksInstalled: a wc.exe with versions beside it, wherever that is.
+func LooksInstalled(file string) bool {
+	info, err := os.Stat(filepath.Join(filepath.Dir(file), "versions"))
+	return err == nil && info.IsDir() && strings.EqualFold(filepath.Base(file), starter)
+}
+
 // Windows is the real Host.
 type Windows struct{}
 

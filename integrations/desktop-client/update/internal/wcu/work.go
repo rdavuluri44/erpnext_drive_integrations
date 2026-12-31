@@ -3,6 +3,7 @@ package wcu
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -149,7 +150,9 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 		if err != nil {
 			return "", err
 		}
-	} else if in, err := s.config(l.Version); err != nil || ours(in) != nil { // it lies here from a setup file that was not finished
+	} else if in, err := s.config(l.Version); Code(err) == "file_in_use" {
+		return "", err
+	} else if err != nil || ours(in) != nil { // it lies here from a setup file that was not finished
 		return "", Error("package_phones")
 	}
 	unlock, err := s.lock(lockIn, 30*time.Second)
@@ -324,10 +327,20 @@ func (s *Store) tidy(keepPackage string) {
 
 // Apply ends the app, switches to the waiting version and starts it. Nothing is ended before the waiting version is
 // known to be whole.
-func (s *Store) Apply(grace time.Duration) error {
-	begin := time.Now()
-	err := s.apply(grace)
-	if err != nil && time.Since(begin) > slowAnswer { // the app no longer waits for a "no": it must not stay away
+// yes tells the app that it has to end now. Until then it stays open, however long that takes. An app from before that
+// hears nothing (nil) ends itself.
+func (s *Store) Apply(grace time.Duration, yes func()) error {
+	begin, gone := time.Now(), false
+	err := s.apply(grace, func() {
+		if yes != nil {
+			gone = true
+			yes()
+		}
+	})
+	if yes == nil {
+		gone = time.Since(begin) > slowAnswer
+	}
+	if err != nil && gone { // the app no longer waits for a "no": it must not stay away
 		for end := time.Now().Add(15 * time.Second); s.Host.Running(s.path("versions")) > 0 && time.Now().Before(end); {
 			time.Sleep(200 * time.Millisecond)
 		}
@@ -342,10 +355,10 @@ func (s *Store) Apply(grace time.Duration) error {
 	return err
 }
 
-// slowAnswer: the app ends itself when it has heard nothing for 5 seconds after it asked for the switch.
-var slowAnswer = 4500 * time.Millisecond
+// slowAnswer: an app from before the yes ends itself when it has heard nothing for 2 seconds after it asked for the switch.
+var slowAnswer = 1500 * time.Millisecond
 
-func (s *Store) apply(grace time.Duration) error {
+func (s *Store) apply(grace time.Duration, yes func()) error {
 	free, err := s.lock(lockIn, 30*time.Second)
 	if err != nil {
 		return err
@@ -355,6 +368,7 @@ func (s *Store) apply(grace time.Duration) error {
 		free()
 		return err
 	}
+	yes()
 	if !s.Host.Stop(s.path("versions"), grace) {
 		free()
 		return Error("still_running")
@@ -372,7 +386,11 @@ func (s *Store) apply(grace time.Duration) error {
 // waiting gives the version that waits, and the SHA-256 of its package from its list.
 func (s *Store) waiting() (string, string, error) {
 	var r ready
-	if !s.readJSON(readyIn, &r) || !versionRE.MatchString(r.Version) {
+	data, err := read(s.path(readyIn), "nothing_ready")
+	if err != nil {
+		return "", "", err
+	}
+	if json.Unmarshal(data, &r) != nil || !versionRE.MatchString(r.Version) {
 		return "", "", Error("nothing_ready")
 	}
 	if p, ok := s.pointer(); ok && Compare(r.Version, p.Current) <= 0 {
@@ -620,7 +638,11 @@ func (s *Store) otherChannel(old pointer, had bool, c Config) error {
 	if !had {
 		return nil
 	}
-	if in, err := s.config(old.Current); (err == nil && in.Channel != c.Channel) || (err != nil && c.Channel == TrialChannel) {
+	in, err := s.config(old.Current)
+	if Code(err) == "file_in_use" {
+		return err
+	}
+	if (err == nil && in.Channel != c.Channel) || (err != nil && c.Channel == TrialChannel) {
 		return Error("other_channel")
 	}
 	return nil

@@ -187,7 +187,7 @@ func (s *Store) writeJSON(name string, v any) error {
 }
 
 func (s *Store) readJSON(name string, v any) bool {
-	data, err := os.ReadFile(s.path(name))
+	data, err := read(s.path(name), "not_there")
 	return err == nil && json.Unmarshal(data, v) == nil
 }
 
@@ -326,7 +326,7 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config, ours func(Config) erro
 		os.RemoveAll(part)
 		return err
 	}
-	data, err := os.ReadFile(filepath.Join(part, "config.json"))
+	data, err := read(filepath.Join(part, "config.json"), "config_missing")
 	if err == nil {
 		var in Config
 		if in, err = ParseConfig(data); err == nil && in.Product != c.Product {
@@ -407,9 +407,9 @@ func (s *Store) switchTo(v, sum string) error {
 // setStarter copies the version's own starter to the fixed place. An old starter starts new versions too, so a copy
 // that cannot be replaced right now is no failure, unless there is none.
 func (s *Store) setStarter(v string, must bool) error {
-	data, err := os.ReadFile(filepath.Join(s.version(v), "update.exe"))
+	data, err := read(filepath.Join(s.version(v), "update.exe"), "version_damaged")
 	if err != nil {
-		return Error("version_damaged")
+		return err
 	}
 	if err := s.write(s.path(starter), data); err != nil && must {
 		return err

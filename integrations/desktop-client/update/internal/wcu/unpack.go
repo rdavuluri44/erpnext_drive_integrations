@@ -165,16 +165,25 @@ func (s *Store) verify(version, sum string) error {
 		if !safeName(name) {
 			return Error("version_damaged")
 		}
-		var f *os.File
-		if err := retry(func() (err error) { f, err = os.Open(filepath.Join(dir, filepath.FromSlash(name))); return }); err != nil {
+		var sum string
+		var n int64
+		if err := retry(func() (err error) { n, sum, err = sumOf(filepath.Join(dir, filepath.FromSlash(name))); return }); err != nil {
 			return heldOr(err, "version_damaged")
 		}
-		h := sha256.New()
-		n, err := io.Copy(h, f)
-		f.Close()
-		if err != nil || n != want.Size || hex.EncodeToString(h.Sum(nil)) != want.SHA256 {
+		if n != want.Size || sum != want.SHA256 {
 			return Error("version_damaged")
 		}
 	}
 	return nil
+}
+
+func sumOf(path string) (int64, string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	return n, hex.EncodeToString(h.Sum(nil)), err
 }

@@ -74,9 +74,13 @@ func TestTheTextsAreTheSameEverywhere(t *testing.T) {
 			t.Errorf("core.js: %s", word)
 		}
 	}
-	// The app waits longer for a "no" than a file that is held is tried again (2 seconds): it must not close for that.
-	if !strings.Contains(read("app/src/app.js"), "const UPDATE_ANSWER = 5000;") || slowAnswer <= 3*time.Second || slowAnswer >= 5*time.Second {
-		t.Errorf("the app's time for an answer, and ours: %v", slowAnswer)
+	for _, word := range []string{"WC_UPDATE_ANSWER", `"result":"yes"`} { // how the app asks for a yes, and the yes
+		if !strings.Contains(read("app/src/win.js"), word) {
+			t.Errorf("win.js: %s", word)
+		}
+	}
+	if !strings.Contains(read("update/cmd/update/main.go"), `"WC_UPDATE_ANSWER"`) {
+		t.Error("main.go")
 	}
 	main := read("app/src/main.js")
 	for _, text := range []string{TextNotStart, TextFreeSpace} {
@@ -112,7 +116,7 @@ func TestAFileInUse(t *testing.T) {
 		t.Error("switched, or the waiting update is gone")
 	}
 	for name, asked := range map[string]string{w.store.path(offerIn): "apply", filepath.Join(w.store.version("1.1.0"), manifest): "apply",
-		filepath.Join(w.store.version("1.0.0"), "config.json"): "apply"} {
+		filepath.Join(w.store.version("1.0.0"), "config.json"): "apply", w.store.path(readyIn): "apply"} {
 		alsoFree := held(t, name)
 		code(t, "held: "+name, do(w.store, w.fetch, asked), "file_in_use")
 		alsoFree()
@@ -122,6 +126,12 @@ func TestAFileInUse(t *testing.T) {
 	}
 	os.Remove(w.store.path(readyIn))
 	code(t, "held at a check", do(w.store, w.fetch, "check"), "file_in_use")
+	alsoFree := held(t, filepath.Join(w.store.version("1.0.0"), "config.json"))
+	code(t, "the settings held at a check", do(w.store, w.fetch, "check"), "file_in_use")
+	alsoFree()
+	if w.status().Reason != "file_in_use" {
+		t.Errorf("the status: %s", w.status().Reason)
+	}
 	free()
 	w.must("check")
 	free = held(t, w.store.program("1.1.0")) // a virus scanner, for a moment
@@ -133,6 +143,73 @@ func TestAFileInUse(t *testing.T) {
 	free()
 	if Code(err) != "file_in_use" || UpdateText(err) != TextStillOpen || !w.whole("1.1.0") {
 		t.Errorf("%v: %s", err, UpdateText(err))
+	}
+}
+
+// The app ends itself only after a yes: it stays open however long a no takes, and is started again when it was told yes.
+func TestTheAppHearsYesOrNo(t *testing.T) {
+	w := installed(t)
+	w.publish("1.1.0", "good")
+	w.must("check")
+	w.starts()
+	w.appRuns()
+	old := slowAnswer
+	defer func() { slowAnswer = old }()
+	slowAnswer = -1
+	said := 0
+	yes := func() {
+		said++
+		if !w.store.Host.(interface{ runs() bool }).runs() {
+			t.Error("ended before the yes")
+		}
+	}
+	free := held(t, w.store.program("1.1.0"))
+	code(t, "held", w.store.Apply(0, yes), "file_in_use")
+	free()
+	if said != 0 || w.starts() != "" || w.store.Left != nil || !w.has(readyIn) || w.store.Host.Running("") != 1 {
+		t.Errorf("a no: said %d, left %v", said, w.store.Left)
+	}
+	real := w.store.Host.(standin)
+	w.store.Host = stubborn{real}
+	time.AfterFunc(time.Second, func() { os.Remove(filepath.Join(w.dir, "runs")) }) // the app ends itself after the yes
+	code(t, "a helper does not end", w.store.Apply(0, yes), "still_running")
+	if said != 1 || w.starts() != "starter" {
+		t.Errorf("a no after the yes: said %d", said)
+	}
+	w.store.Host = real
+	w.appRuns()
+	if err := w.store.Apply(0, yes); err != nil || said != 2 || w.current().Current != "1.1.0" || w.starts() != "starter" {
+		t.Errorf("a yes: %v, said %d", err, said)
+	}
+}
+
+func TestHeldOrDamaged(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range []struct {
+		n    syscall.Errno
+		path string
+		want Error
+	}{{5, "x", "file_in_use"}, {32, "x", "file_in_use"}, {33, "x", "file_in_use"}, {2, "x", "version_damaged"}, {3, "x", "version_damaged"},
+		{23, "x", "version_damaged"}, {5, dir, "version_damaged"}} {
+		if got := heldOr(&fs.PathError{Op: "read", Path: c.path, Err: c.n}, "version_damaged"); got != c.want {
+			t.Errorf("%d %s: %v", c.n, c.path, got)
+		}
+	}
+	// A read that breaks off: another program has locked the bytes, and the file can still be opened.
+	w := installed(t)
+	w.publish("1.1.0", "good")
+	w.must("check")
+	f, err := os.OpenFile(w.store.program("1.1.0"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1<<20, 0, &windows.Overlapped{}); err != nil {
+		t.Fatal(err)
+	}
+	code(t, "locked", do(w.store, w.fetch, "apply"), "file_in_use")
+	if !w.has(readyIn) {
+		t.Error("the waiting update is gone")
 	}
 }
 
@@ -228,6 +305,13 @@ func TestTheStartersPlace(t *testing.T) {
 	}
 	defer os.RemoveAll(root)
 	other := t.TempDir()
+	if LooksInstalled(filepath.Join(other, "wc.exe")) {
+		t.Error("a file alone looks installed")
+	}
+	os.Mkdir(filepath.Join(other, "versions"), 0o700)
+	if !LooksInstalled(filepath.Join(other, "wc.exe")) || LooksInstalled(filepath.Join(other, "setup.exe")) {
+		t.Error("the program of another Windows user does not look installed, or a setup file does")
+	}
 	for file, want := range map[string]bool{filepath.Join(root, "wc.exe"): true, filepath.Join(root, "WC.EXE"): true,
 		filepath.Join(root, "setup.exe"): false, filepath.Join(other, "wc.exe"): false,
 		filepath.Join(filepath.Dir(root), "wc.exe"): false} {

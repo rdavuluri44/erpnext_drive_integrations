@@ -20,6 +20,17 @@ function start(how, config = CONFIG) {
   return { node, next, heard };
 }
 
+test('the updater says yes or no, or nothing', async () => {
+  const ask = (script, limit = 20000) => new Promise(done => win.askToSwitch(process.execPath, ['-e', script], limit, () => done('yes'), code => done(code)));
+  const yes = 'process.stdout.write(JSON.stringify({ result: "yes" }) + "\\n");';
+  assert.equal(await ask(`if (process.env.WC_UPDATE_ANSWER === '1') ${yes} setTimeout(() => {}, 1500)`), 'yes');
+  assert.equal(await ask(`process.stdout.write('{"resu'); setTimeout(() => process.stdout.write('lt":"yes"}\\n'), 300); setTimeout(() => {}, 1500)`), 'yes');
+  assert.equal(await ask('process.stdout.write(JSON.stringify({ result: "failed", code: "file_in_use" }) + "\\n"); process.exitCode = 13'), 13);
+  assert.equal(await ask('process.stdout.write(JSON.stringify({ result: "yes, but" }) + "\\n"); process.exitCode = 1'), 1);
+  assert.equal(await ask('setTimeout(() => {}, 60000)', 1000), -1);
+  assert.equal(await new Promise(done => win.askToSwitch(path.join(__dirname, 'no-such-program'), [], 5000, () => done('yes'), done)), -1);
+});
+
 test('starts it, reads its lines, tells it a sign-out, ends it', async () => {
   process.env.GODEBUG = 'x';
   const { node, next, heard } = start('good');

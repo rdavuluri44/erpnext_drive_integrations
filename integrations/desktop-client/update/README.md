@@ -55,9 +55,12 @@ From `versions\<version>\` the app finds the others at `..\..\`. The app:
 - calls its neighbour `update.exe check` now and then. It answers with one line, `{"result":"none"}`,
   `{"result":"ready","version":"1.2.3"}` or `{"result":"failed","code":"..."}`, and ends with 0, or for failed with the cause:
   10 the disk is full, 11 no connection, 12 damaged, 13 still open, 14 another one runs; 1 and every other number: none that is known. The app shows the text by that number;
-- calls `update.exe apply` after its own question about unsaved work, and then ends itself. `update.exe apply --quiet` is the same without
+- calls `update.exe apply` after its own question about unsaved work. `update.exe apply --quiet` is the same without
   a person who asked for it: when the update does not come, no box says so. After 10 seconds what is left
-  is ended. A `failed` within 5 seconds means that nothing was changed; a later one starts the app again by itself;
+  is ended. With `WC_UPDATE_ANSWER=1` in its environment it
+  first writes the line `{"result":"yes"}` when it is about to switch, and only then the app ends itself. Without that line nothing was changed, and
+  the app stays open. A failure after the yes starts the app again by itself. An app from before does not set the variable and ends itself after 2 seconds: for it a
+  `failed` later than that starts the app again;
 - starts both outside any job object that ends them together with the app;
 - sets its Windows id (`SetCurrentProcessExplicitAppUserModelID`) to `product`: notifications and a taskbar pin need it.
 

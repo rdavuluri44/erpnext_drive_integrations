@@ -1,4 +1,4 @@
-// Stands in for update.exe: notes each call in update.log beside it. "apply" with update.no beside it says no at once, as when
+// Stands in for update.exe (it says yes to "apply" when it was asked for an answer): notes each call in update.log beside it. "apply" with update.no beside it says no at once, as when
 // nothing is ready, and with update.held it says after 3.5 seconds that a file is in use; "check" ends with the number in update.end, if there is one; otherwise it waits, as the real one does for the app to end. The check itself starts the app again.
 #include <windows.h>
 
@@ -27,6 +27,10 @@ int wmain(int count, wchar_t** words) {
   if (GetFileAttributesW((folder + L"update.held").c_str()) != INVALID_FILE_ATTRIBUTES) {
     Sleep(3500);
     return 13;
+  }
+  if (GetEnvironmentVariableW(L"WC_UPDATE_ANSWER", nullptr, 0)) {
+    const char yes[] = "{\"result\":\"yes\"}\n";
+    WriteFile(GetStdHandle(STD_OUTPUT_HANDLE), yes, sizeof yes - 1, &w, nullptr);
   }
   Sleep(9000);
   return 0;
