@@ -247,14 +247,16 @@ class Arriving(Case):
         beside = '--q\r\nContent-Type: application/x-y; name=beside.exe\r\n\r\nABC\r\n'
         report, false = (written('multipart/report; report-type=delivery-status; boundary=q', back + more + '--q--\r\n') for more in ('', beside))
         self.assertEqual(self.told(report, sender=''), 'program', 'nobody here sent that mail')
-        own = mail(to=OUTSIDER)
-        own.replace_header('Message-ID', '<ours@example.com>')
-        self.ask(raw(own), user=OURS, to=(OUTSIDER,), sender=OURS)
+        for files in ((), [('mine.exe', b'ABC', 'application/x-y')]):
+            self.assertEqual(self.told(report, sender=''), 'program', 'what we sent had no file')
+            own = mail(files, to=OUTSIDER)
+            own.replace_header('Message-ID', '<ours@example.com>')
+            self.ask(raw(own), user=OURS, to=(OUTSIDER,), sender=OURS)
         self.assertEqual(self.told(report, sender=''), ('pass', []))
         self.assertEqual(self.told(false, sender=''), 'program', 'beside it')
         self.assertEqual(self.told(report), 'program', 'a report has no sender')
         with mock.patch.object(mail_filter, 'LEFT_MAX', 1):
-            self.ask(raw(mail()), user=OURS, to=(OUTSIDER,), sender=OURS)
+            self.ask(raw(mail([('plan.pdf', b'%PDF', 'application/pdf')])), user=OURS, to=(OUTSIDER,), sender=OURS)
         self.assertEqual(len(self.filter.left), 1)
 
     def test_a_program_beside_the_taken_files_is_found(self):

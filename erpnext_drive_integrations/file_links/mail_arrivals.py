@@ -36,6 +36,7 @@ UNKNOWN_FROM, UNKNOWN_SECONDS = 'mail-files-boxes-unknown-from', 300
 SILENT_SECONDS = 180            # the filter speaks every 30 seconds
 HALF_HOURS = 24                 # a handed-over file whose mail never came is removed after so long
 SEEN = 'mail-files-filter-seen'
+UNREAD, UNREAD_KINDS, UNREAD_SECONDS = 'mail-files-unread', ('left_unread', 'left_slow'), 24 * 3600      # told until a day has passed without one
 CALL_LEAST = 64 * 1024          # what the smallest call counts for in the hour's limit
 GUIDE = 'docs/guides/files-in-mail.md'
 SILENT = 'Mails with files are waiting. The mail filter for files does not answer.'
@@ -43,6 +44,7 @@ SILENT_OFF = 'The mail filter for files does not answer.'       # every switch i
 NO_MAILBOXES = 'Received files do not open for everyone. The mail server does not say who has which mailbox.'
 NO_BIRTH = 'Received files do not open for some people. Their mail accounts have no creation date.'
 WHICH = 'bench --site <site> execute erpnext_drive_integrations.file_links.mail_boxes.without_a_birth'
+UNSEEN = 'Some new mails were not checked for programs.'
 UNREACHABLE = 'New mails are waiting. The mail server cannot reach one of its filters.'
 
 
@@ -103,6 +105,9 @@ def _beat(question):
         frappe.db.rollback()
         mail_calls.log('the numbers of a day could not be kept', error)
     frappe.cache.set_value(SEEN, int(time.time()))
+    counts = question.get('counts')
+    if isinstance(counts, dict) and any(type(counts.get(kind)) is int and counts[kind] > 0 for kind in UNREAD_KINDS):
+        frappe.cache.set_value(UNREAD, int(time.time()))
     values = service.settings()
     return {'ok': True, 'switches': switches(), 'domains': _domains(), 'picture_kb': values['mail_picture_max_kb'],
             'may_attach': rules.lines(values['mail_may_attach']), 'again': sorted(again)}
@@ -275,6 +280,7 @@ def watch():
     waiting = any(switches().values())
     intake.tell_admins('mail-files-filter', now - int(seen) > SILENT_SECONDS, SILENT if waiting else SILENT_OFF,
                        'critical' if waiting else 'warning', GUIDE)
+    intake.tell_admins('mail-files-unread', now - int(frappe.cache.get_value(UNREAD) or 0) < UNREAD_SECONDS, UNSEEN, 'warning', GUIDE)
     intake.tell_admins('mail-files-server', mail_queued.trouble(now), UNREACHABLE, 'critical', GUIDE)
 
 

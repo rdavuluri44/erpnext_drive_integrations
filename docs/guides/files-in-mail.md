@@ -50,6 +50,8 @@ with files and the other arriving mails have places of their own.
 `mail_files.py status` shows the counts since the filter's last start: `left_unread`, `left_slow`, `left_busy`, `left_error`, `left_late`,
 `left_limit` and so on are mails that passed without their files being taken. `refused_program` counts the mails refused for a program, and
 `refused_program_exe` and the like by its kind; `content` means that the first bytes said so. The log has a line `refused program exe`.
+The filter tells the ERP these counts every 30 seconds. When `left_unread` or `left_slow` rises, the administrators get the alert "Some new mails were not checked for
+programs."; it closes after a day without another one. No sender, name or content stands in it.
 
 **With every switch off** the mail server asks the filter nothing. If the hand-over was begun already, the filter tells the mail
 server to show it no mail; only a short greeting is exchanged.
@@ -87,12 +89,16 @@ file. The list is `KINDS` in `programs.py`, a part of the kinds an upload by lin
 
 - **The filter finds programs by itself,** with the last switch it knows, and on before the ERP has ever answered. So the refusal waits for nobody, and it holds back no other
   mail: with `mail_take_files` off the ERP is not asked about a mail without a program at all.
+- **`.com`, `.pl` and `.run` are also the end of web addresses.** Such a name does not count with a space or `www.` in it, nor when the first bytes are a PDF's or a picture's. With an `@`
+  in it (`info@firm.com`) the first bytes alone decide.
+- **A zip whose list is damaged or made to be unreadable** is read from the single lines of that list, and without any from what stands before each file. The names count the same.
+- **A line of a head that names a file and is longer than 8 KB** makes the mail refused, because no mail program writes one. The same line quoted in a text does not.
 - **A virus has an answer of its own.** When the filter finds a program it asks the ERP's scanner. If that finds a virus, the answer is `infected`. If nobody answers within 30
   seconds, the program is refused as a program.
 - **From where makes no difference,** as long as the mail comes in without a sign-in: a vendor, a machine, a mail that somebody forwards to us.
   A mail one of us sends after signing in, also to a colleague, is another matter: `mail_refuse_files` and `mail_refuse_files_inside`.
 - **A mail attached to a mail** is looked into, and a program in it refuses the whole mail. The same for signed mails and those with an
-  invitation. A delivery report that brings back a mail somebody here sent is let through, because they must learn that it did not arrive. The filter knows
+  invitation. A delivery report that brings back a mail with a file somebody here sent is let through, because they must learn that it did not arrive. The filter knows
   such a mail by the fingerprint of its Message-ID, for the last 20,000 sent mails and until it restarts; after that the report counts like any mail.
 - **Every name of a file counts,** as mail programs could read it: two names in one part, a name in an unknown character set, an encoded one. More than 50 readings
   are refused as `names`. A line of more than 8 KB that names a file, and parts nested hundreds deep, are refused as `unreadable`: no mail program writes them. What does not decode cleanly is looked at as a lenient mail program reads it.
@@ -274,9 +280,11 @@ When a mail is missing in the archive, follow [its steps](../sop/mail-missing-in
 - A file inside an encrypted mail cannot be seen, so it is neither taken out nor refused.
 - A program is not seen, and arrives in its mail, when it is: under a harmless name in a zip with a password; in another archive or a disk
   image; in `winmail.dat` or an S/MIME mail that is one sealed piece; in a mail attached as an ordinary `.eml` file; more than three zips deep, in a
-  zip of more than 5000 names, or after the first 20,000 names of all zips of a mail; under a harmless name in a zip in a zip that unpacks to much more than the mail itself; in a zip with
-  many false end marks after its end; a script called `x.com`, `x.pl` or `x.run` with a space in its name; a script under a harmless ending. The same holds for every mail
+  zip of more than 5000 names, or after the first 20,000 names of all zips of a mail; in a zip in a zip, once the files before it have used up the room for unpacking (64 MB and the size
+  of the mail), or when it unpacks to much more than the mail itself; a script called `x.com`, `x.pl` or `x.run` with a space or an `@` in its name, when it does not begin with `#!`; a script under a harmless ending. The same holds for every mail
   that passes without a look: over 110 MB, too slow to read or made so that reading it needs more memory than five times its size and 48 MB (such a mail passes at once), no free place to read it for 20 seconds, or while `pass-whole` is on.
+- Three more kinds of file are not opened: an Outlook message saved as a file (`.msg`), a OneNote file (`.one`), and a file written into the text itself in the old way (`begin 644 name`).
+  Reading the names in a `.msg` would need a reader of its own for that format, in the place that handles strangers' bytes.
 - A zip of a website or of source code holds scripts, so its mail is refused.
 - When the ERP's answer is lost, the sender's server sends the mail again and the file is kept a second time under a
   new link. The first copy goes at the end of its time.

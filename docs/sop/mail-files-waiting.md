@@ -19,6 +19,10 @@ server. They are not lost, but nobody here sees them. Left alone for days, they 
 The alert inbox shows "Mails with files are waiting" or "New mails are waiting". "The mail filter for files does not answer"
 alone means that every switch is off and no mail waits; repair it before a switch goes on.
 
+"Some new mails were not checked for programs" is another matter: no mail waits. Some were too slow or too large to read, or made so, and arrived as they
+were. The operator looks at `left_unread` and `left_slow` in `mail_files.py status` and at the log of the container `mail-filter`. A few in a week need
+nothing. Many in a day: the server is too busy, or somebody is trying; tell the owner. The alert closes by itself after a day without another one.
+
 ## How long there is
 
 The internet's mail standard says a sender's server should keep trying for at least 4 to 5 days (RFC 5321, section

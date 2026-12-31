@@ -245,6 +245,22 @@ class Arrivals(Case):
             mail_arrivals.watch()
         self.assertEqual([t for t in self.told if t[0] == 'mail-files-filter'][-1], ('mail-files-filter', True), 'also when every switch is off')
 
+    def test_the_administrators_hear_that_mails_passed_unread_until_a_day_without_one(self):
+        def told(seconds=0):
+            with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
+                mail_arrivals.watch()
+            return [is_open for key, is_open in self.told if key == 'mail-files-unread'][-1]
+        self.assertFalse(told())
+        for counts in (None, [], {'left_whole': 3, 'left_unread': 0}, {'left_slow': 'x'}):
+            self.http.good('mail_arrivals.beat', {'counts': counts}, 5)
+            self.assertFalse(told(), counts)
+        for kind in ('left_unread', 'left_slow'):
+            mail_arrivals.frappe.cache.delete_value(mail_arrivals.UNREAD)
+            self.assertFalse(told())
+            self.filter.count(kind)
+            self.assertTrue(self.filter.beat())
+            self.assertEqual((told(), told(23 * 3600), told(25 * 3600)), (True, True, False), kind)
+
     def test_an_error_leaves_no_value_behind(self):
         logged = []
         with mock.patch.object(fake, 'log_error', lambda *a, **k: logged.append(str((a, k)))), \

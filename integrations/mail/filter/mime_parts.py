@@ -294,9 +294,11 @@ def _plain(value):
 
 
 LINE_MAX = 8192         # no mail program writes a longer Content-Type or Content-Disposition; the patterns below read no longer one
+HEADS_MAX = 10000       # beside a line that is too long somewhere: more places for a head are made to hold up the reading
 _PICTURE = (b'\x89PNG\r\n', b'\xff\xd8\xff', b'GIF8')
 _NAME = re.compile(r'(?is)(filename|name)([*\d\s]*)=("(?:\\.|[^"\\])*"?|[^;]*)')
-_LINE = re.compile(rb'(?im)^content-(?:type|disposition)[ \t]*:')
+_LINE = re.compile(rb'(?i)-(?:(?<=[\r\n]content-)|(?<=^content-))(?:type|disposition)[ \t]*:')     # it looks for the hyphen: many times faster
+_NEXT, _BLANK = re.compile(rb'(?:^|[\r\n])--'), re.compile(rb'\n[\r\n]|\r\r|^[\r\n]')
 _WORD = re.compile(r'=\?([^?]*)\?([bq])\?([^?]*)\?=', re.I)
 # A file that stays in the mail: its number or None, every name it has, its type, its bytes, and in a returned mail that mail's id.
 # `odd`: nobody can say what it is, and it is made so.
@@ -304,8 +306,38 @@ Look = namedtuple('Look', 'number names kind data returned odd')
 ODD = Look(None, [], '', b'unreadable', None, True)
 
 
+def _heads(raw):
+    """(begin, end) of whatever could be the head of the mail or of a part: what stands before the first empty line of the mail, after a line that
+    could be a boundary, and after the head of an attached mail."""
+    at, digest = 0, re.search(rb'(?i)/digest', raw)
+    while at < len(raw):
+        blank = _BLANK.search(raw, at)
+        end = blank.start() + 1 if blank else len(raw)
+        yield at, end
+        if digest or re.search(rb'(?i)message/', memoryview(raw)[at:end]):     # in a digest a part that says nothing is an attached mail
+            at = end
+            while raw[at:at + 1] in (b'\r', b'\n'):
+                at += 1
+            if raw[at:at + 2] != b'--':
+                continue
+        hit = _NEXT.search(raw, end - 1)
+        if not hit:
+            return
+        at = hit.end()
+
+
 def too_long(raw):
-    """Whether a line that names a file is longer than any mail program writes it. Asked before anything else reads such a line."""
+    """Whether a line that names a file is longer than any mail program writes it. Asked before anything else reads such a line. What a text
+    of the mail quotes is no such line."""
+    if not _long_line(raw):
+        return False
+    for number, (begin, end) in enumerate(_heads(raw)):
+        if number == HEADS_MAX or (end - begin > LINE_MAX and _long_line(raw[begin:end])):
+            return True
+    return False
+
+
+def _long_line(raw):
     at = 0
     while hit := _LINE.search(raw, at):
         end = hit.end()
@@ -492,6 +524,8 @@ def _attached_mail(message, runs):
     data = runs.back(b''.join(one.as_bytes() for one in message.get_payload())).lstrip(b'\r\n')
     if encoded:
         data = (_loose_base64(data) if 'base64' in how else quopri.decodestring(data)) or data
+        if too_long(data):
+            raise Odd('a line of an attached mail')
         return data, runs.read(data)
     return data, None
 
@@ -525,6 +559,9 @@ def every_file(raw, report):
                 try:
                     data, again = _attached_mail(part, runs)
                     inner = [again] if again else inner
+                except Odd:
+                    yield ODD._replace(returned=returned)
+                    continue
                 except Exception:  # noqa: BLE001 - its name still counts, and so do its files
                     data = b'unreadable'
                 if not names and inner[0].keys():

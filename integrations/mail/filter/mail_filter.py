@@ -75,7 +75,7 @@ CACHE = '/tmp/mail-filter'      # in memory: the image has no compiled files, an
 PLACES = {'sent': 2, 'files': 2, 'light': 2}    # so many mails of each sort are read at one time
 BEAT_SECONDS = 30
 CARRIED_MAX = 10000
-LEFT_MAX = 20000                # sent mails that are known when a delivery report comes back; none after a restart
+LEFT_MAX = 20000                # sent mails with a file that are known when a delivery report comes back; none after a restart
 CARRIED_TRIES = 20              # so often a link that went on is told again when the ERP could not note it
 CODE = re.compile(r'[a-z0-9_]{1,40}')
 FORWARD = re.compile(r'(?i)\s*(?:fwd?|wg|tr|rv)\s*:')
@@ -354,9 +354,9 @@ class Filter:
         ends = time.monotonic() + ALL_SECONDS
         own = self.own_headers(mail) if user else []
         try:
+            mail.add(b'')
             if user:
                 self.leaves(mail)
-            mail.add(b'')
             changes = own + self.sent(mail, user, ends, gone) if user else self.arrived(mail, ends, gone)
             self.count('changed' if changes else 'passed')
             return changes + [(b'c', b'')]
@@ -396,8 +396,10 @@ class Filter:
         return [(b'y', b'554 5.7.1 ' + word.encode() + b'\0')]
 
     def leaves(self, mail):
-        """Which mails our people sent: only a fingerprint of each Message-ID, in memory, for the delivery reports about them."""
-        if ident := message_id(mail):
+        """Which mails with a file our people sent: only a fingerprint of each Message-ID, in memory, for the delivery reports about them.
+        A mail without a file needs no such mark: nothing it brings back could be a program of ours."""
+        ident = message_id(mail)
+        if ident and (mail.missing or mail.size > SMALL or FILES.search(piece(mail, 0, mail.size))):
             with self.lock:
                 self.left[hashlib.sha256(ident.encode('utf-8', 'replace')).digest()[:8]] = True
                 while len(self.left) > LEFT_MAX:
