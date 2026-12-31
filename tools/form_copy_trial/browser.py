@@ -8,7 +8,6 @@ import ssl
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 from playwright.sync_api import Error, sync_playwright
@@ -272,11 +271,11 @@ def same(one, two):
     return not differ, differ
 
 
-def until(good, seconds=60):
+def until(me, good, seconds=60):
     for _ in range(seconds):
         if good():
             return True
-        time.sleep(1)
+        me.page.wait_for_timeout(1000)      # not a plain sleep: a call the trial holds back (answer_lost) goes on only while the page is waited for
     return False
 
 
@@ -322,7 +321,7 @@ def lose_and_come_back(me):
     me.form(STORED)
     stored = site('out = frappe.db.sql("select name, net_total, grand_total, docstatus from `tabPurchase Order`", as_dict=True)')
     check('saved once, with the same sums', len(stored) == 1 and abs(stored[0]['grand_total'] - values['grand_total']) < 0.01 and stored[0]['docstatus'] == 0, (stored, values))
-    check('the copy is gone', until(lambda: copies() == 0, 10), copies())
+    check('the copy is gone', until(me, lambda: copies() == 0, 10), copies())
     return stored[0]['name']
 
 
@@ -393,7 +392,7 @@ def saved_orders(me, name):
     me.sign_in(A)
     check('asked', me.asked(20) == QUESTION)
     me.press('Delete')
-    check('Delete deletes it and nothing is asked any more', until(lambda: copies() == 0, 10) and me.asked(3) is None, copies())
+    check('Delete deletes it and nothing is asked any more', until(me, lambda: copies() == 0, 10) and me.asked(3) is None, copies())
 
 
 def answer_lost(me):
@@ -401,17 +400,21 @@ def answer_lost(me):
     frame, count = me.new_order(), orders()
     me.type_order(frame)
 
+    answers = []
+
     def swallow(route):
         try:
-            route.fetch(url='http://127.0.0.1:8000/api/method/frappe.desk.form.save.savedocs')
+            answers.append(route.fetch(url='http://127.0.0.1:8000/api/method/frappe.desk.form.save.savedocs').status)
         finally:
             route.abort()
     me.page.route(SAVE, swallow)
     frame.evaluate('() => { cur_frm.save().catch(() => {}); }')
-    check('the order is stored', until(lambda: orders() == count + 1), orders())
+    check('the order is stored', until(me, lambda: orders() == count + 1) and answers == [200], (count, orders(), answers))
+    check('the page does not know it: its form is still unsaved', frame.evaluate('() => !!cur_frm.doc.__islocal'))
     me.ended()
     me.sign_in(A)
     check('nobody is asked about an order that is there', me.asked() is None and copies() == 0, copies())
+    check('and it is there once', orders() == count + 1, (count, orders()))
 
 
 def file_in_a_field(me):
@@ -437,7 +440,7 @@ def given_up(me):
     me.page.locator('#ph-leave').wait_for(timeout=15000)
     check('the Desk asks before the sign-out', 'unsaved work' in me.page.locator('#ph-leave-text').inner_text())
     me.page.locator('#ph-leave button[value="leave"]').click()
-    check('the copy is gone', until(lambda: copies() == 0, 15), copies())
+    check('the copy is gone', until(me, lambda: copies() == 0, 15), copies())
     me.page.wait_for_timeout(4000)
     ends(A)
     me.sign_in(A)
@@ -467,7 +470,7 @@ def two_and_large(me):
     me.sign_in(A)
     check('asked', me.asked(20) == QUESTION)
     me.press('Delete')
-    check('the newest went first', until(lambda: copies() == 1, 10), copies())
+    check('the newest went first', until(me, lambda: copies() == 1, 10), copies())
     frame = me.again(first['name'])
     check('then the older one', len(frame.evaluate(SEEN)['items']) == 2)
 
