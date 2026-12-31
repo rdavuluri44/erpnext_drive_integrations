@@ -4,7 +4,7 @@ name: Editor follow trial
 on:
   workflow_dispatch:
   push:
-    branches: ['p61/editor-patch-b', 'p61/editor-patch-b-rows']
+    branches: ['p61/editor-patch-b', 'p61/editor-patch-b-columns']
     paths: ['.github/workflows/editor-follow-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/follow_trial.py']
 permissions:
   contents: read
@@ -44,7 +44,7 @@ jobs:
       fail-fast: false
       matrix:
         ground: [untouched, ours]
-        part: [one, two, more, stay, rows, left, near, large]
+        part: [one, two, more, stay, rows, blocks, left, near, large]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

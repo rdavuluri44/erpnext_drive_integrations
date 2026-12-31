@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Do the hidden rows of a filter follow their records? (P61, OFFICE-19, OFFICE-22, OFFICE-23, OFFICE-26) Made-up workbooks, on GitHub only (`editor-follow-trial.yml`).
 
-    follow_trial.py PART GROUND     PART: one, two, more, stay, rows, left, near, large; GROUND: ours (all must be right) or untouched (the faults must show)
+    follow_trial.py PART GROUND     PART: one, two, more, stay, rows, blocks, left, near, large; GROUND: ours (all must be right) or untouched (the faults must show)
 
 Records 1 to 8 have the towns y x y x y x y x, so the filter "y" shows 1, 3, 5, 7 and "x" shows 2, 4, 6, 8. '-' is an empty row.
 The right-click menu does not open in a browser without a screen: the functions behind its items are called instead.
@@ -73,6 +73,11 @@ def book(kind='table', rows=8):
             for c, v in zip('ABC', [n + 10, 'low%d' % n, 'xy'[n % 2]] if n else ['Nr', 'Low', 'City']):
                 s[f'{c}{n + 13}'] = v
         s.add_table(Table(displayName='Low', ref='A13:C21'))
+    if kind == 'blocks':                                  # marks beside and under the table, to see what goes
+        for c in 'EFGH':
+            s[c + '1'] = c
+        for r in range(11, 15):
+            s[f'E{r}'] = 'r%d' % r
     if kind == 'total':
         s.append(['=SUBTOTAL(103,Data[No])', None, 'total'])
         s.tables['Data'].ref, s.tables['Data'].totalsRowCount = 'A1:C10', 1
@@ -435,6 +440,45 @@ def crossing(first, back):
     return steps
 
 
+HELD = "()=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=1;r<25;r++)for(const c of 'ABCDEFGHIJKLMN'){const v=s.GetRange(c+r).GetValue();if(v!=='')o.push([c+r,String(v)])}return o}"
+
+
+def blocks(do, marks, typed, right, first):
+    """No filter. A's step moves rows or columns while B's word is under way (first: whose step is sent first). marks: which stay, for A."""
+    def steps(ask):
+        a, b = two(None, None, 'blocks')
+        CLOSED.extend((a, b))
+        late = a if first == 'B' else b
+        late.deaf = True
+        if first == 'A':
+            do(a)
+        b.type(typed, 'word')
+        if first == 'B':
+            do(a)
+        if marks:
+            ask('the step is done, for A', ' '.join(v for k, v in a.f.evaluate(HELD) if v in list('EFGH') or re.fullmatch(r'r1\d', v)), marks)
+        ask('something was held back', late.hear() > 0, True)
+
+        def place(word):
+            return [' '.join(k for k, v in x.f.evaluate(HELD) if v == word) for x in (a, b)]
+        now = place('word')
+        ask(f'the word typed in {typed}: A and B', now, [right or now[0]] * 2)
+        ask('it stands somewhere', now[0] != '', True)
+        b.type('M20', 'later')
+        ask('B types once more in M20: A and B', place('later'), ['M20', 'M20'])
+        saved()
+        s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
+        kept = {w: ' '.join(c.coordinate for row in s.iter_rows() for c in row if c.value == w) for w in ('word', 'later')}
+        ask('in the file', [kept['word'], kept['later']], [right or now[0], 'M20'])
+    return steps
+
+
+COLUMNS = '()=>{Asc.editor.asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteColumns)}'
+
+
+def on(cells, code): return lambda a: a.at(cells, code)
+
+
 def no_filter(ask):
     """The same with no filter: every chosen row goes. Right on the untouched editor too."""
     a, b = two(None, None)
@@ -749,6 +793,15 @@ PARTS = {
              'a range over the table, keys': over('keys'), 'a range over the table, mouse': over('mouse')},
     'rows': {'a hidden row chosen': unsent, 'no filter': no_filter, "B's words sent first": crossing('B', False), "A's deletion sent first": crossing('A', False),
              **({} if PUTS_BACK else {"B's words sent first, undo": crossing('B', True), "A's deletion sent first, undo": crossing('A', True)})},
+    'blocks': {'two blocks of columns deleted, word first': blocks(on('E1,G1', COLUMNS), 'F H', 'J5', 'H5', 'B'),
+               'two blocks of columns deleted, step first': blocks(on('E1,G1', COLUMNS), 'F H', 'J5', 'H5', 'A'),
+               'two blocks of rows deleted, word first': blocks(on('E11,E13', ENTIRE), 'E F G H r12 r14', 'F16', 'F14', 'B'),
+               'two blocks of rows deleted, step first': blocks(on('E11,E13', ENTIRE), 'E F G H r12 r14', 'F16', 'F14', 'A'),
+               'rows deleted by a macro, word first': blocks(lambda a: a.js(MACRO % "s.GetRange('A11:XFD12').Delete('up')"), 'E F G H r13 r14', 'F16', 'F14', 'B'),
+               'rows deleted by a macro, step first': blocks(lambda a: a.js(MACRO % "s.GetRange('A11:XFD12').Delete('up')"), 'E F G H r13 r14', 'F16', 'F14', 'A'),
+               'rows put in by a macro, word first': blocks(lambda a: a.js(MACRO % "s.GetRange('A11:XFD12').Insert('down')"), '', 'F16', 'F18', 'B'),
+               'one block of rows put in, word first': blocks(on('E11:E12', ROW), '', 'F16', 'F18', 'B'),
+               'a table row deleted, a word under it on its way': blocks(on('A4', DELETE), '', 'B12', '', 'B')},
     'near': {'Delete key': near('B4:B6 chosen, Delete key', keys(('B4:B6', 'Delete'))),
              'cut': near('A4:C6 cut, pasted at E12', keys(('A4:C6', 'Control+x'), ('E12', 'Control+v'))),
              'paste over': near('B2:B4 copied (two rows show), pasted over from B6', keys(('B2:B4', 'Control+c'), ('B6', 'Control+v'))),

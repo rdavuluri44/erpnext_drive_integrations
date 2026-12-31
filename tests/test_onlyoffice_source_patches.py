@@ -33,10 +33,11 @@ class SourcePatches(unittest.TestCase):
         self.assertIn('bIsExcludeHiddenRows(arn', STAY)
         self.assertIn('_getNoHiddenRowsArr(', STAY)
 
-    def test_rows_are_noted_where_they_go_and_nowhere_else(self):
-        self.assertEqual(2, len(re.findall(r'\n-[^\n]*collaborativeEditing\.removeRows\(', NOTED)))
-        self.assertEqual(1, len(re.findall(r'\n\+[^\n]*collaborativeEditing\.removeRows\(', NOTED)))
-        self.assertEqual(1, NOTED.count('+\t\t\topt_fRemoved && opt_fRemoved('))
+    def test_rows_and_columns_are_noted_where_they_move_and_nowhere_else(self):
+        self.assertEqual(16, len(re.findall(r'\n-[^\n]*collaborativeEditing\.(?:add|remove)(?:Rows|Cols)', NOTED)))
+        self.assertEqual({'RemoveRows', 'AddRows', 'RemoveCols', 'AddCols'},
+                         set(re.findall(r'\n\+\t\tthis\._noteOwnShift\(AscCH\.historyitem_Worksheet_(\w+),', NOTED)))
+        self.assertNotRegex(NOTED, r'\n\+[^\n]*collaborativeEditing\.(?:add|remove)')
 
 
 if __name__ == '__main__':

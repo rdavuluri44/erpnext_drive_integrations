@@ -3944,21 +3944,33 @@ on the pinned image 26 November 2026).
 - **The change record:** same form; one record for each block of rows.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
-### OFFICE-26 A colleague's text stays beside its record when rows are deleted across a filter (31 December 2026; re-apply)
+### OFFICE-26 A colleague's text stays beside its record when rows or columns are deleted (31 December 2026; re-apply)
 
 - **What and why:** two people in a file. One chooses a row that a filter hides on his screen, then Delete > Entire row: nothing is deleted, as it should be. The next word a colleague types stands one row
   too high on the screen of the first, beside another record, and can go into the saved file that way (seen on ONLYOFFICE's own images, 31 December 2026: both screens on 10.0.0 and 10.1.0.7,
   the saved file on 10.1.0.7). Met by the random rounds of the stress trial (seed 82).
-- **Cause (ONLYOFFICE's own):** each person keeps a note of the rows he has deleted and not sent yet, and moves what arrives from others by it. The note also goes to the others, whose editors move
-  their own next change by it before they send it. `WorksheetView._isLockedCells` noted the whole range
-  that was chosen; `Worksheet.removeRows` leaves the rows a filter hides. The note was too long, or stood for nothing, and stayed until the person's next change was sent. By the code, several separate
-  blocks chosen with Ctrl were noted wrongly too (only one of them), and all rows of a table chosen (one stays).
-- **How:** `integrations/onlyoffice/source/17-only-removed-rows.patch`: `removeRows` tells each block it really removes, and `changeWorksheet` notes that block, in that order. Nothing is noted when the
-  lock is given.
-- **Columns, by the code only:** one block of columns is noted rightly: a filter hides none, and those hidden by hand go too. Of several separate blocks chosen with Ctrl only the last is noted,
-  so the same fault is likely there. Not tried and not repaired.
-- **The change record:** the same bytes. The row numbers that go along with a deletion, for the locks of the others, now name the rows that went.
-- **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `rows` (a hidden row chosen; the colleague's words sent before and after the deletion, each reaching the other late; the undo, when the repair of
+- **Cause (ONLYOFFICE's own):** each person keeps a note of the rows and columns he has put in or taken out and not sent yet, and moves what arrives from others by it. The note also goes to the others,
+  whose editors move their own next change by it before they send it. `WorksheetView._isLockedCells` made the note from what was chosen, when the lock was given, and not from what then moved.
+- **How:** `integrations/onlyoffice/source/17-only-removed-rows.patch`: the note is made where the change is recorded (`Worksheet._noteOwnShift`, called by `_removeRows`, `_insertRowsBefore`, `_removeCols`
+  and `_insertColsBefore`), once for each block that really moves. Every menu item and every macro comes through there. Undo and redo note for themselves, as before.
+- **Every place looked at (31 December 2026, by the code; the trial's part `blocks` tries those marked T):**
+
+  | Place | The editor as it is | With the repair |
+  |---|---|---|
+  | Rows deleted, some or all chosen rows hidden by a filter (T, part `rows`) | wrong: hidden rows are noted | right |
+  | Rows deleted, several blocks chosen with Ctrl (T) | wrong: one block is noted | right |
+  | Rows deleted, all rows of a table chosen (one stays) | wrong: one row too many is noted | right |
+  | Columns deleted, one block | right: a filter hides none, and those hidden by hand go too | right |
+  | Columns deleted, several blocks chosen with Ctrl (T) | wrong: one block is noted | right |
+  | Rows or columns put in, one block (T) or several chosen | right: only the last block chosen gets new ones, and that one is noted | right |
+  | Whole rows or columns put in or deleted by a macro (T) | wrong: nothing is noted | right |
+  | Cells put in or deleted with a shift; table rows and table columns (T: a table row) | right: nothing is noted, but every cell that would move is locked first, and a step on one in use is refused | the same |
+  | Cells put in or deleted with a shift by a macro | wrong: neither noted nor locked | the same, not repaired |
+  | Undo and redo | right: noted from the record itself | the same |
+
+- **Not repaired:** when several blocks of rows are deleted, only one block is locked for the others (columns: all). By the code only.
+- **The change record:** the same bytes. The numbers that go along with it, for the locks and next changes of the others, now name what really moved.
+- **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `blocks` (see the table) and part `rows` (a hidden row chosen; the colleague's words sent before and after the deletion, each reaching the other late; the undo, when the repair of
   Undo is in the build). **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
 ## Stalwart mail
