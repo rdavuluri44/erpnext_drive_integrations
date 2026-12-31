@@ -8,6 +8,7 @@ The right-click menu does not open in a browser without a screen: the functions 
 """
 import io
 import json
+import lzma
 import re
 import subprocess
 import sys
@@ -100,8 +101,16 @@ def book(kind='table', rows=8):
 
 
 class Person:
-    def __init__(self, who):
-        self.p = p = browser.new_page(viewport={'width': 1500, 'height': 900})
+    def __init__(self, who, kit=None):
+        """kit: the folder of another build of the script, for this page only; the server keeps its own."""
+        self.p = p = browser.new_page(viewport={'width': 1500, 'height': 900}, **({'service_workers': 'block'} if kit else {}))
+        self.given = []                                   # the files of that other build that the page took
+        if kit:
+            def give(route):
+                name = route.request.url.split('?')[0].rsplit('/', 1)[1]
+                self.given.append(name)
+                route.fulfill(body=lzma.decompress((Path(kit) / (name + '.xz')).read_bytes()), content_type='application/javascript')
+            p.route(re.compile(r'/sdkjs/cell/sdk-all(-min)?\.js(\?|$)'), give)
         self.deaf, self.late = False, []                  # deaf: what the others change waits
         p.route_web_socket(re.compile('.*'), self.line)
         p.goto('http://localhost:9000/' + who)

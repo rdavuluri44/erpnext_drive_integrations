@@ -1,0 +1,20 @@
+diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
+index 4845477..4620475 100644
+--- a/cell/model/UndoRedo.js
++++ b/cell/model/UndoRedo.js
+@@ -2507,6 +2507,15 @@ function (window, undefined) {
+ 		this.activeCells.r2 = collaborativeEditing.getLockMeRow2(nSheetId, this.activeCells.r2);
+ 		res = this.activeCells.r1  !== r1old || this.activeCells.r2  !== r2old || this.activeCells.c1  !== c1old || this.activeCells.c2  !== c2old;
+ 
++		// Changed by Unformat, 2026-12-31: a heading or a total that got another word has its cell in these two. They go along as well, otherwise
++		// the others and the saved file give the word to another column, or to none
++		if (null != this.nRow && null != this.nCol) {
++			let rowOld = this.nRow, colOld = this.nCol;
++			this.nRow = collaborativeEditing.getLockMeRow2(nSheetId, this.nRow);
++			this.nCol = collaborativeEditing.getLockMeColumn2(nSheetId, this.nCol);
++			res = res || this.nRow !== rowOld || this.nCol !== colOld;
++		}
++
+ 		if (this.autoFiltersObject && this.autoFiltersObject.cellId !== undefined) {
+ 			var curCellId = this.autoFiltersObject.cellId.split('af')[0];
+ 			var range;

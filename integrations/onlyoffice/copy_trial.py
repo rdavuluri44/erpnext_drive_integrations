@@ -3,19 +3,25 @@
 
     copy_trial.py PART     PART: copies (two people at the same moment), copies-undo (the own Undo with two people, only with our build),
                            typed (a formula typed while somebody else deletes the cells it looks at; ONLYOFFICE's own fault, not repaired by us),
-                           renamed (a table's heading renamed while somebody else puts a row or a column in before the table)
+                           renamed (a table's heading or total gets another word while somebody else puts a row or a column in before the table, OFFICE-36),
+                           renamed-old (the same, one page with the script of before, OLD_KIT), counted (two notes)
 
 A table "Data" of eight records, and formulas under it, outside its rows and columns, that use its name. After each step: what the formulas show for
 both, a formula typed newly, the range behind the table's name, where two comments stand, and the saved file.
 """
 import io
+import os
+import re
 import sys
 import threading
+import zipfile
 from http.server import ThreadingHTTPServer
 
 import openpyxl
 from openpyxl.comments import Comment
 from openpyxl.workbook.defined_name import DefinedName
+from openpyxl.worksheet.filters import AutoFilter
+from openpyxl.worksheet.table import Table, TableColumn
 
 import follow_trial as t
 
@@ -218,45 +224,104 @@ def headed(pushed):
     return steps
 
 
-def renamed(what, first):
-    """B gives the table's last heading another word while A puts a whole row above the table, or a whole column left of it. first: whose change the server
-    gets first, the other's page has it before its own is on its way; None: one after the other. Is it the same column for both, and in the file?"""
+def listed(spelled=None):
+    """A table with a free column and free rows before it, and a total row. spelled: what the file says about its heading row; nothing, as Excel does it."""
+    book = openpyxl.Workbook()
+    s = book.active
+    s.title = 'Sheet'
+    rows = [['No', 'Name', 'Town']] + [[n, 'name%d' % n, 'xy'[n % 2]] for n in range(1, 9)] + [['Total', None, None]]
+    for r, row in enumerate(rows):
+        for c, value in enumerate(row):
+            s.cell(r + 4, c + 2, value)
+    table = Table(displayName='Data', ref='B4:D13', totalsRowCount=1, headerRowCount=spelled)
+    table.autoFilter = AutoFilter(ref='B4:D12')
+    table.tableColumns = [TableColumn(id=n + 1, name=name, **({} if n else {'totalsRowLabel': 'Total'})) for n, name in enumerate(rows[0])]
+    s.add_table(table)
+    s['H20'] = '=COUNTA(Data[Town])'
+    out = io.BytesIO()
+    book.save(out)
+    t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+
+
+def renamed(change, what, first, old=None):
+    """B gives the table's last heading, or its total, another word while A puts a whole row above the table, or a whole column left of it. first: whose change
+    the server gets first, the other's page has it before its own is on its way. Is it the same column for both, and in the file? old: whose page runs the
+    script of before (OLD_KIT), the other's and the server's is the one that is tried."""
     def steps(ask):
-        a, b = open_book()
-        heading, formula, free = ('C2', 'H22', 'L25') if what == 'row' else ('D1', 'I21', 'M25')
+        listed()
+        kits = {who: os.environ['OLD_KIT'] if who == old else None for who in 'AB'}
+        a, b = (Person(who, kits[who]) for who in 'AB')
+        t.CLOSED.extend((a, b))
+        if old:
+            ask('the page of ' + old + ' runs the script of before', sorted(set((a if old == 'A' else b).given)), ['sdk-all-min.js', 'sdk-all.js'])
+        heading, total, formula, free, ref = ('D5', 'D14', 'H21', 'H25', 'B5:D14') if what == 'row' else ('E4', 'E13', 'I20', 'I25', 'C4:E13')
         put = t.ROW if what == 'row' else '()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)}'
-        late = {'word': a, what: b}.get(first)
-        if late:
-            late.slow = True
+        name = 'City' if change == 'heading' else 'Town'
+        late = a if first == 'word' else b
+        late.slow = True
         for x in ((a, b) if late is a else (b, a)):              # the late one first: its change is made before the other's is there
-            a.at('A1', put) if x is a else b.type('C1', 'City')
-            if not late:
-                a.p.wait_for_timeout(5000)
+            a.at('A1', put) if x is a else b.type(*(('D4', 'City') if change == 'heading' else ('D13', 'All')))
         a.p.wait_for_timeout(6000)
-        if late:
-            ask('it was on its way', late.arrive() > 0, True)
+        ask('it was on its way', late.arrive() > 0, True)
+        words = ' '.join((name, '' if change == 'heading' else 'All')).strip()
         for who, x in (('A', a), ('B', b)):
-            ask(f'the heading: {who}', x.shows([heading]), 'City')
-            ask(f'the formula that names the column: {who}', x.texts([formula]), ['=COUNTA(Data[City])'])
+            ask(f'the heading and the total: {who}', x.shows([heading, total]).strip(), words)
+            ask(f'the formula that names the column: {who}', x.texts([formula]), [f'=COUNTA(Data[{name}])'])
             ask(f'what it shows: {who}', x.shows([formula]), '8')
-        a.type(free, '=COUNTA(Data[City])+100')
+        a.type(free, f'=COUNTA(Data[{name}])+100')
         a.p.wait_for_timeout(4000)
         for who, x in (('A', a), ('B', b)):
             ask(f'one typed now by A: {who}', x.shows([free]), '108')
         t.saved()
-        with_values, with_texts = (openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only).worksheets[0] for only in (True, False))
-        data = with_texts.tables['Data']
-        ask('saved: the table', data.ref, 'A2:C10' if what == 'row' else 'B1:D9')
-        ask('saved: the columns of the table', [c.name for c in data.tableColumns], ['No', 'Name', 'City'])
-        ask('saved: the headings in the cells', [c.value for c in with_texts[data.ref][0]], ['No', 'Name', 'City'])
-        ask('saved: the formulas', [with_texts[c].value for c in (formula, free)], ['=COUNTA(Data[City])', '=COUNTA(Data[City])+100'])
-        ask('saved: what they show', [str(with_values[c].value) for c in (formula, free)], ['8', '108'])
+        s = openpyxl.load_workbook(io.BytesIO(t.FILE['data'])).worksheets[0]
+        data = s.tables['Data']
+        ask('saved: the table', data.ref, ref)
+        ask('saved: the columns of the table', [c.name for c in data.tableColumns], ['No', 'Name', name])
+        ask('saved: their words in the total row', [c.totalsRowLabel for c in data.tableColumns], ['Total', None, None if change == 'heading' else 'All'])
+        ask('saved: the headings in the cells', [c.value for c in s[data.ref][0]], ['No', 'Name', name])
+        ask('saved: the total row in the cells', [c.value for c in s[data.ref][-1]], ['Total', None, None if change == 'heading' else 'All'])
+        ask('saved: the formulas', [s[c].value for c in (formula, free)], [f'=COUNTA(Data[{name}])', f'=COUNTA(Data[{name}])+100'])
     return steps
 
 
+def counted(ask):
+    """Does the heading count along where the file spells the heading row out (OFFICE-20)?"""
+    for spelled in (None, 1):
+        listed(spelled)
+        a = Person('A')
+        t.CLOSED.append(a)
+        ask(('' if spelled is None else 'NOTE ') + f'COUNTA of a column of eight, the file says {spelled} about the heading row', a.shows(['H20']), '8')
+        a.close()
+
+
+def new_table(ask):
+    """How the range of a table that is made in the editor stands in the saved file; the file is kept."""
+    book = openpyxl.Workbook()
+    s = book.active
+    s.title = 'Sheet'
+    for row in [['No', 'Name']] + [[n, 'name%d' % n] for n in range(1, 5)]:
+        s.append(row)
+    out = io.BytesIO()
+    book.save(out)
+    t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+    a = Person('A')
+    t.CLOSED.append(a)
+    a.at('A1:B5', "()=>{const o=Asc.editor.asc_getAddFormatTableOptions();window.OPTION=o.asc_getRange();Asc.editor.asc_addAutoFilter('TableStyleMedium2',o)}")
+    ask('NOTE the range that the window for a new table offers', a.f.evaluate('()=>OPTION'), None)
+    t.saved()
+    if os.environ.get('KEEP'):
+        open(os.environ['KEEP'], 'wb').write(t.FILE['data'])
+    said = zipfile.ZipFile(io.BytesIO(t.FILE['data'])).read('xl/tables/table1.xml').decode()
+    ask('NOTE its ranges in the file', re.findall(r' ref="([^"]*)"', said), None)
+    ask('it is there', [x.ref.replace('$', '') for x in openpyxl.load_workbook(io.BytesIO(t.FILE['data'])).worksheets[0].tables.values()], ['A1:B5'])
+
+
 t.PARTS.update({
-    'renamed': {f"a heading renamed, a {what} put in before the table: {words}": renamed(what, first) for what in ('row', 'column')
-                for first, words in ((None, 'one after the other'), (what, f'at once, the {what} arrives first'), ('word', 'at once, the word arrives first'))},
+    'renamed': {f'a {change} gets another word, a {what} put in before the table, {words} first': renamed(change, what, first) for change in ('heading', 'total')
+                for what in ('row', 'column') for first, words in ((what, 'the ' + what), ('word', 'the word'))},
+    'renamed-old': {f'a heading gets another word, a {what} put in before the table and there first, {words}': renamed('heading', what, what, old)
+                    for what in ('row', 'column') for old, words in (('A', 'the page that gets the word is on the script of before'),)},
+    'counted': {'the heading row spelled out, or not': counted, 'a new table in the saved file': new_table},
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),
                'a table column deleted while the other types, the typing first': at_once('column', 'B')},
