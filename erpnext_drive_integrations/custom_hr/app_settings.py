@@ -495,6 +495,9 @@ SETTINGS = (
             'within an hour, for a failed update within a day; the administrators get a mail at once', 2, 50, phone=False),
     Setting('fault_serious_times', 3, 'number', "Times one PC's screen may freeze in a day before it is serious",
             'the administrators get a mail at once', 2, 50, phone=False),
+    # Owner, 31 December 2026 (the private copy of unsaved forms): form_copy/service.py.
+    Setting('unsaved_form_days', 7, 'number', 'Days the copy of an unsaved form is kept',
+            'for a person whose sign-in ended before they saved; only they can open it', 1, 30, phone=False),
     Setting('windows_client_name', 'ERP Desktop', 'text', 'Name of the Windows client',
             'as `name` in its config.json; shown on the page for its updates', pattern=SHOWN_NAME, phone=False),
 )

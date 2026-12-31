@@ -102,6 +102,7 @@ These run on the servers or in the office and have only their guide:
 | `thinclient`, `thinclient-sessions` | [thin clients](../guides/thin-clients.md) |
 | `desktop-client` | [the Windows client](../guides/desktop-client.md) |
 | `fault-logs` | [fault reports from our PCs](../guides/fault-logs.md) |
+| `form-copy` | [the Desk](../guides/desk-portal.md) |
 | `support-help`, `support-relay` | [help inside the Desk](../guides/support-help.md) |
 | `desktop-updates` | [its README](../../erpnext_drive_integrations/desktop_updates/README.md) |
 | `admin-record` | [the record of administrators](../guides/admin-record.md) |

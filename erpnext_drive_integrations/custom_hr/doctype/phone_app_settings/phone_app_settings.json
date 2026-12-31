@@ -162,6 +162,7 @@
   "fault_keep_days",
   "fault_serious_pcs",
   "fault_serious_times",
+  "unsaved_form_days",
   "windows_client_name"
  ],
  "fields": [
@@ -1334,6 +1335,13 @@
    "fieldtype": "Int",
    "default": "3",
    "description": "Default 3; allowed 2 to 50. The administrators get a mail at once."
+  },
+  {
+   "fieldname": "unsaved_form_days",
+   "label": "Days the copy of an unsaved form is kept",
+   "fieldtype": "Int",
+   "default": "7",
+   "description": "Default 7; allowed 1 to 30. For a person whose sign-in ended before they saved; only they can open it."
   },
   {
    "fieldname": "windows_client_name",
