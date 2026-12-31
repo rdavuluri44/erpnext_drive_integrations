@@ -1,4 +1,4 @@
-# Only to see how often ONLYOFFICE's own editor does not start; this branch is never joined.
+# Only to look into the pinned editor: the files our repair would replace, and how the image makes its packed copies and the address the browser keeps them under. Never joined.
 name: Editor second file run
 on:
   push:
@@ -9,31 +9,32 @@ concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: true
 jobs:
-  plain:
-    strategy:
-      fail-fast: false
-      matrix:
-        image: ['', 'onlyoffice/4testing-documentserver:10.1.0.7']
-    name: plain ${{ matrix.image || 'pinned' }}
+  look:
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - run: python3 -u integrations/onlyoffice/faults.py start image-bare
       - run: |
-          python3 -m venv "$RUNNER_TEMP/page"
-          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
-          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
-          command -v nginx || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; }
-      - env:
-          IMAGE: ${{ matrix.image }}
-        run: python3 -u integrations/onlyoffice/faults.py start image-bare ${IMAGE:+--image "$IMAGE"}
-      - run: '"$RUNNER_TEMP/page/bin/python" -u two_plain.py'
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          mkdir -p out/files out/scripts out/nginx
+          at=/var/www/onlyoffice/documentserver/web-apps/apps
+          names='common/main/lib/component/HSBColorPicker common/main/lib/component/MaskedField common/main/lib/component/TextareaField common/main/lib/component/ColorPaletteExt common/main/lib/component/DimensionPicker common/main/lib/component/ComboBoxFonts common/main/lib/view/ExtendedColorDialog pdfeditor/main/app/view/FormSettings'
+          state() {
+            for n in $names; do docker exec editor sh -c "ls -ln --time-style=full-iso $at/$n.js*; sha256sum $at/$n.js; test -f $at/$n.js.gz && gzip -dc $at/$n.js.gz | sha256sum"; done
+            docker exec editor sh -c 'cat /etc/nginx/includes/ds-cache.conf; id; ps -eo user,args | grep -E "nginx|docservice" | head'
+            curl -sI "http://localhost:8080/web-apps/apps/common/main/lib/component/TextareaField.js"
+          }
+          state > out/first-start.txt 2>&1 || true
+          for n in $names; do docker cp "editor:$at/$n.js" "out/files/$(basename $n).js"; done
+          for f in $(docker exec editor sh -c 'ls /usr/bin/documentserver-*.sh /app/ds/run-document-server.sh'); do docker cp -L "editor:$f" out/scripts/; done
+          docker cp editor:/etc/nginx/. out/nginx/ || true
+          docker restart editor > /dev/null; sleep 100
+          state > out/after-restart.txt 2>&1 || true
+          cat out/first-start.txt; echo ----; cat out/after-restart.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: editor-second-file-${{ matrix.image && 'newer' || 'pinned' }}
+          name: editor-look
           path: out
-          if-no-files-found: ignore
           retention-days: 5
