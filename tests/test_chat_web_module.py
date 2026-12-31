@@ -123,7 +123,7 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
 
     def test_a_call_is_told_to_the_desk_and_answered_for_it(self):
         """Owner, 31 December 2026. In the real Element: integrations/chat/tabs-test/trial.py and call-test/two_people.py."""
-        for word in ("type: 'call', id, room: room.roomId, name:", "tell({ type: 'call-end', id })", "data.type === 'call-join' && typeof data.id === 'string'",
+        for word in ("type: 'call', id, room: room.roomId, name, direct,", "tell({ type: 'call-end', id })", "data.type === 'call-join' && typeof data.id === 'string'",
                      "data.type === 'call-decline' && typeof data.id === 'string'"):
             self.assertIn(word, MODULE)
         join = MODULE[MODULE.index('function joinCall(id)'):MODULE.index('function declineCall(id)')]
