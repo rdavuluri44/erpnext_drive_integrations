@@ -233,6 +233,23 @@ class VerdictTests(unittest.TestCase):
                      if isinstance(k, ast.Constant) and k.value == part and isinstance(v, ast.Dict)]
             self.assertEqual(found, [number], f'{script} {part}')
 
+    def test_the_number_of_cases_made_in_loops(self):
+        """No page opens here: each case of undo_trial.py is then said to be not known, once. `more` is asked as faults.py asks it, with the published script at hand."""
+        import lock_trial
+        import undo_trial as u
+
+        def closed(*_):
+            raise u.Stopped('no page here')
+        for (script, part), number in faults.CASES.items():
+            if script == faults.LOCK:
+                made = {'locks': lock_trial.the_cases, 'asked': lock_trial.the_asked, 'sources': lock_trial.the_sources}[part]()
+                self.assertEqual(len({name for name, *_ in made}), number, part)
+            elif script == faults.UNDO:
+                with mock.patch.object(u, 'page', closed), mock.patch.object(u, 'book'), mock.patch.object(u, 'UNKNOWN', []) as unknown, \
+                        mock.patch.object(u, 'OLD', str(ROOT)), mock.patch('builtins.print'):
+                    self.assertEqual(u.cases(part), [], part)
+                    self.assertEqual(len(set(unknown)), number, part)
+
     def test_every_named_case_exists_in_its_trial(self):
         for entry, script, part, cases in ((e, s, p, c) for e, (_, trials, c) in faults.FAULTS.items() for s, p in trials):
             path = ROOT / 'integrations/onlyoffice' / script
