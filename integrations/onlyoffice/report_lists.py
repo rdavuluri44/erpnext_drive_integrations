@@ -1,6 +1,6 @@
 # docker run -d -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true onlyoffice/documentserver:10.0.0.1
 # pip install playwright openpyxl && playwright install chromium
-import io, json, re, threading, time, urllib.request, zipfile
+import html, io, json, re, threading, time, urllib.request, zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import openpyxl
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -92,13 +92,50 @@ for name, cells, right in (('the first row of the list deleted, source $C10', '1
     print('\n%s\n  after     ' % name, [offers(p, 'F%d' % r) for r in (first, first + 1)], ' right is', right[2])
     print('  saved     ', saved(p), ' right is', *right[:2], flush=True)
 
-# a formula with one fixed row is copied upwards, past its fixed row
 def clip(p, cell, what):
     p.f.fill('#ce-cell-name', cell); p.keyboard.press('Enter'); p.wait_for_timeout(700)
     p.f.evaluate("""what=>{Asc.editor.asc_enableKeyEvents(true);if(what!=='paste')window.held=new DataTransfer();
         document.dispatchEvent(new ClipboardEvent(what,{clipboardData:window.held,bubbles:true,cancelable:true}))}""", what)
     p.wait_for_timeout(2500)
 
+# what a condition or a source says after its cells are deleted or cut, read from the saved file
+ROWS = 'asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteRows)'
+CASES = (                                                 # where, text, (sheet, cells deleted or cut, put in at), right
+    ('F10:F14', 'F10<$A$5', (0, '5:5', None), 'F9:F13 F9<#REF!'),
+    ('F10:F14', 'COUNTIF($C$5:$C$8,F10)>0', (0, '5:8', None), 'F6:F10 COUNTIF(#REF!,F6)>0'),
+    ('F10:F14', 'C$5', (0, '5:5', None), 'F9:F13 #REF!'),
+    ('C10:C14', 'C10>C9', (0, '9:9', None), 'C9:C13 C9>C8'),
+    ('F10:F14', '$C3', (0, '3:3', None), 'F9:F13 $C2'),
+    ('F10:F14', 'F10<$A$5', (0, 'A5', 'B5'), 'F10:F14 F10<$B$5'),
+    ('F10:F14', 'COUNTIF($H$1:$H$9,F10)>0', (0, 'H1:H9', 'J1'), 'F10:F14 COUNTIF($J$1:$J$9,F10)>0'),
+    ('F10:F14', '$C10', (0, 'C10:C11', 'H10'), 'F10:F14 $C10'),
+    ('F10:F14', '$C10', (0, 'C10:C12', 'H10'), 'F10:F14 $H10 (most of the cells) or $C10'),
+    ('F10:F14', '$C10', (0, 'C10:C14', 'H10'), 'F10:F14 $H10'),
+    ('F10:F14', '$C10', (0, 'F10:F11', 'K1'), 'F12:F14 K1:K2 $C1 (most of the cells), or two lists'),
+) + tuple(x for name in ('Q1', 'Jan26', 'FY26') for x in (
+    ('F10:F14', "'%s'!$C$5:$C$8" % name, (name, '5:8', None), 'F10:F14 #REF!'),
+    ('F10:F14', "'%s'!$C$5:$C$8" % name, (name, 'C5:C8', 'H5'), "F10:F14 '%s'!$H$5:$H$8" % name)))
+print('\nwhat the text says afterwards', flush=True)
+for where, text, (sheet, cells, to), right in CASES:
+    try:
+        b = openpyxl.Workbook(); s = b.active
+        for r in range(1, 20):
+            for c in 'ACH': s['%s%d' % (c, r)] = r
+        if sheet:
+            other = b.create_sheet(sheet)
+            for r in range(1, 20): other['C%d' % r] = 'word %d' % r
+        s.add_data_validation(DataValidation(type='custom' if '<' in text or '>' in text else 'list', formula1=text, sqref=where))
+        out = io.BytesIO(); b.save(out); FILE.update(data=out.getvalue(), version=FILE['version'] + 1)
+        p = visit()
+        if sheet: p.f.evaluate('()=>{Asc.editor.asc_showWorksheet(1)}'); p.wait_for_timeout(1500)
+        if to: clip(p, cells, 'cut'); clip(p, to, 'paste')
+        else: do(p, cells, ROWS)
+        said = html.unescape(saved(p))
+    except Exception as e: said = 'not known: ' + str(e)[:120]
+    what = ('%s!' % sheet if sheet else '') + cells + (' cut to ' + to if to else ' deleted')
+    print('  %-10s %-28s %-24s -> %-44s right is %s' % (where, text, what, said, right), flush=True)
+
+# a formula with one fixed row is copied upwards, past its fixed row
 print('\ncopied from E10 to E6, four rows up')
 for text, right in (('=SUM(A$5:A7)', '=SUM(A3:A$5)'), ('=SUM(A5:A$7)', '=SUM(A1:A$7)'), ('=SUM(A5:A7)', '=SUM(A1:A3)')):
     b = openpyxl.Workbook(); s = b.active
