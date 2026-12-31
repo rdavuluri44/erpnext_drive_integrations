@@ -1,5 +1,5 @@
 diff --git a/cell/model/NamedSheetViews.js b/cell/model/NamedSheetViews.js
-index 3dd64ed..87d7f07 100644
+index 3dd64ed..919275d 100644
 --- a/cell/model/NamedSheetViews.js
 +++ b/cell/model/NamedSheetViews.js
 @@ -146,6 +146,7 @@
@@ -22,17 +22,27 @@ index 3dd64ed..87d7f07 100644
  		if (!this.ws) {
  			this.setWS(ws);
  		}
-@@ -295,10 +301,20 @@
+@@ -283,7 +289,7 @@
+ 	CT_NamedSheetView.prototype.asc_setName = function (val) {
+ 		var t = this;
+ 		var api = window["Asc"]["editor"];
+-		if (this.name !== val) {
++		if (this.name !== val || this.askedName) {
+ 			if (api.isNamedSheetViewManagerLocked(t.ws.getId())) {
+ 				t.ws.workbook.handlers.trigger("asc_onError", c_oAscError.ID.LockedEditView, c_oAscError.Level.NoCritical);
+ 				return;
+@@ -295,10 +301,21 @@
  					return;
  				}
  
-+				// Changed 31 December 2026 (OFFICE-27): never a name that another view of the sheet has
++				// Changed 31 December 2026 (OFFICE-27): never a name that another view of the sheet has. A name with a number that is typed as it is shown stays for good
++				var typed = val;
 +				val = getFreeSheetViewName(val, t.ws.aNamedSheetViews.filter(function (view) {
 +					return view !== t;
 +				}).map(function (view) {
 +					return String(view.name).toLowerCase();
 +				}));
-+				if (t.name === val) {
++				if (t.name === val && (!t.askedName || typed !== val)) {
 +					return;
 +				}
 +
@@ -44,7 +54,7 @@ index 3dd64ed..87d7f07 100644
  				t.setName(val);
  
  				History.Add(AscCommonExcel.g_oUndoRedoNamedSheetViews, AscCH.historyitem_NamedSheetView_SetName,
-@@ -313,8 +329,50 @@
+@@ -313,8 +330,56 @@
  
  	CT_NamedSheetView.prototype.setName = function (val) {
  		this.name = val;
@@ -55,11 +65,17 @@ index 3dd64ed..87d7f07 100644
  	};
  
 +	// Changed 31 December 2026 (OFFICE-27): Excel cannot open a file with two views of one name on a sheet, and "View1" and "view1" are one name to it.
++	// Nor one with a name over 127 characters: the name is cut, never in the middle of a character that takes two
++	function cutSheetViewName(name, length) {
++		return name && name.length > length ? name.substring(0, length).replace(/[\uD800-\uDBFF]$/, "") : name;
++	}
++
 +	// The name asked for, or the next free one; "taken" holds names in small letters
 +	function getFreeSheetViewName(name, taken) {
-+		var res = name, counter = 2;
++		var res = cutSheetViewName(name, 127), counter = 2, end;
 +		while (-1 !== taken.indexOf(String(res).toLowerCase())) {
-+			res = name + " (" + counter + ")";
++			end = " (" + counter + ")";
++			res = cutSheetViewName(String(name), 127 - end.length) + end;
 +			counter++;
 +		}
 +		return res;
@@ -76,7 +92,7 @@ index 3dd64ed..87d7f07 100644
 +			}
 +			return a.Id.length - b.Id.length || (a.Id < b.Id ? -1 : 1);
 +		}).forEach(function (view) {
-+			var asked = view.askedName || view.name;
++			var asked = cutSheetViewName(view.askedName || view.name, 127);
 +			if (-1 === taken.indexOf(String(asked).toLowerCase())) {
 +				taken.push(String(asked).toLowerCase());
 +				view.name = asked;
@@ -95,7 +111,7 @@ index 3dd64ed..87d7f07 100644
  
  	CT_NamedSheetView.prototype.asc_getIsActive = function () {
  		return this._isActive;
-@@ -326,13 +384,10 @@
+@@ -326,13 +391,10 @@
  			return;
  		}
  
@@ -113,7 +129,7 @@ index 3dd64ed..87d7f07 100644
  
  		var baseName, counter;
  		if (!name) {
-@@ -340,18 +395,13 @@
+@@ -340,18 +402,13 @@
  
  			baseName = name;
  			counter = 1;
@@ -135,7 +151,7 @@ index 3dd64ed..87d7f07 100644
  		}
  
  		return name;
-@@ -364,11 +414,32 @@
+@@ -364,11 +421,32 @@
  	CT_NamedSheetView.prototype.addFilter = function (filter) {
  		var nsvFilter = new CT_NsvFilter();
  		nsvFilter.init(filter);
@@ -169,7 +185,7 @@ index 3dd64ed..87d7f07 100644
  	CT_NamedSheetView.prototype.deleteFilter = function (filter) {
  		if (!this.nsvFilters || !this.nsvFilters.length || !filter) {
  			return;
-@@ -402,9 +473,21 @@
+@@ -402,9 +480,21 @@
  		}
  		for (var i = 0; i < this.nsvFilters.length; i++) {
  			if (this.nsvFilters[i].tableId === val) {
@@ -191,7 +207,7 @@ index 3dd64ed..87d7f07 100644
  		return null;
  	};
  
-@@ -420,7 +503,7 @@
+@@ -420,7 +510,7 @@
  			}
  		}
  
@@ -200,7 +216,7 @@ index 3dd64ed..87d7f07 100644
  		writer.WriteString2(this.id);
  	};
  
-@@ -436,7 +519,19 @@
+@@ -436,7 +526,19 @@
  		return this;
  	}
  
@@ -220,7 +236,7 @@ index 3dd64ed..87d7f07 100644
  		s.WriteUChar(AscCommon.g_nodeAttributeStart);
  		s._WriteString2(0, this.filterId);
  		if (null !== this.ref) {
-@@ -453,7 +548,7 @@
+@@ -453,7 +555,7 @@
  		s._WriteUInt2(2, this.tableIdOpen);
  		s.WriteUChar(AscCommon.g_nodeAttributeEnd);
  
@@ -229,7 +245,7 @@ index 3dd64ed..87d7f07 100644
  		if (null !== this.sortRules) {
  			var sortRules = new CT_SortRules();
  			sortRules.sortRule = this.sortRules;
-@@ -612,6 +707,7 @@
+@@ -612,6 +714,7 @@
  			}
  		}
  		if (this.sortRules) {
@@ -237,7 +253,7 @@ index 3dd64ed..87d7f07 100644
  			for (i = 0; i < this.sortRules.length; ++i) {
  				res.sortRules[i] = this.sortRules[i].clone();
  			}
-@@ -679,7 +775,7 @@
+@@ -679,7 +782,7 @@
  		if (this.columnsFilter && this.columnsFilter.length) {
  			for (var i = 0; i < this.columnsFilter.length; i++) {
  				var _filterColumn = this.columnsFilter[i] && this.columnsFilter[i].filter;
@@ -246,7 +262,7 @@ index 3dd64ed..87d7f07 100644
  					res = true;
  					break;
  				}
-@@ -1136,6 +1232,7 @@
+@@ -1136,6 +1239,7 @@
  	prot["asc_setIsActive"] = prot.asc_setIsActive;
  	prot["asc_getIsLock"] = prot.asc_getIsLock;
  

@@ -521,7 +521,7 @@ class ErrorsEndTheEditing(unittest.TestCase):
         keeper = re.sub(r"/\*.*?\*/", "", block[block.index("var makePrivateViewKeeper"):block.index("var makeFilterNotice")], flags=re.S)
         for call in ("asc_setActiveNamedSheetView(", "asc_deleteNamedSheetViews(", "asc_addNamedSheetView(", ".asc_setName(", "original.apply("):
             for line in [x for x in keeper.splitlines() if call in x]:
-                self.assertRegex(line, r"act\(function \(\) \{|try \{ api.asc_setActiveNamedSheetView\(name\); \} catch \(e\) \{ switchFailed\(true\); throw e; \}", line.strip())
+                self.assertRegex(line, r"act\(function \(\) \{|try \{ api.asc_setActiveNamedSheetView\(mine.asc_getName\(\)\); \} catch \(e\) \{ switchFailed\(true\); throw e; \}", line.strip())
 
 
 # Sheets by their own id, somebody else's view, and a file opened again in the same tab (owner, 30 December 2026).
@@ -656,7 +656,7 @@ function person(s, o) {
     asc_deleteNamedSheetViews: function (list) { if (o.undeleted && !o.undeleted()) return;
       list.forEach(function (d) { s.deleted.push(d.name); for (var i = 0; i < s.views.length; i++) if (s.views[i].name === d.name) { s.views.splice(i, 1); break; } }); },
     asc_applyAutoFilter: function () { var a = s.views.filter(function (v) { return v.active; })[0]; api.applied.push(a ? a.name : 'Default'); } };
-  var keeper = makePrivateViewKeeper(api, 'Private - Asha', window, null, '', null, o.mark);
+  var keeper = makePrivateViewKeeper(api, o.plain || 'Private - Asha', window, null, '', null, o.mark);
   keeper.run(); return api;
 }
 /* two people, each with their own eyes on the same views: what is active is each one's own; both new views get the same name */
@@ -691,6 +691,26 @@ setTimeout(function () { early.views[0].name = 'My look'; }, 1500);
 /* another person's view has the same name, so the editor puts a number behind ours while it waits for its own name */
 var numbered = sheet(), five = person(numbered, { unnamed: 1500 }); five.asc_applyAutoFilter();
 setTimeout(function () { numbered.views[0].name = 'View1 (2)'; }, 1000);
+/* two people of one name filter at the same moment, before the list of people is complete; the editor puts a number behind the second one's name, as patch 20 does.
+   Then the first one's view goes, and the second one's gets its name back; the first one filters again */
+var at_once = sheet(), complete = false, list_later = function (id) { return function () { return complete ? ' (' + id + ')' : ''; }; };
+var eyes = function (id) { var active = null, seen = [], mine = function (v) { var m = seen.filter(function (x) { return x.of === v; })[0];
+    if (!m) { m = { of: v, asc_getName: function () { return v.name; }, asc_getIsActive: function () { return active === v; }, asc_setName: function (x) { setTimeout(function () { v.asked = x; number(); }, 600); } }; seen.push(m); } return m; };
+  var number = function () { var taken = []; at_once.views.forEach(function (v) { var n = v.asked, i = 2; while (taken.indexOf(n) >= 0) n = v.asked + ' (' + i++ + ')'; taken.push(n); v.name = n; }); };
+  var api = { applied: [], asc_getNamedSheetViews: function () { return at_once.views.map(mine); }, asc_isProtectedSheet: function () { return false; }, asc_registerCallback: function () {},
+    asc_addNamedSheetView: function () { var v = { asked: 'View1' }; active = v; at_once.views.push(v); number(); },
+    asc_setActiveNamedSheetView: function (name) { active = at_once.views.filter(function (v) { return v.name === name; })[0] || null; },
+    asc_deleteNamedSheetViews: function (list) { list.forEach(function (m) { at_once.views.splice(at_once.views.indexOf(m.of), 1); }); number(); },
+    asc_applyAutoFilter: function () { api.applied.push(active ? at_once.views.indexOf(active) + ' ' + active.name : 'Default'); } };
+  makePrivateViewKeeper(api, 'Private - Asha', window, null, '', null, list_later(id)).run(); return api; };
+var asha1 = eyes('1abc'), asha2 = eyes('2abc'); asha1.asc_applyAutoFilter(); asha2.asc_applyAutoFilter();
+setTimeout(function () { complete = true; }, 6000);
+setTimeout(function () { asha1.asc_applyAutoFilter(); asha2.asc_applyAutoFilter(); }, 7500);
+setTimeout(function () { out.at_once = [at_once.views.map(function (v) { return v.name; }), asha1.applied.slice(), asha2.applied.slice()];
+  asha1.asc_setActiveNamedSheetView(''); asha1.asc_deleteNamedSheetViews([asha1.asc_getNamedSheetViews()[0]]); asha2.asc_applyAutoFilter(); asha1.asc_applyAutoFilter(); }, 10000);
+setTimeout(function () { out.at_once_later = [at_once.views.map(function (v) { return v.name; }), asha1.applied.slice(2), asha2.applied.slice(2)]; }, 14000);
+/* a very long name: never over 127 characters is asked for */
+var wide = sheet(), six = person(wide, { plain: 'Private - ' + 'N'.repeat(140) }); six.asc_applyAutoFilter();
 /* two people of one name in a file, the second comes later; the same person in two windows */
 var people = [], asPerson = function (id) { return makeNameMark({ SSE: { getCollection: function () { return people; } } }, { id: id, fullname: 'Asha' }); };
 var enters = function (id, name) { people.push({ get: function (k) { return k === 'username' ? name : id; } }); };
@@ -704,7 +724,7 @@ setTimeout(function () { out.marks = [asPerson('u-1')(), asPerson('u-2')(), asPe
   out.back = twins.views.filter(function (v) { return v.active; })[0].name;
   people = []; enters('u-1', 'Asha'); enters('u-1', 'Asha'); out.alone = asPerson('u-1')(); }, 11000);
 setTimeout(function () { out.theirs = [theirs.names(), his.asked || '', theirs.deleted, one.applied]; out.same = [same.names(), same.deleted, two.applied]; out.pair = [pair.names().sort(), asha.applied, ravi.applied];
-  out.numbered = [numbered.names(), numbered.deleted, five.applied]; out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
+  out.wide = [wide.names().map(function (n) { return n.length; }), six.applied.length]; out.numbered = [numbered.names(), numbered.deleted, five.applied]; out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
 </script>"""
 
 
@@ -733,6 +753,15 @@ class NeverTheWrongView(unittest.TestCase):
 
     def test_a_number_behind_the_name_is_not_a_name_the_person_gave(self):
         self.assertEqual(self.result["numbered"], [["Private - Asha"], [], ["Private - Asha"]])
+
+    def test_two_people_of_one_name_who_filter_at_the_same_moment_keep_their_own_views(self):
+        self.assertEqual(self.result["at_once"], [["Private - Asha", "Private - Asha (2)"], ["0 Private - Asha"] * 2, ["1 Private - Asha (2)"] * 2])
+        names, first, second = self.result["at_once_later"]
+        self.assertEqual((names[0], second), ("Private - Asha", ["0 Private - Asha"]), "its name came back, and it is still theirs")
+        self.assertEqual((names[1], first), ("Private - Asha (1abc)", ["1 Private - Asha (1abc)"]))
+
+    def test_a_long_name_is_never_over_what_excel_opens(self):
+        self.assertEqual(self.result["wide"], [[127], 1])
 
     def test_two_people_of_one_name_never_share_a_view(self):
         first, second, again = self.result["marks"]
