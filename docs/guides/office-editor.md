@@ -292,7 +292,7 @@ saves and recovers stuck files.
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py` and `lock_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
 | Every file opens, whichever script comes first (OFFICE-37) | `integrations/onlyoffice/editor/start/`, made by `integrations/onlyoffice/source/start_files.py`, put in place by `use.py`; tried by `integrations/onlyoffice/start_trial.py` |
 | Version history | start page, `VERSIONS-BEGIN` to `VERSIONS-END`; `workspace.js` (`__ufVersions`); the Desk's `linkOf` and `ask` (`place_holder.html`); `tests/test_editor_versions.py`; tried with the real Drive and editor by `integrations/onlyoffice/versions_trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-37 |
+| Upstream register | OFFICE-1 to OFFICE-39 |
 
 **Settings:**
 
