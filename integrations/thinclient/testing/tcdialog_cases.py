@@ -1282,10 +1282,12 @@ class Run:
     def case_lock_unlock_keys(self):
         """lock-2-unlockkey: how the lock page's Unlock is reached (the joined tree's runs never unlocked, 31 December
         2026). Locked on two screens (the idle lock); with no sign-in service the button only shows the failed text, so
-        a reached button changes the page. 1: a click on an empty part of the lock page, then Enter: nothing (the click
-        takes the focus off the button; the page drops every key that is not for the button). 2: a click on the button
-        at its place on the lock window's screen (the tablet spans both screens): the page changes. 3: locked again,
-        Enter at once (the page puts the focus on its button): the page changes."""
+        a reached button changes the page. 1: a click on an empty part of the lock page, then Enter: the page changes
+        (Enter presses Unlock wherever the focus is; before 31 December 2026 it did nothing after such a click). 2: a
+        click on the button at its place on the lock window's screen (the tablet spans both screens): the page changes.
+        3: locked again, Enter at once (the page puts the focus on its button): the page changes. 4: locked again, a
+        click beside the button, then Enter held down 1.5 s: the page changes (that a held key presses only once is
+        counted by lockpage-keys)."""
         sc = self.screens()
         outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
         self.need(len(outs) >= 2, 'not two screens')
@@ -1318,7 +1320,7 @@ class Run:
         time.sleep(2)
         one = self.lock_page_band('unlockkey-1', lock_on['name'])
         self.lock_status()
-        self.check(one == base, 'Enter after a click on an empty part changed the lock page')
+        self.check(one != base, 'Enter after a click on an empty part did not press Unlock')
         self.clickf(*at(lock_on, 0.5, 0.664))           # the button, on the lock window's own screen
         time.sleep(2)
         two = self.lock_page_band('unlockkey-2', lock_on['name'])
@@ -1335,40 +1337,295 @@ class Run:
         self.lock_status()
         self.check(three != base, 'Enter right after the lock did not reach the button')
         self.note(json.dumps(self.pc('unlockstub', 'desk')))
+        time.sleep(3)
+        lock_on = lock_screen()
+        time.sleep(3)
+        base = self.lock_page_band('unlockkey-4a', lock_on['name'])
+        self.clickf(*at(lock_on, 0.995, 0.012))
+        self.keys(['down:ret', 'sleep:1.5', 'up:ret'])
+        time.sleep(2)
+        four = self.lock_page_band('unlockkey-4', lock_on['name'])
+        self.lock_status()
+        self.check(four != base, 'Enter held down after a click beside the button did not press Unlock')
+        self.note(json.dumps(self.pc('unlockstub', 'desk')))
         self.pc('presence', '{}')
 
-    def case_kiosk_restart(self):
-        """kiosk-restart: a plain `systemctl restart thinclient-kiosk` ends every process of the old kiosk (sway's exec
-        loops: End's, the browser's, swayidle and the rest); after it, none started before the restart is left outside
-        the kiosk user's own manager (user@), and End's loop runs once (the joined tree's runs saw three, 31 December
-        2026)."""
-        def listing(label):
-            got = self.pc('kids')
-            procs = got.get('procs') or []
-            loops = [x for x in procs if x['args'].startswith('sh -c') and 'tcpersonal-end' in x['args']]
-            self.note(f"{label}: {len(procs)} kiosk-user processes; kiosk {got.get('kiosk')}; End loops "
-                      f"{[(x['pid'], x['cgroup']) for x in loops]}")
-            return got, procs, loops
-        _b, before, loops_before = listing('before')
-        cg = {}
-        for x in before:
-            cg[x['cgroup']] = cg.get(x['cgroup'], 0) + 1
-        self.note('cgroups before: ' + json.dumps(cg))
+    def case_lockpage_keys(self):
+        """lockpage-keys: the lock page's keys counted (tclockpage_probe.py: the pinned Chromium, headless, on a copy of
+        the page with a sign-in address that goes nowhere; each press of Unlock is one navigation, caught and refused).
+        The page in the image now must give: Enter on the button 1 press; a click beside it, then Enter 1; Enter held
+        down 1; a click beside, then Enter held down 1; a click beside, then Tab, a, Space, Escape 0; Tab on the button
+        keeps the focus on it. The page as it was before (copied at the start of the run, if there) is only reported."""
+        want = {'Enter on the button': 1, 'click beside, then Enter': 1, 'Enter held down': 1,
+                'click beside, then Enter held down': 1, 'click beside, then Tab, a, Space, Escape': 0,
+                'Tab on the button': 0}
+        for label, page in (('before', '/run/tc-test/pages-old'), ('now', '/usr/share/thinclient/pages')):
+            if label == 'before' and not self.sh(f'[ -e {page}/lock.html ] && echo y || true').strip().endswith('y'):
+                continue
+            text = self.sh(f'python3 {tcend_try.IN_PC}/tclockpage_probe.py {page} 2>&1 | tail -n 1', 120).strip()
+            try:
+                got = json.loads(text.splitlines()[-1])
+            except (ValueError, IndexError):
+                got = {'error': text[-200:]}
+            self.note(f'{label}: ' + json.dumps(got))
+            if label != 'now':
+                continue
+            self.need('error' not in got, f"the probe did not run: {got.get('error')}")
+            for name, n in want.items():
+                self.check((got.get(name) or {}).get('presses') == n,
+                           f"{name}: {(got.get(name) or {}).get('presses')} presses, not {n}")
+            self.check((got.get('Tab on the button') or {}).get('focus at the end') is True,
+                       'Tab took the focus off the button')
+            self.check(got.get('page still the lock page') is True, 'the probe left the lock page')
+
+    SERVICES = ('thinclient-lock', 'thinclient-profile-ctl', 'thinclient-sound', 'thinclient-localsend',
+                'thinclient-downloads', 'thinclient-web-helper', 'thinclient-web-ctl', 'thinclient-personal',
+                'thinclient-desk-bt', 'thinclient-power', 'thinclient-settings-watch', 'user@1000',
+                'thinclient-stick-update.timer', 'thinclient-report.timer')
+
+    def services(self):
+        """Each service (and timer) that is not the kiosk's: its state and main process."""
+        got = {}
+        for unit in self.SERVICES:
+            out = self.sh(f'systemctl show -p ActiveState -p MainPID {unit}').strip().splitlines()
+            kv = dict(x.split('=', 1) for x in out if '=' in x)
+            got[unit] = (kv.get('ActiveState'), kv.get('MainPID'))
+        return got
+
+    def logind_kill(self):
+        out = self.sh('busctl get-property org.freedesktop.login1 /org/freedesktop/login1 '
+                      'org.freedesktop.login1.Manager KillUserProcesses KillOnlyUsers 2>&1').strip()
+        return ' | '.join(out.splitlines()[-2:])
+
+    def logind_reload(self, want):
+        """logind reads its settings again (its reload; a restart only if the reload does not take them)."""
+        how = 'reload'
+        self.sh('systemctl reload systemd-logind 2>&1 || true')
+        time.sleep(1)
+        got = self.logind_kill()
+        if not got.startswith(f'b {want}'):
+            how = 'restart'
+            self.sh('systemctl restart systemd-logind; sleep 2')
+            got = self.logind_kill()
+        self.note(f'logind ({how}): {got}')
+        return got.startswith(f'b {want}')
+
+    def kiosk_listing(self, label):
+        got = self.pc('kids')
+        procs = got.get('procs') or []
+        main = str((got.get('kiosk') or {}).get('MainPID'))
+        cur = [x['cgroup'] for x in procs if str(x['pid']) == main]
+        loops = [x for x in procs if x['args'].startswith(('sh -c s=', 'sh -c while'))
+                 and 'tcpersonal-end' in x['args']]
+        watch = [x for x in procs if x['args'].startswith('/usr/bin/python3') and 'onedesk-watch' in x['args']]
+        self.note(f"{label}: {len(procs)} kiosk-user processes; kiosk {got.get('kiosk')}; its session "
+                  f"{cur[0] if cur else '?'}; End loops {[(x['pid'], x['cgroup'][-18:]) for x in loops]}; "
+                  f"onedesk-watch {[(x['pid'], x['cgroup'][-18:]) for x in watch]}")
+        return got, procs, (cur[0] if cur else None), loops, watch
+
+    def kiosk_restarted(self):
         mark = self.pc('kids').get('now') or 0       # before the restart (after it, the new kiosk counts as old)
+        old_main = self.sh('systemctl show -p MainPID --value thinclient-kiosk').strip()
         self.sh('systemctl restart thinclient-kiosk')
-        for _ in range(30):
+        for _ in range(40):
             time.sleep(1)
-            if self.sh('systemctl is-active thinclient-kiosk || true').strip().endswith('active'):
+            now = self.sh('systemctl show -p ActiveState -p MainPID thinclient-kiosk').strip()
+            if 'ActiveState=active' in now and f'MainPID={old_main}' not in now:
                 break
         time.sleep(15)
-        got, after, loops_after = listing('after')
-        # the kiosk's own processes are in its logind session (PAMName with pam_systemd: session-*.scope), not in its
-        # unit; other services of the kiosk user and its manager (user@) are not the kiosk's
-        old = [x for x in after if x['start'] < mark and '/session-' in x['cgroup']]
-        self.note('left from before the restart: ' + json.dumps([(x['pid'], x['cgroup'], x['args'][:60]) for x in old]))
-        self.check(not old, f'{len(old)} process(es) of the old kiosk outlived the restart')
-        if loops_before or loops_after:
-            self.check(len(loops_after) <= 1, f'{len(loops_after)} End loops after the restart')
+        return mark
+
+    def case_kiosk_restart(self):
+        """kiosk-restart: what the kiosk's session started ends with it (logind: KillUserProcesses for the kiosk user,
+        31 December 2026; before, every kiosk start left the programs of the one before running). Two plain restarts
+        of the kiosk: after each, no process of an older kiosk session is left, End's loop and onedesk-watch run once,
+        in the new session. Another session of the kiosk user (a test one, systemd-run with the kiosk's PAM name)
+        keeps its process through both, and ending it leaves the kiosk alone. The services that are not the kiosk's
+        (the lock, the profile service, sound, LocalSend, downloads, the update and report timers, the user's own
+        manager...) keep their main process. Last, with logind's kill switched off for one restart (a test drop-in):
+        End's loop still ends with its own sway (it stops when sway's socket is a new one)."""
+        self.note('logind: ' + self.logind_kill())
+        self.need(self.logind_kill().startswith('b true'), 'logind does not end the kiosk session\'s processes')
+        before = self.services()
+        self.note('services: ' + json.dumps(before))
+        self.sh('systemctl stop tc-test-other 2>/dev/null; systemctl reset-failed tc-test-other 2>/dev/null; '
+                'systemd-run --unit tc-test-other -p User=kiosk -p PAMName=thinclient-kiosk /bin/sleep 3600; sleep 2')
+        other = self.sh('p=$(systemctl show -p MainPID --value tc-test-other); echo pid $p; cat /proc/$p/cgroup; '
+                        'loginctl list-sessions --no-legend 2>&1 | head -8').strip().splitlines()
+        self.note('the other session: ' + ' | '.join(other))
+        opid = (other[0].split() + ['0'])[1] if other and other[0].startswith('pid ') else '0'
+        ocg = (other[1].split('::', 1)[-1] if len(other) > 1 else '')
+        self.need(opid != '0' and '/session-' in ocg, 'the other session did not start as a logind session')
+        self.kiosk_listing('before')
+        for n in (1, 2):
+            mark = self.kiosk_restarted()
+            _got, procs, cur, loops, watch = self.kiosk_listing(f'after restart {n}')
+            old = [x for x in procs if x['start'] < mark and '/session-' in x['cgroup'] and x['cgroup'] != ocg]
+            self.note(f'left from before restart {n}: ' + json.dumps([(x['pid'], x['cgroup'][-18:], x['args'][:50])
+                                                                      for x in old]))
+            self.check(not old, f'restart {n}: {len(old)} process(es) of an older kiosk session left')
+            self.check(len(loops) == 1 and loops[0]['cgroup'] == cur, f'restart {n}: End loops {len(loops)}, not one '
+                       'in the new session')
+            self.check(len(watch) == 1 and watch[0]['cgroup'] == cur, f'restart {n}: onedesk-watch {len(watch)}, not '
+                       'one in the new session')
+            self.check(self.sh(f'[ -e /proc/{opid} ] && echo alive || echo gone').strip().endswith('alive'),
+                       f'restart {n}: the other session\'s process ended')
+        main = self.sh('systemctl show -p MainPID --value thinclient-kiosk').strip()
+        self.sh('systemctl stop tc-test-other; sleep 3')
+        _got, procs, cur, loops, watch = self.kiosk_listing('the other session ended')
+        self.check(self.sh('systemctl show -p MainPID --value thinclient-kiosk').strip() == main and len(loops) == 1,
+                   'ending the other session touched the kiosk')
+        after = self.services()
+        changed = {u: (before[u], after[u]) for u in before if before[u] != after[u]}
+        self.note('services changed: ' + json.dumps(changed))
+        self.check(not [u for u, (b, a) in changed.items() if b[0] == 'active'],
+                   f'a service that is not the kiosk\'s was stopped or started again: {changed}')
+        # End's loop without logind's kill: it ends with its own sway
+        self.sh('mkdir -p /run/systemd/logind.conf.d; printf "[Login]\\nKillUserProcesses=no\\n" > '
+                '/run/systemd/logind.conf.d/zz-tc-test.conf')
+        try:
+            self.need(self.logind_reload('false'), 'logind did not take the test drop-in')
+            mark = self.kiosk_restarted()
+            _got, procs, cur, loops, watch = self.kiosk_listing('without logind\'s kill')
+            old_loops = [x for x in loops if x['start'] < mark]
+            old = [x for x in procs if x['start'] < mark and '/session-' in x['cgroup']]
+            self.note('left (logind not ending them): ' + json.dumps([(x['pid'], x['args'][:50]) for x in old]))
+            self.check(not old_loops, f'without logind\'s kill, {len(old_loops)} old End loop(s) still run')
+        finally:
+            self.sh('rm -f /run/systemd/logind.conf.d/zz-tc-test.conf')
+            self.logind_reload('true')
+            for scope in sorted({x['cgroup'].rsplit('/', 1)[-1] for x in (self.pc('kids').get('procs') or [])
+                                 if '/session-' in x['cgroup']} - {cur.rsplit('/', 1)[-1] if cur else ''}):
+                self.sh(f'systemctl stop {scope} 2>&1 | tail -1')
+
+    def case_kiosk_restart_locked(self):
+        """kiosk-restart-locked: a kiosk restart while the screen is locked. 1: the profile service still names the
+        person (it has not answered the kiosk start yet): from the new sway's first screens on, every screen shows the
+        lock, never the Desk or Personal (sampled about twice a second for 40 s). 2: then nobody is signed in (as the
+        profile service's kiosk start makes it): the lock ends and the screens show the sign-in page, not an open
+        session."""
+        sc = self.screens()
+        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
+        self.need(len(outs) >= 2, 'not two screens')
+        self.desk_home()
+        desk_on = [o for o in outs if o['shows'] == 'desk']
+        self.need(desk_on, 'the Desk not shown')
+        other = [o for o in outs if o['name'] != desk_on[0]['name']][0]
+        sc = self.lock_idle_after_click(outs, other)
+        self.note('locked: ' + self.where(sc))
+        old_main = self.sh('systemctl show -p MainPID --value thinclient-kiosk').strip()
+        self.sh('systemctl restart --no-block thinclient-kiosk')
+        t0, bad, seen_new, samples = time.monotonic(), [], False, []
+        while time.monotonic() - t0 < 40:
+            try:
+                now = self.screens()
+            except NotRun:
+                time.sleep(0.3)
+                continue
+            shown = [(o['name'], o['shows']) for o in now['outputs'] if o['active']]
+            main = self.sh('systemctl show -p MainPID --value thinclient-kiosk').strip()
+            if main not in ('0', old_main):
+                seen_new = True
+            samples.append((round(time.monotonic() - t0, 1), main, shown))
+            if seen_new and [x for x in shown if not str(x[1]).startswith('thinclient-lock')]:
+                bad.append(samples[-1])
+            time.sleep(0.3)
+        self.note(f'samples: {len(samples)}, first {samples[:3]}, last {samples[-2:]}')
+        self.note('not covered: ' + json.dumps(bad[:6]))
+        status = self.lock_status()
+        self.need(seen_new, 'the new kiosk was not seen')
+        self.check(not bad, f'{len(bad)} sample(s) of the new kiosk showed something else than the lock')
+        self.check('"locked": true' in status, 'the lock did not stand through the kiosk restart')
+        self.sh('echo null > /run/tc-test/ctl-current.json')      # nobody signed in now
+        for _ in range(40):
+            time.sleep(1)
+            status = self.sh('thinclient-lock call status 2>&1 | tail -1').strip()
+            if '"locked": false' in status:
+                break
+        time.sleep(3)
+        sc = self.screens()
+        self.note('nobody signed in: ' + status[-100:] + '; ' + self.where(sc))
+        self.check('"locked": false' in status and not [o for o in sc['outputs'] if o['active'] and o['shows'] ==
+                                                         'personal'],
+                   'with nobody signed in the lock did not give way to the sign-in page')
+        jl = self.sh('journalctl -b -u thinclient-lock --no-pager -o cat | tail -n 4 || true')
+        self.note('the lock: ' + json.dumps(jl[-300:]))
+        self.pc('presence', '{}')
+
+    def case_lock_stuckstop(self):
+        """lock-2-stuckstop: locked, then the session's idle end with a kiosk that does not end even when killed (its
+        sway slow to exit, TimeoutStopSec 600 s, and a process in its unit that no signal ends: tcend_pc.stuck). The
+        lock waits KIOSK_STOP_SECONDS (120 s), kills the kiosk (its sway goes), waits KIOSK_KILL_SECONDS (30 s), then
+        keeps the screens covered for good: when the stuck process is let go and the kiosk starts again, every screen
+        of the new sway shows the lock, never the Desk."""
+        sc = self.screens()
+        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
+        self.need(len(outs) >= 2, 'not two screens')
+        self.desk_home()
+        desk_on = [o for o in outs if o['shows'] == 'desk']
+        self.need(desk_on, 'the Desk not shown')
+        other = [o for o in outs if o['name'] != desk_on[0]['name']][0]
+        sc = self.lock_idle_after_click(outs, other)
+        self.note('locked: ' + self.where(sc))
+        self.pc('slowstop', '600')
+        try:
+            st = self.pc('stuck', 'on')
+            self.note('stuck: ' + json.dumps(st))
+            self.need(st.get('state') == 'D' and st.get('in the kiosk unit'), 'no unkillable process in the kiosk unit')
+            self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 99999}))
+            t0 = None
+            for _ in range(20):
+                time.sleep(1)
+                if self.sh('systemctl is-active thinclient-kiosk || true').strip().endswith('deactivating'):
+                    t0 = time.monotonic()
+                    break
+            self.need(t0, 'the kiosk did not go into its stop')
+            marks = {}
+            while time.monotonic() - t0 < 200:
+                time.sleep(10)
+                now = self.sh('systemctl show -p ActiveState -p MainPID thinclient-kiosk; pgrep -x sway | head -2'
+                              ).strip().splitlines()
+                marks[round(time.monotonic() - t0)] = now
+            self.note('the kiosk while it stops: ' + json.dumps(marks))
+            jl = self.sh('journalctl -b -u thinclient-lock --no-pager -o short-monotonic | tail -n 6 || true')
+            self.note('the lock: ' + json.dumps(jl[-700:]))
+            at = sorted(marks)
+            early = [marks[t] for t in at if t < 110]
+            late = [marks[t] for t in at if t > 135]
+            self.check(early and all(any(re.fullmatch(r'\d+', x) for x in m) for m in early),
+                       'the old sway was not there before 120 s')
+            self.check(late and all(not any(re.fullmatch(r'\d+', x) for x in m) for m in late),
+                       'the old sway was still there after the kill')
+            self.check(late and all('ActiveState=deactivating' in m for m in late),
+                       'the kiosk ended after all (the case needs one that does not)')
+            self.check('kill' in jl.lower(), 'the lock did not say it killed the kiosk')
+            self.note('let go: ' + json.dumps(self.pc('stuck', 'off')))
+            self.pc('slowstop', '0')
+            bad, seen = [], False
+            t1 = time.monotonic()
+            while time.monotonic() - t1 < 60:
+                try:
+                    now = self.screens()
+                except NotRun:
+                    time.sleep(1)
+                    continue
+                shown = [(o['name'], o['shows']) for o in now['outputs'] if o['active']]
+                if shown:
+                    seen = True
+                if [x for x in shown if not str(x[1]).startswith('thinclient-lock')]:
+                    bad.append((round(time.monotonic() - t1, 1), shown))
+                time.sleep(0.5)
+            self.note(f'after it was let go: kiosk {self.sh("systemctl is-active thinclient-kiosk || true").strip()}; '
+                      f'not covered {json.dumps(bad[:6])}; ' + self.lock_status())
+            self.check(not bad, f'{len(bad)} sample(s) of the new kiosk showed something else than the lock')
+            if not seen:
+                self.note('no new kiosk screens within 60 s after it was let go')
+        finally:
+            for command in (('stuck', 'off'), ('slowstop', '0'), ('presence', '{}')):
+                try:
+                    self.pc(*command)
+                except Exception as e:      # noqa: BLE001 - the PC may be gone; the case's own result stands
+                    self.note(f'cleanup {command[0]}: {e}')
 
     def bar_mode(self):
         got = self.sh("SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg -t get_bar_config personal -r | "
@@ -1712,7 +1969,10 @@ CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_
          'lock-2-restart': lambda r: r.case_lock_end_stall(restart=True),
          'lock-2-slowstop': lambda r: r.case_lock_slowstop(),
          'lock-2-cutstop': lambda r: r.case_lock_slowstop(cut=True),
-         'lock-2-unlockkey': lambda r: r.case_lock_unlock_keys(), 'kiosk-restart': lambda r: r.case_kiosk_restart()}
+         'lock-2-unlockkey': lambda r: r.case_lock_unlock_keys(), 'kiosk-restart': lambda r: r.case_kiosk_restart(),
+         'lockpage-keys': lambda r: r.case_lockpage_keys(),
+         'kiosk-restart-locked': lambda r: r.case_kiosk_restart_locked(),
+         'lock-2-stuckstop': lambda r: r.case_lock_stuckstop()}
 DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
         'small': Run.case_small, 'zoomed': Run.case_zoomed, 'both': Run.case_both, '1': Run.case_open_file,
         '2-save': Run.case_save, '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen,
@@ -1722,12 +1982,15 @@ DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5
         'lock-2-bar': Run.case_lock_bar, 'lock-2-stall': Run.case_lock_stall,
         'lock-2-endstall': Run.case_lock_end_stall, 'lock-2-restart': Run.case_lock_end_stall,
         'lock-2-slowstop': Run.case_lock_slowstop, 'lock-2-cutstop': Run.case_lock_slowstop,
-        'lock-2-unlockkey': Run.case_lock_unlock_keys, 'kiosk-restart': Run.case_kiosk_restart}
+        'lock-2-unlockkey': Run.case_lock_unlock_keys, 'kiosk-restart': Run.case_kiosk_restart,
+        'lockpage-keys': Run.case_lockpage_keys, 'kiosk-restart-locked': Run.case_kiosk_restart_locked,
+        'lock-2-stuckstop': Run.case_lock_stuckstop}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
          'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
          '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-stall', 'lock-2-endstall', 'lock-2-restart',
-         'lock-2-slowstop', 'lock-2-cutstop', 'lock-2-unlockkey', 'kiosk-restart', 'lock-2-end']     # lock-2*: a PC up with heads=2
+         'lock-2-slowstop', 'lock-2-cutstop', 'lock-2-unlockkey', 'lockpage-keys', 'kiosk-restart',
+         'kiosk-restart-locked', 'lock-2-stuckstop', 'lock-2-end']     # lock-2*: a PC up with heads=2
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 

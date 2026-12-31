@@ -36,6 +36,7 @@ user on sway's main socket, and the tools to look: DevTools on 127.0.0.1:9333, t
     tcend_pc.py unlockstub [WS]  TEST ONLY: what thinclient-lock does after the server's yes, done from outside it
     tcend_pc.py lockprep [PROFILE]  TEST ONLY: the lock service asking the stand-in, a person signed in, not idle
     tcend_pc.py presence JSON    TEST ONLY: the stand-in's "presence" answer (signed_in, idle_seconds) from now on
+    tcend_pc.py stuck on|off     TEST ONLY: a process in the kiosk unit that no signal ends (on) until let go (off)
     tcend_pc.py screens          every output (place, its workspace shown), the focused window and output, and each
                                  window with its output, workspace, full screen mode and owner (two screens: the lock)
     tcend_pc.py ctlset JSON      the stand-in's personal state (e.g. '{"warning": true, "left": 300, "scale": 1.25}'
@@ -747,6 +748,58 @@ def slowstop(seconds):
     return out({'slowstop': float(seconds)})
 
 
+STUCK = '/run/tc-test/stuck'
+
+
+def stuck(how):
+    """TEST ONLY: a kiosk that does not end even when killed. A process in the kiosk unit's own cgroup waits on a read
+    from a device-mapper device that is suspended: it sleeps uninterruptibly, so no signal (SIGKILL included) ends it,
+    and the unit stays in its stop while it is there. "off" lets the device go on, the read ends, the device goes."""
+    os.makedirs(STUCK, exist_ok=True)
+    name, img = 'tcstuck', os.path.join(STUCK, 'disk.img')
+    if how == 'on':
+        with open(img, 'wb') as f:
+            f.truncate(1 << 20)
+        loop = run(['losetup', '-f', '--show', img]).stdout.strip()
+        made = run(['dmsetup', 'create', name, '--table', f'0 2048 linear {loop} 0'])
+        susp = run(['dmsetup', 'suspend', name])
+        dd = subprocess.Popen(['dd', f'if=/dev/mapper/{name}', 'of=/dev/null', 'bs=4096', 'count=1', 'iflag=direct'],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        cg = run(['systemctl', 'show', '-p', 'ControlGroup', '--value', 'thinclient-kiosk']).stdout.strip()
+        moved = False
+        try:
+            with open(f'/sys/fs/cgroup{cg}/cgroup.procs', 'w') as f:
+                f.write(str(dd.pid))
+            moved = True
+        except OSError:
+            pass
+        time.sleep(1)
+        try:
+            state = open(f'/proc/{dd.pid}/stat').read().rsplit(')', 1)[1].split()[0]
+        except OSError:
+            state = 'gone'
+        with open(os.path.join(STUCK, 'state.json'), 'w') as f:
+            json.dump({'loop': loop, 'pid': dd.pid}, f)
+        return out({'stuck': how, 'loop': loop, 'dm': made.returncode, 'suspend': susp.returncode, 'pid': dd.pid,
+                    'state': state, 'in the kiosk unit': moved, 'cgroup': cg,
+                    'err': (made.stderr + susp.stderr).strip()[-200:]})
+    try:
+        st = json.load(open(os.path.join(STUCK, 'state.json')))
+    except (OSError, ValueError):
+        st = {}
+    res = run(['dmsetup', 'resume', name]).returncode
+    time.sleep(2)
+    rm = run(['dmsetup', 'remove', name]).returncode
+    if st.get('loop'):
+        run(['losetup', '-d', st['loop']])
+    try:
+        os.unlink(img)
+    except FileNotFoundError:
+        pass
+    return out({'stuck': how, 'resume': res, 'remove': rm, 'pid left': bool(st.get('pid')) and os.path.exists(
+        f"/proc/{st.get('pid')}")})
+
+
 def unlockstub(workspace='desk'):
     """TEST ONLY: the unlocking end of thinclient-lock, done from outside it (its _unlock after the server's yes: the
     lock browser stopped, the state file cleared, sway's "mode default; workspace ..."). The lock service is stopped
@@ -864,6 +917,8 @@ def main(argv):
         return kids()
     if cmd == 'slowstop':
         return slowstop(argv[2])
+    if cmd == 'stuck':
+        return stuck(argv[2])
     if cmd == 'lockon':
         return lockon()
     if cmd == 'unlockstub':

@@ -38,7 +38,7 @@ import tcpc  # noqa: E402
 NAME = 'end'
 MEMORY_MB = 3072
 IN_PC = '/run/tc-test'
-FILES = ('tcend_pc.py', 'tcend_layer.py', ('tcbrowser_pc.py', 'tcb.py'), 'desk-real.html',
+FILES = ('tcend_pc.py', 'tcend_layer.py', ('tcbrowser_pc.py', 'tcb.py'), 'desk-real.html', 'tclockpage_probe.py',
          ('../rootfs/usr/share/thinclient/personal-extension', 'personal-extension'))
 # the branch's files for tcend_pc.py install (bound over the image's in the PC's memory)
 ROOTFS = ('usr/local/lib/thinclient/tcpersonal-end', 'usr/local/lib/thinclient/tcwindow.py',
