@@ -39,6 +39,7 @@ SEED = 3822
 KEPT, WAITED, JUST = WAYS = 'not cleared', 'cleared, five seconds waited', 'cleared just before'       # Chrome's own cache, before an opening
 MISSING, SILENT = 'a script did not load', 'no error told'
 CHOSEN, FILLING, OTHER = 'chosen', 'filling the cache', 'other'
+BOTH = 'with an error of another script as well'       # counted a second time: which of the two stopped the opening is not known
 ENOUGH = 100        # of each way and side, of 144 planned: a fault of 1 in 30, as it was seen just after clearing, would show in 97 of 100 counts
 COUNT = re.compile(r'^COUNT (.+?); (.+?); (.+?): (\d+)$', re.M)
 LATE = ('component/BaseView', 'component/Window', 'util/utils', 'controller/Desktop')       # what the files of the start build on without naming it
@@ -148,6 +149,11 @@ def scripts_missed(said):
     return list(dict.fromkeys(re.findall(r'Script error for "([^"]+)"', ' '.join(said['errors'])) + said.get('did not load', [])))
 
 
+def two_faults(said):
+    """A file that did not open, a script that did not load, and an error such as `x is not a function` beside it."""
+    return not said['opened'] and bool(scripts_missed(said)) and any('Script error for' not in e and 'Load timeout for' not in e for e in said['errors'])
+
+
 def decided(kinds):
     """What the count of one side says, and whether that settles it; the rule stands at the top of this file."""
     def number(way, *what, among=(CHOSEN, FILLING, OTHER)):
@@ -169,7 +175,7 @@ def decided(kinds):
         good, says = True, 'it did not come again, the cause stays open'
     return good, (says + '. A script did not load, of the chosen openings tried: ' + ', '.join(f'{way} {number(way, MISSING, among=(CHOSEN,))} of {tries[way]}' for way in WAYS) +
                   '; while filling the cache: ' + ', '.join(f"{way} {number(way, MISSING, among=(FILLING,))} of {number(way, 'opened', MISSING, among=(FILLING,))}" for way in WAYS) +
-                  f'. No error told: {silent}')
+                  f'. No error told: {silent}. A script did not load and another had an error in the same opening: {sum(kinds.get((BOTH, way, MISSING), 0) for way in WAYS)}')
 
 
 def decide(folder):
@@ -273,6 +279,8 @@ def main(rounds, seed=SEED, count=False):
             tried += 1
             what = went(said)
             kinds[kind, way, what] += 1
+            if two_faults(said):
+                kinds[BOTH, way, MISSING] += 1
             if not said['opened']:
                 broke.append(f'{name} ({what}' + ''.join(': ' + ', '.join(m) for m in [scripts_missed(said)] if m) + ')')
                 if p:

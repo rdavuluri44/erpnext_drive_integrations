@@ -374,6 +374,14 @@ class StartCountTests(unittest.TestCase):
         self.assertEqual(self.trial.went(said), self.trial.MISSING, 'the third error counts too')
         self.assertEqual(self.trial.scripts_missed(said), ['common/a', 'common/a.js: net::ERR_ABORTED'])
 
+    def test_both_faults_in_one_opening_are_told(self):
+        t, gone, early, missed = self.trial, ['a.js: net::ERR_ABORTED'], 'x.extend is not a function', 'Script error for "a"'
+        for opened, errors, more, both in ((False, [early, missed], {}, True), (False, [early], {'did not load': gone}, True), (False, [missed], {'did not load': gone}, False),
+                                           (False, [early], {}, False), (True, [early], {'did not load': gone}, False)):
+            self.assertEqual(t.two_faults({'opened': opened, 'errors': errors, **more}), both, (opened, errors, more))
+        good, says = t.decided({**self.kinds(), (t.BOTH, t.KEPT, t.MISSING): 2})
+        self.assertEqual((good, says.endswith('in the same opening: 2')), (True, True), 'it is told, and counted nowhere else')
+
     def test_each_part_is_left_out_in_all_three_ways(self):
         self.assertEqual([{(part * 3 + n) % 3 for n in range(3)} for part in range(len(self.trial.LATE))], [{0, 1, 2}] * len(self.trial.LATE))
         self.assertEqual(len(self.trial.WAYS), 3)
