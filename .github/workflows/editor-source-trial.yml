@@ -23,7 +23,7 @@ jobs:
       whole: ${{ steps.parts.outputs.whole }}
     steps:
       # The whole round, or, for a push whose commit message says so, some parts: [only rules shift] or, not on the untouched image, [only ours rules shift].
-      # [image hidden asked]: the whole round with ours, and on the untouched image only these parts, because it has answered the others before.
+      # [image hidden asked]: on the untouched image only these parts, because it has answered the others before; with ours the whole round, or what [only ...] says.
       - id: parts
         env:
           SAID: ${{ github.event.head_commit.message }}
@@ -33,8 +33,10 @@ jobs:
           both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault versions start'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
+          counted = [(way, part) for part in ('loads1', 'loads2', 'loads3') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
           only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])
           if only:
+              pairs += counted
               wanted, known = only[1].split(), {x for _, part in pairs for x in part.split('+')}
               if wanted[0] == 'ours':                # [only ours start clean+view]: not on the untouched image, and what a + joins in one job
                   pairs = [('ours', part) for part in wanted[1:] if set(part.split('+')) <= known]
@@ -43,7 +45,7 @@ jobs:
                   pairs = [p for p in pairs if {p[1], *p[1].split('+')} & set(wanted)]
               assert pairs, 'no such part'
           asked = re.search(r'\[image ([a-z0-9 -]+)\]', os.environ['SAID'])
-          if asked and not only:
+          if asked:
               assert set(asked[1].split()) <= {part for way, part in pairs if way == 'image'}, 'no such part'
               pairs = [(way, part) for way, part in pairs if way == 'ours' or part in asked[1].split()]
           print('matrix=' + json.dumps({'include': [{'way': w, 'part': p} for w, p in pairs]}))
@@ -96,6 +98,7 @@ jobs:
           node $D/sides.js "$RUNNER_TEMP/sdkjs"
           node $D/twice.js "$RUNNER_TEMP/sdkjs"
           node $D/cutback.js "$RUNNER_TEMP/sdkjs"
+          node $D/pressed-again.js "$RUNNER_TEMP/sdkjs"
           node $D/blocks.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/between.js "$RUNNER_TEMP/sdkjs"
           node $D/several.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER"
@@ -164,6 +167,8 @@ jobs:
             fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
             versions) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # with the real Drive and Chrome itself
               $FAULTS start "$WAY"; $PY $IN/versions_trial.py ;;
+            loads[0-9]) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }
+              $FAULTS start "$WAY"; $PY $IN/start_trial.py loads 24 "${PART#loads}" ;;
             start) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # spreadsheet, text, presentation, PDF, a form and the phone's view, with the built script and our files of the start together
               $FAULTS start "$WAY"; docker exec editor python3 -I /opt/cloud/editor/use.py --check | tee "$RUNNER_TEMP/lacks"; [ "$(cat "$RUNNER_TEMP/lacks")" = "[]" ]
               mkdir -p out; set -o pipefail; $PY $IN/start_trial.py 4 | tee out/start.txt ;;

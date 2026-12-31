@@ -4026,6 +4026,9 @@ on the pinned image 26 November 2026).
   colleague was typing anywhere on the sheet, and a new chart could not be taken back with others in the file, because its print settings don't say which chart they belong to. Such a part now goes along with the drawing of the same step. With several drawings the step itself has to show which of them holds it; otherwise the undo is refused. The undo of a list inside a drawing, such as those of a chart, is a change of another form that names its object itself: it was not known here, so no chart could be taken back at all with others in the file.
 - **Open: a chart and a picture pasted in one step** can't be taken back while others are in the file. It is refused with the notice, and nothing changes. A part of one of them names no drawing, and it is not
   known yet which part. To be looked at with the next change of `42-lists-follow` (OFFICE-30). Two charts in one step, or one picture alone, are taken back.
+- **You put in or delete whole rows, then a colleague puts in or deletes a row of a table above them:** your step can't be undone. A row of a table moves only the table's columns, so your rows don't stand side by side any
+  more. The same when cells are pushed down, or right through whole columns. It is refused with the notice, each time it is tried, and nothing changes. When the colleague's row is a whole one, or stands below, the step goes back.
+  (`model_trial/pressed-again.js`, and `lock_trial.py locks`, which expected the undo until 1 January 2027.)
 - **An undo starts when the page may save,** so two undos never ask at the same moment: the second waits, and both are taken back.
 - **Cells put in, where a formula, a name, a print area, a protected range or a sparkline is covered only in part by the cells that would go again:** the undo is refused. Taking such cells out cuts the area
   (`SUM(C9:C17)` became `SUM(C9:C12)`), in the untouched editor too. Whole rows and columns are not concerned. The same for cells cut to another sheet, when the way back covers the whole width of
@@ -4095,6 +4098,10 @@ on the pinned image 26 November 2026).
   readable code. 4. `faults.py` for the whole table, then the stress trial. 5. `pack`, and the test site.
 - **Tests:** `.github/workflows/editor-source-trial.yml` (build, swap, every fault with and without ours, speed, stress), `source/swap_trial.sh`, `tests/test_onlyoffice_built_script.py`,
   `tests/test_onlyoffice_faults.py`, `tests/test_editor_safety.py`.
+- **The untouched image in the round of the joined patches** (run 53021857812, 31 December 2026) was asked only for the parts it had not answered with the same cases; for the others its table says "not known".
+  They were answered before: `view`, `made`, `heading`, `rename` and `fault` in 52914165920; `clean`, `rules` and `speed` in 52942429143; `several` and `shift` in 52967104815; `cases` in 52948140167; `notes` in
+  52962508664; `sources` and `copies-undo` in 52986964788; `renamed-old` in 53002438690; `headings` in 53016259712. The number of cases was the same; the trial scripts have changed since, so not every case is proven
+  unchanged. One case of `asked` ("a chart deleted") is missing in the round, because a page did not open; 53019956212 answered all 41.
 - **Speed** (31 December 2026, GitHub, made-up file, one run each; image's own / ours): opening 2.4 / 2.25 s, 5,000 rows 2.5 / 1.8 s, 1,000 cells written 179 / 158 ms, memory 108 / 109 MB. No difference
   beyond chance.
 - **Workaround to retire:** patch by patch, as ONLYOFFICE takes them over; 11 and 16 stay ours.

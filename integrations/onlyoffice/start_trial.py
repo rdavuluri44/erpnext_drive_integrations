@@ -4,11 +4,15 @@
     start_trial.py [ROUNDS]     spreadsheet, text, presentation and PDF editor: every part others build on comes last once, then openings with some of the scripts in
                                 the cache of the editor's own service worker, as people have it, and the others over the network: three times all but one of those
                                 parts, and ROUNDS times (4) a chosen lot. Then what `others` does. Ends with 1 when a file did not open.
+    start_trial.py loads ROUNDS SEED
+                                how often a script does not load at all (OFFICE-37): only the openings with a cache, every second one without clearing the
+                                browser's own cache just before. It counts, for a person to read, and ends with 1 only when nothing could be tried.
     start_trial.py others       only this: an empty PDF form to fill in and the phone's view of three files, opened once each
     start_trial.py kit FOLDER   a folder for `faults.py start ours --kit FOLDER`: our files of the start, with the image's own spreadsheet script
 
 It takes the example names on the runner itself, as versions_trial.py does, and needs what that one needs.
 """
+import collections
 import hashlib
 import json
 import lzma
@@ -23,6 +27,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SEED = 3822
+KEPT = ", Chrome's own cache kept"
 LATE = ('component/BaseView', 'component/Window', 'util/utils', 'controller/Desktop')       # what the files of the start build on without naming it
 STARTED = "()=>{const n=window.SSE||window.DE||window.PE||window.PDFE,m=n&&n.getController&&n.getController('LeftMenu');return !document.getElementById('loading-mask')&&!!(m&&m.api)}"
 SCRIPTS = "()=>performance.getEntriesByType('resource').filter(r=>/web-apps/.test(r.name)&&/\\.js(\\?|$)/.test(r.name)).length"
@@ -61,11 +66,17 @@ def frame(p):
 def opened(p, ident, late=None, seconds=25):
     """Opens the file; `late`: this part is held back until the others are there. Did it open?"""
     from versions_trial import DRIVE
-    held, errors = [], []
+    held, errors, failed = [], [], []
 
     def heard(error):
         errors.append(str(error)[:120])
+
+    def missed(request):
+        # a script that did not load at all is another fault than one that came too early: which one, why, and did the worker answer for it
+        if '/web-apps/' in request.url and '.js' in request.url:
+            failed.append(f"{request.url.split('/web-apps/')[-1].split('?')[0]}: {request.failure}, {'the worker' if request.service_worker else 'the page'}")
     p.page.on('pageerror', heard)
+    p.context.on('requestfailed', missed)
     if late:
         p.page.route(f'**/common/main/lib/{late}.js*', lambda route: held.append(route))
     p.page.goto(DRIVE + '/f/' + ident.replace('$', '%24').replace('!', '%21'))
@@ -90,9 +101,10 @@ def opened(p, ident, late=None, seconds=25):
     except Exception:
         scripts = 0
     p.page.remove_listener('pageerror', heard)
+    p.context.remove_listener('requestfailed', missed)
     if late:
         p.page.unroute_all(behavior='ignoreErrors')
-    return {'opened': good, 'scripts': scripts, 'held back': was_held, 'errors': errors[:2]}
+    return {'opened': good, 'scripts': scripts, 'held back': was_held, 'errors': errors[:2], **({'did not load': failed[:4]} if failed else {})}
 
 
 class Plain:
@@ -169,7 +181,7 @@ def others(v, play, judge):
     browser.close()
 
 
-def main(rounds):
+def main(rounds, seed=SEED, count=False):
     import versions_trial as v
     from playwright.sync_api import sync_playwright
     v.OUT.mkdir(exist_ok=True)
@@ -178,7 +190,7 @@ def main(rounds):
         v.SITE = v.Site()
         v.SITE.people()
         files = {'spreadsheet': ('xlsx', v.t.book()), 'text': ('docx', v.new_file('docx')), 'presentation': ('pptx', v.new_file('pptx')), 'pdf': ('pdf', PDF)}
-    chance, broke, tried, lost = random.Random(SEED), [], 0, []
+    chance, broke, tried, lost, kinds = random.Random(seed), [], 0, [], collections.Counter()
     with sync_playwright() as play:
         if files:
             # the worker, and Chrome's cache, need a certificate Chrome trusts; here it trusts this one key
@@ -189,6 +201,9 @@ def main(rounds):
         def judge(p, name, said):
             nonlocal tried
             tried += 1
+            when = "Chrome's cache just cleared" if 'in the cache before' in said and KEPT not in name else "Chrome's cache as it was"
+            kinds[when, 'opened' if said['opened'] else 'a script did not load' if 'did not load' in said or any('Script error for' in e for e in said['errors']) else
+                  'a script came too early' if said['errors'] else 'no error told'] += 1
             if not said['opened']:
                 broke.append(name)
                 if p:
@@ -196,7 +211,7 @@ def main(rounds):
             print('ok   ' if said['opened'] else 'WRONG', name, said, flush=True)
         for editor, (kind, data) in files.items():
             ident = v.SITE.put(f'start.{kind}', data)
-            for part in LATE:
+            for part in () if count else LATE:
                 p = person(v, Plain(browser))
                 said = opened(p, ident, part)
                 if not said['held back']:            # nothing was tried
@@ -205,14 +220,15 @@ def main(rounds):
                 p.context.close()
             p = person(v, browser)
             cache = p.context.new_cdp_session(p.page)
-            for missing, number in [(part, n) for part in LATE for n in (1, 2, 3)] + [(None, n) for n in range(1, rounds + 1)]:
-                name = f'{editor}, ' + (f'all in the cache but {missing} {number}' if missing else f'mixed cache {number}')
+            for index, (missing, number) in enumerate([(part, n) for part in LATE for n in (1, 2, 3)] + [(None, n) for n in range(1, rounds + 1)]):
+                name = f'{editor}, ' + (f'all in the cache but {missing} {number}' if missing else f'mixed cache {number}') + (KEPT if count and index % 2 else '')
                 try:
                     names = filled(p, ident, lambda said: judge(p, name + ', before it', said))
                     kept = frame(p).evaluate(CACHED, [n for n in names if f'/{missing}.js' not in n] if missing else chance.sample(names, chance.randint(11, 87)))
                     if missing and kept != len(names) - 1:
                         raise RuntimeError(f'{len(names) - kept} scripts taken out, not one')
-                    cache.send('Network.clearBrowserCache')
+                    if KEPT not in name:
+                        cache.send('Network.clearBrowserCache')
                 except Exception as problem:
                     lost.append(f'{name}: {str(problem)[:200]}')
                     continue
@@ -221,16 +237,21 @@ def main(rounds):
                 if not missing and not 0 < kept < said['scripts'] and said['opened']:
                     lost.append(name + ': the cache was not mixed')
             p.context.close()
-        others(v, play, judge)
+        if not count:
+            others(v, play, judge)
     if lost:
         print('could not be tried: ' + '; '.join(lost))
+    for (when, what), number in sorted(kinds.items()):
+        print(f'COUNT {when}: {what}: {number}')
     print(f'RESULT {len(broke)} of {tried} did not open' + (': ' + '; '.join(broke) if broke else ''))
-    return 1 if broke or lost else 0
+    return (0 if tried else 1) if count else 1 if broke or lost else 0
 
 
 if __name__ == '__main__':
     sys.path.insert(0, str(HERE))
     if sys.argv[1:2] == ['kit'] and len(sys.argv) == 3:
         kit(sys.argv[2])
+    elif sys.argv[1:2] == ['loads'] and len(sys.argv) == 4:
+        sys.exit(main(int(sys.argv[2]), int(sys.argv[3]), True))
     else:
         sys.exit(main(0 if sys.argv[1:] == ['others'] else int(sys.argv[1]) if sys.argv[1:] else 4))
