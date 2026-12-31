@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('ONLYOFFICE_ROOT', '/var/www/onlyoffice/documentserver'))
 NAMES = ('sdk-all-min.js', 'sdk-all.js')
 CACHES = ('sdk-all.bin', 'sdk-all.cache')
+MODE = 0o444                         # as the image's own files
 DONE = 'sdk-all.in-use.json'         # written last: the checksums of everything put there
 
 
@@ -59,7 +60,7 @@ def write(path, data):
         file.write(data)
         file.flush()
         os.fsync(file.fileno())
-    new.chmod(0o444)
+    new.chmod(MODE)
     os.replace(new, path)
 
 

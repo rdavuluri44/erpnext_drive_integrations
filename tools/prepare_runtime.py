@@ -605,6 +605,8 @@ def prepare(source, output, profile):
         elif item['stack'] == 'editor' and target in runtime_mounts.editor_dirs:
             # an editor plugin folder (P253): copied as it is, readable by the editor's web server
             origin = source/runtime_mounts.editor_dirs[target]
+            if target == '/opt/cloud/editor' and not all((origin/name).is_file() for name in ('build.json', 'sdk-all-min.js.xz', 'sdk-all.js.xz')):
+                raise SystemExit('the editor\'s built script is not in this revision (integrations/onlyoffice/source/build_cell.py pack): the editor would not start')
             shutil.copytree(origin, path, dirs_exist_ok=True)
             for item_path in [path, *path.rglob('*')]:
                 item_path.chmod(0o755 if item_path.is_dir() else 0o644)

@@ -187,7 +187,6 @@ div {
                 "Status": "Document_Loaded"
             });
             innerAlert("App ready");
-            cloudInstallViewFilterGuard();
             cloudFileTabKeys();
             cloudCellTyping();
         };
@@ -299,68 +298,6 @@ div {
                 } catch (e) {}
             }, 250);
         };
-
-        /* SHEET-VIEW-FILTER-GUARD-BEGIN */
-        /* ONLYOFFICE 10.0.0 (build 169): a sheet view can hold a column filter with no filter
-           inside (the saved file then has <columnFilter ...></columnFilter>). The editor writes
-           and clones such entries, but several of its methods assume every entry has a filter
-           (CT_NsvFilter.IU() throws "Cannot read properties of null (reading 'IU')", others
-           "(reading 'FH')"), the editor fails to apply changes, the grid stays blank and the
-           workbook is unusable for everyone who opens it (a shared workbook, 20-21 Nov 2026).
-           Patching single methods is whack-a-mole, so empty entries are dropped wherever a view
-           is read, written or copied, and IU() is null-safe. Applied only when the loaded build
-           still has the unsafe IU(); a fixed upstream build is left alone. */
-        var cloudInstallViewFilterGuard = function () {
-            if (cloudInstallViewFilterGuard.done) return;
-            var tries = 0, t = setInterval(function () {
-                try {
-                    var frame = document.querySelector('iframe[name="frameEditor"]');
-                    var w = frame && frame.contentWindow;
-                    var P = w && w.Asc && w.Asc.CT_NsvFilter && w.Asc.CT_NsvFilter.prototype;
-                    if (P && typeof P.IU === 'function') {
-                        clearInterval(t);
-                        cloudInstallViewFilterGuard.done = true;
-                        if (P.IU.cloudSafe || String(P.IU).indexOf('.filter).IU()') < 0) return;
-                        /* In place: the editor's own code may hold this list while it works. Method names
-                           checked against the pinned build's sdkjs/cell/sdk-all.js (23 Nov 2026): zq =
-                           fromStream (file), Eh = Read_FromBinary2 (changes from co-editors), vD = toStream
-                           (file), xh = Write_ToBinary2 (changes sent), clone; IU = isApplyAutoFilter. */
-                        var drop = function (view) {
-                            if (view && view.wB && view.wB.length) {
-                                for (var i = view.wB.length - 1; i >= 0; i--) {
-                                    if (!(view.wB[i] && view.wB[i].filter)) view.wB.splice(i, 1);
-                                }
-                            }
-                        };
-                        ['zq', 'Eh', 'clone'].forEach(function (name) {   /* read and copy: drop afterwards */
-                            var original = P[name];
-                            if (typeof original !== 'function') return;
-                            P[name] = function () { var result = original.apply(this, arguments); drop(this); drop(result); return result; };
-                        });
-                        ['xh', 'vD'].forEach(function (name) {            /* write: drop first, so nothing empty is saved or sent */
-                            var original = P[name];
-                            if (typeof original !== 'function') return;
-                            P[name] = function () { drop(this); return original.apply(this, arguments); };
-                        });
-                        var safe = function () {
-                            var found = null;
-                            if (this.wB && this.wB.length) {
-                                for (var i = 0; i < this.wB.length; i++) {
-                                    var entry = this.wB[i];
-                                    if (entry && entry.filter && entry.filter.IU()) { found = true; break; }
-                                }
-                            }
-                            return found;
-                        };
-                        safe.cloudSafe = true;
-                        P.IU = safe;
-                        return;
-                    }
-                } catch (e) {}
-                if (++tries > 1200) clearInterval(t);   /* about 60 s at 50 ms */
-            }, 50);
-        };
-        /* SHEET-VIEW-FILTER-GUARD-END */
 
         var sendEditNotification = function () {
             documentChanged && _postMessage('Edit_Notification', {});
@@ -1546,7 +1483,6 @@ div {
 
             startTime = Date.now();
             docEditor = new DocsAPI.DocEditor("iframeEditor", config);
-            cloudInstallViewFilterGuard();   /* as early as the editor frame exists: views are read while the document loads */
 
             fixSize();
         };

@@ -17,11 +17,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-VERSION, NUMBER = '10.0.0', '169'
-# google-closure-compiler-java from npm; Apache-2.0. ONLYOFFICE's last public package.json asks for ^20240317.0.0
-COMPILER = {'version': '20240317.0.0', 'sha256': '91419c2fa4fc657cb3140b07ad758544aa12a4d6701bf59de6e93bb146a82153'}
+LOCK = json.loads((Path(__file__).resolve().parent / 'lock.json').read_text(encoding='utf-8'))     # source and compiler, pinned
+VERSION, NUMBER, COMPILER = LOCK['version'], LOCK['build'], LOCK['compiler']
 NAMES = ('sdk-all-min.js', 'sdk-all.js')
-CHANGED = '31 December 2026'
 
 
 def compiled(sdkjs, out, header):
@@ -36,7 +34,7 @@ def compiled(sdkjs, out, header):
     args += ['--js=' + name for name in large] + [f'--chunk=sdk-all:{len(large)}:sdk-all-min',
                                                   f'--chunk_wrapper=sdk-all:{header}\n(function(window, undefined) {{%s\n}})(window);']
     jar = Path(os.environ['COMPILER_JAR'])
-    assert hashlib.sha256(jar.read_bytes()).hexdigest() == COMPILER['sha256'], 'another compiler: the names, and so the bytes, would differ'
+    assert hashlib.sha256(jar.read_bytes()).hexdigest() == COMPILER['jar_sha256'], 'another compiler: the names, and so the bytes, would differ'
     subprocess.run(['java', '-Xmx10g', '-jar', str(jar), *args, f'--chunk_output_path_prefix={out}/'], cwd=sdkjs, check=True)
     last = out / 'sdk-all.js'
     last.write_bytes(last.read_bytes().rstrip(b'\n'))          # theirs ends without a line break
@@ -45,6 +43,8 @@ def compiled(sdkjs, out, header):
 def build(sdkjs, out, *patches):
     sdkjs, out = Path(sdkjs).resolve(), Path(out).resolve()
     out.mkdir(parents=True, exist_ok=True)
+    head = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=sdkjs, check=True, capture_output=True, text=True).stdout.strip()
+    assert head == LOCK['source']['commit'], 'not the source we pin'
     for patch in patches:
         subprocess.run(['git', 'apply', '--whitespace=nowarn', str(Path(patch).resolve())], cwd=sdkjs, check=True)
     header = (sdkjs / 'build/license.header').read_text(encoding='utf-8')
@@ -52,7 +52,7 @@ def build(sdkjs, out, *patches):
                         '@@Version': VERSION, '@@Build': NUMBER}.items():
         header = header.replace(mark, value)
     if patches:                                  # AGPL v3: a changed copy says so, and when
-        header = header.replace(' */', ' *\n * Changed: ' + ', '.join(Path(p).stem for p in patches) + ' (' + CHANGED + ')\n * The changes: integrations/onlyoffice/source, github.com/rdavuluri44/erpnext_drive_integrations\n */')
+        header = header.replace(' */', ' *\n * Changed: ' + ', '.join(Path(p).stem for p in patches) + ' (' + LOCK['changed'] + ')\n * The changes: integrations/onlyoffice/source, github.com/rdavuluri44/erpnext_drive_integrations\n */')
     compiled(sdkjs, out, header)
 
 
@@ -76,7 +76,7 @@ def checksums(folder, names=NAMES):
 
 def recipe(patches):
     """What the built files are made from."""
-    return {'version': f'{VERSION} (build:{NUMBER})', 'source': f'ONLYOFFICE/sdkjs v{VERSION}.{NUMBER}', 'compiler': COMPILER,
+    return {'version': f'{VERSION} (build:{NUMBER})', 'source': LOCK['source'], 'compiler': {name: COMPILER[name] for name in ('name', 'version', 'jar_sha256')},
             'patches': {Path(p).name: hashlib.sha256(Path(p).read_bytes().replace(b'\r\n', b'\n')).hexdigest() for p in patches}}
 
 

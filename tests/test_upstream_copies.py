@@ -327,6 +327,12 @@ class RepositoryPlanTests(unittest.TestCase):
         self.assertEqual([(i['kind'], i['version']) for i in electron], [('models', lock['version'])])
         self.assertEqual([(f['url'], f['sha256']) for f in electron[0]['files']], [(lock['url'], lock['sha256'])])
 
+    def test_the_editors_source_and_compiler_are_kept(self):
+        pin = json.loads((ROOT / 'integrations/onlyoffice/source/lock.json').read_text(encoding='utf-8'))
+        kept = {i['key']: i for i in uc.plan(ROOT) if i['key'] in ('onlyoffice-sdkjs', pin['compiler']['name'])}
+        self.assertEqual(kept['onlyoffice-sdkjs']['commit'], pin['source']['commit'])
+        self.assertEqual([(f['url'], f['sha256']) for f in kept[pin['compiler']['name']]['files']], [(pin['compiler']['url'], pin['compiler']['sha256'])])
+
     def test_the_minifasnet_build_files_are_kept_with_their_checksums(self):
         # P135 (owner, 1 December 2026): every package the LiteRT build installed, and the Python it ran on.
         build = [i for i in uc.plan(ROOT) if i['key'] == 'build-minifasnet-litert']

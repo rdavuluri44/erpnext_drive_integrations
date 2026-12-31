@@ -9,6 +9,7 @@ we run, so a deleted, archived, taken-down or relicensed upstream cannot stop a 
 - the release files the ERP build downloads (frappe-bench from PyPI, Node.js, Yarn), checked against the
   publisher's checksums;
 - the face models (deployment/face-models.json), every file checked against its pinned sha256;
+- the source of the office editor's spreadsheet script and the compiler it is built with (integrations/onlyoffice/source/lock.json; P61);
 - the Windows client's browser engine (integrations/desktop-client/app/electron.lock.json), checked the same way (P198).
 
 Everything lands in a content-addressed store (`blobs/sha256/<hex>`, every byte checked against its digest) with
@@ -337,6 +338,15 @@ def plan(source):
                         'key': 'face-models-' + repository.rsplit('/', 1)[-1], 'version': commit[:12],
                         'origin': repository, 'files': files, 'name': name})
     out += build_file_sources(source)
+    editor = Path(source) / 'integrations/onlyoffice/source/lock.json'
+    if editor.is_file():  # P61: what our build of the spreadsheet script is made from
+        pin = json.loads(editor.read_text(encoding='utf-8'))
+        sdkjs, compiler = pin['source'], pin['compiler']
+        out.append({'id': 'source:%s@%s' % (sdkjs['github'], sdkjs['commit']), 'kind': 'source', 'key': 'onlyoffice-sdkjs', 'version': sdkjs['tag'],
+                    'github': sdkjs['github'], 'commit': sdkjs['commit']})
+        out.append({'id': 'files:%s@%s' % (compiler['name'], compiler['sha256'][:12]), 'kind': 'models', 'key': compiler['name'], 'version': compiler['version'],
+                    'origin': 'https://github.com/google/closure-compiler', 'name': 'Closure Compiler',
+                    'files': [{'name': compiler['url'].rsplit('/', 1)[-1], 'url': compiler['url'], 'sha256': compiler['sha256'], 'licence': compiler['licence']}]})
     lock = Path(source) / 'integrations/desktop-client/app/electron.lock.json'
     if lock.is_file():  # P198: the Electron package the Windows client is built with
         electron = json.loads(lock.read_text(encoding='utf-8'))

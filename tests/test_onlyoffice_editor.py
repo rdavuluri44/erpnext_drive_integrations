@@ -123,7 +123,7 @@ class OnlyofficeStackTests(unittest.TestCase):
         stack = json.loads((ROOT / 'deployment/stacks/editor-onlyoffice.compose.json').read_text())
         entry = stack['services']['onlyoffice']['entrypoint']
         self.assertEqual(entry[:2], ['/bin/sh', '-c'])
-        self.assertIn('rm -f /var/run/supervisord.pid; python3 /opt/cloud/patch_sdkjs.py; exec /app/ds/run-document-server.sh', entry[2])
+        self.assertIn('rm -f /var/run/supervisord.pid; python3 /opt/cloud/editor/use.py || { sleep 20; exit 1; }; exec /app/ds/run-document-server.sh', entry[2])
 
 
 class ProductionSwitchTests(unittest.TestCase):

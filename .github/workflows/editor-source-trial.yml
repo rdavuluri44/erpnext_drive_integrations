@@ -12,8 +12,6 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
-env:
-  SDKJS: 3679e0375a          # tag v10.0.0.169
 jobs:
   build:
     runs-on: ubuntu-24.04
@@ -22,17 +20,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The source at the tag
+      - name: The source and the compiler, as pinned
         run: |
-          git clone -q --depth 1 --branch v10.0.0.169 https://github.com/ONLYOFFICE/sdkjs.git "$RUNNER_TEMP/sdkjs"
-          [[ "$(git -C "$RUNNER_TEMP/sdkjs" rev-parse HEAD)" == "$SDKJS"* ]]
+          LOCK=integrations/onlyoffice/source/lock.json
+          git clone -q --depth 1 --branch "$(jq -r .source.tag $LOCK)" "https://github.com/$(jq -r .source.github $LOCK).git" "$RUNNER_TEMP/sdkjs"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/compiler.tgz" "$(jq -r .compiler.url $LOCK)"
+          echo "$(jq -r .compiler.sha256 $LOCK)  $RUNNER_TEMP/compiler.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/compiler.tgz" -C "$RUNNER_TEMP" package/compiler.jar
+          echo "COMPILER_JAR=$RUNNER_TEMP/package/compiler.jar" >> "$GITHUB_ENV"
       - name: Build, unchanged
         run: |
-          mkdir "$RUNNER_TEMP/tool"; cd "$RUNNER_TEMP/tool"; npm init -y > /dev/null
-          npm install --silent --ignore-scripts google-closure-compiler-java@20240317.0.0
-          sha256sum node_modules/google-closure-compiler-java/compiler.jar
-          export COMPILER_JAR="$PWD/node_modules/google-closure-compiler-java/compiler.jar"
-          cd "$GITHUB_WORKSPACE"
           time python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built"
       - name: The image's own files, byte for byte
         run: |
@@ -44,7 +41,6 @@ jobs:
       - name: The same with our repairs
         run: |
           shopt -s nullglob; PATCHES=(integrations/onlyoffice/source/*.patch); [ ${#PATCHES[@]} -gt 0 ] || exit 0
-          export COMPILER_JAR="$RUNNER_TEMP/tool/node_modules/google-closure-compiler-java/compiler.jar"
           python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" "${PATCHES[@]}"
           cp -r integrations/onlyoffice/editor "$RUNNER_TEMP/kit"
           python3 integrations/onlyoffice/source/build_cell.py pack "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kit" "${PATCHES[@]}"

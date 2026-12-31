@@ -41,6 +41,7 @@ class SwapTests(unittest.TestCase):
         self.use = importlib.util.module_from_spec(spec)
         with mock.patch.dict(os.environ, {'ONLYOFFICE_ROOT': str(self.box / 'ds')}):
             spec.loader.exec_module(self.use)
+        self.use.MODE = 0o644            # so that a test may spoil a file, and Windows may replace it
         self.compiled = 0
         patcher = mock.patch.object(self.use.subprocess, 'run', self.compile)
         patcher.start()
@@ -146,7 +147,6 @@ class SwapTests(unittest.TestCase):
         self.use.main([])
         for name in ('sdk-all.js', 'sdk-all.js.image'):
             path = self.cell / name
-            path.chmod(0o644)
             path.write_bytes(b'half')
         self.assertEqual(self.use.main([]), 1)
 

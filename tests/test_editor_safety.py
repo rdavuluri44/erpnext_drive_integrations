@@ -76,6 +76,8 @@ class FakeDocker:
             key = unquote(re.search(r'/forgotten/([^/]+)/', inner[-1]).group(1))
             assert inner[-1].startswith('http://localhost/'), inner[-1]
             return self.parked[key]
+        if inner == ['python3', es.CORRECTIONS, '--which']:
+            return b'ours sdk-all.js=0123456789ab\n'
         if inner[-1] == es.CORRECTIONS:
             if self.corrections is None:
                 raise RuntimeError('docker exec failed: Traceback')
@@ -252,6 +254,7 @@ class EditorSafetyTests(unittest.TestCase):
                 with contextlib.redirect_stdout(printed):
                     self.assertEqual(es.watch(self.config), code)
                 self.assertIn(words, printed.getvalue())
+                self.assertEqual(said == '[]', 'editor script: ours sdk-all.js=0123456789ab' in printed.getvalue())
 
     @unittest.skipIf(sys.platform == 'win32', 'the question is a shell command')
     def test_an_older_start_script_is_never_run(self):
