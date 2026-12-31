@@ -63,7 +63,7 @@ def book(kind='table', rows=8):
         s.append([n, 'name%d' % n, 'xy'[n % 2]] if n else ['No', 'Name', 'Town'])
     if kind == 'range':
         s.auto_filter.ref = f'A1:C{rows + 1}'
-    else:
+    elif kind != 'plain':
         s.add_table(Table(displayName='Data', ref=f'A1:C{rows + 1}'))
     if kind == 'beside':                                  # a second table in the same rows, its towns the other way round in pairs
         for n in range(9):
@@ -89,6 +89,9 @@ def book(kind='table', rows=8):
         chart = BarChart()
         chart.add_data(Reference(s, min_col=1, min_row=2, max_row=9))
         s.add_chart(chart, 'J2')
+    if kind in ('own', 'next'):                           # a formula beside each record: from the record itself, or from the one under it
+        for r in range(2, rows + 2):
+            s[f'G{r}'] = '=A%d*2' % (r + (kind == 'next'))
     if kind == 'over':                                    # the sheet's own filter buttons over the table's headings and the column beside it
         for n in range(9):
             s[f'D{n + 1}'] = n + 20 if n else 'More'
@@ -103,6 +106,7 @@ class Person:
     def __init__(self, who):
         self.p = p = browser.new_page(viewport={'width': 1500, 'height': 900})
         self.deaf, self.late = False, []                  # deaf: what the others change waits
+        self.slow, self.held = False, []                  # slow: this page's own wish to save waits on its way to the server
         p.route_web_socket(re.compile('.*'), self.line)
         p.goto('http://localhost:9000/' + who)
         p.wait_for_function('window.ready', timeout=90000)
@@ -118,6 +122,22 @@ class Person:
             else:
                 page.send(message)
         server.on_message(heard)
+
+        def said(message):
+            if self.slow and isinstance(message, str) and '"isSaveLock"' in message:
+                self.held.append(lambda: server.send(message))
+            else:
+                server.send(message)
+        page.on_message(said)
+
+    def arrive(self):
+        self.slow = False
+        for say in self.held:
+            say()
+        count = len(self.held)
+        self.held = []
+        self.p.wait_for_timeout(8000)
+        return count
 
     def hear(self):
         self.deaf = False
@@ -804,10 +824,75 @@ def large(ask):
 BUSY = "()=>{window.BUSY=0;new PerformanceObserver(l=>l.getEntries().forEach(e=>{window.BUSY+=e.duration})).observe({entryTypes:['longtask']})}"
 
 
-def many(code, left):
+def crossed(first, where='above', kind='table'):
+    """B has put in two sheet rows and takes them back with Undo; A adds a table row above or below them at the same moment. An undo asks for no lock,
+    so nothing refuses it. Both pages must end with the same rows, and no record may be gone.
+    'A': A's row is on A's page, its way to the server is slow, B's undo comes in between: an order that a slow line gives by itself.
+    'B': B's undo is made and has not reached A when A adds the row.
+    'plain': no table at all; A puts in cells and moves those under them down (A:C). The untouched editor's Undo gives up on rows put into a
+    table, so there only this kind can cross."""
+    cell, soon, end = {'above': ('A4', '1 2 - 3 4 - - 5 6 7 8', '1 2 - 3 4 5 6 7 8 - -'),
+                       'below': ('A10', '1 2 3 4 - - 5 6 - 7 8', '1 2 3 4 5 6 - 7 8 - -')}[where]
+
+    def steps(ask):
+        a, b = two(None, None, kind)
+        CLOSED.extend((a, b))
+        b.at('A6:B7', ROW)
+        b.p.wait_for_timeout(4000)
+        ask('two rows put in by B: A', a.seen(last=11), '1 2 3 4 - - 5 6 7 8')
+        a.p.bring_to_front()
+        a.go(cell if kind == 'table' else f'{cell}:C{cell[1:]}')
+
+        def undo():
+            b.f.evaluate('()=>{Asc.editor.asc_Undo()}')
+            for _ in range(100):
+                if b.seen(last=11) == '1 2 3 4 5 6 7 8 - -':
+                    break
+                b.p.wait_for_timeout(100)
+            ask('B has taken the rows back', b.seen(last=11), '1 2 3 4 5 6 7 8 - -')
+
+        def add():
+            a.f.evaluate(ABOVE if kind == 'table' else DOWN)
+            for _ in range(50):
+                if a.seen(last=12) == soon:
+                    break
+                a.p.wait_for_timeout(50)
+            ask('A has added a table row', a.seen(last=12), soon)
+        if first == 'A':
+            a.slow = True
+            add()
+            undo()
+            a.p.wait_for_timeout(3000)
+            ask("A's row waited on its way", a.arrive() > 0, True)
+        else:
+            a.deaf = True
+            undo()
+            add()
+            ask("B's undo waited on its way", a.hear() > 0, True)
+        a.p.wait_for_timeout(8000)
+        for who, x in (('A', a), ('B', b)):
+            ask(f'both are done: {who}', x.seen(last=12), end)
+        saved()
+        s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
+        ask('in the file', ' '.join(str(s.cell(r, 1).value or '-') for r in range(2, 13)), end)
+    return steps
+
+
+def held(code, kind):
+    """The formulas beside 5,000 records after all shown ones but the first are gone: {row: text}."""
+    def now(r): return r - sum(1 for _ in range(4, min(r, 5001), 2))      # rows 4, 6 ... 5000 go: records 3, 5 ... 4999
+    gone, right = set(range(4, 5001, 2)), {}
+    for r in range(2, 5002):
+        to = r + (kind == 'next')
+        if code == DELETE or r not in gone:
+            right[r if code == DELETE else now(r)] = '=#REF!*2' if to in gone else '=A%d*2' % now(to)
+    return right
+
+
+def many(code, left, kind='table'):
     """5,000 records, a filter by one word, 2,499 separate shown rows deleted in one step, two people. How long are A, B and the save at it?"""
     def steps(ask):
-        book(rows=5000)
+        book(kind, rows=5000)
         a, b = Person('A'), Person('B')
         a.only('C1', 'y')
         b.p.wait_for_timeout(3000)
@@ -831,6 +916,12 @@ def many(code, left):
         print('    busy, seconds: A %.1f, B %.1f' % tuple(n / 1000 for n in now), flush=True)
         for who, x in (('A', a), ('B', b)):
             ask(f'what shows in rows 2 to 2502: {who}', x.seen(last=2502), left)
+        right = held(code, kind) if kind != 'table' else None
+        for who, x in (('A', a), ('B', b)) if right else ():
+            has = x.f.evaluate("()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('G2:G5001').GetFormula()")
+            has = {r: str(v[0]) for r, v in enumerate(has, 2) if str(v[0])}
+            wrong = [(r, has.get(r), right.get(r)) for r in {**has, **right} if has.get(r) != right.get(r)]
+            ask(f'formulas that are not right: {who}', (len(wrong), sorted(wrong)[:3]), (0, []))
         version, began = FILE['version'], time.time()
         a.close()
         b.close()
@@ -841,6 +932,9 @@ def many(code, left):
         s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
         ask('in the file, rows that show', ' '.join(str(s.cell(r, 1).value or '-') for r in range(2, 2503) if not s.row_dimensions[r].hidden), left)
         ask('in the file, the records', [s.cell(r, 1).value for r in range(2, 2503)] == [1, *range(2, 5001, 2)], True)
+        if right:
+            has = {r: str(s.cell(r, 7).value) for r in range(2, 5002) if s.cell(r, 7).value is not None}
+            ask('in the file, formulas that are not right', sum(has.get(r) != right.get(r) for r in {**has, **right}), 0)
     return steps
 
 
@@ -906,6 +1000,12 @@ def button(ask):
 
 PARTS = {
     'speed': {'Delete > Row': many(DELETE, '1'), 'Delete > Entire row': many(ENTIRE, '1')},
+    'formulas': {f'Delete > {name}, a formula from {which}': many(code, '1', kind) for kind, which in (('own', 'the record itself'), ('next', 'the record under it'))
+                 for name, code in (('Row', DELETE), ('Entire row', ENTIRE))},
+    'crossed': {f"a table row {where} and a colleague's Undo cross, {who}'s step first, time {n}": crossed(who, where)
+                for where in ('above', 'below') for who in 'AB' for n in (1, 2, 3)},
+    'crossed-plain': {f"no table, cells put in {where} and a colleague's Undo cross, {who}'s step first, time {n}": crossed(who, where, 'plain')
+                      for where in ('above', 'below') for who in 'AB' for n in (1, 2, 3)},
     'again': {'hidden by hand': hand, 'closed group': group, 'button row of a closed group': button, 'outside the filter': outside},
     'one': {'delete in Default': alone(False, DELETE, '1 5 7', 8), 'delete in a view': alone(True, DELETE, '1 5 7', 8),
             'add in Default': alone(False, ABOVE, '1 - 3 5 7', 10), 'add in a view': alone(True, ABOVE, '1 - 3 5 7', 10)},
@@ -983,7 +1083,7 @@ def main(part, ground, names=()):
         failed.append("the server's log has a changesError")
     failed += refused_so_far()
     print('RESULT', part, 'wrong: ' + '; '.join(failed) if failed else 'all right', flush=True)
-    if part in ('near', 'speed'):
+    if part in ('near', 'speed', 'formulas', 'crossed', 'crossed-plain'):
         return 0
     return int(bool(failed)) if ground == 'ours' else int(not failed)
 
