@@ -1,0 +1,375 @@
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index 18ef9ef..b1e3343 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -8598,7 +8598,8 @@
+ 			this.copyCellXfRowInAllCols(index - 1, index, count);
+ 			//show rows and remain only cell xf property
+ 			this.getRange3(index, 0, index + count - 1, gc_nMaxCol0)._foreachRowNoEmpty(function(row) {
+-				row.setHidden(false);
++				row.setHiddenMark(false, false);
++				row.setHiddenMark(false, true);
+ 			},function(cell) {
+ 				cell.clearDataKeepXf(borders[cell.nCol]);
+ 			});
+@@ -10241,6 +10242,19 @@
+ 		this.workbook.dependencyFormulas.lockRecal();
+ 
+ 		var offset = new AscCommon.CellBase(oBBoxTo.r1 - oBBoxFrom.r1, oBBoxTo.c1 - oBBoxFrom.c1);
++		if (this === wsTo && !copyRange && !isTableCreated && 0 === offset.col) {
++			this._moveFilterMarks(oBBoxFrom.c1, oBBoxFrom.c2, function (row, ref) {
++				if (oBBoxFrom.containsRange(ref)) {
++					return row; // the filter itself moves, see _moveAutoFilters
++				}
++				if (oBBoxFrom.r1 <= row && row <= oBBoxFrom.r2) {
++					var rowTo = row + offset.row;
++					return ref.r1 < rowTo && rowTo <= ref.r2 ? rowTo : row;
++				}
++				var rowFrom = row - offset.row;
++				return oBBoxFrom.r1 <= rowFrom && rowFrom <= oBBoxFrom.r2 && ref.r1 < rowFrom && rowFrom <= ref.r2 ? null : row;
++			});
++		}
+ 		var prepared = this._moveMergedAndHyperlinksPrepare(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset);
+ 		this._movePivots(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
+ 		this._moveCleanRanges(oBBoxFrom, oBBoxTo, copyRange, wsTo);
+@@ -10329,11 +10343,121 @@
+ 		}
+ 		//todo check if table boundaries have decreased
+ 	};
++	// Changed by Unformat, 2026-12-31: hidden rows of a filter follow their records.
++	/**
++	 * Moves the hidden marks of filtered rows together with their records, before cells move while the sheet rows stay.
++	 * Both marks move: the one of the sheet itself and the one of the active sheet view. Only filters whose whole width
++	 * moves are concerned. No change is recorded for it: everyone who runs the same step moves his own marks.
++	 * @param {number} c1 first column of the cells that move
++	 * @param {number} c2 last column of the cells that move
++	 * @param {function(number, Asc.Range): (number|null)} fNewRow new row of a record, null when the record goes away
++	 */
++	Worksheet.prototype._moveFilterMarks = function (c1, c2, fNewRow) {
++		var t = this;
++		var filters = [];
++		if (this.AutoFilter && this.AutoFilter.Ref) {
++			filters.push(this.AutoFilter);
++		}
++		for (var i = 0; i < this.TableParts.length; ++i) {
++			if (this.TableParts[i].AutoFilter && this.TableParts[i].Ref) {
++				filters.push(this.TableParts[i]);
++			}
++		}
++		if (!filters.length) {
++			return;
++		}
++
++		var inView = null !== this.getActiveNamedSheetViewId();
++		var ownStep = AscCommon.History.Is_On() && !this.workbook.bUndoChanges && !this.workbook.bRedoChanges;
++		var minRow = null, maxRow = null;
++
++		var moveMarks = function (byView) {
++			var moving = [], staying = [];
++			filters.forEach(function (filter) {
++				var condition = byView ? t.getNvsFilterByTableName(filter.isAutoFilter() ? null : filter.DisplayName) : filter;
++				if (condition && condition.isApplyAutoFilter()) {
++					var isMoving = c1 <= filter.Ref.c1 && filter.Ref.c2 <= c2;
++					(isMoving ? moving : staying).push({
++						ref: filter.Ref, autoFilter: filter.getAutoFilter(), columnsFilter: byView ? condition.columnsFilter : null
++					});
++				}
++			});
++			if (!moving.length) {
++				return;
++			}
++
++			var isHiddenBy = function (elem, row) {
++				return elem.autoFilter.Ref.r1 < row && row <= elem.autoFilter.Ref.r2 &&
++					elem.autoFilter.hiddenByAnotherFilter(t, null, row, elem.autoFilter.Ref.c1, elem.columnsFilter);
++			};
++			var oldRows = [], newRows = {}, goneRows = [];
++			moving.forEach(function (elem) {
++				for (var row = elem.ref.r1; row <= elem.ref.r2; ++row) {
++					var newRow = fNewRow(row, elem.ref);
++					if (newRow === row) {
++						continue;
++					}
++					t._getRowNoEmpty(row, function (rowData) {
++						if (!rowData || !rowData.getHidden(byView)) {
++							return;
++						}
++						// a filter beside this one stays where it is, and so do the rows it hides
++						var other = staying.some(function (item) {
++							return isHiddenBy(item, row);
++						});
++						if (other) {
++							newRows[row] = true;
++						}
++						oldRows.push(row);
++						if (null === newRow) {
++							goneRows.push(row);
++						} else if (!other || isHiddenBy(elem, row)) {
++							newRows[newRow] = true;
++						}
++					});
++				}
++			});
++
++			if (ownStep && byView === inView) {
++				// a hidden record goes away: its mark goes first, with a normal change, so that undo brings it back
++				goneRows.forEach(function (row) {
++					t.setRowHidden(false, row, row);
++				});
++			}
++
++			var mark = function (row, val) {
++				t._getRow(row, function (rowData) {
++					rowData.setHiddenMark(val, byView);
++				});
++				minRow = null === minRow ? row : Math.min(minRow, row);
++				maxRow = null === maxRow ? row : Math.max(maxRow, row);
++			};
++			oldRows.forEach(function (row) {
++				if (!newRows[row]) {
++					mark(row, false);
++				}
++			});
++			for (var row in newRows) {
++				mark(row - 0, true);
++			}
++		};
++
++		moveMarks(false);
++		if (inView) {
++			moveMarks(true);
++		}
++		if (null !== minRow && this.needRecalFormulas(minRow, maxRow)) {
++			this.workbook.dependencyFormulas.calcTree();
++		}
++	};
+ 	Worksheet.prototype._shiftCellsUp=function(oBBox){
+ 		var t = this;
+ 		var nTop = oBBox.r1;
+ 		var nBottom = oBBox.r2;
+ 		var dif = nTop - nBottom - 1;
++		this._moveFilterMarks(oBBox.c1, oBBox.c2, function (row) {
++			return row < nTop ? row : (row <= nBottom ? null : row + dif);
++		});
+ 		var oActualRange = new Asc.Range(oBBox.c1, oBBox.r1, oBBox.c2, gc_nMaxRow0);
+ 		var offset = new AscCommon.CellBase(dif, 0);
+ 		//renameDependencyNodes before move cells to store current location in history
+@@ -10470,6 +10594,9 @@
+ 		var nTop = oBBox.r1;
+ 		var nBottom = oBBox.r2;
+ 		var dif = nBottom - nTop + 1;
++		this._moveFilterMarks(oBBox.c1, oBBox.c2, function (row) {
++			return row < nTop ? row : row + dif;
++		});
+ 		var oActualRange = new Asc.Range(oBBox.c1, oBBox.r1, oBBox.c2, gc_nMaxRow0);
+ 		var offset = new AscCommon.CellBase(dif, 0);
+ 		//renameDependencyNodes before move cells to store current location in history
+@@ -22040,6 +22167,11 @@
+ 			}
+ 			oSortedIndexes[nFrom] = nTo;
+ 		}
++		if (!opt_by_row) {
++			this.worksheet._moveFilterMarks(oBBox.c1, oBBox.c2, function (row) {
++				return undefined === oSortedIndexes[row] ? row : oSortedIndexes[row];
++			});
++		}
+ 		//only single hyperlinks are sorted, all non-single ones are left as is
+ 		var aSortedHyperlinks = [], hyp;
+ 		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges)) {
+diff --git a/cell/model/WorkbookElems.js b/cell/model/WorkbookElems.js
+index 6221305..12f9592 100644
+--- a/cell/model/WorkbookElems.js
++++ b/cell/model/WorkbookElems.js
+@@ -7124,6 +7124,16 @@ StyleManager.prototype =
+ 		}
+ 		this._hasChanged = true;
+ 	};
++	// Changed by Unformat, 2026-12-31: one of the two hidden marks, whichever view is active.
++	Row.prototype.setHiddenMark = function (val, bView) {
++		if (this.getHidden(bView) !== val) {
++			if (this.index >= 0) {
++				this.ws.hiddenManager.addHidden(true, this.index);
++			}
++			this.flags ^= bView ? g_nRowFlag_hdView : g_nRowFlag_hd;
++			this._hasChanged = true;
++		}
++	};
+ 	Row.prototype.setOutlineLevel = function (val, bDel, notAddHistory) {
+ 		var oldProps = this.outlineLevel;
+ 		if(null !== val) {
+@@ -9671,7 +9681,8 @@ function RangeDataManagerElem(bbox, data)
+ 		}
+ 	};
+ 
+-	AutoFilter.prototype.setRowHidden = function(worksheet, newFilterColumn, opt_columnsFilter) {
++	// Changed by Unformat, 2026-12-31: with opt_isStayHidden, "Reapply" also shows the rows that match again.
++	AutoFilter.prototype.setRowHidden = function(worksheet, newFilterColumn, opt_columnsFilter, opt_isStayHidden) {
+ 		this.reinitDynamicFilters(worksheet, opt_columnsFilter);
+ 
+ 		var startRow = this.Ref.r1 + 1;
+@@ -9718,6 +9729,8 @@ function RangeDataManagerElem(bbox, data)
+ 
+ 				if (true === isHidden) {
+ 					pendingHidden.push(isHidden, i, i);
++				} else if (opt_isStayHidden && worksheet.getRowHidden(i) && !opt_isStayHidden(i)) {
++					pendingHidden.push(false, i, i);
+ 				}
+ 			} else {
+ 				if (!isHidden) {
+@@ -9766,6 +9779,15 @@ function RangeDataManagerElem(bbox, data)
+ 						minChangeRow = tailStart;
+ 					}
+ 					pendingHidden.push(true, tailStart, endRow);
++				} else if (opt_isStayHidden) {
++					for (var t = tailStart; t <= endRow; t++) {
++						if (worksheet.getRowHidden(t) && !opt_isStayHidden(t)) {
++							if (minChangeRow === null) {
++								minChangeRow = t;
++							}
++							pendingHidden.push(false, t, t);
++						}
++					}
+ 				}
+ 			} else if (tailHiddenByOther) {
+ 				if (hiddenObj.h !== null) {
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+index edda8bd..552f05a 100644
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -850,7 +850,25 @@
+ 
+ 			constructor: AutoFilters,
+ 
++			// Changed by Unformat, 2026-12-31: a view's hidden mark counts only under a filter. Marks left by a filter that is gone
++			// would hide rows again under the next one, so they go before a filter is added. Nothing changes on a screen.
++			_clearViewMarksWithoutFilter: function () {
++				var t = this;
++				var rows = [];
++				AscCommonExcel.Row.forEachFlags(this.worksheet, function (row) {
++					if (!t.containInFilter(row)) {
++						rows.push(row);
++					}
++				});
++				rows.forEach(function (index) {
++					t.worksheet._getRowNoEmpty(index, function (row) {
++						row && row.setHiddenMark(false, true);
++					});
++				});
++			},
++
+ 			addAutoFilter: function (styleName, activeRange, addFormatTableOptionsObj, offLock, props, filterInfo) {
++				this._clearViewMarksWithoutFilter();
+ 				var worksheet = this.worksheet, t = this, cloneFilter;
+ 				var wsView = Asc['editor'].wb.getWorksheet(worksheet.getIndex());
+ 				var isTurnOffHistory = worksheet.workbook.bUndoChanges || worksheet.workbook.bRedoChanges;
+@@ -1083,7 +1101,9 @@
+ 				var filterObj = this._getPressedFilter(ar, autoFiltersObject.cellId);
+ 				var currentFilter = filterObj.filter;
+ 
+-				if (filterObj.filter === null) {
++				// Changed by Unformat, 2026-12-31: a filter made in a view that is gone since is not a filter of the sheet itself
++				if (filterObj.filter === null ||
++					(autoFiltersObject.namedSheetView && !worksheet.getNamedSheetViewById(autoFiltersObject.namedSheetView))) {
+ 					return;
+ 				}
+ 
+@@ -1157,6 +1177,7 @@
+ 
+ 				//change model
+ 				if (!autoFilter) {
++					this._clearViewMarksWithoutFilter();
+ 					autoFilter = filterObj.filter.addAutoFilter();
+ 				}
+ 
+@@ -1408,14 +1429,14 @@
+ 							History.TurnOff();
+ 						}
+ 					}
+-					this.reapplyAutoFilter(null, ignoreUndoRedo);
++					this.reapplyAutoFilter(null, ignoreUndoRedo, true);
+ 				}
+ 				if (worksheet.TableParts) {
+ 					for (var i = 0; i < worksheet.TableParts.length; i++) {
+ 						if (openPreviousHiddenRows && worksheet.TableParts[i].isApplyAutoFilter()) {
+ 							worksheet.setRowHidden(false, worksheet.TableParts[i].Ref.r1, worksheet.TableParts[i].Ref.r2);
+ 						}
+-						this.reapplyAutoFilter(worksheet.TableParts[i].DisplayName, ignoreUndoRedo);
++						this.reapplyAutoFilter(worksheet.TableParts[i].DisplayName, ignoreUndoRedo, true);
+ 					}
+ 				}
+ 				if (turnOffHistory) {
+@@ -1423,7 +1444,23 @@
+ 				}
+ 			},
+ 
+-			reapplyAutoFilter: function (displayName, ignoreUndoRedo) {
++			// Changed by Unformat, 2026-12-31: rows that match again are shown, unless a filter beside hides them (opt_onlyHide: as before).
++			_isHiddenByOtherFilter: function (filter, row) {
++				var worksheet = this.worksheet;
++				var inView = worksheet.getActiveNamedSheetViewId() !== null;
++				return [worksheet.AutoFilter].concat(worksheet.TableParts || []).some(function (other) {
++					var autoFilter = other && other !== filter && other.getAutoFilter();
++					if (!autoFilter || row <= autoFilter.Ref.r1 || row > autoFilter.Ref.r2) {
++						return false;
++					}
++					var condition = inView ? worksheet.getNvsFilterByTableName(other.isAutoFilter() ? null : other.DisplayName) : other;
++					return !!condition && condition.isApplyAutoFilter() &&
++						autoFilter.hiddenByAnotherFilter(worksheet, null, row, autoFilter.Ref.c1, inView ? condition.columnsFilter : null);
++				});
++			},
++
++			reapplyAutoFilter: function (displayName, ignoreUndoRedo, opt_onlyHide) {
++				var t = this;
+ 				var worksheet = this.worksheet;
+ 				var bUndoChanges = worksheet.workbook.bUndoChanges;
+ 				var bRedoChanges = worksheet.workbook.bRedoChanges;
+@@ -1454,7 +1491,10 @@
+ 					if (activeNamedSheetView !== null) {
+ 						opt_columnsFilter = worksheet.getNvsFilterByTableName(displayName);
+ 					}
+-					var hiddenProps = autoFilter.setRowHidden(worksheet, null, opt_columnsFilter ? opt_columnsFilter.columnsFilter : null);
++					var hiddenProps = autoFilter.setRowHidden(worksheet, null, opt_columnsFilter ? opt_columnsFilter.columnsFilter : null,
++						opt_onlyHide ? null : function (row) {
++							return t._isHiddenByOtherFilter(filter, row);
++						});
+ 					minChangeRow = hiddenProps.minChangeRow;
+ 				}
+ 
+@@ -1645,6 +1685,11 @@
+ 
+ 			// Redo
+ 			Redo: function (type, data) {
++				// Changed by Unformat, 2026-12-31: a filter taken away in a view that is gone since; the sheet's own stays
++				if ((AscCH.historyitem_AutoFilter_CleanAutoFilter === type || AscCH.historyitem_AutoFilter_ClearFilterColumn === type) &&
++					data.viewId && !this.worksheet.getNamedSheetViewById(data.viewId)) {
++					return;
++				}
+ 				History.TurnOff();
+ 
+ 				//translate on redo - we use action language
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index d9c6ea8..61741a1 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -22684,7 +22684,8 @@ function isAllowPasteLink(pastedWb) {
+ 			checkCurrentFilter(aWs.AutoFilter, null);
+ 		}
+ 
+-		if (aWs.TableParts && aWs.TableParts.length && !result) {
++		// Changed by Unformat, 2026-12-31: a table's own button goes before that of a range filter over the table
++		if (aWs.TableParts && aWs.TableParts.length) {
+ 			 for (var i = 0; i < aWs.TableParts.length; i++) {
+ 				if (aWs.TableParts[i].AutoFilter) {
+ 					checkCurrentFilter(aWs.TableParts[i], i);
+@@ -22803,7 +22804,10 @@ function isAllowPasteLink(pastedWb) {
+ 		const oWorksheet = this.model;
+ 		const oActiveCell = this.model.getSelection().activeCell;
+ 		const oIdFilter = {colId: 0, id: null};
+-		const oFilter = oWorksheet.AutoFilter;
++		// Changed by Unformat, 2026-12-31: a table's own button goes before that of a range filter over the table
++		const oOwnTable = oWorksheet.autoFilters && oWorksheet.autoFilters.getTableByActiveCell();
++		const isTableButton = oOwnTable && oOwnTable.table.AutoFilter && oOwnTable.table.AutoFilter.Ref.r1 === oActiveCell.row;
++		const oFilter = isTableButton ? null : oWorksheet.AutoFilter;
+ 		if (oFilter) {
+ 			const mergedCell = oWorksheet.getMergedByCell(oActiveCell.row, oActiveCell.col);
+ 			if (mergedCell) {

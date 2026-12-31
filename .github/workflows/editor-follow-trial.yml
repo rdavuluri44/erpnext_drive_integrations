@@ -1,0 +1,83 @@
+# Do the hidden rows of a filter follow their records? (P61, OFFICE-22) The pinned editor as it is, and with its script built from ONLYOFFICE's
+# public source and our change. Made-up workbooks, no server of ours.
+name: Editor follow trial
+on:
+  workflow_dispatch:
+  push:
+    branches: ['p61/editor-patch-b']
+    paths: ['.github/workflows/editor-follow-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/follow_trial.py']
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  SDKJS: 3679e0375a          # tag v10.0.0.169
+  WAY: joined
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The source at the tag, with our change
+        run: |
+          git clone -q --depth 1 --branch v10.0.0.169 https://github.com/ONLYOFFICE/sdkjs.git "$RUNNER_TEMP/sdkjs"
+          [[ "$(git -C "$RUNNER_TEMP/sdkjs" rev-parse HEAD)" == "$SDKJS"* ]]
+          git -C "$RUNNER_TEMP/sdkjs" apply --whitespace=nowarn "$PWD/integrations/onlyoffice/source/10-filter-follows.patch"
+          for f in $(git -C "$RUNNER_TEMP/sdkjs" diff --name-only); do node --check "$RUNNER_TEMP/sdkjs/$f"; done
+          python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" "$WAY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cell-ours
+          path: ${{ runner.temp }}/built
+          retention-days: 5
+  trial:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        ground: [untouched, ours]
+        part: [one, two, more, large]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n cell-ours -D "$RUNNER_TEMP/built"
+      - name: A browser, and a library that writes the made-up workbook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - name: The editor we pin
+        env:
+          GROUND: ${{ matrix.ground }}
+        run: |
+          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
+          docker pull -q "$IMAGE"
+          START="python3 /opt/cloud/build_cell.py put /opt/built || exit 9"; [ "$GROUND" = ours ] || START=true
+          docker run -d --name editor --add-host files:172.17.0.1 -p 127.0.0.1:8080:80 -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true \
+            -e GENERATE_FONTS=false --entrypoint /bin/sh -v "$PWD/integrations/onlyoffice/source/build_cell.py:/opt/cloud/build_cell.py:ro" \
+            -v "$RUNNER_TEMP/built:/opt/built:ro" "$IMAGE" -c "$START; exec /app/ds/run-document-server.sh"
+          up() { docker inspect -f '{{.State.Running}}' editor | grep -q true || { docker logs editor 2>&1 | grep -v '^$' | tail -20; exit 1; }; }
+          for i in $(seq 90); do up; [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
+          # the image starts its services twice; a file opened in between is closed again
+          for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
+          sleep 15
+      - name: Trial
+        env:
+          GROUND: ${{ matrix.ground }}
+          PART: ${{ matrix.part }}
+        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/follow_trial.py "$PART" "$GROUND"'
+      - name: What the server noted
+        if: always()
+        run: docker exec editor grep -rhE "ERROR|TypeError" /var/log/onlyoffice/documentserver/docservice/out.log /var/log/onlyoffice/documentserver/converter/out.log | cut -c1-500 | tail -20 || true

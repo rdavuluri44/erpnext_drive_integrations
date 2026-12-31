@@ -1,0 +1,416 @@
+#!/usr/bin/env python3
+"""Do the hidden rows of a filter follow their records? (P61, OFFICE-22) Made-up workbooks, on GitHub only (`editor-follow-trial.yml`).
+
+    follow_trial.py PART GROUND     PART: one, two, more, large; GROUND: ours (all must be right) or untouched (the faults must show)
+
+Records 1 to 8 have the towns y x y x y x y x, so the filter "y" shows 1, 3, 5, 7 and "x" shows 2, 4, 6, 8. '-' is an empty row.
+The right-click menu does not open in a browser without a screen: the functions behind its items are called instead.
+"""
+import io
+import json
+import sys
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import openpyxl
+from openpyxl.worksheet.table import Table
+
+RUN, FILE = 'k%d-' % time.time(), {'data': b'', 'version': 1}
+PAGE = """<body style="margin:0;height:100vh"><div id="e"></div><script src="http://localhost:8080/web-apps/apps/api/documents/api.js"></script><script>
+new DocsAPI.DocEditor("e",{documentType:"cell",width:"100%%",height:"100%%",document:{fileType:"xlsx",key:"%s",title:"book.xlsx",url:"http://files:9000/book.xlsx"},
+editorConfig:{callbackUrl:"http://files:9000/save",user:{id:"%s",name:"%s"}},events:{onDocumentReady(){window.ready=1}}})</script>"""
+
+
+class Host(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+
+    def reply(self, body, kind):
+        self.send_response(200)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if 'book' in self.path:
+            return self.reply(FILE['data'], 'application/octet-stream')
+        self.reply((PAGE % (RUN + str(FILE['version']), self.path[-1], self.path[-1])).encode(), 'text/html')
+
+    def do_POST(self):
+        said = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+        if said['status'] == 2 and said['key'] == RUN + str(FILE['version']):
+            FILE['data'] = urllib.request.urlopen(said['url']).read()
+            FILE['version'] += 1
+        self.reply(b'{"error":0}', 'application/json')
+
+
+def book(kind='table', rows=8):
+    b = openpyxl.Workbook()
+    s = b.active
+    for n in range(rows + 1):
+        s.append([n, 'name%d' % n, 'xy'[n % 2]] if n else ['No', 'Name', 'Town'])
+    if kind == 'range':
+        s.auto_filter.ref = f'A1:C{rows + 1}'
+    else:
+        s.add_table(Table(displayName='Data', ref=f'A1:C{rows + 1}'))
+    if kind == 'beside':                                  # a second table in the same rows, its towns the other way round in pairs
+        for n in range(9):
+            for c, v in zip('EFG', [n, 'word%d' % n, 'ppqq'[n % 4]] if n else ['Nr', 'Word', 'Kind']):
+                s[f'{c}{n + 1}'] = v
+        s.add_table(Table(displayName='Right', ref='E1:G9'))
+    if kind == 'below':                                   # a second table under the first
+        for n in range(9):
+            for c, v in zip('ABC', [n + 10, 'low%d' % n, 'xy'[n % 2]] if n else ['Nr', 'Low', 'City']):
+                s[f'{c}{n + 13}'] = v
+        s.add_table(Table(displayName='Low', ref='A13:C21'))
+    out = io.BytesIO()
+    b.save(out)
+    FILE.update(data=out.getvalue(), version=FILE['version'] + 1)
+
+
+class Person:
+    def __init__(self, who):
+        self.p = p = browser.new_page(viewport={'width': 1500, 'height': 900})
+        p.goto('http://localhost:9000/' + who)
+        p.wait_for_function('window.ready', timeout=90000)
+        p.wait_for_timeout(4000)
+        self.f = next(f for f in p.frames if 'spreadsheeteditor' in f.url)
+
+    def js(self, code, *a, wait=3000):
+        said = self.f.evaluate(code, *a)
+        self.p.wait_for_timeout(wait)
+        return said
+
+    def go(self, cell):
+        self.f.fill('#ce-cell-name', cell)
+        self.p.keyboard.press('Enter')
+        self.p.wait_for_timeout(600)
+
+    def only(self, heading, word):
+        """The filter window of a heading: one word."""
+        self.p.bring_to_front()
+        for turn in range(4):
+            self.go(heading)
+            self.p.keyboard.press('Alt+ArrowDown')
+            try:
+                self.f.wait_for_selector('.filter-dlg', timeout=8000)
+                break
+            except Exception:                             # sometimes it does not open at the first try
+                self.p.keyboard.press('Escape')
+        self.p.wait_for_timeout(1000)
+        self.f.click('#id-sd-cell-search input')
+        self.p.keyboard.type(word, delay=80)
+        self.p.wait_for_timeout(1500)
+        self.f.locator('.filter-dlg .btn.primary').first.click()
+        self.p.wait_for_timeout(4000)
+
+    def type(self, cell, word):
+        self.p.bring_to_front()
+        self.go(cell)
+        self.p.keyboard.type(word)
+        self.p.keyboard.press('Enter')
+        self.p.wait_for_timeout(2500)
+
+    def seen(self, column='A', first=2, last=9):
+        """What stands in the rows that show."""
+        return self.f.evaluate("""([c,f,n])=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=f;r<=n;r++)
+          if(!s.GetRange("A"+r).GetEntireRow().GetHidden())o.push(String(s.GetRange(c+r).GetValue()||'-'));return o.join(' ')}""", [column, first, last])
+
+    def at(self, cell, code):
+        self.p.bring_to_front()
+        self.go(cell)
+        self.js(code)
+
+    def new_view(self): self.js('()=>{Asc.editor.asc_addNamedSheetView(null,true)}')
+    def view(self, name): self.js('(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', name)
+    def undo(self): self.js('()=>{Asc.editor.asc_Undo()}')
+    def redo(self): self.js('()=>{Asc.editor.asc_Redo()}')
+    def again(self, table='Data'): self.js('(t)=>{Asc.editor.asc_reapplyAutoFilter(t)}', table)
+    def close(self): self.p.close()
+
+
+def table(*code): return "()=>{Asc.editor.%sCellsInTable('Data',Asc.c_oAsc%s)}" % code
+
+
+DELETE = table('asc_delete', 'DeleteOptions.DeleteRows')
+ABOVE = table('asc_insert', 'InsertOptions.InsertTableRowAbove')
+BELOW = table('asc_insert', 'InsertOptions.InsertTableRowBelow')
+ENTIRE = '()=>{Asc.editor.asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteRows)}'
+ROW = '()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertRows)}'
+UP = '()=>{Asc.editor.asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteCellsAndShiftTop)}'
+DOWN = '()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertCellsAndShiftDown)}'
+MACRO = '()=>{const s=Asc.editor.getJsApi().GetActiveSheet();%s}'
+FALLING = "()=>{Asc.editor.asc_sortColFilter(Asc.c_oAscSortOptions.Descending,'A1','Data')}"
+CLOSED = []
+
+
+def two(where_a, where_b, kind='table'):
+    """Two people; a view's name, or None for Default."""
+    book(kind)
+    a = Person('A')
+    for _ in range(2):
+        a.new_view()
+    b = Person('B')
+    a.view(where_a)
+    b.view(where_b)
+    return a, b
+
+
+def saved():
+    """Both gone, the server has saved: what does the file hide, and what does one see who opens it?"""
+    version = FILE['version']
+    for person in list(CLOSED):
+        person.close()
+    CLOSED.clear()
+    for _ in range(120):
+        if FILE['version'] != version:
+            break
+        time.sleep(1)
+    else:
+        return 'not saved'
+    s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
+    return ' '.join(str(s.cell(r, 1).value or '-') for r in range(2, 10) if not s.row_dimensions[r].hidden)
+
+
+def alone(view, code, now, last):
+    def steps(ask):
+        book()
+        a = Person('A')
+        CLOSED.append(a)
+        if view:
+            a.new_view()
+        a.only('C1', 'y')
+        ask('filtered', a.seen(), '1 3 5 7')
+        a.at('A4', code)
+        ask('after the step', a.seen(last=last), now)
+        a.undo()
+        ask('undo', a.seen(), '1 3 5 7')
+        a.redo()
+        ask('redo', a.seen(last=last), now)
+        a.undo()
+        a.at('A6', DELETE)
+        ask('then record 5 deleted', a.seen(last=8), '1 3 7')
+        a.again()
+        ask('Reapply', a.seen(last=8), '1 3 7')
+        if not view:
+            ask('saved by the server', saved(), '1 3 7 -')
+    return steps
+
+
+def typed(ask):
+    book()
+    a = Person('A')
+    a.only('C1', 'y')
+    a.type('C4', 'x')
+    ask('record 3 gets the town x: it stays', a.seen(), '1 3 5 7')
+    a.at('A6', DELETE)
+    ask('record 5 deleted: 3 still stays', a.seen(last=8), '1 3 7')
+    a.js(MACRO % "s.GetRange('C3').SetValue('y')")
+    ask('record 2 gets y while hidden: it stays hidden', a.seen(last=8), '1 3 7')
+    a.again()
+    ask('Reapply: 2 shows, 3 goes', a.seen(last=8), '1 2 7')
+
+
+def below(ask):
+    book()
+    a = Person('A')
+    a.only('C1', 'y')
+    a.at('A8', BELOW)
+    ask('a row under the last', a.seen(last=10), '1 3 5 7 -')
+    a.at('A8', DELETE)
+    ask('record 7 deleted', a.seen(last=9), '1 3 5 -')
+    a.undo()
+    ask('undo', a.seen(last=10), '1 3 5 7 -')
+
+
+def several(ask):
+    book()
+    a = Person('A')
+    a.only('C1', 'y')
+    a.at('A4:A6', DELETE)
+    ask('3 to 5 chosen and deleted', a.seen(last=6), '1 7')
+    a.js(MACRO % "Asc.editor.asc_clearFilter()")
+    ask('NOTE the filter cleared: is hidden record 4 still there?', a.seen(last=9), '1 2 4 6 7 8 - -')
+
+
+def macros(ask):
+    book()
+    a = Person('A')
+    a.only('C1', 'y')
+    a.js(MACRO % "s.GetRange('A4:C4').Delete('up')")
+    ask('macro deletes the cells of record 3', a.seen(last=8), '1 5 7')
+    a.js(MACRO % "s.GetRange('A3:C3').Insert('down')")
+    ask('macro inserts cells above record 2', a.seen(last=9), '1 - 5 7')
+
+
+def cut(ask):
+    book()
+    a = Person('A')
+    a.new_view()
+    a.only('C1', 'y')
+    a.js(MACRO % "s.GetRange('A4:C4').Cut(s.GetRange('A5'))")
+    ask('record 3 cut and put over hidden record 4: it shows there', a.seen(), '1 - 3 5 7')
+    a.undo()
+    ask('undo', a.seen(), '1 3 5 7')
+    a.js(MACRO % "s.GetRange('A3:C3').Cut(s.GetRange('A4'))")
+    ask('hidden record 2 cut and put over 3: it stays hidden', a.seen(), '1 - 5 7')
+
+
+def cells(ask):
+    book('range')
+    a = Person('A')
+    a.only('C1', 'y')
+    a.at('A4:C4', UP)
+    ask('plain range, cells of record 3 deleted, shifted up', a.seen(last=8), '1 5 7')
+    a.at('A4:C4', DOWN)
+    ask('cells inserted, shifted down', a.seen(), '1 - 5 7')
+    a.undo()
+    a.undo()
+    ask('undo twice', a.seen(), '1 3 5 7')
+
+
+def beside(ask):
+    book('beside')
+    a = Person('A')
+    a.only('C1', 'y')
+    a.only('G1', 'p')
+    ask('NOTE left y, then right p', a.seen(), '1 5')
+    a.again()
+    ask('Reapply at the left: both hide', a.seen(), '1 5')
+    a.at('A6', DELETE)
+    ask('record 5 deleted at the left; the right table', a.seen('E'), '1 8')
+    ask('the left one', a.seen(), '1 -')
+
+
+def one_beside(ask):
+    book('beside')
+    a = Person('A')
+    a.only('G1', 'p')
+    ask('only the right table filtered', a.seen('E'), '1 4 5 8')
+    a.at('A3', DELETE)
+    ask('a row deleted at the left', a.seen('E'), '1 4 5 8')
+
+
+def under(ask):
+    book('below')
+    a = Person('A')
+    a.only('C13', 'y')
+    ask('the lower table filtered', a.seen(first=14, last=21), '11 13 15 17')
+    a.at('A4', DELETE)
+    ask('a row deleted in the upper one', a.seen(first=13, last=20), '11 13 15 17')
+    a.at('A4', ABOVE)
+    a.at('A4', ABOVE)
+    ask('two rows added in the upper one', a.seen(first=15, last=22), '11 13 15 17')
+
+
+def together(where_a, where_b, filter_a, filter_b):
+    def steps(ask):
+        a, b = two(where_a, where_b)
+        CLOSED.extend((a, b))
+        if filter_a:
+            a.only('C1', filter_a)
+        if filter_b and not (where_a == where_b and filter_a):
+            b.only('C1', filter_b)
+        mine = {'y': '1 3 5 7', 'x': '2 4 6 8', None: '1 2 3 4 5 6 7 8'}
+        fa, fb = filter_a, filter_b
+        ask('A filtered', a.seen(), mine[fa])
+        ask('B filtered', b.seen(), mine[fb])
+        without = {k: v.replace('3 ', '') for k, v in mine.items()}
+        a.at('A4', DELETE)
+        ask('A deletes 3: A', a.seen(last=8), without[fa])
+        ask('A deletes 3: B', b.seen(last=8), without[fb])
+        last = {'y': '1 5 7', 'x': '2 4 - 6 8', None: '1 2 4 - 5 6 7 8'}
+        a.at('A5', ABOVE)
+        last['y'] = '1 - 5 7'
+        ask('A adds a row above 5: A', a.seen(), last[fa])
+        ask('A adds a row above 5: B', b.seen(), last[fb])
+        a.type('B5', 'new')
+        ask('A types there: B', b.seen('B', 5, 5), 'new')
+        if None in (where_a, where_b):
+            fd = fa if where_a is None else fb
+            ask('saved by the server', saved(), last[fd])
+    return steps
+
+
+def sorted_by_other(ask):
+    a, b = two(None, 'View1')
+    b.only('C1', 'y')
+    ask('B filtered', b.seen(), '1 3 5 7')
+    a.at('A2', FALLING)
+    ask('A without a filter sorts, 8 first: A', a.seen(), '8 7 6 5 4 3 2 1')
+    ask('A sorts: B', b.seen(), '7 5 3 1')
+
+
+def sheet_row(ask):
+    a, b = two('View1', 'View1')
+    a.only('C1', 'y')
+    ask('B in the same view', b.seen(), '1 3 5 7')
+    a.at('A4', ROW)
+    ask('A inserts a sheet row above 3: A', a.seen(), '1 - 3 5 7')
+    ask('A inserts a sheet row above 3: B', b.seen(), '1 - 3 5 7')
+    a.at('A7', ENTIRE)
+    ask('A deletes the sheet row of 5: A', a.seen(last=9), '1 - 3 7')
+    ask('A deletes the sheet row of 5: B', b.seen(last=9), '1 - 3 7')
+
+
+def large(ask):
+    book(rows=5000)
+    a = Person('A')
+    a.only('C1', 'y')
+    took = []
+    for code in (DELETE, ABOVE, DELETE, "()=>{Asc.editor.asc_reapplyAutoFilter('Data')}"):
+        a.go('A4')
+        took.append(a.js('()=>{const n=performance.now();(' + code + ')();return Math.round(performance.now()-n)}', wait=6000))
+    print('    5,000 rows, ms: delete, add, delete, Reapply', took, flush=True)
+    ask('the first rows', a.seen(last=10), '1 5 7 9')
+    ask('the last rows', a.seen(first=4995, last=5000), '4995 4997 4999')
+    ask('each step under 5 seconds', all(ms < 5000 for ms in took), True)
+
+
+PARTS = {
+    'one': {'delete in Default': alone(False, DELETE, '1 5 7', 8), 'delete in a view': alone(True, DELETE, '1 5 7', 8),
+            'add in Default': alone(False, ABOVE, '1 - 3 5 7', 10), 'add in a view': alone(True, ABOVE, '1 - 3 5 7', 10)},
+    'two': {'same view': together('View1', 'View1', 'y', 'y'), 'Default and a view': together(None, 'View1', 'y', 'x'),
+            'A without a filter, B in a view': together(None, 'View1', None, 'y'),
+            'A in a view, B without a filter': together('View1', None, 'y', None),
+            'A in a view, Default filtered': together('View1', None, 'x', 'y'),
+            'two views': together('View1', 'View2', 'y', 'x')},
+    'more': {'typed': typed, 'below': below, 'several': several, 'macros': macros, 'cut': cut, 'cells': cells, 'beside': beside,
+             'one beside': one_beside, 'under': under, 'sort': sorted_by_other, 'sheet row': sheet_row},
+    'large': {'large': large},
+}
+
+
+def main(part, ground, names=()):
+    wrong = {}
+    for name, steps in PARTS[part].items():
+        if names and name not in names:
+            continue
+        print(f'\n{name}', flush=True)
+        wrong[name] = 0
+
+        def ask(what, said, right):
+            ok = said == right
+            if not ok and not what.startswith('NOTE'):
+                wrong[name] += 1
+            print(f"  {'ok   ' if ok else 'WRONG'} {what}: {said}" + ('' if ok else f'   (right: {right})'), flush=True)
+        try:
+            steps(ask)
+        except Exception as e:                            # a step that could not be done is not a proof of anything
+            wrong[name] += 1
+            print('  WRONG could not go on:', str(e)[:300], flush=True)
+        for c in browser.contexts:
+            c.close()
+        CLOSED.clear()
+    print('\n' + json.dumps(wrong), flush=True)
+    return int(any(wrong.values())) if ground == 'ours' else int(not any(wrong.values()))
+
+
+if __name__ == '__main__':
+    from playwright.sync_api import sync_playwright
+    threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
+    with sync_playwright() as play:
+        browser = play.chromium.launch()
+        sys.exit(main(*sys.argv[1:3], sys.argv[3:]))
