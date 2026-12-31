@@ -7,7 +7,7 @@
         or put (with undo or alone only): a macro puts a whole row in above every second record, all one step; the editor's own command puts in one block at a time
         undo: with two people, then A takes it back; alone: one person, the step, Undo, Redo
         stand/SECONDS instead of all that: B's page stands still so long while A types a word; does B get it, is B still connected, and what comes of the next words of both? Only told, never red
-    With undo or alone it ends red when a page does not show a step within 20 s, or an Undo is refused.
+    With undo or alone it ends red when a page does not show a step within 20 s, an Undo is refused, or a cell, a formula or a hidden row is not as before after the Undo, at A or at B.
 """
 import bisect
 import collections
@@ -203,6 +203,10 @@ PUT = """blocks=>{Asc.editor.pluginMethod_SetMacros(JSON.stringify({macrosArray:
   value:"const s=Api.GetActiveSheet();for(let r="+(2*blocks+2)+";r>3;r-=2)s.GetRange('A'+r+':XFD'+r).Insert('down')"}],current:0}))}"""
 
 
+CELLS = """()=>{const s=Asc.editor.getJsApi().GetActiveSheet(),r=s.GetRange('A1:H5010'),v=r.GetValue(),f=r.GetFormula(),o=[];
+  for(let n=0;n<5010;n++)o.push((s.GetRange('A'+(n+1)).GetHidden()?'hidden ':'')+JSON.stringify([v[n],f[n]]));return o}"""
+
+
 def back(kind, command, blocks, two, maps=None):
     """The step, Undo, and alone Redo: how long is each person's page busy with each, and are all records there again? Says how many went wrong."""
     book(kind)
@@ -219,7 +223,8 @@ def back(kind, command, blocks, two, maps=None):
         x.js(t.BUSY, wait=200)
         x.js(GONE, wait=200)
     a.js("()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMessage',(title,text)=>{text&&NOTICE.push([Math.round(performance.now()),text])})}", wait=200)
-    # the last record, 5000, tells: it stands in row 5001, and in another one after the step
+    start = [x.f.evaluate(CELLS) for _, x in people]
+    # the last record, 5000, tells when: it stands in row 5001, and in another one after the step
     was, after = [0] * len(people), 5001 + (blocks if command == 'put' else -blocks)
 
     def busy(x, seconds):
@@ -273,6 +278,13 @@ def back(kind, command, blocks, two, maps=None):
             bad += 1
             break
         bad += any(took > SLOW for took in has)
+        if what == 'Undo':
+            for (who, x), first in zip(people, start):
+                cells = x.f.evaluate(CELLS)
+                off = [n for n, (one, other) in enumerate(zip(first, cells), 1) if one != other]
+                print('    %s: %s' % (who, 'NOT AS BEFORE in %d rows; row %d was %s, is %s' % (len(off), off[0], first[off[0] - 1], cells[off[0] - 1]) if off
+                      else 'all %d rows are as before: values, formulas, hidden rows' % len(cells)), flush=True)
+                bad += bool(off)
         was = now
     for c in t.browser.contexts:
         c.close()

@@ -130,17 +130,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {way: today, side: ours, part: own/entire/2499/undo own/entire/2499/undo/profile}
-          - {way: today, side: ours, part: own/entire/1000/undo/profile own/entire/100/undo/profile own/entire/25/undo}
-          - {way: today, side: ours, part: own/put/2499/undo own/put/2499/undo/profile}
-          - {way: today, side: ours, part: own/put/1000/undo/profile own/put/100/undo/profile}
-          # ONLYOFFICE's untouched image, for the record
-          - {way: today, side: image, part: own/entire/2499/undo}
+          - {way: today, side: ours, part: own/entire/2499/undo own/entire/26/undo own/entire/25/undo}
+          - {way: today, side: ours, part: own/put/2499/undo own/put/26/undo own/put/25/undo}
           # each formula reads the record under it
-          - {way: today, side: ours, part: next/entire/2499/undo/profile}
-          # a page that stands still: when does it lose the others' words?
-          - {way: today, side: image, part: stand/30 stand/130}
-          - {way: today, side: ours, part: stand/130}
+          - {way: today, side: ours, part: next/entire/2499/undo next/entire/26/undo}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
