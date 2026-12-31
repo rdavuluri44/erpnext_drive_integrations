@@ -5,7 +5,7 @@
 
 For a throw-away Linux machine only (GitHub's runner). It starts the pinned images of deployment/stacks/chat.compose.json (Synapse,
 Element Web, LiveKit, lk-jwt-service) with the settings integrations/chat/configure.py writes, behind an nginx with the same paths as our
-proxy and a certificate of its own. Two pages of one headless Chrome sign in; the camera and the microphone are Chrome's made-up ones.
+proxy and a certificate of its own. Two people sign in, each in a headless Chrome of their own; the camera and the microphone are Chrome's made-up ones.
 
 Not as on a site: people sign in with a word made here instead of the sign-in service; Synapse keeps its data in a file (SQLite); Chrome
 gives the camera and the microphone without asking; the page is not inside the Desk; there is no real network between the two."""
@@ -321,8 +321,21 @@ def one_call(one, two, room, words, button, name, rooms):
     return took
 
 
-def tried(browser, asha, ravi, site, direct, same):
-    one, two = Page(browser, asha, WEB), Page(browser, ravi, SECOND)
+def freeze():
+    """The second person's Chrome stops at once, as a computer that lost its power: its connections stay open and nothing comes any more."""
+    rows = [line.split(None, 2) for line in run('ps', '-eo', 'pid=,ppid=,args=').splitlines()]
+    found = {pid for pid, _, words in rows if '--trial-second' in words and '--type=' not in words}
+    while True:
+        more = {pid for pid, parent, _ in rows if parent in found} - found
+        if not more:
+            break
+        found |= more
+    run('kill', '-STOP', *sorted(found))
+    return sorted(found)
+
+
+def tried(launch, browser, asha, ravi, site, direct, same):
+    one, two = Page(browser, asha, WEB), Page(launch('--trial-second'), ravi, SECOND)
     for who in (one, two):
         print('        %s: Element Web %s' % (who.who['user_id'], who.page.evaluate("fetch('/version').then(r => r.text())").strip()), flush=True)
     took = one_call(one, two, site, '1. A video call in a room', 'Video call', '1-room', ('North site', 'North site'))
@@ -345,14 +358,18 @@ def tried(browser, asha, ravi, site, direct, same):
     print("\n4. The second one's page is gone without a word", flush=True)
     check('both are in the call', until(lambda: len(in_the_call(asha, site)) == 2, 20), in_the_call(asha, site))
     asked, outside = two.asked(), set(two.outside)
-    two.context.close()
+    stopped = freeze()
     gone = time.time()
     check('the place in the call is free within two minutes', until(alone, 120), in_the_call(asha, site))
     print('        after %d seconds' % (time.time() - gone), flush=True)
+    check('the token service saw it by itself, without a goodbye', re.search('event=ParticipantConnectionAborted', run('docker', 'logs', 'call-auth')),
+          re.findall(r'event=(\w+)', run('docker', 'logs', 'call-auth'))[-3:])
+    one.shot('4-first-alone')
+    run('kill', '-KILL', *stopped, check=False)
     one.hang_up()
     check('the call is over', until(lambda: not in_the_call(asha, site), 20))
 
-    two = Page(browser, ravi, SECOND)
+    two = Page(launch('--trial-third'), ravi, SECOND)
     one_call(one, two, direct, '5. A voice call between two people', 'Voice call', '5-direct', ('Ravi', 'Asha'))
 
     print('\n6. What people were asked, and where the pages went', flush=True)
@@ -412,12 +429,13 @@ def main():
         check('the invitations are taken by themselves', until(lambda: entry(site)['membership'] == entry(direct)['membership'] == 'join', 20))
         the_ticket(asha, meera, site)
         with sync_playwright() as driver:
-            browser = driver.chromium.launch(channel='chrome', headless=True, args=[
+            launch = lambda *mark: driver.chromium.launch(channel='chrome', headless=True, args=[
                 '--no-sandbox', '--ignore-certificate-errors', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
-                '--autoplay-policy=no-user-gesture-required'])
+                '--autoplay-policy=no-user-gesture-required', *mark])
+            browser = launch()
             clock.append(browser.new_context().new_page())
             try:
-                tried(browser, asha, ravi, site, direct, len(sys.argv) < 3)
+                tried(launch, browser, asha, ravi, site, direct, len(sys.argv) < 3)
             finally:
                 clock.clear()
                 for number, context in enumerate(browser.contexts[1:]):
