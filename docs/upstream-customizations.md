@@ -4311,7 +4311,7 @@ on the pinned image 26 November 2026).
      number of a day, for the reader too and for a colleague, "5%" becomes 0.05. A year, 12.50 and 007 (shown as 12.5 and 7) stay as they are.
   3. A macro writes into a heading cell, or numbers are pasted over headings: the table's list of columns does not hear of it.
 
-  Beside it, seen by the reader only: a list whose headings are dates or amounts is made a table, and "Jan-26" becomes the bare number of the day. The file opens. Not part of this patch: formulas that read such a heading change with it.
+  Beside it, seen by the reader only: a list whose headings are dates or amounts is made a table, and "Jan-26" becomes the bare number of the day. The file opens (seen, run 53016259712: 2024, Jan-26, 12.50 become 2024, 46023, 12.5). Not part of this patch: formulas that read such a heading change with it.
 - **Cause (ONLYOFFICE's own):** `_setColorStyleTable` (`cell/model/autofilters.js`) writes the headings with `setValue` and turns the result into a text afterwards, and only when the table has a style.
 - **How:** `integrations/onlyoffice/source/47-heading-filled.patch`: headings and the total row's words are written as the text they are, with or without a style, and one that is right already is left alone.
   And a net for everything else, also for files that are so already (`headingsForFile`, called by `cell/model/Serialize.js`): while a file is written, a heading that is not right becomes a text and its column
@@ -4323,6 +4323,8 @@ on the pinned image 26 November 2026).
   Run 53013596346, the version before the last changes: with the patch every case was right, except two whose expectation was wrong in the trial and which end the same in the untouched editor: a column
   put in to the left of a table's first one moves the whole table (the editor's own way), and the heading row of a table without a style can't be switched, so nothing was tried there.
   Excel LTSC 2021 itself opened all 37 saved files of ours without a repair; of the untouched editor's 37 it refused 11, the same 11 that `headings_unlike` names.
+  Run 53016259712, the patch before its three log lines for failures: `headings` and `renamed` right; `headings-text` right but for one case that was made wrong in the trial (its formula named a column the
+  made-up table did not have; the untouched editor ended the same). The space in front of " 2,024.00" stands in the cell and in the column's name of the saved file.
 - **Upgrade:** **re-apply**. **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4069. **To retire:** yes, when a release passes both parts by itself.
 
 ### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
