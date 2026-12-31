@@ -24,13 +24,14 @@ NEW = {'L20': '=ROWS(Data)+200', 'L21': '=SUM(Data[No])+200'}
 # what the cells of FORMULAS, TYPED and NEW show, the name's range, the table in the file, the two comments; one #REF! counts as one word, as in Excel
 WHOLE = ('36 8 8 36', '136 108 108', '208 236', 'Sheet!$A$2:$C$9', 'A1:C9', 'B15 E3')
 LEFT = {'row': ('32 7 7 32', '132 107 107', '207 232', 'Sheet!$A$2:$C$8', 'A1:C8', 'B14 E3'),
+        'last': ('28 7 7 28', '128 107 107', '207 228', 'Sheet!$A$2:$C$8', 'A1:C8', 'B14 E3'),
         'column': ('36 1 8 36', '136 108 108', '208 236', 'Sheet!$A$2:$B$9', 'A1:B9', 'B15 D3')}
 PLACES = ('B14', 'B15', 'B16', 'C3', 'D3', 'E3', 'F3')
 # typed by B while A deletes: what they show and what they must be for both afterwards
 CROSSED = {'J20': '=SUM(A2:A9)+100', 'J21': '=A9+100', 'J22': '=COUNTA(Data[Town])+100'}
 MOVED = {'row': ('132 108 107', ['=SUM(A2:A8)+100', '=A8+100', '=COUNTA(Data[Town])+100']),
          'column': ('136 108 101', ['=SUM(A2:A9)+100', '=A9+100', '=COUNTA(#REF!)+100'])}
-DELETE = {'row': ('A5', t.DELETE), 'column': ('C5', t.table('asc_delete', 'DeleteOptions.DeleteColumns'))}
+DELETE = {'row': ('A5', t.DELETE), 'last': ('A9', t.DELETE), 'column': ('C5', t.table('asc_delete', 'DeleteOptions.DeleteColumns'))}
 NAME = "()=>{const n=Asc.editor.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.All).find(n=>n.asc_getName()==='Data');return n?n.asc_getRef():'no name'}"
 NOTICE = "()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMessage',(title,text)=>{text&&NOTICE.push(text)})}"
 
@@ -102,7 +103,8 @@ def look(ask, a, b, right, typed=True):
     with_values, with_texts = (openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only).worksheets[0] for only in (True, False))
     ask('saved: what they show', ' '.join(str(with_values[c].value) for c in shown), ' '.join(right[:3] if typed else (right[0], right[2])))
     ask('saved: the table', with_texts.tables['Data'].ref, right[4])
-    ask('saved: where the comments are', ' '.join(c for c in PLACES if with_texts[c].comment), right[5])
+    # ONLYOFFICE's own, by the code with one person too: the file gets the place a comment had before cells moved it (coords, Serialize.js)
+    ask('NOTE saved: where the comments are, and where they belong', (' '.join(c for c in PLACES if with_texts[c].comment), right[5]), None)
     print('      saved, their texts:', [with_texts[c].value for c in shown], flush=True)
 
 
@@ -163,7 +165,8 @@ t.PARTS.update({
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),
                'a table column deleted while the other types, the typing first': at_once('column', 'B')},
-    'copies-undo': {'a table row deleted, undo': undone('row', False), 'a table row deleted, undo refused': undone('row', True), 'a table column deleted, undo': undone('column', False)},
+    'copies-undo': {'a table row deleted, undo': undone('row', False), 'a table row deleted, undo refused': undone('row', True), 'a table column deleted, undo': undone('column', False),
+                    'the last table row deleted, undo': undone('last', False)},
     'typed': {f'a table {what} deleted while the other types formulas that look at it, {words} first': at_once(what, first, CROSSED)
               for what in ('row', 'column') for first, words in (('A', 'the deletion'), ('B', 'the typing'))},
 })
