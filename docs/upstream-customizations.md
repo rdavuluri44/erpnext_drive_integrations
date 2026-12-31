@@ -4010,6 +4010,8 @@ on the pinned image 26 November 2026).
   beside 200 (about 5,000) are taken back, the latter in about 0.1 seconds in node (0.9 before single cells were searched instead of followed step by step, and all formulas were brought back in one replay); 100 blocks beside 5,000 formulas and 1,000 blocks beside 2,000 are refused at once (seen in node; the trial's part `speed` has the three sizes as cases of its own). Putting the changes in place comes after that. Measured by the trial's
   part `speed` with 5,000 records and 2,499 blocks deleted in one step: undo stops the page for about 2.5 seconds, for the colleague about 2.2. The deletion itself takes about 1.3 seconds; with a
   formula beside each record it takes about 24, and its undo is refused. That time is spent in the deletion of the blocks, not in the undo.
+  These figures are for rows of the table. Whole rows of the sheet are two cases of their own in the part `speed` (not measured yet): taken back, or refused with nothing changed; no page
+  stands still for more than 3 seconds, and the colleague's page is at work for no more than 10 in all.
 - **When a colleague has deleted every cell of the step,** nothing is left to undo; that is said too.
 - **What the person sees then,** beside the active cell, for about six seconds or until another cell is chosen: "Can't undo this. Someone changed it since.", or "Can't undo this." when no colleague
   is the reason. It uses the editor's own message for data validation: no window, no click, and the cell stays chosen.

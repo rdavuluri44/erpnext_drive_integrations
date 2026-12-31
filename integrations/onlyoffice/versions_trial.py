@@ -178,6 +178,13 @@ class Site:
             time.sleep(2)
         else:       # GitHub's computer can come with an nginx that already runs and holds the addresses; without one this does nothing
             subprocess.run(['sudo', 'systemctl', 'stop', 'nginx'], stderr=subprocess.DEVNULL)
+            for left in range(30, -1, -1):       # and yet the address was taken in two jobs of one run, not known by whom: wait, and then name it
+                holds = subprocess.run(['sudo', 'ss', '-Hltnp', 'sport = :443'], capture_output=True, text=True).stdout.strip()
+                if not holds:
+                    break
+                if left in (30, 0):
+                    print('port 443 is taken by: ' + holds, flush=True)
+                time.sleep(2)
         run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'))
 
     def cut(self):
