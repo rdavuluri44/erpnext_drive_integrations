@@ -162,12 +162,14 @@ def kept(answer):
 class Person:
     def __init__(self, browser, tax):
         self.context, self.tax = browser.new_context(ignore_https_errors=True, viewport={'width': 1400, 'height': 900}), tax
-        self.page, self.wrong = None, []
+        self.page, self.wrong, self.sent = None, [], []
 
     def sign_in(self, user):
         if self.page:
             self.page.close()
         self.page = page = self.context.new_page()
+        self.sent = []
+        page.on('response', lambda answer: self.sent.append(answer) if kept(answer) else None)
         page.on('pageerror', lambda e: self.wrong.append(str(e)[:300]))
         page.goto(DESK + '/signed-out')
         status = page.evaluate(SIGN_IN, [user, WORD])
@@ -219,16 +221,25 @@ class Person:
         frame.locator('[data-fieldname="supplier"] input:visible, [data-fieldname="supplier"] .control-value:visible').first.click()
         self.page.wait_for_timeout(300)
 
-    def copy_goes(self, look=kept):
-        with self.page.expect_response(look, timeout=90000) as said:
-            self.page.keyboard.press('Shift')       # the person is at the keyboard
-        return said.value
+    def copy_goes(self, frame):
+        """Waits until the server has the form as it stands now, and answers that call. The page may have sent it before anybody waits."""
+        now = frame.evaluate("""() => { const d = cur_frm.doc; return [d.name, d.trial_note || '', d.schedule_date || '', d.trial_file || '', d.grand_total || 0, (d.items || []).map(r => r.qty)]; }""")
+        self.page.keyboard.press('Shift')       # the person is at the keyboard
+        for _ in range(300):
+            for answer in reversed(self.sent):
+                sent = json.loads(answer.request.post_data)
+                values, rows = sent['content']['values'], sent['content']['rows'].get('items', [])
+                if now == [sent['form'], values.get('trial_note') or '', values.get('schedule_date') or '', values.get('trial_file') or '', values.get('grand_total') or 0, [row['values'].get('qty') for row in rows]]:
+                    return answer
+            self.page.wait_for_timeout(300)
+        self.shot('no-copy')
+        raise SystemExit(f'STOPPED: no copy of {now}; {len(self.sent)} were sent')
 
     def type_order(self, frame):
         self.touch(frame)
         frame.evaluate(FILL, self.tax)
         self.page.wait_for_timeout(1500)
-        answer = self.copy_goes().json()['message']
+        answer = self.copy_goes(frame).json()['message']
         check('the page sends the copy by itself', answer == {'kept': True}, answer)
         return frame.evaluate(SEEN)
 
@@ -350,7 +361,7 @@ def saved_orders(me, name):
         me.page.wait_for_timeout(1500)
         me.touch(frame)
         frame.evaluate(CHANGE, note)
-        me.copy_goes()
+        me.copy_goes(frame)
         was = frame.evaluate(SEEN)
         me.ended()
         me.sign_in(A)
@@ -446,7 +457,7 @@ def two_and_large(me):
     check('two copies', copies() == 2, copies())
     lines = frame.evaluate(MANY)
     me.touch(frame)
-    answer = me.copy_goes(lambda r: kept(r) and len(r.request.post_data or '') > 100000)
+    answer = me.copy_goes(frame)
     took = answer.request.timing
     check(f'{lines} lines: {len(answer.request.post_data)} characters sent, {round(took["responseEnd"] - took["requestStart"])} ms until the answer', answer.json()['message'] == {'kept': True}, answer.text())
     speed = frame.evaluate('() => { const t = performance.now(); for (let i = 0; i < 5; i++) window.__formCopy.unsaved(); return (performance.now() - t) / 5; }')
@@ -471,7 +482,7 @@ def main():
             saved_orders(me, lose_and_come_back(me))
             for part in (price_rule_at_a_save, answer_lost, file_in_a_field, given_up, two_and_large):
                 part(me)
-        except Error as error:
+        except (Error, SystemExit) as error:
             me.shot('stopped')
             check('the trial runs to its end', False, error)
         finally:
