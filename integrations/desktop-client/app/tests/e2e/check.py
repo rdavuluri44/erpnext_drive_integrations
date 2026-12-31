@@ -2667,6 +2667,20 @@ def real_desk(wc):
         desk_again()
 
 
+def in_order(wc):
+    """What the part before left behind: another program's window in front, or our question over the Desk. It is said once and put away, so the next part
+    checks its own things. False: the program has ended, and nothing more can be checked."""
+    if wc.process.poll() is not None:
+        return check("the program still runs", False, log()[-300:])
+    front = win.user32.GetForegroundWindow()
+    asks = main.run("it.state.asking") is True
+    if front != wc.window or asks:
+        print("left behind:", win.class_of(front), win.text_of(front), "| our question is open:", asks, "| our window takes the mouse:", main.run("it.window.isEnabled()"), flush=True)
+        main.run("(() => { it.act('keep_working'); it.bring() })()")
+        time.sleep(1)
+    return True
+
+
 def boxes(wc):
     """An open box of Windows (a page's own message, a file window) is in front of our window, over a website too, whatever else asks for the front."""
     desk_again()
@@ -2753,9 +2767,13 @@ def boxes(wc):
         main.run("(() => { it.quit(true, false) })()")
         check("a file window: a question of our own page behind it: still the file window", in_front(), seen())
         win.press("escape")
-        check("a file window: Esc closes it, and the window has the keyboard", until(lambda: not open_() and front() == wc.window, 8), seen())
+        # Seen on 29 December 2026 and 1 January 2027, not at every run: Windows gives the front to the other program. Why is not known, so what is needed for it is written down.
+        check("a file window: Esc closes it, and the window has the keyboard", until(lambda: not open_() and front() == wc.window, 8),
+              lambda: (seen(), "takes the mouse:", main.run("it.window.isEnabled()"), "at our button:", win.class_of(win.root_at(400, 412)), "left open:", [(win.class_of(h), win.text_of(h)) for h in win.windows(wc.process.pid)]))
+        win.user32.PostMessageW(pad, 0x10, 0, 0)      # the other program has done its part: it is not in the way of what follows
+        until(lambda: pad not in win.windows(), 5)
         check("then our question is there", until(lambda: win.named(wc.window, "Keep working"), 10), win.names(wc.window))
-        wc.press_button("Keep working")
+        check("Keep working: the question goes", wc.press_button("Keep working") and until(lambda: main.run("it.state.asking") is False, 5), lambda: (seen(), main.run("it.window.isEnabled()")))
         desk("desktopClient.unsaved([]); 0")
     shut()
     other.terminate()
@@ -4159,6 +4177,8 @@ try:
             raise SystemExit("without the Desk nothing else can be checked")
         for part in PARTS[name]:
             print("--", part.__name__, flush=True)
+            if name == "boxes" and not in_order(running):
+                break
             try:
                 part(running)
             except Exception as e:      # the other parts still say what they find
