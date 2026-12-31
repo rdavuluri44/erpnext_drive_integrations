@@ -135,7 +135,7 @@ const put = (p, all) => {
 	});
 	p.names = all.flatMap((items, sheet) => items.filter(x => x.kind === 'name').map(x => ({id: x.id, sheet})));
 	p.sums = all.flatMap((items, sheet) => items.filter(x => x.kind === 'sum').map(x => ({id: x.id, sheet, host: x.host, order: +x.cell[1].slice(1) - 20})));
-	p.S.sums = (t, c) => { let n = 0; t.getRange3(30, 14, 60, c.nCol)._foreachNoEmpty(o => { if (o.isFormula() && o.nCol < c.nCol) n++; }); return n; };      // they stand side by side in one row
+	p.S.sums = (t, c) => { let n = 0; t.getRange3(0, 14, 60, c.nCol)._foreachNoEmpty(o => { if (o.isFormula() && o.nCol < c.nCol) n++; }); return n; };      // they stand side by side in one row, which comes up when rows above it are deleted
 	p.S.start();
 };
 const seen = p => all2(p).join('\n');
@@ -148,7 +148,7 @@ const all2 = p => [0, 1].map(n => {
 	const plain = (t, own) => /#REF!/.test(t) ? '#REF!' : (/!/.test(t) ? '' : 'Sheet' + (own + 1) + '!') + t.replace(/[$']/g, '').replace(/^(.*!)?([A-Z]+\d+):\2$/, '$1$2');
 	p.names.filter(x => x.sheet === n).forEach(x => items.push('name ' + x.id + ' ' + plain(p.S.wb.dependencyFormulas.getDefNameByName(x.id, null).ref, n)));
 	// a sum stands with the sheet that it looks at; which one it is, its own number in the list of sums says
-	p.S.sheets.forEach((t, own) => t.getRange3(30, 14, 60, 60)._foreachNoEmpty(c => {
+	p.S.sheets.forEach((t, own) => t.getRange3(0, 14, 60, 60)._foreachNoEmpty(c => {
 		if (!c.isFormula()) return;
 		const x = p.sums.find(x => x.host === own && x.order === p.S.sums(t, c));
 		if (x && x.sheet === n) items.push('sum ' + x.id + ' in ' + L(c.nCol) + (c.nRow + 1) + ' ' + plain(c.getFormula().replace(/^=?SUM\((.*)\)$/, '$1'), own));

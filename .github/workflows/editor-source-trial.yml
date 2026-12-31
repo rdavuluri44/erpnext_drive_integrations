@@ -99,7 +99,7 @@ jobs:
           node $D/cutsheet.js "$RUNNER_TEMP/sdkjs"
           node $D/blocks.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/between.js "$RUNNER_TEMP/sdkjs"
-          node $D/several.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER,43,45,611"
+          node $D/several.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER,43,45,603,611"
           node $D/lists.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
 
   # The swap in the real image, without a browser: stopped at any moment, started again, and an image that is not ours to change.
