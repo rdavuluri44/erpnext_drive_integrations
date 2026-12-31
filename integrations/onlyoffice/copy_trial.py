@@ -443,6 +443,7 @@ def undone_at_once(ask):
 
 
 NAMED = {'H21': '=SUM(Data[No])', 'H22': '=COUNTIF(Data[Name],"name3")', 'H23': '=COUNTIF(Data[Town],"y")', 'H24': '=ROWS(Data)'}
+plain = lambda texts: [str(x).replace('Data[]', 'Data') for x in texts]          # the editor writes the whole table as Data[], also in the file: the same
 
 
 def moved(put, chosen, right, down):
@@ -469,9 +470,9 @@ def moved(put, chosen, right, down):
         ask('opened again', a.read('Sheet', there), ['136', '1', '4', '8'])
         a.type(at('B5'), '201')
         ask('the first number is 201 now', a.read('Sheet', there), ['236', '1', '4', '8'])
-        ask('the formulas', a.read('Sheet', there, 'GetFormula'), list(NAMED.values()))
+        ask('the formulas', plain(a.read('Sheet', there, 'GetFormula')), list(NAMED.values()))
         t.saved()
-        ask('saved: the formulas', file(False), list(NAMED.values()))
+        ask('saved: the formulas', plain(file(False)), list(NAMED.values()))
     return steps
 
 
@@ -487,12 +488,12 @@ def moved_and_renamed(inside):
         a.at('C1' if inside else 'A1', COLUMN)
         a.type('B4' if inside else 'C4', 'Key')
         there, texts = ['I21', 'I22', 'I23', 'I24'], ['=SUM(Data[Key])', *list(NAMED.values())[1:]]
-        ask('the formulas', a.read('Sheet', there, 'GetFormula'), texts)
+        ask('the formulas', plain(a.read('Sheet', there, 'GetFormula')), texts)
         ask('what they show', a.read('Sheet', there), ['36', '1', '4', '8'])
         t.saved()
         for only, right in ((False, texts), (True, ['36', '1', '4', '8'])):
             s = openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only)['Sheet']
-            ask('saved: ' + ('what they show' if only else 'the formulas'), [str(s[cell].value) for cell in there], right)
+            ask('saved: ' + ('what they show' if only else 'the formulas'), plain(s[cell].value for cell in there), right)
     return steps
 
 
