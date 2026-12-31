@@ -90,6 +90,11 @@ class NotRun(Exception):
     """A precondition of the case did not hold: it says nothing about the code."""
 
 
+# lock-2-slowstop / lock-2-cutstop: how long the old sway runs on after the stop's signal (31 December 2026: 20 s was
+# used up before the screens were read, and the kiosk's next sway answered instead)
+SLOW_STOP_SECONDS = 60
+
+
 class Run:
     def __init__(self, cfg, work, old=False):
         self.work, self.old = work, old
@@ -1133,9 +1138,10 @@ class Run:
         self.pc('presence', '{}')
         self.note(json.dumps(self.pc('unlockstub', 'desk', timeout=240)))
 
-    def give_back_covered(self, name, label):
+    def give_back_covered(self, name, label, still=None):
         """The screen `name` taken away and given back (sway's output disable / enable, the stand-in for a cable);
-        3 s later every screen must show the lock's own workspace. The screens, for notes."""
+        3 s later every screen must show the lock's own workspace. The screens, for notes. `still`: what must still
+        hold when the screens were read (else the case is not run), e.g. the same old sway."""
         self.sh(f'SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg output {name} disable')
         time.sleep(1)
         self.sh(f'SWAYSOCK=/run/thinclient-sway/ipc.sock swaymsg output {name} enable')
@@ -1143,6 +1149,8 @@ class Run:
         sc = self.screens()
         shown = [(x['name'], x['shows']) for x in sc['outputs'] if x['active']]
         self.note(f'{label}: {name} given back; 3 s later: ' + self.where(sc))
+        if still is not None:
+            self.need(still(), f'{label}: the old sway was gone before the screens were read')
         self.need(name in [n for n, _w in shown], f'sway did not give {name} back ({shown})')
         self.check(all(str(w).startswith('thinclient-lock') for _n, w in shown), f'{label}: not covered: {shown}')
         for x in (x for x in sc['outputs'] if x['active']):
@@ -1189,7 +1197,7 @@ class Run:
         self.pc('presence', '{}')
 
     def case_lock_slowstop(self, cut=False):
-        """lock-2-slowstop: locked, then the session's idle end with a kiosk whose sway is slow to exit (20 s, see
+        """lock-2-slowstop: locked, then the session's idle end with a kiosk whose sway is slow to exit (SLOW_STOP_SECONDS, see
         tcend_pc.slowstop; graded only while the old sway runs on): a screen given back while the kiosk stops must be
         covered (the cover goes only once sway has ended); then the kiosk starts again. Also: the lock service's and its browser's out-of-memory scores.
         lock-2-cutstop: the same, but a kiosk restart is asked for while it stops (as the profile service's own planned
@@ -1210,7 +1218,7 @@ class Run:
         self.note('out-of-memory scores: ' + ' | '.join(oom.strip().splitlines()))
         self.check('service -900' in oom, f'the lock service is not at -900: {oom.strip()}')
         self.check('browser' in oom and 'browser -900' not in oom, f'the lock browser has the service\'s score: {oom}')
-        self.pc('slowstop', '20')
+        self.pc('slowstop', str(SLOW_STOP_SECONDS))
         try:                                # the drop-in goes also when the case breaks off half way
             self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 99999}))
             stopping = False
@@ -1232,7 +1240,13 @@ class Run:
             # graded only while the old sway really runs on (a stop that ended sway at once tests nothing here)
             self.need(any(re.match(r'\d+ \S*/sway( |$)', ln) for ln in stopping) and 'MainPID=0' not in stopping,
                       'the slowed stop did not keep the old sway running')
-            self.give_back_covered(other['name'], label)
+            old = [ln for ln in stopping if ln.startswith('MainPID=')]
+
+            def same_sway():
+                now = self.sh('systemctl show -p MainPID -p ActiveState thinclient-kiosk').strip().splitlines()
+                self.note('when read: ' + ' | '.join(now))
+                return old[0] in now and 'ActiveState=deactivating' in now
+            self.give_back_covered(other['name'], label, still=same_sway)
             self.pc('slowstop', '0')
             for _ in range(60):
                 time.sleep(1)
