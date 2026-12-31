@@ -4117,6 +4117,8 @@ on the pinned image 26 November 2026).
 - **What and why:** Undo of a deleted sheet view gave it back with a second entry for each table and for the sheet's own filter; every further Undo of the same deletion added one more. A sheet copied with its views had
   the same. The view uses its first entry, so nobody sees it at first, and Excel opens such a file (LTSC 2021, four made-up files, 31 December 2026). When the view's filter is then taken off by the filter buttons, only the
   first entry goes, and the view can filter by the second one: what Default filtered at that moment (shown with the real functions outside the editor, not in it).
+- **In the saved file** (untouched 10.0.0, 31 December 2026): after Undo alone the file is right, as an undone step is taken out of the record and only the page is wrong. A copy of such a view, and a copied sheet, are saved
+  with the table two or three times. With a second person in the file the untouched editor does not bring a deleted view back at all; ours neither: both pages and the file agree, and nothing is said.
 - **Cause (ONLYOFFICE's own):** `Worksheet.addNamedSheetView` puts in an entry for each table unless it is told that the view has them already; these two callers do not say so (`UndoRedo.js`, `Workbook.copyWorksheet`).
 - **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: both say so. A file that already holds such an entry loses it when it is opened (`CT_NamedSheetView.initPostOpen`); the first one stays.
 - **The change record:** the view of a copied sheet is recorded with one entry for each table instead of two; the form of the record is the same.
