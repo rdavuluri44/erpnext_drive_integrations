@@ -116,7 +116,7 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
         self.assertIn('if (FRAMED) window.focus = () => undefined;', MODULE)
 
     def test_a_ring_does_not_outlive_its_call(self):
-        """Element starts it at the first click, also when the call is over. In the real page: call-test/two_people.py, section 8."""
+        """Element starts the ring of a call missed before the first click together with the next call's. In the real page: call-test/two_people.py, section 8."""
         self.assertIn("if (!ringWanted()) quiet(this);", MODULE)
         self.assertIn("if (ring && !ringWanted()) quiet(ring);", MODULE)
         self.assertIn("if (!this.loop) return;", MODULE, 'every other sound is left alone')

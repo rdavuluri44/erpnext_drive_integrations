@@ -428,7 +428,7 @@ let callsSettled = false;
 let callsHeard = null, callsTimer = 0;
 const callToasts = () => (window.mxToastStore ? window.mxToastStore.getToasts() : [])
     .filter((toast) => toast.priority === CALL_PRIORITY && /^call_/.test(toast.key) && toast.props && toast.props.notificationEvent);
-// Element's ring waits until the browser lets the page make a sound, which can be the first click long after the call is over; then it starts and nothing ends it
+// A call that nobody clicked for leaves its ring waiting in Element, also when the call is over: it starts together with the next call's ring, and nothing ends it
 // (LegacyCallHandler.play, 1.12.38). So a sound that goes round and round is heard only while the window on top rings, and only one at a time.
 let ring = null;
 const ringWanted = () => {
