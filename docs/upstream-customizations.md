@@ -4149,6 +4149,7 @@ on the pinned image 26 November 2026).
   second one after it. Run 53002438690: tables side by side and the other sheet are right with ours; the other two showed the second cause above and an undo that depended on the moment, now held by the trial.
   Run 53006798695, 31 December 2026: all twelve cases of `renamed` right with ours, eight wrong on the untouched image. The undo of a changed heading with two people in the file is refused with the notice.
   A column put in inside the made-up table, which has no style, left the cell of its heading empty: OFFICE-39.
+  Added after that run: a table with a style; and one person: a new column undone and then another word, a renamed table, a formula on another sheet.
   Run 52988624927, 31 December 2026: on the untouched image the four cases where the word is sent last are wrong, the other four right; with the repair all eight are right, and
   both cases with an older page. With a row, the untouched image kept the old name Town, and the other person could not use the new one in a formula. The total stood right in the cells on both pages;
   only the table's own label in the file was missing (an empty one in the column to the left, when a column came in).

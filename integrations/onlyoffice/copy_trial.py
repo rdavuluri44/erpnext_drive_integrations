@@ -569,6 +569,34 @@ def back_and_again(a):
     a.redo()
 
 
+def then_named(before, heading, sheet, cell, table='Data', apart=False):
+    """One person: something happens to the table, then the heading Town gets another word. Does the formula still name that column? Page, file, opened again."""
+    def steps(ask):
+        listed(style=MEDIUM, apart=apart)
+        a = Person('A')
+        t.CLOSED.append(a)
+        before(a)
+        a.type(heading, 'City')
+        right = ([f'=COUNTA({table}[City])'], ['8'])
+        ask('the formula', (a.read(sheet, [cell], 'GetFormula'), a.read(sheet, [cell])), right)
+        t.saved()
+        ask('saved: the formula and what it shows', tuple([str(openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only)[sheet][cell].value)] for only in (False, True)), right)
+        a = Person('A')
+        t.CLOSED.append(a)
+        ask('opened again', (a.read(sheet, [cell], 'GetFormula'), a.read(sheet, [cell])), right)
+    return steps
+
+
+def column_undone(a):
+    a.at('D1', COLUMN)
+    a.undo()
+
+
+def table_renamed(a):
+    a.at('B5', "()=>{Asc.editor.asc_changeDisplayNameTable('Data','List')}")
+    a.at('D1', COLUMN)
+
+
 def shown_at(a):
     return a.f.evaluate("()=>{const x=Asc.editor.getJsApi().GetActiveSheet(),o={};for(const r of ['3','4','5'])for(const c of 'BCDEF')o[c+r]=String(x.GetRange(c+r).GetValue());return o}")
 
@@ -742,7 +770,10 @@ t.PARTS.update({
     'renamed': {**{f'a {change} gets another word, a {what} put in before the table, {words} first': renamed(change, what, first) for change in ('heading', 'total')
                 for what in ('row', 'column') for first, words in ((what, 'the ' + what), ('word', 'the word'))},
                 'a heading gets another word, a column put in exactly there': at_the_heading,
-                'the same, and the table has a style': lambda ask: at_the_heading(ask, MEDIUM),
+                'a column put in inside the table and undone, then a heading gets another word': then_named(column_undone, 'D4', 'Sheet', 'H20'),
+                'the table renamed, a column put in inside it, then a heading gets another word': then_named(table_renamed, 'E4', 'Sheet', 'I20', 'List'),
+                'the formula on another sheet, a column put in inside the table, then a heading gets another word': then_named(lambda a: a.at('D1', COLUMN), 'E4', 'Sums', 'A1', apart=True),
+                'a heading gets another word, a column put in exactly there, the table has a style': lambda ask: at_the_heading(ask, MEDIUM),
                 'two tables side by side, a heading of the second gets another word, a column put in before both': side_by_side,
                 'a heading gets another word, a column put in before the table, both look at another sheet': not_open,
                 'a heading gets another word, a column put in before the table, undo as soon as the word is sent': undone_at_once},
