@@ -56,6 +56,10 @@ becomes a file tab too. The Desk's keys (P198, 25 December 2026: Ctrl + the key 
 only (owner, 18 December 2026): on a PC the Desk says "new-tabs" instead, and a file about to open in Drive's page in
 the Desk opens in a new browser tab from the person's click; the page stays where it was. See `docs/guides/desk-portal.md`, "Files open at once", and register DRIVE-1.
 
+Version history (P61, 31 December 2026): the office editor saves first and then says `versions`. The workspace adapter takes that only from the editor in its own page and only while a file is
+open in it, and asks the Desk to show `/f/<id>?details=versions` in Drive's own tab; without the Desk it goes there in the same browser tab. No window is opened. See
+`docs/guides/office-editor.md` and register OFFICE-30.
+
 Thin clients (P190, P219): inside the Desk the workspace adapter saves a file the Desk hands over into the person's
 Personal space, folder Downloads (`save-download`), and for the Desk's "Add a file from Drive" lists the person's
 spaces and folders (`web-files`) and reads one file up to the Desk's limit (`web-file`), always with the person's own

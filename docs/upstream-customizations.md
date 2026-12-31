@@ -4056,6 +4056,22 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file. **Upstream:** to
   be reported. **To retire:** yes, when a release passes the part `several` by itself.
 
+### OFFICE-30 Version history: saved first, shown in Drive's own tab (31 December 2026; re-check)
+
+- **What and why:** ONLYOFFICE's start page opens the versions with `window.open`, long after the click, so a browser's pop-up blocker stops it. With unsaved changes its web-apps first ask whether
+  to leave without saving, and the OK of that question calls `undoAllChanges`: everything not saved yet is taken back (`LeftMenu.js`, `clickMenuFileItem`, case `history`, in all four editors).
+- **How:** `integrations/onlyoffice/editor-wopi.ejs`, the block `VERSIONS-BEGIN` to `VERSIONS-END`, called once at the end of `onAppReady`, and `onRequestHistory`. It puts itself before
+  `clickMenuFileItem` and the File menu's `fireEvent`, for `history` only; saves (`asc_Save`), has the server write the file (`forceSave`), waits for the answer and then sends Drive the message
+  `versions`. Drive's half: `integrations/drive/workspace.js`; the Desk's: `linkOf` and `ask` in `place_holder.html`.
+- **Relies on:** the controllers `LeftMenu` and `Main` by their names; `asc_Save`, `forceSave`, `asc_isDocumentModified` / `isDocumentModified`, `asc_onStartAction`, `asc_onEndAction`, `asc_onError`
+  with the `ForceSaveButton` and `ForceSaveTimeout` numbers; Drive's link `/f/<id>?details=versions`.
+- **If it goes at an upgrade:** without the two controllers ONLYOFFICE's own question comes back and the versions don't open (**silent**).
+- **Not changed, and good to know:** while somebody edits the file, Drive refuses to set an old version back (answer 423, the file is locked) and its page tells the person nothing; the file stays as it is.
+  Some seconds after everybody closed it, it works. Closing the editor can add one more version with the newest content, so the old one is then the second in the list.
+- **Order at a release:** the Desk, then Drive, then the editor's page. A new editor page with an old Drive script saves and then shows nothing.
+- **Upgrade:** **re-check.** **Tests:** `tests/test_editor_versions.py`; `integrations/onlyoffice/versions_trial.py` with the real Drive and editor, in Chrome with its pop-up blocker on.
+  **Upstream:** nothing reported. **To retire:** no.
+
 ## Stalwart mail
 
 Made against: 1.1.1; re-checked on 1.2.2 and moved to 1.2.3 (P163); moved to 1.2.4 and re-checked on the test site (P254, 14 December 2026); moved to 1.3.1 and re-checked on the test

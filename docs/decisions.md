@@ -4,6 +4,17 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Version history shows in Drive's own tab, after saving (owner, 31 December 2026, P61)
+
+- **Decided:** "Version history" in the editor opens a file's versions in the Drive tab the person already has, and the editor saves first. It never throws changes away for this.
+- **Why:** browsers blocked the new window it used, and with unsaved changes the editor asked a question whose OK took them all back.
+- **How:** the editor writes the file to Drive and then tells the Drive page only "versions". Drive takes the file from its own address; the Desk shows it in Drive's tab and accepts for this one exact
+  address form. Without the Desk, Drive shows it in the same browser tab.
+- **When saving fails or takes over a minute:** the person stays in the file with the editor's own signs about saving; no text of ours.
+- **Alternatives, not taken:** a window opened with the click and filled later (still a new window, and empty while saving); ONLYOFFICE's own history view inside the editor (a much
+  larger build; Drive's page already shows and restores versions).
+- **Where:** `docs/guides/office-editor.md`, register OFFICE-30.
+
 ### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** one comprehensive patch for each ONLYOFFICE release, kept up to date until the next one, planned on the latest release, and "always try to find a
