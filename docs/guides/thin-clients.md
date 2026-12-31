@@ -5816,6 +5816,10 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   nothing there), the lock covers every monitor (in one sway command, each monitor gets an empty workspace of the
   lock's own and the Desk's monitor the lock's workspace; Personal's red **End** is ended by the lock, checked
   gone and not started again until the unlock (review of the join, 31 December 2026), and refused while locked;
+  a window that is not the lock's own never stays on the lock's workspaces: one opened while locked (it lands on the
+  lock's workspace) or left there from an earlier lock is moved away at the lock and within a quarter of a second
+  while locked, Personal's to Personal's workspace and any other to the Desk's (live, 31 December 2026: a Guest
+  pop-up opened while locked stayed there and showed beside the lock window at the next lock);
   at each change sway reports and four times a second, on its own apart from the lock's
   network calls, the lock checks what each monitor shows and covers again one that shows anything else, such as a
   monitor switched on again, and one it cannot cover is switched off until the unlock; the unlock gives each monitor
