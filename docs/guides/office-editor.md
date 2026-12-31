@@ -101,7 +101,8 @@ saves and recovers stuck files.
   - Drive in a browser tab of its own, or a file in its own window: Drive shows the versions in that same tab, in place of the file.
   - Two people in the file: only the one who pressed it sees the versions; the other one goes on working.
   - Saving fails: the person stays in the file with everything they typed, and sees the editor's own error. It can come after a few seconds; at the latest it comes after a minute, also when the server
-    gave no answer at all. A write that is still running after a minute shows the editor's own "Saving", and no error; press again once it is over.
+    gave no answer at all. If their own write or an automatic one still runs after a minute, the editor shows its
+    "Saving" and no error; press again once it is over. If a colleague's write still runs then, the error comes although that write may end well; press again.
   - Somebody who has just opened a file that a colleague changed earlier: the versions can take until 30 seconds after the file was opened. Everybody else gets them as soon as the file is written.
   - The line to the editor is lost: the person stays in the file, with the editor's own sign. Once the line is back they press again.
   - A cell is still open with a wrong formula: the editor says so once and the versions don't open. Put the formula right and press again.
