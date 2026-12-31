@@ -227,7 +227,7 @@ class Popups(shared.Browser):
         page.keyboard.up('Enter')
         self.run_on(page, 300)
         page.keyboard.press('a')
-        self.assertEqual((self.at(page), self.got(frames)), ('#erpnext', ['a']))
+        self.assertEqual((self.at(page), self.got(frames)), ('#erpnext', ['a']), page.evaluate("document.activeElement.outerHTML.slice(0,200)"))
 
     def test_a_page_that_takes_the_keyboard_itself_gets_none_of_a_held_enter(self):
         page, frames = self.enter_held(own=self.GRABS)

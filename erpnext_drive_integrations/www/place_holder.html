@@ -443,7 +443,7 @@ function keepFocus(){const b=heldBox();if(!b||!inFrame())return;const to=heldLas
 document.addEventListener('focusin',e=>{const b=heldBox();if(b&&b.contains(e.target))heldLast=e.target;});
 let hadIt=null,wasHeld=false,wasCalc=false;const OPENERS=[...pops.map(p=>p[0]),'ph-calc-open'];
 /* here: this page itself has the keyboard, not a page in it. */
-let here=document.hasFocus()&&!inFrame();addEventListener('focus',()=>{here=true;});addEventListener('blur',()=>{here=false;if(inFrame()&&!heldBox())hadIt=document.activeElement;});
+let here=document.hasFocus()&&!inFrame();addEventListener('focus',()=>{here=true;});addEventListener('blur',()=>{here=false;if(inFrame()&&!document.activeElement.hidden&&!heldBox())hadIt=document.activeElement;});
 document.addEventListener('focusin',e=>{if(!heldBox()&&!e.target.closest('dialog')&&e.target.matches('input,textarea,select,[contenteditable]'))hadIt=null;});
 document.addEventListener('keydown',e=>{if(e.key==='Tab'&&!heldBox())hadIt=null;},true);
 function giveBack(){const f=hadIt,a=document.activeElement;if(!f||focusDue||heldBox()||!f.isConnected||f.hidden||!container.contains(f))return;
@@ -453,6 +453,11 @@ addEventListener('blur',()=>setTimeout(keepFocus,0));
 /* The watch is for a page that takes the keyboard while the Desk's window is not in front: no event tells of that. */
 const heldChanged=()=>{const s=stripOpen();container.inert=!!((s&&s.id!=='ph-keys')||menuNow());const b=heldBox();if(b&&!heldWatch)heldWatch=setInterval(keepFocus,200);else if(!b&&heldWatch){clearInterval(heldWatch);heldWatch=0;}const calc=!!$('ph-calc')?.open;if(!b){heldLast=null;setTimeout(payFocus,0);if(wasHeld||(wasCalc&&!calc))setTimeout(giveBack,0);}wasHeld=!!b;wasCalc=calc;};
 new MutationObserver(heldChanged).observe(body,{subtree:true,attributes:true,attributeFilter:['open','hidden']});
+/* The hidden Chat has a size, so its page can take the keyboard with window.focus(). It loses it again within half a second, to whoever had it.
+   A watch: no event tells of it when another page had the keyboard. */
+let lastOn=null;document.addEventListener('focusin',e=>{lastOn=e.target;});
+function leaveHidden(){const a=document.activeElement;if(!inFrame()||!a.hidden){lastOn=a;return;}const b=lastOn;a.blur();if(b&&b!==a&&b!==body&&b.isConnected&&!b.hidden&&b.getClientRects().length)b.focus({preventScroll:true});else payFocus();}
+addEventListener('blur',()=>setTimeout(leaveHidden,0));setInterval(leaveHidden,500);
 /* DESK-FOCUS-END */
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePops();});
 /* Esc twice puts the Windows client away; the client counts, the Desk says of each Esc it sees whether something here used it (a box, a

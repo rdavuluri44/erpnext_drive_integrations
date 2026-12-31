@@ -592,6 +592,13 @@ def out_of_reach(two):
         two.page.mouse.click(x, y)
     check('keyboard, mouse and wheel do not get into the hidden Chat', len(seen) > 3 and not any('place-holder-chat' in e for e in seen) and chat.evaluate('reached') == [] and not chat.evaluate('document.hasFocus()'),
           (sorted(seen), chat.evaluate('reached')))
+    two.page.click('[data-app-id=erpnext]')
+    two.page.wait_for_timeout(1000)
+    here = "() => { const e = document.activeElement; return e.name || e.id || e.tagName }"
+    was = two.page.evaluate(here)
+    chat.evaluate('window.focus()')
+    two.page.wait_for_timeout(1200)
+    check('a hidden Chat that asks for the keyboard does not keep it', two.page.evaluate(here) == was and not chat.evaluate('document.hasFocus()'), (was, two.page.evaluate(here)))
     tree = two.context.new_cdp_session(two.page).send('Accessibility.getFullAXTree')['nodes']
     names = [(n.get('role', {}).get('value'), n.get('name', {}).get('value')) for n in tree if not n.get('ignored')]
     check('a screen reader does not find it', ('Iframe', 'ERP') in names and ('Iframe', 'Chat') not in names, [n for n in names if n[0] == 'Iframe'])

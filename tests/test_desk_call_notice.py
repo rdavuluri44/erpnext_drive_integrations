@@ -53,7 +53,8 @@ class InABrowser(shared.Browser):
         grab = "window.focus();document.getElementById('f').focus();"
         self.chat.evaluate(grab)
         page.wait_for_timeout(50)
-        self.assertNotEqual(page.evaluate('document.activeElement.name'), 'place-holder-chat', 'the hidden page cannot take the keyboard')
+        self.run_on(page, 1000)
+        self.assertNotEqual(page.evaluate('document.activeElement.name'), 'place-holder-chat', 'the hidden page cannot keep the keyboard')
         self.assertEqual(page.evaluate(how), [True, True, 'hidden', False], 'Home')
         self.front(page, 'drive')
         self.assertEqual(page.evaluate(how), [True, True, 'hidden', False], 'another application')
@@ -61,6 +62,19 @@ class InABrowser(shared.Browser):
         self.front(page, 'chat')
         self.assertEqual(page.evaluate(how), [False, True, 'visible', True])
         self.assertFalse(page.locator('[name=place-holder-drive]').is_visible())
+
+    def test_the_hidden_chat_gives_the_keyboard_back_to_whoever_had_it(self):
+        page = self.open()
+        who = "document.activeElement.name||document.activeElement.id"
+        for had, name in (("document.querySelector('[name=place-holder-drive]').focus()", 'place-holder-drive'), ("document.getElementById('ph-home').focus()", 'ph-home')):
+            page.evaluate(had)
+            self.run_on(page, 1000)
+            self.assertEqual(page.evaluate(who), name)
+            self.chat.evaluate("window.focus()")
+            page.wait_for_timeout(50)
+            self.run_on(page, 1000)
+            self.assertEqual(page.evaluate(who), name)
+            self.assertFalse(self.chat.evaluate('document.hasFocus()'))
 
     def test_what_is_in_front_is_as_large_as_before_and_the_keys_of_the_desk_work(self):
         page = self.open(client=True)      # the Desk's keys are taken in the clients, not in a plain browser
