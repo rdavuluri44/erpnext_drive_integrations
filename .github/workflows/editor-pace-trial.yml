@@ -57,9 +57,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {way: ours, part: own/row/1000/undo named/row/1000/undo/profile inside/row/2499/undo/profile}
-          - {way: ours, part: named/row/1000/alone/profile named/row/2499/alone}
-          - {way: image, part: named/row/1000/alone}
+          # Delete > Row takes the hidden rows along on the untouched image, in one block; Entire row goes block by block on both
+          - {way: image, part: named/entire/1000/alone own/entire/1000/alone}
+          - {way: ours, part: named/entire/1000/alone own/entire/1000/alone}
     env:
       WAY: ${{ matrix.way }}
       PART: ${{ matrix.part }}
