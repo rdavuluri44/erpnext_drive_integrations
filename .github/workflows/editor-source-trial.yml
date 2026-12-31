@@ -86,6 +86,7 @@ jobs:
           node $D/sides.js "$RUNNER_TEMP/sdkjs"
           node $D/twice.js "$RUNNER_TEMP/sdkjs"
           node $D/cutback.js "$RUNNER_TEMP/sdkjs"
+          node $D/pressed-again.js "$RUNNER_TEMP/sdkjs"
           node $D/blocks.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/between.js "$RUNNER_TEMP/sdkjs"
           node $D/several.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER"
