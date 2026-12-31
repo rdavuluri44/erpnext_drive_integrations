@@ -1,5 +1,5 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..10de045 100644
+index 06af40c..21411ef 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -31,6 +31,8 @@
@@ -11,7 +11,7 @@ index 06af40c..10de045 100644
   */
  
  "use strict";
-@@ -1073,6 +1075,83 @@
+@@ -1073,6 +1075,87 @@
  			return true;
  		};
  
@@ -33,6 +33,10 @@ index 06af40c..10de045 100644
 +				AscCommon.sendClientLog("error", "undoOwnStep: " + (e.stack || e), window["Asc"]["editor"]);
 +			}
 +			if (!result) {
++				// the first change that has no certain place: its class and kind, nothing of what it holds
++				let stop = this.Changes[range.Position + range.Length - 1 - reversed.length];
++				AscCommon.sendClientLog("debug", "undoOwnStep refused: " + (stop && stop.oClass && stop.oClass.getClassType ? stop.oClass.getClassType() : "") + "/"
++					+ (stop ? stop.nActionType : "") + ", " + reversed.length + " of " + range.Length + " followed", window["Asc"]["editor"]);
 +				reversed.forEach(function(change) {
 +					change.SetReverted(false);
 +				});
@@ -383,10 +387,10 @@ index 05d622d..d6fd41f 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..64a8ab2
+index 0000000..672430a
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,830 @@
+@@ -0,0 +1,836 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -709,7 +713,7 @@ index 0000000..64a8ab2
 +					};
 +					let inner = part(r1, c1, r2, c2);
 +					if (zone.kill) {
-+						inner.dead = {by: change, r: r1 - zone.r1, c: c1 - zone.c1};
++						inner.dead = {by: change, seq: step.seq, s: p.s, r: r1 - zone.r1, c: c1 - zone.c1};
 +					} else {
 +						inner.r1 += zone.dr;
 +						inner.r2 += zone.dr;
@@ -863,10 +867,16 @@ index 0000000..64a8ab2
 +		let prev = index > 0 ? find(index - 1) : null;
 +		return null !== prev ? prev + 1 : null;
 +	};
-+	CUndoTrace.prototype.IsRemoved = function (by) {
-+		let type = by.nActionType;
-+		return isWorksheet(by) && (CH.historyitem_Worksheet_RemoveRows === type || CH.historyitem_Worksheet_RemoveCols === type ||
-+			CH.historyitem_Worksheet_ShiftCellsTop === type || CH.historyitem_Worksheet_ShiftCellsLeft === type);
++	/**
++	 * Taken out for good. When cells were put in afterwards, it can be somebody's undo that has brought it back: not certain
++	 */
++	CUndoTrace.prototype.IsRemoved = function (dead) {
++		let type = dead.by.nActionType;
++		return isWorksheet(dead.by) && (CH.historyitem_Worksheet_RemoveRows === type || CH.historyitem_Worksheet_RemoveCols === type ||
++			CH.historyitem_Worksheet_ShiftCellsTop === type || CH.historyitem_Worksheet_ShiftCellsLeft === type) &&
++			!this.Steps.some(function (step) {
++				return step.seq > dead.seq && step.base && step.base.s === dead.s && !step.change.ReverseOf && !step.change.IsReverted();
++			});
 +	};
 +	/**
 +	 * Cells came, went or moved on this sheet after the change
@@ -947,7 +957,7 @@ index 0000000..64a8ab2
 +			return null;
 +		let piece = pieces[0];
 +		if (piece.dead)
-+			return isPlain && this.IsRemoved(piece.dead.by) ? [] : null;
++			return isPlain && this.IsRemoved(piece.dead) ? [] : null;
 +		if (!this.IsKnown(piece.s, seq))
 +			return null;
 +		let res = this.Create(change, change.nActionType, piece.s, piece,

@@ -43,7 +43,7 @@ jobs:
       fail-fast: false
       matrix:
         way: [built]
-        part: [cases, '1', '2']
+        part: [cases, tables, '1', '2']
         include:
           - way: image
             part: cases
@@ -80,7 +80,7 @@ jobs:
         env:
           PART: ${{ matrix.part }}
         run: |
-          if [ "$PART" = cases ]; then set -- cases; else set -- random "$PART" 15; fi
+          if [ "$PART" = cases ] || [ "$PART" = tables ]; then set -- "$PART"; else set -- random "$PART" 15; fi
           "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/undo_trial.py "$@"
       - name: What the server noted
         if: always()

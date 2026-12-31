@@ -2,6 +2,7 @@
 """Undo with two people in one made-up workbook, in the real editor (P61). GitHub runs it; nothing of ours is reached.
 
     undo_trial.py cases                 the six cases of ONLYOFFICE/DocumentServer#4044 and two sort cases, one and two people
+    undo_trial.py tables                rows of a table under a filter, sorting, formulas; what the server saves; 5,000 rows
     undo_trial.py random SEED MINUTES   mixes of both people's steps and undos, compared with what the sheet should be
 
 What the sheet should be: every cell has an identity that travels with it. The steps are kept as "what was done to which
@@ -58,7 +59,8 @@ def name(r, c):
 
 
 def book(kind='address', table=False):
-    """address: every cell holds its own address, as in #4044; words: the same as sortable words; small: five rows to sort."""
+    """address: every cell holds its own address, as in #4044; words: the same as sortable words; small: five rows to sort; towns: a table with
+    records 1 to 8 (or 5,000), so that the filter "y" shows 1, 3, 5, 7, and two sums beside it."""
     b = openpyxl.Workbook()
     b.active.title = SHEETS[0]
     b.create_sheet(SHEETS[1])
@@ -67,6 +69,13 @@ def book(kind='address', table=False):
             b.active.append(r)
         if table:
             b.active.add_table(Table(displayName='Data', ref='A1:C5'))
+    elif kind in ('towns', 'large'):
+        rows = 8 if kind == 'towns' else 5000
+        b.active.append(['No', 'Name', 'Town'])
+        for n in range(1, rows + 1):
+            b.active.append([n, 'name%d' % n, 'xy'[n % 2]])
+        b.active.add_table(Table(displayName='Data', ref='A1:C%d' % (rows + 1)))
+        b.active['H1'], b.active['H2'] = '=SUM(A2:A%d)' % (rows + 1), '=A4*100'
     else:
         for s in b:
             for r in range(28):
@@ -85,10 +94,16 @@ class Person:
         self.who, self.errors = who, []
         self.p = browser.new_context(viewport={'width': 1500, 'height': 1400}, permissions=['clipboard-read', 'clipboard-write']).new_page()
         self.p.on('pageerror', lambda e: self.errors.append(str(e)[:200]))
+        self.said = []                                                       # what the editor notes when it refuses an undo
+        self.p.on('websocket', lambda s: s.on('framesent', self.note))
         self.p.goto('http://localhost:9000/' + who)
         self.p.wait_for_function('window.ready', timeout=120000)
         self.f = next(f for f in self.p.frames if 'spreadsheeteditor' in f.url)
         self.p.wait_for_timeout(4000)
+
+    def note(self, data):
+        if isinstance(data, str) and 'undoOwnStep' in data:
+            self.said.append(data[data.index('undoOwnStep') + 12:].split('"')[0].strip('\\')[:90])
 
     def close(self):
         self.p.context.close()
@@ -146,6 +161,29 @@ class Person:
     def undo(self):
         self.js('()=>{Asc.editor.asc_Undo()}')
 
+    def only(self, heading, word):
+        """The filter window of a heading: one word."""
+        self.p.bring_to_front()
+        for turn in range(4):
+            self.go(heading)
+            self.p.keyboard.press('Alt+ArrowDown')
+            try:
+                self.f.wait_for_selector('.filter-dlg', timeout=8000)
+                break
+            except Exception:                             # sometimes it does not open at the first try
+                self.p.keyboard.press('Escape')
+        self.p.wait_for_timeout(1000)
+        self.f.click('#id-sd-cell-search input')
+        self.p.keyboard.type(word, delay=80)
+        self.p.wait_for_timeout(1500)
+        self.f.locator('.filter-dlg .btn.primary').first.click()
+        self.p.wait_for_timeout(4000)
+
+    def seen(self):
+        """The records in the rows that show."""
+        return self.js("""()=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=2;r<10;r++)
+          if(!s.GetRange("A"+r).GetEntireRow().GetHidden())o.push(String(s.GetRange("A"+r).GetValue()||'-'));return o.join(' ')}""")
+
 
 INSERT = {'insrow': 'InsertRows', 'inscol': 'InsertColumns', 'down': 'InsertCellsAndShiftDown', 'right': 'InsertCellsAndShiftRight'}
 DELETE = {'delrow': 'DeleteRows', 'delcol': 'DeleteColumns', 'up': 'DeleteCellsAndShiftTop', 'left': 'DeleteCellsAndShiftLeft'}
@@ -166,10 +204,10 @@ def cell(grid, where):
     return grid[int(where[1:]) - 1][ord(where[0]) - 65]
 
 
-def cases():
+def cases(part):
     bad = 0
 
-    def case(title, people, steps, right, **kind):
+    def case(title, people, steps, right, saved=False, **kind):
         nonlocal bad
         book(**kind)
         a = Person('A')
@@ -186,16 +224,29 @@ def cases():
             changed = ['%s!%s %r -> %r' % (SHEETS[s], name(r, c), start[s][r][c], end[s][r][c]) for s in range(2) for r in range(ROWS) for c in range(COLS)
                        if start[s][r][c] != end[s][r][c]]
             good = right(start, end, said) and same and not a.errors
+            if saved and good:
+                a.close()
+                b and b.close()
+                for _ in range(90):
+                    if FILE['saved']:
+                        break
+                    time.sleep(1)
+                kept = openpyxl.load_workbook(io.BytesIO(FILE['saved']), data_only=True).worksheets[0]
+                differs = [name(r, c) for r in range(ROWS) for c in range(COLS) if str(kept.cell(r + 1, c + 1).value or '') != end[0][r][c]]
+                size = [t.ref for t in kept.tables.values()]
+                if differs or size != [saved]:
+                    good, title = False, title + ': the server saved something else at %s, the table is %s' % (differs[:5], size)
             bad += not good
-            print('%-5s %s, %d in the file | differs from the start: %s%s%s' % (
-                'right' if good else 'WRONG', title, people, '; '.join(changed[:9]) or 'nothing', '' if same else ' | THE TWO SEE DIFFERENT CELLS',
-                ' | errors %s' % a.errors[:2] if a.errors else ''), flush=True)
+            print('%-5s %s, %d in the file\n      differs from the start: %s%s%s' % (
+                'ok' if good else 'WRONG', title, people, '; '.join(changed[:9]) or 'nothing', '' if same else ' | THE TWO SEE DIFFERENT CELLS',
+                (' | errors %s' % a.errors[:2] if a.errors else '') + (' | the editor noted %s' % a.said if a.said else '')), flush=True)
         except Exception as e:
             bad += 1
-            print('BROKE %s, %d: %s' % (title, people, str(e)[:300]), flush=True)
-        a.close()
-        if b:
-            b.close()
+            print('WRONG %s, %d in the file\n      could not go on: %s' % (title, people, str(e)[:300]), flush=True)
+        if not FILE['saved']:
+            a.close()
+            if b:
+                b.close()
 
     def rows17(a, b, wait):
         a.keys('17:18', 'Control+x')
@@ -258,9 +309,13 @@ def cases():
         late = Person('B')
         late.type('B12', 'by B')
         wait()
+        could = []
         for _ in range(3):
+            could.append(a.js('()=>Asc.editor.asc_getCanUndo()'))
             a.undo()
             wait()
+            could.append(cell(a.read()[0], 'A20'))
+        print('      something to undo before each press, and A20 after it:', could, flush=True)
         a.type('C25', 'typed')
         wait()
         seen = late.read()
@@ -285,6 +340,76 @@ def cases():
 
     def same(s, e, m):
         return s == e
+
+    def records(grid):
+        return ' '.join(r[0] or '-' for r in grid[0][1:10]).rstrip(' -')
+
+    def in_table(first, second=None, view=True):
+        """One does something in the table and takes it back; between the two the other may do something too."""
+        def steps(a, b, wait):
+            if view:
+                for _ in range(2):
+                    a.js('()=>{Asc.editor.asc_addNamedSheetView(null,true)}')
+                    wait(1500)
+                a.js('()=>{Asc.editor.asc_setActiveNamedSheetView("View1")}')
+                a.only('C1', 'y')
+                if b:
+                    b.js('()=>{Asc.editor.asc_setActiveNamedSheetView("View2")}')
+                    b.only('C1', 'x')
+            before = [p.seen() for p in (a, b) if p]
+            first(a)
+            wait()
+            middle = a.read()
+            if second:
+                second(b)
+                wait()
+            a.undo()
+            wait()
+            return {'middle': middle, 'before': before, 'after': [p.seen() for p in (a, b) if p]}
+        return steps
+
+    def in_rows(where, what):
+        return lambda p: p.call(where, "asc_%sCellsInTable('Data',Asc.c_oAsc%s)" % what)
+    DELETE, ABOVE, BELOW = ('delete', 'DeleteOptions.DeleteRows'), ('insert', 'InsertOptions.InsertTableRowAbove'), ('insert', 'InsertOptions.InsertTableRowBelow')
+    FALLING = "asc_sortColFilter(Asc.c_oAscSortOptions.Descending,'A1','Data')"
+
+    def back(s, e, m):
+        """Everything as before, for both, and each still sees the same rows."""
+        return s == e and m['middle'] != e and m['before'] == m['after']
+
+    def large(a, b, wait):
+        took = []
+        for what in (lambda: a.call('A1', FALLING), lambda: a.call('A2:C4000', "asc_emptyCells(Asc.c_oAscCleanOptions.Text)"),
+                     lambda: in_rows('A3', DELETE)(a)):
+            start = a.js('()=>Asc.editor.getJsApi().GetActiveSheet().GetRange("A1:C5001").GetValue()')
+            what()
+            wait(15000)
+            b.type('E3', 'by B')
+            wait(8000)
+            took.append(a.js("""async(start)=>{const n=performance.now(),now=()=>JSON.stringify(Asc.editor.getJsApi().GetActiveSheet().GetRange("A1:C5001").GetValue());
+                start=JSON.stringify(start);Asc.editor.asc_Undo();while(now()!==start&&performance.now()-n<60000)await new Promise(f=>setTimeout(f,250));
+                return Math.round(performance.now()-n)}""", start))
+            wait(8000)
+        print('      5,000 rows, two people, ms until the undo was there (sort, 12,000 cells emptied, one row):', took, flush=True)
+        return took
+    if part == 'tables':
+        for people in (2, 1):
+            case('rows 3 to 5 deleted under a filter, undo', people, in_table(in_rows('A4:A6', DELETE)), back, 'A1:C9', kind='towns')
+            case('a table row put in under a filter, undo', people, in_table(in_rows('A6', ABOVE)), back, 'A1:C9', kind='towns')
+            case('a table row put in below the last, undo', people, in_table(in_rows('A9', BELOW), view=False), back, 'A1:C9', kind='towns')
+        case('a table row deleted, B types in another record, undo', 2, in_table(in_rows('A4', DELETE), lambda b: b.type('B6', 'by B'), False),
+             lambda s, e, m: records(e) == '1 2 3 4 5 6 7 8' and e[0][6][:3] == ['6', 'by B', 'x'], 'A1:C9', kind='towns')
+        case('a table row deleted, B deletes another, undo', 2, in_table(in_rows('A4', DELETE), in_rows('A6', DELETE), False),
+             lambda s, e, m: records(e) == '1 2 3 4 5 7 8', 'A1:C8', kind='towns')
+        case('the table sorted, B types in a record, undo', 2, in_table(lambda a: a.call('A1', FALLING), lambda b: b.type('B2', 'by B'), False),
+             lambda s, e, m: records(e) == '1 2 3 4 5 6 7 8' and e[0][8][:3] == ['8', 'by B', 'x'], 'A1:C9', kind='towns')
+        case('typed over a sum, B puts in a sheet row, undo', 2, in_table(lambda a: a.type('H1', 'x'), lambda b: b.call('4:4', insert('insrow')), False),
+             lambda s, e, m: e[0][0][7] == '36' and e[0][1][7] == '300', 'A1:C10', kind='towns')
+        case('typed over a formula, B deletes another sheet row, undo', 2, in_table(lambda a: a.type('H2', 'x'), lambda b: b.call('7:7', delete('delrow')), False),
+             lambda s, e, m: e[0][0][7] == '30' and e[0][1][7] == '300', 'A1:C8', kind='towns')
+        case('5,000 rows', 2, large, lambda s, e, m: max(m) < 20000, kind='large')
+        print('%d wrong' % bad)
+        return bad
     for people in (2, 1):
         case('1 cut 17:18 to A29, delete 17:18, undo twice', people, rows17, same)
     case('2 type B20, B inserts a row on Sheet2, undo', 2, other_sheet, lambda s, e, m: s[0] == e[0])
@@ -475,7 +600,7 @@ def random_walk(seed, minutes):
     while time.time() < end:
         book('words')
         people = {w: Person(w) for w in 'AB'}
-        steps, stack, by, near, log, n = [], {'A': [], 'B': []}, {}, (), [], 0
+        steps, stack, by, near, log, n = [], {'A': [], 'B': []}, {}, (), [], 100      # above the sheet numbers: identities start with one or the other
         state = play(steps)
 
         def settle(rights, patience):
@@ -512,6 +637,7 @@ def random_walk(seed, minutes):
                     elif got == [before, before]:
                         count['refused ' + kind] += 1
                         count['  refused %s after %s' % (kind, after)] += 1
+                        count['    noted: %s' % (p.said[-1].split(',')[0] if p.said else 'nothing')] += 1
                     else:
                         want = texts[0] if texts else before
                         diff = ['%s sees %s!%s %r, not %r' % ('AB'[w], SHEETS[s], name(r, c), got[w][s][r][c], want[s][r][c]) for w in range(2) for s in range(2)
@@ -561,6 +687,6 @@ def random_walk(seed, minutes):
 if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
-    failed = cases() if sys.argv[1] == 'cases' else random_walk(int(sys.argv[2]), float(sys.argv[3]))
+    failed = cases(sys.argv[1]) if sys.argv[1] in ('cases', 'tables') else random_walk(int(sys.argv[2]), float(sys.argv[3]))
     browser.close()
     sys.exit(bool(failed))
