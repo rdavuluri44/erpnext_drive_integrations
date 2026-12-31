@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Do the hidden rows of a filter follow their records? (P61, OFFICE-22) Made-up workbooks, on GitHub only (`editor-follow-trial.yml`).
+"""Do the hidden rows of a filter follow their records? (P61, OFFICE-19, OFFICE-22, OFFICE-23) Made-up workbooks, on GitHub only (`editor-follow-trial.yml`).
 
-    follow_trial.py PART GROUND     PART: one, two, more, stay, near, large; GROUND: ours (all must be right) or untouched (the faults must show)
+    follow_trial.py PART GROUND     PART: one, two, more, stay, left, near, large; GROUND: ours (all must be right) or untouched (the faults must show)
 
 Records 1 to 8 have the towns y x y x y x y x, so the filter "y" shows 1, 3, 5, 7 and "x" shows 2, 4, 6, 8. '-' is an empty row.
 The right-click menu does not open in a browser without a screen: the functions behind its items are called instead.
@@ -9,6 +9,7 @@ The right-click menu does not open in a browser without a screen: the functions 
 import io
 import json
 import re
+import subprocess
 import sys
 import threading
 import time
@@ -23,8 +24,8 @@ from openpyxl.worksheet.table import Table
 
 RUN, FILE = 'k%d-' % time.time(), {'data': b'', 'version': 1}
 PAGE = """<body style="margin:0;height:100vh"><div id="e"></div><script src="http://localhost:8080/web-apps/apps/api/documents/api.js"></script><script>
-new DocsAPI.DocEditor("e",{documentType:"cell",width:"100%%",height:"100%%",document:{fileType:"xlsx",key:"%s",title:"book.xlsx",url:"http://files:9000/book.xlsx"},
-editorConfig:{callbackUrl:"http://files:9000/save",user:{id:"%s",name:"%s"}},events:{onDocumentReady(){window.ready=1}}})</script>"""
+new DocsAPI.DocEditor("e",{documentType:"cell",width:"100%%",height:"100%%",document:{fileType:"xlsx",key:"%s",title:"book.xlsx",url:"http://office-collaboration:9000/book.xlsx"},
+editorConfig:{callbackUrl:"http://office-collaboration:9000/save",user:{id:"%s",name:"%s"}},events:{onDocumentReady(){window.ready=1}}})</script>"""
 
 
 class Host(BaseHTTPRequestHandler):
@@ -78,6 +79,11 @@ def book(kind='table', rows=8):
         chart = BarChart()
         chart.add_data(Reference(s, min_col=1, min_row=2, max_row=9))
         s.add_chart(chart, 'J2')
+    if kind == 'over':                                    # the sheet's own filter buttons over the table's headings and the column beside it
+        for n in range(9):
+            s[f'D{n + 1}'] = n + 20 if n else 'More'
+        s.auto_filter.ref = 'A1:D9'
+        s.tables['Data'].autoFilter = AutoFilter(ref='A1:C9')
     out = io.BytesIO()
     b.save(out)
     FILE.update(data=out.getvalue(), version=FILE['version'] + 1)
@@ -86,10 +92,57 @@ def book(kind='table', rows=8):
 class Person:
     def __init__(self, who):
         self.p = p = browser.new_page(viewport={'width': 1500, 'height': 900})
+        self.deaf, self.late = False, []                  # deaf: what the others change waits
+        p.route_web_socket(re.compile('.*'), self.line)
         p.goto('http://localhost:9000/' + who)
         p.wait_for_function('window.ready', timeout=90000)
         p.wait_for_timeout(4000)
         self.f = next(f for f in p.frames if 'spreadsheeteditor' in f.url)
+
+    def line(self, page):
+        server = page.connect_to_server()
+
+        def heard(message):
+            if self.deaf and isinstance(message, str) and '"saveChanges"' in message:
+                self.late.append(lambda: page.send(message))
+            else:
+                page.send(message)
+        server.on_message(heard)
+
+    def hear(self):
+        self.deaf = False
+        for say in self.late:
+            say()
+        count = len(self.late)
+        self.late = []
+        self.p.wait_for_timeout(6000)
+        return count
+
+    def words(self, press):
+        """The words the filter window of heading C1 offers; + is ticked. By the keys or by a click on the button."""
+        self.p.bring_to_front()
+        self.js("()=>{if(!window.HEARD){window.HEARD=1;Asc.editor.asc_registerCallback('asc_onSetAFDialog',c=>{window.OFFERED=c})}window.OFFERED=null}", wait=200)
+        for turn in range(4):
+            self.go('C1')
+            if press == 'keys':
+                self.p.keyboard.press('Alt+ArrowDown')
+            else:
+                x, y, w, h = self.f.evaluate('()=>{const c=Asc.editor.asc_getActiveCellCoord();return [c.asc_getX(),c.asc_getY(),c.asc_getWidth(),c.asc_getHeight()]}')
+                sheet = self.f.locator('#ws-canvas-outer').bounding_box()
+                self.p.mouse.click(sheet['x'] + x + w - 8, sheet['y'] + y + h - 8)
+            self.p.wait_for_timeout(2500)
+            said = self.f.evaluate("()=>window.OFFERED&&[...new Set(window.OFFERED.asc_getValues().map(v=>v.asc_getText()+(v.asc_getVisible()?'+':'-')))].sort().join(' ')")
+            self.p.keyboard.press('Escape')
+            self.p.wait_for_timeout(500)
+            if said:
+                return said
+        return 'no window'
+
+    def drop_view(self, name):
+        self.js('(n)=>{Asc.editor.asc_deleteNamedSheetViews(Asc.editor.asc_getNamedSheetViews().filter(v=>v.asc_getName()===n))}', name)
+
+    def views(self):
+        return self.f.evaluate("()=>Asc.editor.asc_getNamedSheetViews().map(v=>v.asc_getName()).join(' ')")
 
     def js(self, code, *a, wait=3000):
         said = self.f.evaluate(code, *a)
@@ -315,6 +368,60 @@ def named(ask):
     ask('a macro names the cells of 3 to 5: it gets them all, as before', a.seen(last=6), '1 2 6 7 8')
 
 
+BUTTONS = "()=>{Asc.editor.asc_changeAutoFilter('Data',Asc.c_oAscChangeFilterOptions.filter,%s)}"
+
+
+def buttons(ask):
+    book()
+    a = Person('A')
+    a.new_view()
+    a.only('C1', 'y')
+    ask('filtered in a view', a.seen(), '1 3 5 7')
+    a.at('A2', BUTTONS % 'false')
+    ask('buttons off', a.seen(), '1 2 3 4 5 6 7 8')
+    a.at('A2', BUTTONS % 'true')
+    ask('buttons on again', a.seen(), '1 2 3 4 5 6 7 8')
+    ask('the window offers', a.words('keys'), 'x+ y+')
+
+
+def gone_view(clearing):
+    """B deletes View1 while A, who has not heard of it yet, filters there or clears the filter there."""
+    def steps(ask):
+        a, b = two('View1', None)
+        CLOSED.extend((a, b))
+        if clearing:
+            a.only('C1', 'y')
+            b.only('C1', 'x')
+        rows = '2 4 6 8' if clearing else '1 2 3 4 5 6 7 8'
+        ask('Default before', b.seen(), rows)
+        a.deaf = True
+        b.drop_view('View1')
+        ask('the view is gone for B, not yet for A', [b.views(), a.views()], ['View2', 'View1 View2'])
+        if clearing:
+            a.at('A2', CLEAR)
+        else:
+            a.only('C1', 'y')
+        ask('A saw the own step', a.seen(), '1 2 3 4 5 6 7 8' if clearing else '1 3 5 7')
+        ask('something was held back', a.hear() > 0, True)
+        ask('Default for B', b.seen(), rows)
+        ask('Default for A, whose view is gone', a.seen(), rows)
+        ask('both may still write', [x.f.evaluate('()=>Asc.editor.canEdit()') for x in (a, b)], [True, True])
+        ask('saved by the server', saved(), rows)
+    return steps
+
+
+def over(press):
+    """The sheet's own filter buttons lie over the table's: the window is the table's."""
+    def steps(ask):
+        book('over')
+        a = Person('A')
+        ask('the window before', a.words(press), 'x+ y+')
+        a.only('C1', 'y')
+        ask('filtered', a.seen(), '1 3 5 7')
+        ask('the window now', a.words(press), 'x- y+')
+    return steps
+
+
 def near(what, do):
     """What the editor's other commands do with hidden records: only told."""
     def steps(ask):
@@ -487,6 +594,8 @@ PARTS = {
              'the last one that shows': stays(False, 'A8:A9', '1 3 5 -', '1 2 3 4 5 6 8 -'),
              'all that show': stays(True, 'A2:A9', '- - - -', '2 4 6 8 - - - -'), 'two people': stays_for_two, 'total': total, 'pointed': pointed,
              'named': named},
+    'left': {'buttons off and on': buttons, 'a filter for a view that is gone': gone_view(False), 'a filter cleared in a view that is gone': gone_view(True),
+             'a range over the table, keys': over('keys'), 'a range over the table, mouse': over('mouse')},
     'near': {'Delete key': near('B4:B6 chosen, Delete key', keys(('B4:B6', 'Delete'))),
              'cut': near('A4:C6 cut, pasted at E12', keys(('A4:C6', 'Control+x'), ('E12', 'Control+v'))),
              'paste over': near('B2:B4 copied (two rows show), pasted over from B6', keys(('B2:B4', 'Control+c'), ('B6', 'Control+v'))),
@@ -497,8 +606,13 @@ PARTS = {
 }
 
 
+def in_log():
+    said = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], capture_output=True, text=True, encoding='utf-8', errors='replace', check=True)
+    return said.stdout.count('changesError')
+
+
 def main(part, ground, names=()):
-    wrong = {}
+    wrong, before = {}, in_log()
     for name, steps in PARTS[part].items():
         if names and name not in names:
             continue
@@ -521,9 +635,13 @@ def main(part, ground, names=()):
     print()
     for name, count in wrong.items():                     # one line for each case, for the table over all trials
         print(('WRONG ' if count else 'ok    ') + f'{part}: {name}', flush=True)
+    failed = [name for name, count in wrong.items() if count]
+    if in_log() != before:
+        failed.append("the server's log has a changesError")
+    print('RESULT', part, 'wrong: ' + '; '.join(failed) if failed else 'all right', flush=True)
     if part == 'near':
         return 0
-    return int(any(wrong.values())) if ground == 'ours' else int(not any(wrong.values()))
+    return int(bool(failed)) if ground == 'ours' else int(not failed)
 
 
 if __name__ == '__main__':
