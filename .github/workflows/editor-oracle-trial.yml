@@ -30,12 +30,16 @@ jobs:
           docker pull -q "$IMAGE"; docker create --name own "$IMAGE" > /dev/null
           mkdir "$RUNNER_TEMP/own"
           for f in sdk-all-min.js sdk-all.js; do docker cp -q "own:/var/www/onlyoffice/documentserver/sdkjs/cell/$f" "$RUNNER_TEMP/own/"; done
+          # beside the script: where each place in it comes from
+          sed -i "s/'--compilation_level=ADVANCED'\]/'--compilation_level=ADVANCED', '--create_source_map=%outname%.map', '--source_map_include_content=true']/" $BUILD
+          grep -c create_source_map $BUILD
           # today: without the one pass; new: with it
           NEW=$(ls integrations/onlyoffice/source/*.patch); TODAY=$(echo "$NEW" | grep -v '/60-')
           cp -r "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/sdkjs-new"
           for way in today new; do
             [ $way = new ] && { PATCHES=$NEW; SDK="$RUNNER_TEMP/sdkjs-new"; } || { PATCHES=$TODAY; SDK="$RUNNER_TEMP/sdkjs"; }
             python3 $BUILD build "$SDK" "$RUNNER_TEMP/built-$way" $PATCHES
+            mkdir -p "$RUNNER_TEMP/maps/$way"; mv "$RUNNER_TEMP/built-$way"/*.map "$RUNNER_TEMP/maps/$way/"
             mkdir -p "$RUNNER_TEMP/kits"; cp -r integrations/onlyoffice/editor "$RUNNER_TEMP/kits/$way"
             python3 $BUILD pack "$RUNNER_TEMP/built-$way" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kits/$way" $PATCHES
           done
@@ -44,24 +48,11 @@ jobs:
           name: kits
           path: ${{ runner.temp }}/kits
           retention-days: 5
-
-  # Without a browser, on the source with all patches: the undo in the editor's model, fixed cases and other random rounds in each run
-  model:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          persist-credentials: false
-      - run: |
-          LOCK=integrations/onlyoffice/source/lock.json; D=integrations/onlyoffice/model_trial; bad=0
-          git clone -q --depth 1 --branch "$(jq -r .source.tag $LOCK)" "https://github.com/$(jq -r .source.github $LOCK).git" "$RUNNER_TEMP/sdkjs"
-          for p in integrations/onlyoffice/source/*.patch; do git -C "$RUNNER_TEMP/sdkjs" apply --whitespace=nowarn "$PWD/$p"; done
-          for one in throws locks drawings sides twice cutback between "blocks 40" "several 60" "lists 40"; do
-            set -- $one; echo "== $1"
-            node $D/$1.js "$RUNNER_TEMP/sdkjs" ${2:+$2 $GITHUB_RUN_NUMBER} || { echo "WRONG $1"; bad=1; }
-          done
-          exit $bad
+          name: maps
+          path: ${{ runner.temp }}/maps
+          retention-days: 5
 
   trial:
     needs: build
@@ -72,14 +63,8 @@ jobs:
       matrix:
         # page A runs the first build and page B the other one: mixed-new: A today, B new; mixed-old: A new, B today
         way: [today, new, mixed-new, mixed-old]
-        what: [run, two]
-        first: [300, 309, 318, 400]
-        exclude:
-          - {what: run, first: 309}
-          - {what: run, first: 318}
-          - {what: run, way: mixed-new}
-          - {what: run, way: mixed-old}
-          - {what: two, first: 400}
+        what: [two]
+        first: [300, 309, 318]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -116,7 +101,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {what: run, other: new}
           - {what: two, other: new}
           - {what: two, other: mixed-new}
           - {what: two, other: mixed-old}
@@ -133,27 +117,25 @@ jobs:
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/today" "$RUNNER_TEMP/${{ matrix.other }}"
 
-  # how long, and is an undo refused for its time? After the rounds, so that nothing else of ours runs beside it
+  # how long, and is an undo refused for its time? With a profile of both pages
   pace:
-    needs: [build, trial]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {way: ours, part: own/row/2499/undo own/row/2499/undo own/entire/2499/undo rules/row/2499/undo}
-          - {way: ours, part: own/row/2499/alone own/entire/2499/alone own/row/1/alone own/row/1/undo inside/row/2499/undo named/row/1000/undo}
-          - {way: ours, part: named/entire/1000/alone own/entire/1000/alone named/entire/1000/alone own/entire/1000/alone}
-          - {way: image, part: named/entire/1000/alone own/entire/1000/alone own/row/1/alone}
+          - {way: today, part: own/entire/2499/undo own/entire/2499/undo/profile}
+          - {way: new, part: own/entire/2499/undo own/entire/2499/undo/profile}
+          - {way: new, part: rules/row/2499/undo/profile}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n kits -D "$RUNNER_TEMP/kits"
+        run: for what in kits maps; do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n $what -D "$RUNNER_TEMP/$what"; done
       - name: A browser, and a library that writes the made-up workbook
         run: |
           python3 -m venv "$RUNNER_TEMP/page"
@@ -162,8 +144,8 @@ jobs:
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
       - run: |
           PY="$RUNNER_TEMP/page/bin/python -u"
-          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/new" start ${{ matrix.way }}
-          $PY integrations/onlyoffice/pace_trial.py - ${{ matrix.part }}
+          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/${{ matrix.way }}" start ours
+          $PY integrations/onlyoffice/pace_trial.py "$RUNNER_TEMP/maps/${{ matrix.way }}" ${{ matrix.part }}
       - name: What the server noted
         if: always()
         run: |

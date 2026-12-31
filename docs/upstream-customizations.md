@@ -3977,6 +3977,7 @@ on the pinned image 26 November 2026).
   Known difference, two people: the formulas and names that A's Undo writes again are sent in another order, and the note of a name says where it stood before the Undo instead of halfway. Whoever receives it reads only
   the name from that note. In 324 rounds 53 differed in this and in nothing else: both pages, also with today's script on the receiving one, and the saved file after the Undo were as without this patch. The comparison
   lets only this kind pass (`known()` in the trial). A third person who opens the file later in a browser: in the trial since 1 January 2027, not run yet. With two people the editor has no Redo.
+  A formula whose range includes its own cell shows `#NUM!` when the file opens and a number after the step and its Undo; the formula itself is as before. Seen with one person and with two, with and without this patch.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
 ### OFFICE-38 Hidden rows keep their drop-down lists and notes when the visible rows are deleted (31 December 2026; re-apply)

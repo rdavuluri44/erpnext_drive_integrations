@@ -5,7 +5,7 @@
         KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none),
         rules (as own, and ten coloured rules over the table), inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row or entire
         undo: with two people, then A takes it back; alone: one person, the step, Undo, Redo
-    Ends red when a page does not show a step within 300 s, or an Undo is refused.
+    With undo or alone it ends red when a page does not show a step within 20 s, or an Undo is refused.
 """
 import bisect
 import collections
@@ -155,60 +155,80 @@ def one(kind, command, blocks, maps, look):
         c.close()
 
 
+LIMIT, SLOW = 120, 20      # a page that has not got there after so many seconds is stopped; later than that is red as well
+
+
 def back(kind, command, blocks, two, maps=None):
-    """The step, Undo, and alone Redo: how long is each person's page busy with each, and are all records there again?"""
+    """The step, Undo, and alone Redo: how long is each person's page busy with each, and are all records there again? Says how many went wrong."""
     book(kind)
     a, bad = t.Person('A'), 0
-    people = [a, t.Person('B')] if two else [a]
+    people = [('A', a)] + ([('B', t.Person('B'))] if two else [])
     a.only('C1', 'y')
     a.p.wait_for_timeout(3000)
     a.p.bring_to_front()
     a.go(f'A4:A{2 * blocks + 2}')
-    for x in people:
+    for _, x in people:
         x.js(t.BUSY, wait=200)
     a.js("()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMessage',(title,text)=>{text&&NOTICE.push([Math.round(performance.now()),text])})}", wait=200)
-    was, last = [0] * len(people), f"()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('A{5002 - blocks}').GetValue()"
+    was, last = [0] * len(people), f"Asc.editor.getJsApi().GetActiveSheet().GetRange('A{5002 - blocks}').GetValue()"
+
+    def busy(x, seconds):
+        """None: the page does not answer. An ordinary question would wait for a busy page without an end."""
+        try:
+            return x.f.wait_for_function('()=>[window.BUSY]', timeout=max(1, seconds) * 1000).json_value()[0]
+        except t.Late:
+            return None
     for what, code, empty in (('the step', {'row': t.DELETE, 'entire': t.ENTIRE}[command], True), ('Undo', '()=>{Asc.editor.asc_Undo()}', False),
                               ('Redo', '()=>{Asc.editor.asc_Redo()}', True))[:2 if two else 3]:
-        tools = []
-        for x in people if maps is not None else ():
-            tool = x.p.context.new_cdp_session(x.p)
+        tools = [x.p.context.new_cdp_session(x.p) for _, x in people]
+        for tool in tools if maps is not None else ():
             tool.send('Profiler.enable')
             tool.send('Profiler.setSamplingInterval', {'interval': 1000})
             tool.send('Profiler.start')
-            tools.append(tool)
         a.f.evaluate('()=>{window.NOTICE.length=0;window.BEGAN=performance.now()}')
         began, has = time.time(), []
         a.f.evaluate(code)
-        for x in people:
-            while (x.f.evaluate(last) == '') != empty and time.time() < began + 300 and not a.refused:
-                x.p.wait_for_timeout(200)
-            has.append(time.time() - began)
-        while True:
-            now = [x.f.evaluate('()=>window.BUSY') for x in people]
+        for _, x in people:
+            there = False
+            while not there and time.time() < began + LIMIT and not a.refused:
+                try:
+                    x.f.wait_for_function(f"(empty)=>({last}==='')===empty", arg=empty, polling=200, timeout=2000)
+                    there = True
+                except t.Late:
+                    pass
+            has.append(time.time() - began if there else None)
+        now = [busy(x, 5) for _, x in people]
+        while None not in now and time.time() < began + 2 * LIMIT:
             a.p.wait_for_timeout(5000)
-            if now == [x.f.evaluate('()=>window.BUSY') for x in people]:
+            then, now = now, [busy(x, 5) for _, x in people]
+            if then == now:
                 break
-        print('PACE %s, %s, %d blocks, %s: %s: busy %s s; shown after %s s' % (kind, command, blocks, 'two people' if two else 'alone', what,
-              ' / '.join('%.2f' % ((n - w) / 1000) for n, w in zip(now, was)), ' / '.join('%.1f' % n for n in has)), flush=True)
-        was = now
-        for who, x, tool in zip('AB', people, tools):
-            spent(tool.send('Profiler.stop')['profile'], maps, who + ', ' + what)
-        for who, x in zip('AB', people):
-            if not a.refused and (x.f.evaluate(last) == '') != empty:
-                bad = 1
-                print('    NOT SHOWN: the page of %s has not got there; its errors: %s' % (who, x.errors[:5]), flush=True)
+        print('PACE %s, %s, %d blocks, %s: %s: busy %s s; shown after %s s' % (kind, command, blocks, 'two people' if two else 'alone', 'Undo REFUSED' if a.refused else what,
+              ' / '.join('no answer' if n is None else '%.2f' % ((n - w) / 1000) for n, w in zip(now, was)), ' / '.join('never' if n is None else '%.1f' % n for n in has)), flush=True)
+        stuck = [None in (n, h) and not a.refused for n, h in zip(now, has)]
+        for (who, x), tool, hangs, took in zip(people, tools, stuck, has):
+            if hangs:
+                print('    NOT SHOWN: the page of %s has not got there in %d s; its errors: %s' % (who, LIMIT, x.errors[:5]), flush=True)
+                tool.send('Runtime.terminateExecution')
+            elif took and took > SLOW:
+                print('    SLOW: %s waits longer than %d s' % (who, SLOW), flush=True)
+            if maps is not None:
+                spent(tool.send('Profiler.stop')['profile'], maps, who + ', ' + what)
         if a.refused:
-            bad = 1
             print('    REFUSED: %s; shown to A: %s' % (a.refused, a.f.evaluate("()=>NOTICE.map(n=>'%s after %s s'.replace('%s',n[1]).replace('%s',((n[0]-BEGAN)/1000).toFixed(1)))")), flush=True)
+        if a.refused or any(stuck):
+            bad += 1
             break
+        bad += any(took > SLOW for took in has)
+        was = now
     for c in t.browser.contexts:
         c.close()
     return bad
 
 
 if __name__ == '__main__':
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import sync_playwright, TimeoutError as Late
+    t.Late = Late
     maps = {} if sys.argv[1] == '-' else {p.name[:-4]: Map(p) for p in Path(sys.argv[1]).glob('*.map')}
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), t.Host).serve_forever, daemon=True).start()
     with sync_playwright() as play:
