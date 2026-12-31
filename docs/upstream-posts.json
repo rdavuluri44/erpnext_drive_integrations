@@ -665,12 +665,16 @@
       ],
       "status": "waiting",
       "watch": true,
-      "last_seen": "2026-12-31T15:17:55Z",
+      "last_seen": "2026-12-31T16:53:40Z",
       "thread_state": "open",
       "checks": [
         {
           "date": "2026-12-31",
           "result": "commented; the issue is open"
+        },
+        {
+          "date": "2026-12-31",
+          "result": "added to it (https://github.com/ONLYOFFICE/DocumentServer/issues/3822#issuecomment-8260166397): two more files, Main.js of the text and the presentation editor; and that our 12 rounds ran without the editor's service worker, with it 2 of 120 openings failed"
         }
       ]
     },
