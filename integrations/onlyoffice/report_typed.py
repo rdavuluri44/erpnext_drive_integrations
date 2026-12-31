@@ -47,8 +47,12 @@ def do(p, cells, code, wait=5000):
     if cells: p.f.fill('#ce-cell-name', cells); p.keyboard.press('Enter'); p.wait_for_timeout(700)
     p.f.evaluate('()=>{Asc.editor.%s}' % code); p.wait_for_timeout(wait)
 
+def put(p, cell, text):
+    p.bring_to_front(); p.f.fill('#ce-cell-name', cell); p.keyboard.press('Enter'); p.wait_for_timeout(500)
+    p.keyboard.type(text); p.keyboard.press('Enter'); p.wait_for_timeout(500)
+
 def seen(p):
-    return p.f.evaluate("""()=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=1;r<12;r++)o.push(s.GetRange('A'+r).GetValue()||'-');return o.join(' ')}""")
+    return p.f.evaluate("""()=>{const s=Asc.editor.getJsApi().GetActiveSheet();return ['D1','D2'].map(c=>s.GetRange(c).GetFormula()+' shows '+s.GetRange(c).GetValue()).join(',  ')}""")
 
 def saved():
     a.close(); b.close(); version = FILE['version']
@@ -56,21 +60,21 @@ def saved():
         if FILE['version'] != version: break
         time.sleep(1)
     else: return 'not known, it was not saved'
-    s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
-    return ' '.join(str(s.cell(r, 1).value or '-') for r in range(1, 12))
+    f, v = (openpyxl.load_workbook(io.BytesIO(FILE['data']), data_only=only).worksheets[0] for only in (False, True))
+    return ',  '.join('%s shows %s' % (f[c].value, v[c].value) for c in ('D1', 'D2'))
 
 threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
 browser = sync_playwright().start().chromium.launch()
-for turn in range(3):
-    book(); a = visit('A'); b = visit('B')
-    do(b, 'A5:A6', 'asc_insertCells(Asc.c_oAscInsertOptions.InsertRows)')                                # B: right-click > Insert > Entire row
-    print('\ncolumn A, B has put in rows 5 and 6:', seen(a))
-    a.slow = True
-    do(a, 'A3:B3', 'asc_insertCells(Asc.c_oAscInsertOptions.InsertCellsAndShiftDown)', 1500)             # A: Insert > Shift cells down
-    do(b, None, 'asc_Undo()')                                                                            # B: Ctrl+Z
-    a.slow = False
-    for server, m in a.late: server.send(m)
-    a.wait_for_timeout(8000)
-    print('  right is  1 2 - 3 4 5 6 7 8 - -')
-    print('  A sees   ', seen(a)); print('  B sees   ', seen(b)); print('  saved    ', saved(), flush=True)
+for turn in range(2):
+    for held in 'BA':                                     # whose change reaches the server later
+        book(); a = visit('A'); b = visit('B'); late = b if held == 'B' else a
+        late.slow = True
+        put(b, 'D1', '=A8'); put(b, 'D2', '=SUM(A2:A8)')                                                 # B types two formulas
+        do(a, 'A4', 'asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteRows)', 6000)                         # A: right-click > Delete > Entire row
+        late.slow = False; held_back = len(late.late)
+        for server, m in late.late: server.send(m)
+        a.wait_for_timeout(8000)
+        print("\n%s's change comes later (held back: %d)" % (held, held_back))
+        print('  right is  =A7 shows 8,  =SUM(A2:A7) shows 31')
+        print('  A sees   ', seen(a)); print('  B sees   ', seen(b)); print('  saved    ', saved(), flush=True)
 browser.close()

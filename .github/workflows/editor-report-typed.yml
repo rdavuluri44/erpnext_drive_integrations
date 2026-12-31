@@ -1,8 +1,8 @@
 # A script for a report to ONLYOFFICE, tried on their unmodified images (P61). Not for joining.
-name: Editor report trial
+name: Editor report trial, formulas and comments
 on:
   push:
-    branches: ['p61/editor-report-crossed']
+    branches: ['p61/editor-report-typed']
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        image: ['onlyoffice/documentserver:10.0.0.1', 'onlyoffice/4testing-documentserver:10.0.5.68', 'onlyoffice/4testing-documentserver:10.1.0.7']
+        image: ['onlyoffice/documentserver:8.2.0', 'onlyoffice/documentserver:8.3.0', 'onlyoffice/documentserver:10.0.0.1', 'onlyoffice/4testing-documentserver:10.0.5.68', 'onlyoffice/4testing-documentserver:10.1.0.7']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,4 +25,5 @@ jobs:
           docker run -d -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true ${{ matrix.image }}
           for i in $(seq 90); do [ "$(curl -s http://localhost:8080/healthcheck)" = true ] && break; sleep 4; done
           sleep 75
-          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/report_crossed.py
+          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/report_typed.py || BAD=1
+          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/report_comment.py; exit "${BAD:-0}"
