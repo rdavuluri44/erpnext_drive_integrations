@@ -13,10 +13,9 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
 - Locking: sway switches to an empty workspace of its own and to a binding mode without any key binding, so nothing of
   the Desk or the Web window is on the screen from that moment and no key does anything but type into the lock. The
   lock covers every monitor: each monitor gets an empty workspace of the lock's own (lock_sway), and the lock's
-  workspace takes the Desk's monitor. Personal's red End (tcpersonal-end) is ended first (waited for at most
-  END_FIRST_SECONDS; when its surface goes, sway can give the focus back to the window behind it), then the lock command,
-  then End checked to be gone and every monitor covered again at once; End again each round while locked (sway's loop
-  does not start it again while locked). Then the lock window opens there: a
+  workspace takes the Desk's monitor. Right after the lock command, Personal's red End (tcpersonal-end) is ended and
+  checked gone, and every monitor is covered again at once (when End's surface goes, sway can give the focus back to the
+  window behind it); End again each round while locked (sway's loop does not start it again while locked). Then the lock window opens there: a
   second Chromium
   as the kiosk user, with its own empty profile in memory, full screen on that monitor with the keyboard. While locked,
   every other service's sway commands leave out focus, full screen and workspace switches (tcwindow reads
@@ -115,7 +114,6 @@ KIOSK_KILL_SECONDS = 30   # after KIOSK_STOP_SECONDS the kiosk is killed: the lo
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
 END_PROGRAM = '/usr/local/lib/thinclient/tcpersonal-end'    # Personal's red End, as sway's loop starts it
 END_GONE_SECONDS = 1.0  # at the lock: the longest wait for End to be gone after it was killed
-END_FIRST_SECONDS = 0.3     # at the lock, before the lock command: the longest wait for End to be gone first
 
 
 def lock_own(workspace):
@@ -560,10 +558,9 @@ class Locker:
             return True
 
     def _lock_monitors(self):
-        # Personal's End first: when its surface goes, sway can give the focus back to the window behind it (Personal),
-        # which would show Personal's workspace again after the lock command. Then the lock command, End checked gone,
-        # and every monitor covered again at once (not only at the cover thread's next round).
-        self.system.end_away(END_FIRST_SECONDS)
+        # The lock command first, so nothing of the Desk or Personal is shown from that moment. Then Personal's End
+        # ended and checked gone: when its surface goes, sway can give the focus back to the window behind it
+        # (Personal), so every monitor is covered again at once (not only at the cover thread's next round).
         command = lock_sway(self.system.outputs(), self.system.workspaces())
         if not self.system.sway(command):
             tclock.log('lock: sway did not take all of the lock command; covered again each round')
