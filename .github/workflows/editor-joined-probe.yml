@@ -3,7 +3,7 @@ name: Editor joined probe
 on:
   push:
     branches: ['p61/editor-patch-b-joined']
-    paths: ['.github/workflows/editor-joined-probe.yml', 'integrations/onlyoffice/play71.json']
+    paths: ['.github/workflows/editor-joined-probe.yml', 'integrations/onlyoffice/play*.json']
 permissions:
   contents: read
   actions: read
@@ -61,7 +61,7 @@ jobs:
       fail-fast: false
       matrix:
         way: [all, less]
-        what: [name, play]
+        what: [name, play71, play82]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -82,5 +82,5 @@ jobs:
         run: |
           IN=integrations/onlyoffice; PY="$RUNNER_TEMP/page/bin/python -u"
           $PY $IN/faults.py --kit "$RUNNER_TEMP/kits/$WAY" start ours
-          if [ "$WHAT" = play ]; then for i in 1 2 3; do $PY $IN/stress_trial.py play "$(cat $IN/play71.json)" || true; done
+          if [ "$WHAT" != name ]; then for i in 1 2 3; do $PY $IN/stress_trial.py play "$(cat $IN/$WHAT.json)" || true; done
           else for i in $(seq 20); do $PY $IN/page_trial.py "two people with the same name" 2>&1 | grep -v "NOT RUN" | cut -c1-900 || true; done; fi
