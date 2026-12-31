@@ -89,7 +89,8 @@ const name = b => L(b[1]) + (b[0] + 1) + (b.length < 3 || b[0] === b[2] && b[1] 
 const refOf = (s, b) => b ? 'Sheet' + (s + 1) + '!' + name(b) : '#REF!';
 const said = all => all.map((w, s) => {
 	const vals = Object.keys(w.vals).map(k => { const [r, c] = k.split(' '); return L(w.cols.indexOf(c)) + (w.rows.indexOf(r) + 1) + '=' + w.vals[k]; }).sort();
-	return 'sheet ' + s + ' ' + w.items.map(x => x.kind === 'rule' ? x.id + ' ' + cellsOf(x.boxes) : x.kind === 'note' ? 'note ' + x.id + ' ' + name(x.boxes[0]) : x.kind === 'name' ? 'name ' + x.id + ' ' + refOf(s, x.boxes[0]) :
+	const isThere = x => x.kind !== 'sum' || all[x.host].rows.includes(x.cell[0]) && all[x.host].cols.includes(x.cell[1]);      // a sum goes with its own row
+	return 'sheet ' + s + ' ' + w.items.filter(isThere).map(x => x.kind === 'rule' ? x.id + ' ' + cellsOf(x.boxes) : x.kind === 'note' ? 'note ' + x.id + ' ' + name(x.boxes[0]) : x.kind === 'name' ? 'name ' + x.id + ' ' + refOf(s, x.boxes[0]) :
 		x.kind === 'sum' ? 'sum ' + x.id + ' in ' + L(all[x.host].cols.indexOf(x.cell[1])) + (all[x.host].rows.indexOf(x.cell[0]) + 1) + ' ' + refOf(s, x.boxes[0]) : x.kind + ' ' + name(x.boxes[0]) + (x.kind === 'link' ? ' ' + x.id : '')).sort().join('; ') + '\n' + vals.join();
 }).join('\n');
 
