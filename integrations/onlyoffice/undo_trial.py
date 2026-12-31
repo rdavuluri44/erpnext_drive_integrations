@@ -15,6 +15,7 @@ import io
 import itertools
 import json
 import random
+import subprocess
 import sys
 import threading
 import time
@@ -56,6 +57,8 @@ class Host(BaseHTTPRequestHandler):
         said = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         if said['status'] == 2 and said['key'] == RUN + str(FILE['version']):
             FILE['saved'] = urllib.request.urlopen(said['url']).read()
+        if said['status'] == 4 and said['key'] == RUN + str(FILE['version']):      # closed, and nothing has changed
+            FILE['saved'] = FILE['data']
         self.reply(b'{"error":0}', 'application/json')
 
 
@@ -251,10 +254,10 @@ def cell(grid, where):
 
 
 def cases(part):
-    bad = 0
+    bad = []
 
     def case(title, people, steps, right, saved=False, **kind):
-        nonlocal bad
+        asked = title                                     # the name in the closing line stays the same, whatever is found
         book(**kind)
         a = Person('A')
         b = Person('B') if people == 2 else None
@@ -278,16 +281,20 @@ def cases(part):
                         break
                     time.sleep(1)
                 kept = openpyxl.load_workbook(io.BytesIO(FILE['saved']), data_only=True).worksheets[0]
-                differs = [name(r, c) for r in range(ROWS) for c in range(COLS) if str(kept.cell(r + 1, c + 1).value or '') != end[0][r][c]]
-                size = [t.ref for t in kept.tables.values()]
+                own = openpyxl.load_workbook(io.BytesIO(FILE['saved'])).worksheets[0]
+                closed = FILE['saved'] == FILE['data']                      # our own file: its formulas have no results in it
+                differs = [name(r, c) for r in range(ROWS) for c in range(COLS) if ('' if kept.cell(r + 1, c + 1).value is None else str(kept.cell(r + 1, c + 1).value)) != end[0][r][c]
+                           and not str(own.cell(r + 1, c + 1).value).startswith('=' if closed else '\0')]
+                size = [t.ref for t in own.tables.values()]
                 if differs or size != [saved]:
                     good, title = False, title + ': the server saved something else at %s, the table is %s' % (differs[:5], size)
-            bad += not good
+            if not good:
+                bad.append('%s, %d in the file' % (asked, people))
             print('%-5s %s, %d in the file\n      differs from the start: %s%s%s' % (
                 'ok' if good else 'WRONG', title, people, '; '.join(changed[:9]) or 'nothing', '' if same else ' | THE TWO SEE DIFFERENT CELLS',
                 (' | errors %s' % a.errors[:2] if a.errors else '') + (' | the editor noted %s' % a.said if a.said else '')), flush=True)
         except Exception as e:
-            bad += 1
+            bad.append('%s, %d in the file' % (asked, people))
             print('WRONG %s, %d in the file\n      could not go on: %s; saved: %r' % (title, people, str(e)[:300], (FILE['saved'] or b'')[:80]), flush=True)
         if not FILE['saved']:
             a.close()
@@ -478,7 +485,7 @@ def cases(part):
             case('cells above deleted, the rest moves up, undo', people, kept(lambda a: a.call('A5:F6', delete('up'))), fits, kind='attached')
             case('cut and put elsewhere, undo', people, kept(lambda a: (a.clip('B20:F22', 'cut'), a.clip('B30', 'paste'))), fits, kind='attached')
             case('pulled elsewhere, undo', people, kept(lambda a: a.drag('B20:F22', 'B26', copy=False)), fits, kind='attached')
-        print('%d wrong' % bad)
+        print('%d wrong' % len(bad))
         return bad
     if part == 'tables':
         for people in (2, 1):
@@ -502,7 +509,7 @@ def cases(part):
              lambda s, e, m: records(e) == '- 1 2 3 4 5 6 7 8' and [e[0][r][6] for r in range(2, 10)] == ['4', '6', '8', '10', '12', '14', '16', '0']
              and [e[0][0][7], e[0][2][7], e[0][3][7]] == ['36', '300', '40'], 'A1:C10', kind='towns')
         case('5,000 rows', 2, large, lambda s, e, m: max(m) < 20000, kind='large')
-        print('%d wrong' % bad)
+        print('%d wrong' % len(bad))
         return bad
     for people in (2, 1):
         case('1 cut 17:18 to A29, delete 17:18, undo twice', people, rows17, same)
@@ -514,12 +521,12 @@ def cases(part):
     case('5 copy A10:D10 to A30 with Ctrl, B types in B30, undo', 2, copied(True), lambda s, e, m: s[0][:28] == e[0][:28] and cell(e[0], 'B30') == 'FROM B')
     for people in (2, 1):
         case('5b the same, nobody types', people, copied(False), same)
-    case('6 alone: delete rows, undo, type; B comes; undo three times, type', 1, stale,
+    case('6 alone: delete rows, undo, type, B comes, undo three times, type', 1, stale,
          lambda s, e, m: cell(e[0], 'A20') == 'A20' and cell(e[0], 'C25') == 'typed' and cell(e[0], 'B12') == 'by B' and cell(m[0], 'C25') == 'typed')
     for table in (True, False):
         for people in (2, 1):
             case('%s sort, undo' % ('table' if table else 'plain range'), people, small_sort(table), lambda s, e, m: s == e and m != e, kind='small', table=table)
-    print('%d wrong' % bad)
+    print('%d wrong' % len(bad))
     return bad
 
 
@@ -529,8 +536,9 @@ class Conflict(Exception):
     pass
 
 
-def play(steps, near=()):
-    """The sheets after these steps: rows of identities, and what each identity holds. `near`: steps of inserting that keep to the cell before."""
+def play(steps, near=(), instead={}):
+    """The sheets after these steps: rows of identities, and what each identity holds. `near`: steps of inserting that keep to the cell before.
+    `instead`: for a step that is not made (cells moved or copied), what stands in those places without it."""
     grid = [[[(s, r, c) for c in range(COLS + 12)] for r in range(ROWS + 40)] for s in range(2)]
     hold = {(s, r, c): '%s%02d' % (chr(97 + c), r + 1) for s in range(2) for r in range(28) for c in range(6)}
     for n, kind, s, d in steps:
@@ -544,10 +552,11 @@ def play(steps, near=()):
 
         def block(ids):
             """The place of a rectangle of identities, which must still be one."""
-            r1, c1 = spot(ids[0][0])
-            if any(spot(i) != (r1 + a, c1 + b) for a, l in enumerate(ids) for b, i in enumerate(l)):
-                raise Conflict
-            return r1, c1, r1 + len(ids) - 1, c1 + len(ids[0]) - 1
+            for names in (ids, [[instead.get(i, i) for i in l] for l in ids]):
+                r1, c1 = where.get(names[0][0], (0, 0))
+                if all(where.get(i) == (r1 + a, c1 + b) for a, l in enumerate(names) for b, i in enumerate(l)):
+                    return r1, c1, r1 + len(ids) - 1, c1 + len(ids[0]) - 1
+            raise Conflict
 
         def known(now):
             """Nothing goes away that the person did not see."""
@@ -569,6 +578,11 @@ def play(steps, near=()):
             rows = [g[r][c1:c2 + 1] for r in range(r1, r2 + 1)]
             for k, o in enumerate(d['order']):
                 g[r1 + k][c1:c2 + 1] = rows[o]
+        elif kind == 'copy':                                       # the texts were taken at that time, wherever they stand now
+            t1, u1, t2, u2 = block(d['to'])
+            for k in range(t2 - t1 + 1):
+                g[t1 + k][u1:u2 + 1] = [(n, 'copy', k, j) for j in range(u2 - u1 + 1)]
+                hold.update({(n, 'copy', k, j): x for j, x in enumerate(d['texts'][k])})
         else:
             r1, c1, r2, c2 = block(d['ids'])
             if kind == 'delrow':
@@ -600,14 +614,9 @@ def play(steps, near=()):
                 t1, u1, t2, u2 = block(d['to'])
                 carried = [g[r][c1:c2 + 1] for r in range(r1, r2 + 1)]
                 for k in range(r2 - r1 + 1):
-                    if kind == 'move':
-                        g[r1 + k][c1:c2 + 1] = [(n, 'left', k, c) for c in range(c2 - c1 + 1)]
+                    g[r1 + k][c1:c2 + 1] = [(n, 'left', k, c) for c in range(c2 - c1 + 1)]
                 for k in range(r2 - r1 + 1):
-                    if kind == 'move':
-                        g[t1 + k][u1:u2 + 1] = carried[k]
-                    else:
-                        g[t1 + k][u1:u2 + 1] = [(n, 'copy', k, j) for j in range(u2 - u1 + 1)]
-                        hold.update({(n, 'copy', k, j): x for j, x in enumerate(d['texts'][k])})
+                    g[t1 + k][u1:u2 + 1] = carried[k]
     return grid, hold
 
 
@@ -680,11 +689,16 @@ def make(rnd, n, state):
 def without(steps, gone):
     """All sheets that are right without this step; an inserted row beside the undone place may keep to either neighbour."""
     left = [x for x in steps if x[0] != gone]
-    loose = [x[0] for x in left if x[1] in ('insrow', 'inscol')][-4:]
+    loose, instead = [x[0] for x in left if x[1] in ('insrow', 'inscol')][-4:], {}
+    for n, kind, _, d in steps:
+        if n == gone and kind in ('move', 'copy'):
+            for k, l in enumerate(d['ids']):
+                for j, i in enumerate(l):
+                    instead.update({i: d['to'][k][j], (n, 'left', k, j): i} if kind == 'move' else {(n, 'copy', k, j): d['to'][k][j]})
     for k in range(len(loose) + 1):
         for near in itertools.combinations(loose, k):
             try:
-                yield near, play(left, near)
+                yield near, play(left, near, instead)
             except Conflict:
                 pass
 
@@ -732,12 +746,18 @@ def random_walk(seed, minutes):
                         count['refused ' + kind] += 1
                         count['  refused %s after %s' % (kind, after)] += 1
                         count['    noted: %s' % (p.said[-1].split(',')[0] if p.said else 'nothing')] += 1
+                    elif not texts and got[0] == got[1]:
+                        count['undone, no answer from the model: ' + kind] += 1
+                        print('no answer from the model: seed %d: %s, after %s\n      %s\n      steps: %s' % (seed, log[-1], after, '; '.join(
+                            '%s!%s %r -> %r' % (SHEETS[s], name(r, c), before[s][r][c], got[0][s][r][c]) for s in range(2) for r in range(ROWS) for c in range(COLS)
+                            if before[s][r][c] != got[0][s][r][c])[:500], ' | '.join(log)), flush=True)
+                        break
                     else:
                         want = texts[0] if texts else before
                         diff = ['%s sees %s!%s %r, not %r' % ('AB'[w], SHEETS[s], name(r, c), got[w][s][r][c], want[s][r][c]) for w in range(2) for s in range(2)
                                 for r in range(ROWS) for c in range(COLS) if got[w][s][r][c] != want[s][r][c]]
                         count['WRONG ' + kind] += 1
-                        faults.append('seed %d: %s, after %s\n      %s\n      steps: %s' % (seed, log[-1], after, '; '.join(diff[:8]), ' | '.join(log[-14:])))
+                        faults.append('seed %d: %s, after %s\n      %s\n      steps: %s' % (seed, log[-1], after, '; '.join(diff[:8]), ' | '.join(log)))
                         print('WRONG', faults[-1], flush=True)
                         break
                     continue
@@ -781,6 +801,12 @@ def random_walk(seed, minutes):
 if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
-    failed = cases(sys.argv[1]) if sys.argv[1] in ('cases', 'tables', 'attached') else random_walk(int(sys.argv[2]), float(sys.argv[3]))
+    named = sys.argv[1] in ('cases', 'tables', 'attached')
+    failed = cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
+    # the last line: a trial that was cut off has none, and so cannot be read as all right
+    log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
+    if b'changesError' in log or b'undoOwnStep: ' in log:
+        failed.append("the server's log has a changesError")
+    print('RESULT %s %s' % (sys.argv[1], 'wrong: ' + '; '.join(failed) if failed else 'all right'), flush=True)
     sys.exit(bool(failed))

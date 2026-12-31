@@ -1,5 +1,5 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..62a80ea 100644
+index 06af40c..4bae5e5 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -32,4 +32,6 @@
@@ -50,7 +50,7 @@ index 06af40c..62a80ea 100644
 +		};
 +		AscCommon.CCollaborativeHistory.prototype.private_GetReverseStep = function(position, count, reversed)
 +		{
-+			let trace   = new AscCommonExcel.CUndoTrace(this.Changes, position);
++			let trace   = new AscCommonExcel.CUndoTrace(this.Changes, position, position + count);
 +			this.LastTrace = trace;
 +			let result  = [];
 +			let step    = this.Changes.slice(position, position + count);
@@ -390,10 +390,10 @@ index 05d622d..be1fe03 100644
  	function UndoRedoSparklines(wb) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..242c49b
+index 0000000..e2af77e
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,1158 @@
+@@ -0,0 +1,1342 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -500,8 +500,10 @@ index 0000000..242c49b
 +	/**
 +	 * @param {[]} changes - all changes of the document in their order
 +	 * @param {number} start - the first change of the step to undo
++	 * @param {number} end - the first one after it
 +	 */
-+	function CUndoTrace(changes, start) {
++	function CUndoTrace(changes, start, end) {
++		this.End = end;					// the first change after the step
 +		this.Later = [];				// everything but cells, for the properties of a sheet
 +		this.Changes = changes;
 +		this.Count = changes.length;	// the opposite changes made so far are numbered from here
@@ -707,9 +709,15 @@ index 0000000..242c49b
 +			if (piece.dead) {
 +				if (origin && origin === piece.dead.by && step.base) {
 +					let r = step.base.r + piece.dead.r, c = step.base.c + piece.dead.c;
-+					piece = {s: step.base.s, r1: r, c1: c, r2: r + piece.r2 - piece.r1, c2: c + piece.c2 - piece.c1, r: piece.r, c: piece.c, dead: null};
++					let before = piece.dead.before;
++					// taken out twice, by its row and by its column: only one of them is back
++					if (before)
++						before = {by: before.by, seq: before.seq, s: before.s, line: before.line, r: 'col' === before.line ? r : before.r, c: 'col' === before.line ? before.c : c};
++					piece = {s: step.base.s, r1: r, c1: c, r2: r + piece.r2 - piece.r1, c2: c + piece.c2 - piece.c1, r: piece.r, c: piece.c, dead: before || null};
++					res.push(piece);
++				} else {
++					this.MoveDead(piece, step, res);
 +				}
-+				res.push(piece);
 +				continue;
 +			}
 +			let zones = this.GetZones(step, piece), rest = [piece];
@@ -727,7 +735,7 @@ index 0000000..242c49b
 +					};
 +					let inner = part(r1, c1, r2, c2);
 +					if (zone.kill) {
-+						inner.dead = {by: change, seq: step.seq, s: p.s, r: r1 - zone.r1, c: c1 - zone.c1};
++						inner.dead = {by: change, seq: step.seq, s: p.s, r: r1 - zone.r1, c: c1 - zone.c1, line: 'row' === step.line || 'col' === step.line ? step.line : null, before: null};
 +					} else {
 +						inner.r1 += zone.dr;
 +						inner.r2 += zone.dr;
@@ -752,6 +760,45 @@ index 0000000..242c49b
 +				res.push(rest[k]);
 +		}
 +		return res;
++	};
++	/**
++	 * Cells of a column that was taken out: rows still come and go beside them, and they come back to their own row (the same for a row)
++	 */
++	CUndoTrace.prototype.MoveDead = function (piece, step, res) {
++		let dead = piece.dead, isRow = 'col' === dead.line;
++		let line = dead.line && step.line === (isRow ? 'row' : 'col') && step.change.nSheetId === dead.s ? this.GetLineChange(step.change) : null;
++		if (!line) {
++			res.push(piece);
++			return;
++		}
++		let from = isRow ? dead.r : dead.c, to = from + (isRow ? piece.r2 - piece.r1 : piece.c2 - piece.c1);
++		let add = function (a, b, shift, isGone) {
++			if (a > b)
++				return;
++			let d = a - from;
++			let part = {s: piece.s, r1: piece.r1, c1: piece.c1, r2: piece.r2, c2: piece.c2, r: piece.r, c: piece.c, dead: null};
++			if (isRow) {
++				part.r1 += d;
++				part.r += d;
++				part.r2 = part.r1 + b - a;
++			} else {
++				part.c1 += d;
++				part.c += d;
++				part.c2 = part.c1 + b - a;
++			}
++			if (isGone)
++				part.dead = {by: step.change, seq: step.seq, s: dead.s, line: step.line, r: isRow ? a - line.at : dead.r, c: isRow ? dead.c : a - line.at, before: dead};
++			else
++				part.dead = {by: dead.by, seq: dead.seq, s: dead.s, line: dead.line, r: isRow ? a + shift : dead.r, c: isRow ? dead.c : a + shift, before: dead.before};
++			res.push(part);
++		};
++		add(from, Math.min(to, line.at - 1), 0);
++		if (line.isAdd) {
++			add(Math.max(from, line.at), to, line.n);
++		} else {
++			add(Math.max(from, line.at), Math.min(to, line.at + line.n - 1), 0, true);
++			add(Math.max(from, line.at + line.n), to, -line.n);
++		}
 +	};
 +	CUndoTrace.prototype.IsFree = function (pieces, segment, kind, seq) {
 +		if (!(segment.kinds & kind))
@@ -874,28 +921,105 @@ index 0000000..242c49b
 +		return {s: first.s, start: first.a + first.d, x: first.x};
 +	};
 +	/**
-+	 * Where a row (column) that was taken out goes back: above the one that followed it, or else below the one before it. That one must
-+	 * still be one line: when somebody has moved some of its cells up or down, there is no place that is right for all columns
++	 * Where a row (column) that was taken out goes back: between the nearest ones above and below that are still there. They must stand
++	 * side by side, each as one line. If something was put in just there (it can be somebody's undo: a row that stood above or below),
++	 * or cells of them were moved up or down, no place is certain
 +	 */
 +	CUndoTrace.prototype.FollowPlace = function (sheet, index, seq, isRow) {
++		const GONE = -1, TORN = -2, MAX = 100;
 +		let find = function (i) {
 +			let pieces = isRow ? this.Follow(sheet, i, 0, i, INF, seq, 0) : this.Follow(sheet, 0, i, INF, i, seq, 0);
-+			let place = null;
++			let place = GONE;
 +			for (let k = 0; pieces && k < pieces.length; ++k) {
 +				let p = pieces[k], at = isRow ? p.r1 : p.c1;
 +				if (p.dead)
 +					continue;
-+				if (p.s !== sheet || (null !== place && place !== at))
-+					return null;
++				if (p.s !== sheet || (GONE !== place && place !== at))
++					return TORN;
 +				place = at;
 +			}
-+			return place;
++			return pieces ? place : TORN;
 +		}.bind(this);
-+		let next = find(index);
-+		if (null !== next)
-+			return next;
-+		let prev = index > 0 ? find(index - 1) : null;
-+		return null !== prev ? prev + 1 : null;
++		let next = GONE, prev = GONE;
++		for (let i = index; GONE === next && i < index + MAX; ++i)
++			next = find(i);
++		let first = index - 1;
++		for (; GONE === prev && first >= 0 && first >= index - MAX; --first)
++			prev = find(first);
++		if (GONE === prev && first < 0) {
++			this.Reason = "no certain place";
++			return 0 === next ? 0 : null;
++		}
++		this.Reason = "no certain place";
++		return prev >= 0 && next === prev + 1 ? next : null;
++	};
++	/**
++	 * Cells of some columns were moved up or down (or of some rows, sideways). It can be taken back only when nobody has changed, below
++	 * them, what stands beside what: otherwise they would come to stand beside other cells than their own
++	 * @param {boolean} isRow - moved up or down
++	 * @param {number} start - the first of the moved cells
++	 * @param {number} b1 - first and last column (row) of them
++	 * @param {number} b2
++	 */
++	CUndoTrace.prototype.IsTailWhole = function (sheet, isRow, start, b1, b2, seq) {
++		this.Reason = "cells beside it";
++		let later = this.Later;
++		for (let i = 0; i < later.length; ++i) {
++			let change = later[i].change;
++			if (later[i].seq <= seq || !isWorksheet(change))
++				continue;
++			let isSorted = CH.historyitem_Worksheet_Sort === change.nActionType, isMoved = CH.historyitem_Worksheet_MoveRange === change.nActionType;
++			let line = this.GetLineChange(change);
++			if (!line && !isSorted && !isMoved)
++				continue;
++			// a change of this step, or one that is taken back already
++			let isPaired = later[i].seq < this.End || later.some(function (item) {
++				return item.change.ReverseOf === change || item.change === change.ReverseOf;
++			});
++			if (!line) {
++				let ranges = isSorted ? [{s: change.nSheetId, box: change.oData.bbox}] :
++					[{s: change.nSheetId, box: change.oData.copyRange ? null : change.oData.from}, {s: change.oData.sheetIdTo || change.nSheetId, box: change.oData.to}];
++				let isApart = ranges.every(function (range) {
++					let box = range.box;
++					if (!box || range.s !== sheet)
++						return true;
++					let a1 = isRow ? box.r1 : box.c1, a2 = isRow ? box.r2 : box.c2, c1 = isRow ? box.c1 : box.r1, c2 = isRow ? box.c2 : box.r2;
++					return a2 < start || c2 < b1 || b2 < c1 || (start <= a1 && b1 <= c1 && c2 <= b2);
++				});
++				if (!isApart && !isPaired)
++					return false;
++				continue;
++			}
++			if (line.s !== sheet)
++				continue;
++			let n = line.isAdd ? line.n : -line.n;
++			if (line.isRow === isRow) {
++				if (line.b2 < b1 || b2 < line.b1)
++					continue;
++				if (line.isAdd ? line.at < start : line.at + line.n <= start) {
++					if (line.b1 <= b1 && b2 <= line.b2)
++						start += n;
++					else if (!isPaired)
++						return false;
++				} else if (!isPaired && !(b1 <= line.b1 && line.b2 <= b2 && line.at > start)) {
++					return false;
++				}
++			} else {
++				if (line.b2 < start || line.at > b2)
++					continue;
++				if (line.isAdd ? line.at <= b1 : line.at + line.n <= b1) {
++					if (line.b1 <= start && INF === line.b2) {
++						b1 += n;
++						b2 += n;
++						continue;
++					}
++				}
++				if (!isPaired)
++					return false;
++			}
++		}
++		this.Reason = "";
++		return true;
 +	};
 +	/**
 +	 * Taken out for good. When cells were put in afterwards, it can be somebody's undo that has brought it back: not certain
@@ -949,6 +1073,8 @@ index 0000000..242c49b
 +			return this.GetReverseLine(change, seq, false, WRITE.ColStyle);
 +		if (AscCommonExcel.g_oUndoRedoAutoFilters === oClass)
 +			return this.GetReverseAutoFilter(change, seq);
++		if (AscCommonExcel.g_oUndoRedoCF === oClass || (isWorksheet(change) && (CH.historyitem_Worksheet_CFRuleAdd === type || CH.historyitem_Worksheet_CFRuleDelete === type)))
++			return this.GetReverseRule(change, seq);
 +		if (isWorksheet(change))
 +			return this.GetReverseWorksheet(change, seq, isPlain);
 +		return undefined;
@@ -1030,6 +1156,49 @@ index 0000000..242c49b
 +		}
 +		return isRow ? {r1: from + shift, c1: 0, r2: to + shift, c2: INF} : {r1: 0, c1: from + shift, r2: INF, c2: to + shift};
 +	};
++	/**
++	 * A rule of conditional formatting: added, deleted or changed
++	 */
++	CUndoTrace.prototype.GetReverseRule = function (change, seq) {
++		let data = change.oData, type = change.nActionType, s = change.nSheetId, t = this;
++		let isRule = AscCommonExcel.g_oUndoRedoCF === change.oClass;
++		if (this.Later.some(function (item) {
++			let other = item.change;
++			return item.seq > seq && !other.IsReverted() && other.oData && other.oData.id === data.id && (AscCommonExcel.g_oUndoRedoCF === other.oClass ||
++				(isWorksheet(other) && (CH.historyitem_Worksheet_CFRuleAdd === other.nActionType || CH.historyitem_Worksheet_CFRuleDelete === other.nActionType)));
++		})) {
++			this.Reason = "written since";
++			return null;
++		}
++		let follow = function (ranges) {
++			let places = ranges.map(function (range) {
++				let place = t.FollowRigid(s, range, seq, 0);
++				return place && place.s === s ? new Asc.Range(place.c1, place.r1, Math.min(place.c2, AscCommon.gc_nMaxCol0), Math.min(place.r2, AscCommon.gc_nMaxRow0)) : null;
++			});
++			return -1 === places.indexOf(null) ? places : null;
++		};
++		if (!isRule && CH.historyitem_Worksheet_CFRuleAdd === type)
++			return [this.Create(change, CH.historyitem_Worksheet_CFRuleDelete, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, data.to, null))];
++		if (!isRule) {
++			let ranges = data.from && data.from.ranges && follow(data.from.ranges);
++			if (!ranges)
++				return null;
++			let rule = data.from.clone();
++			rule.id = data.id;
++			rule.ranges = ranges;
++			return [this.Create(change, CH.historyitem_Worksheet_CFRuleAdd, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, rule))];
++		}
++		let from = data.from;
++		if (CH.historyitem_CFRule_SetRanges === type) {
++			from = from && follow(from);
++			if (!from)
++				return null;
++			from = from.map(function (range) {
++				return new AscCommonExcel.UndoRedoData_BBox(range);
++			});
++		}
++		return [this.Create(change, type, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, data.to, from))];
++	};
 +	CUndoTrace.prototype.IsSameChanged = function (change, seq, isClass) {
 +		// a property of the sheet that somebody has set since
 +		return this.Later.some(function (item) {
@@ -1098,7 +1267,7 @@ index 0000000..242c49b
 +			case CH.historyitem_Worksheet_ShiftCellsBottom: {
 +				let isPutBack = CH.historyitem_Worksheet_ShiftCellsTop === type;
 +				tail = this.FollowTail(s, {r1: data.r1, c1: data.c1, r2: INF, c2: data.c2}, seq, true, true);
-+				if (!tail || !this.IsKnown(tail.s, seq) || (!isPutBack && !this.FollowRigid(s, data, seq, WRITE.Value)))
++				if (!tail || !this.IsKnown(tail.s, seq) || (!isPutBack && !this.FollowRigid(s, data, seq, WRITE.Value)) || !this.IsTailWhole(s, true, data.r1, data.c1, data.c2, seq))
 +					return null;
 +				n = data.r2 - data.r1;
 +				place = {r1: tail.start, c1: data.c1 + tail.x, r2: tail.start + n, c2: data.c2 + tail.x};
@@ -1109,7 +1278,7 @@ index 0000000..242c49b
 +			case CH.historyitem_Worksheet_ShiftCellsRight: {
 +				let isPutBack = CH.historyitem_Worksheet_ShiftCellsLeft === type;
 +				tail = this.FollowTail(s, {r1: data.r1, c1: data.c1, r2: data.r2, c2: INF}, seq, false, true);
-+				if (!tail || !this.IsKnown(tail.s, seq) || (!isPutBack && !this.FollowRigid(s, data, seq, WRITE.Value)))
++				if (!tail || !this.IsKnown(tail.s, seq) || (!isPutBack && !this.FollowRigid(s, data, seq, WRITE.Value)) || !this.IsTailWhole(s, false, data.c1, data.r1, data.r2, seq))
 +					return null;
 +				n = data.c2 - data.c1;
 +				place = {r1: data.r1 + tail.x, c1: tail.start, r2: data.r2 + tail.x, c2: tail.start + n};
@@ -1313,16 +1482,42 @@ index 0000000..242c49b
 +		let isName = function (item) {
 +			return AscCommonExcel.g_oUndoRedoWorkbook === item.Class;
 +		};
-+		let texts = formulas.map(function (elem) {
-+			let data = elem.item.Data;
-+			return isCell(elem.item) ? {before: data.oOldVal.formula, after: data.oNewVal.formula} : isName(elem.item) ?
-+				{before: data.from.ref, after: data.to.ref} : {before: data.oOldVal, after: data.oNewVal};
++		// cells that went away with the step: they come back after the others have moved, so their formulas are always written again
++		let removed = {};
++		for (let i = start; i < start + count; ++i) {
++			let change = this.Changes[i];
++			if (change && isWorksheet(change) && CH.historyitem_Worksheet_RemoveCell === change.nActionType)
++				removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol] = i;
++		}
++		// one formula can be rewritten several times in a step: what it was at first, and at last
++		let chains = [], places = {}, t = this;
++		formulas.forEach(function (elem) {
++			let item = elem.item, data = item.Data, seq = start + elem.before - 1, place = null, key;
++			if (isCell(item)) {
++				let pieces = t.Follow(item.SheetId, data.nRow, data.nCol, data.nRow, data.nCol, seq, WRITE.Value);
++				// somebody has written there since, or has removed the cell: that stays
++				if (!pieces || pieces[0].dead)
++					return;
++				place = pieces[0];
++				key = 'c|' + place.s + '|' + place.r1 + '|' + place.c1;
++			} else {
++				key = isName(item) ? 'n|' + data.from.sheetId + '|' + data.from.name : 's|' + data.index;
++			}
++			let before = isCell(item) ? data.oOldVal.formula : isName(item) ? data.from.ref : data.oOldVal;
++			let after = isCell(item) ? data.oNewVal.formula : isName(item) ? data.to.ref : data.oNewVal;
++			let chain = places[key];
++			if (!chain) {
++				chain = places[key] = {item: item, seq: seq, place: place, before: before, after: after, isRemoved: false};
++				chains.push(chain);
++			}
++			chain.after = after;
++			chain.isRemoved = chain.isRemoved || (isCell(item) && removed[item.SheetId + '|' + data.nRow + '|' + data.nCol] > seq);
 +		});
 +		// what the opposite changes alone make of them
-+		let probes = formulas.map(function (elem, index) {
++		let probes = chains.map(function (chain) {
 +			let value = new AscCommonExcel.UndoRedoData_CellValueData();
-+			value.formula = texts[index].after;
-+			return new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCell, CH.historyitem_Cell_ChangeValue, elem.item.SheetId || (step[0] && step[0].change.nSheetId),
++			value.formula = chain.after;
++			return new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCell, CH.historyitem_Cell_ChangeValue, chain.item.SheetId || (step[0] && step[0].change.nSheetId),
 +				null, new AscCommonExcel.UndoRedoData_CellSimpleData(0, 0, null, value), false);
 +		});
 +		let isOtherSheet = false;
@@ -1336,33 +1531,22 @@ index 0000000..242c49b
 +		if (!isOtherSheet && opposite.length > 0)
 +			window["Asc"]["editor"].wbModel.transformFormulasByChanges(snapshot, probes, opposite);
 +
-+		// cells that went away with the step: they come back after the others have moved, so their formulas are always written again
-+		let removed = {};
-+		for (let i = start; i < start + count; ++i) {
-+			let change = this.Changes[i];
-+			if (change && isWorksheet(change) && CH.historyitem_Worksheet_RemoveCell === change.nActionType)
-+				removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol] = i;
-+		}
 +		let res = [];
 +		let plain = function (text) {
 +			return String(text || "").replace(/\s/g, "").toUpperCase();
 +		};
-+		for (let i = 0; i < formulas.length; ++i) {
-+			let item = formulas[i].item, data = item.Data, seq = start + formulas[i].before - 1, change;
-+			let isRemoved = isCell(item) && removed[item.SheetId + '|' + data.nRow + '|' + data.nCol] > seq;
-+			if (!isRemoved && plain(probes[i].oData.oNewVal.formula) === plain(texts[i].before))
++		for (let i = 0; i < chains.length; ++i) {
++			let chain = chains[i], item = chain.item, data = item.Data, seq = chain.seq, change;
++			if (!chain.isRemoved && plain(probes[i].oData.oNewVal.formula) === plain(chain.before))
 +				continue;
 +			if (isCell(item)) {
-+				let pieces = this.Follow(item.SheetId, data.nRow, data.nCol, data.nRow, data.nCol, seq, WRITE.Value);
-+				// somebody has written there since, or has removed the cell: that stays
-+				if (!pieces || pieces[0].dead)
-+					continue;
-+				if (!this.IsKnown(pieces[0].s, seq) || (data.oOldVal.formulaRef && this.IsMoved(null, seq, false)))
++				let place = chain.place;
++				if (!this.IsKnown(place.s, seq) || (data.oOldVal.formulaRef && this.IsMoved(null, seq, false)))
 +					return null;
 +				let value = Object.assign(Object.create(Object.getPrototypeOf(data.oOldVal)), data.oOldVal);
-+				change = new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Cell_ChangeValue, pieces[0].s,
-+					new Asc.Range(pieces[0].c1, pieces[0].r1, pieces[0].c1, pieces[0].r1),
-+					new AscCommonExcel.UndoRedoData_CellSimpleData(pieces[0].r1, pieces[0].c1, clearType(data.oNewVal), value), false);
++				change = new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Cell_ChangeValue, place.s,
++					new Asc.Range(place.c1, place.r1, place.c1, place.r1),
++					new AscCommonExcel.UndoRedoData_CellSimpleData(place.r1, place.c1, clearType(data.oNewVal), value), false);
 +			} else if (isName(item)) {
 +				let isChanged = this.Later.some(function (later) {
 +					return later.seq > seq && AscCommonExcel.g_oUndoRedoWorkbook === later.change.oClass && !later.change.IsReverted() &&
