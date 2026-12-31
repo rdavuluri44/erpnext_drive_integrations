@@ -25,10 +25,10 @@ LINE = 'Your filter did not work just now. Try again.'
 # Our page looks into that frame early. When its document has not come yet, the browser runs this in the empty one before it, keeps the window for the
 # real one and does not run it again. So it waits for the right address, and begins once for each document.
 WATCH = r"""
-(() => { let seen = null; const begin = () => {
+(() => { const put = location.href.split('?')[0]; let seen = null; const begin = () => {
   if (seen === document || !/spreadsheeteditor/.test(location.pathname)) return;
   seen = document;
-  const S = window.SEEN = {frames: [], early: 0, asked: 0, opened: 0, tipOffAt: '', tip: false, bar: [], errors: []}; let open = false, masked = false;
+  const S = window.SEEN = {frames: [], early: 0, asked: 0, opened: 0, tipOffAt: '', tip: false, bar: [], errors: [], put}; let open = false, masked = false;
   addEventListener('error', e => S.errors.push(String(e.message)));
   addEventListener('resize', e => { if (e.isTrusted) return; if (open) S.asked++; else S.early++; }, true);
   const wide = (q, side) => { const e = document.querySelector(q); return e ? Math.round(e.getBoundingClientRect()[side]) : -1; };
@@ -86,7 +86,7 @@ class Watched:
 
 
 def seen(v):
-    said = v.js('()=>({early:SEEN.early,asked:SEEN.asked,opened:SEEN.opened,frames:SEEN.frames,tipOffAt:SEEN.tipOffAt,tip:SEEN.tip,bar:SEEN.bar.filter(Boolean),errors:SEEN.errors})')
+    said = v.js('()=>({early:SEEN.early,asked:SEEN.asked,opened:SEEN.opened,frames:SEEN.frames,tipOffAt:SEEN.tipOffAt,tip:SEEN.tip,bar:SEEN.bar.filter(Boolean),errors:SEEN.errors,put:SEEN.put})')
     return dict(said, loads=len(v.page.loads))
 
 
