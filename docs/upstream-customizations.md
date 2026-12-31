@@ -3920,7 +3920,9 @@ on the pinned image 26 November 2026).
 - **The change record:** same form; one record for each block of rows.
 - **Time and limit (measured 31 December 2026, 5,000 records with a formula beside each, 2,499 separate rows deleted at once, two people, one run):** the table's "Row" shows after 11 seconds for the one and 21 for the
   other; the editor is busy for 11.9 and 8.2 seconds (10.8 and 7.9 when the formula reads the record under its own). "Entire row": busy for 1.9 and 2.0 (2.1 and 2.2). All formulas and records were right, in the saved file too.
-  The formulas are moved once for each block of rows, so the time grows with both numbers. Moving them once for all blocks is not built.
+  The untouched editor, same workbook: "Row" 0.1 and 0.2 seconds, but it deletes the hidden records too and leaves about 2,500 formulas as #REF!, in the saved file as well; "Entire row" 1.6 and 1.5 (1.7 and 1.6), all right.
+  Why "Entire row" is cheaper (from the code): equal formulas down a column are kept as one; there the formula moves together with its record, so it stays one. The table's "Row" moves the records away from
+  under the formulas, so each becomes a formula of its own and is made again for each block. The time grows with both numbers. Moving them once for all blocks is not built.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
 ### OFFICE-24 Undo takes back the person's own step with two people in the file (31 December 2026; re-apply)

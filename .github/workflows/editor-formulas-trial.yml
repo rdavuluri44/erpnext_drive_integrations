@@ -20,8 +20,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {way: image-bare, script: follow_trial.py, part: crossed untouched}
-          - {way: ours, script: follow_trial.py, part: crossed ours}
+          - {way: image-bare, script: follow_trial.py, part: crossed-plain untouched}
+          - {way: ours, script: follow_trial.py, part: crossed-plain ours}
     env:
       WAY: ${{ matrix.way }}
       SCRIPT: ${{ matrix.script }}

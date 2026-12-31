@@ -63,7 +63,7 @@ def book(kind='table', rows=8):
         s.append([n, 'name%d' % n, 'xy'[n % 2]] if n else ['No', 'Name', 'Town'])
     if kind == 'range':
         s.auto_filter.ref = f'A1:C{rows + 1}'
-    else:
+    elif kind != 'plain':
         s.add_table(Table(displayName='Data', ref=f'A1:C{rows + 1}'))
     if kind == 'beside':                                  # a second table in the same rows, its towns the other way round in pairs
         for n in range(9):
@@ -824,22 +824,24 @@ def large(ask):
 BUSY = "()=>{window.BUSY=0;new PerformanceObserver(l=>l.getEntries().forEach(e=>{window.BUSY+=e.duration})).observe({entryTypes:['longtask']})}"
 
 
-def crossed(first, where='above'):
+def crossed(first, where='above', kind='table'):
     """B has put in two sheet rows and takes them back with Undo; A adds a table row above or below them at the same moment. An undo asks for no lock,
     so nothing refuses it. Both pages must end with the same rows, and no record may be gone.
     'A': A's row is on A's page, its way to the server is slow, B's undo comes in between: an order that a slow line gives by itself.
-    'B': B's undo is made and has not reached A when A adds the row."""
+    'B': B's undo is made and has not reached A when A adds the row.
+    'plain': no table at all; A puts in cells and moves those under them down (A:C). The untouched editor's Undo gives up on rows put into a
+    table, so there only this kind can cross."""
     cell, soon, end = {'above': ('A4', '1 2 - 3 4 - - 5 6 7 8', '1 2 - 3 4 5 6 7 8 - -'),
                        'below': ('A10', '1 2 3 4 - - 5 6 - 7 8', '1 2 3 4 5 6 - 7 8 - -')}[where]
 
     def steps(ask):
-        a, b = two(None, None)
+        a, b = two(None, None, kind)
         CLOSED.extend((a, b))
         b.at('A6:B7', ROW)
         b.p.wait_for_timeout(4000)
         ask('two rows put in by B: A', a.seen(last=11), '1 2 3 4 - - 5 6 7 8')
         a.p.bring_to_front()
-        a.go(cell)
+        a.go(cell if kind == 'table' else f'{cell}:C{cell[1:]}')
 
         def undo():
             b.f.evaluate('()=>{Asc.editor.asc_Undo()}')
@@ -850,7 +852,7 @@ def crossed(first, where='above'):
             ask('B has taken the rows back', b.seen(last=11), '1 2 3 4 5 6 7 8 - -')
 
         def add():
-            a.f.evaluate(ABOVE)
+            a.f.evaluate(ABOVE if kind == 'table' else DOWN)
             for _ in range(50):
                 if a.seen(last=12) == soon:
                     break
@@ -1002,6 +1004,8 @@ PARTS = {
                  for name, code in (('Row', DELETE), ('Entire row', ENTIRE))},
     'crossed': {f"a table row {where} and a colleague's Undo cross, {who}'s step first, time {n}": crossed(who, where)
                 for where in ('above', 'below') for who in 'AB' for n in (1, 2, 3)},
+    'crossed-plain': {f"no table, cells put in {where} and a colleague's Undo cross, {who}'s step first, time {n}": crossed(who, where, 'plain')
+                      for where in ('above', 'below') for who in 'AB' for n in (1, 2, 3)},
     'again': {'hidden by hand': hand, 'closed group': group, 'button row of a closed group': button, 'outside the filter': outside},
     'one': {'delete in Default': alone(False, DELETE, '1 5 7', 8), 'delete in a view': alone(True, DELETE, '1 5 7', 8),
             'add in Default': alone(False, ABOVE, '1 - 3 5 7', 10), 'add in a view': alone(True, ABOVE, '1 - 3 5 7', 10)},
@@ -1079,7 +1083,7 @@ def main(part, ground, names=()):
         failed.append("the server's log has a changesError")
     failed += refused_so_far()
     print('RESULT', part, 'wrong: ' + '; '.join(failed) if failed else 'all right', flush=True)
-    if part in ('near', 'speed', 'formulas', 'crossed'):
+    if part in ('near', 'speed', 'formulas', 'crossed', 'crossed-plain'):
         return 0
     return int(bool(failed)) if ground == 'ours' else int(not failed)
 
