@@ -85,8 +85,13 @@ def book(kind='table', views=None):
             s.cell(i, 10, 'note %d' % i)
             s.cell(i, 11, i)
         s.row_dimensions.group(7, 8)
+    if kind == 'merged headings':                # a list without a filter; two headings are one cell
+        s['F2'] = None
+        s.merge_cells('E2:F2')
     s.freeze_panes = 'A3'
-    if kind != 'range':
+    if kind == 'merged headings':
+        pass
+    elif kind != 'range':
         t = Table(displayName='Data', ref='A2:F%d' % LAST)
         t.tableStyleInfo = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True)
         t.sortState = SortState(ref='A3:F%d' % LAST, sortCondition=[SortCondition(ref='A3:A%d' % LAST)])
@@ -122,10 +127,15 @@ def book(kind='table', views=None):
 def refused_by_excel(data):
     """What in a saved workbook's sheet views Excel does not take (register OFFICE-27), or an empty text. Tried with Excel LTSC 2021 itself on 31 December 2026:
     a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals, and a view with a name over 127 characters; a column twice in one filter opens and is watched for tidiness.
-    A table twice in one view (OFFICE-32) opens in Excel too: its own cases count the entries."""
+    A table twice in one view (OFFICE-32) opens in Excel too: its own cases count the entries.
+    Watched as well, not tried in Excel: a view's column whose two numbers differ, and a column twice in the filter of a sheet or a table (OFFICE-35)."""
     wrong = []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for part in z.namelist():
+            if re.fullmatch(r'xl/(?:worksheets|tables)/[^/]+\.xml', part):
+                for one in re.findall(r'<(?:\w+:)?autoFilter\b[^>]*[^/]>.*?</(?:\w+:)?autoFilter>', z.read(part).decode('utf-8'), re.S):
+                    columns = re.findall(r'<(?:\w+:)?filterColumn\b[^>]*?colId="(\d+)"', one)
+                    wrong += [f'{part}: column {c} twice in the filter' for c in sorted({c for c in columns if columns.count(c) > 1})]
             if not re.fullmatch(r'xl/namedSheetViews/[^/]+\.xml', part):
                 continue
             tree = ElementTree.fromstring(z.read(part))
@@ -142,6 +152,8 @@ def refused_by_excel(data):
                         held = column.find('filter')
                         if held is None or not len(held) and set(held.keys()) <= {'colId'}:
                             wrong.append(f'{part}, {view.get("name")}: column {column.get("colId")} without a filter')
+                        elif held.get('colId') != column.get('colId'):
+                            wrong.append(f'{part}, {view.get("name")}: column {column.get("colId")} holds the filter of column {held.get("colId")}')
     return '; '.join(wrong)
 
 
@@ -683,6 +695,33 @@ def right_with_two(s):
             and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors'] and not s['errors of the second'])
 
 
+def asked_twice(browser, name):
+    """The filter of a list with a merged heading is asked for twice, a view filters in between; then a column is put in before the filtered one (OFFICE-35)."""
+    v = Visit(browser, book('merged headings', views=view_xml('', 'Team 1', 'Team 2')))
+    add = '()=>{Asc.editor.asc_addAutoFilter()}'
+    v.write('H5', 'before')
+    v.go('A2:F%d' % LAST)
+    v.js(add, wait=4)
+    pick('Team 1')(v)
+    v.filter()
+    seen = {'rows': rows(v)}
+    v.go('A2:F%d' % LAST)
+    v.js(add, wait=4)
+    seen['asked again'] = rows(v)
+    v.go('C5')
+    v.js('()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)}', wait=5)
+    seen['a column put in'] = rows(v)
+    v.filter(cell='E2')                                # the same column again, at its new place
+    seen['filtered again'] = rows(v)
+    seen = seen_and_saved(v, seen, name)
+    saved = SAVES[v.ident][-1] if seen['file']['saved'] else None
+    if saved:
+        with zipfile.ZipFile(io.BytesIO(saved)) as z:
+            text = ''.join(z.read(part).decode('utf-8') for part in z.namelist() if 'namedSheetView' in part and part.endswith('.xml'))
+        seen['columns'] = {one: re.findall(r'<columnFilter\b[^>]*?colId="(\d+)"', inner) for one, inner in re.findall(r'<namedSheetView [^>]*?name="([^"]*)"[^>]*>(.*?)</namedSheetView>', text, re.S)}
+    return seen
+
+
 FULL, LONG = 'N' * 127, 'L' * 140
 
 
@@ -1141,6 +1180,9 @@ OURS = {
         'a sheet copied with its view': (sheet_copied, lambda s: s['sheet'] == 'Copy of Sheet1' and s['the copy'] == [['Team 1', 1]] and s['in the file'] == [['Team 1', 1]] * 2 and s['rows'] == KH
                                          and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors']),
         'two people, one deletes a view and presses Undo': (back_with_two, right_with_two),
+        'a filter asked for twice, a merged heading, a column put in': (asked_twice, lambda s: s['rows'] == s['asked again'] == s['a column put in'] == s['filtered again'] == KH and s['Excel'] == ''
+                                                                        and sorted(s['columns']['Team 1']) == ['4', '5'] and len(s['columns']['Team 2']) == len(set(s['columns']['Team 2']))
+                                                                        and s['file']['I5'] == 'before' and not s['window'] and not s['errors']),
     },
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']

@@ -3991,7 +3991,7 @@ on the pinned image 26 November 2026).
   GitHub check proves that first, each time, and then builds the same with our patches.
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
-- **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27, 29, 32),
+- **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27, 29, 32, 35),
   `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
@@ -4178,6 +4178,20 @@ on the pinned image 26 November 2026).
 - **Tests:** `copy_trial.py` (`editor-source-trial.yml`, parts `copies` and `copies-undo`): a table row or column deleted while the other person types formulas with the table's name, in both orders; the own
   Undo, made and refused; what both see, formulas typed after it, the range of the name, the saved file.
 - **Upgrade:** **re-apply**. **Upstream:** not reported yet. **To retire:** yes, when their copy tells itself.
+
+### OFFICE-35 A view holds a column twice, or under its old number (31 December 2026; re-apply)
+
+- **What and why:** two faults of ONLYOFFICE's own, found by the random game in one saved file and proven with the real functions of the untouched 10.0.0 outside the editor.
+  1. A sheet has one filter outside its tables. Asked for a second time (`autoFilters.addAutoFilter`, for example with the headings selected beyond a table), that filter stayed as it was, but the columns whose buttons
+     are hidden under a merged heading were added to it once more, and every view got them twice. With our OFFICE-15 (one entry for each range) the second time also replaced each view's own filter, so a view could lose it.
+  2. A column in a view is written with two numbers. When a column was put in or deleted before it, only one of them moved, so the file said, for example, column 2 outside and column 3 inside; a filter then set on
+     the new column 2 gave two entries with one number outside.
+- **In Excel:** a view with a column twice opens (LTSC 2021, tried 31 December 2026). Not tried: two different numbers, and a column twice in the sheet's own filter.
+- **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: a sheet's filter that is there already is not added again (`autofilters.js`); the filter's own number is written (`CT_ColumnFilter.toStream`); each column
+  is written once, in a view (`CT_NsvFilter.toStream`) and in the filter of a sheet or a table (`WriteFilterColumns`, `Serialize.js`): the first entry, by which the editor filters. So a file saved before is put right by its next save.
+- **The change record:** the second request writes no record any more. The bytes of all other records are the same.
+- **Tests:** `filter_trial.py`, part `excel`, the last case; and every workbook a trial saves is looked at (`filter_trial.look_at`).
+- **Upgrade:** **re-apply** (part of patch 20). **Upstream:** not reported yet. **To retire:** yes, when a release passes the case by itself.
 
 ### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
 

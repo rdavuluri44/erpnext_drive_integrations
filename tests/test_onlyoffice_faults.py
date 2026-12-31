@@ -123,6 +123,12 @@ class VerdictTests(unittest.TestCase):
         self.assertIn('column 2 without a filter', said(t.entry(1, full % (0, 0) + t.nothing_inside())))
         self.assertIn('column 3 without a filter', said(t.entry(1, '<columnFilter colId="3"><filter colId="3"/></columnFilter>')))
         self.assertIn('column 0 twice', said(t.entry(1, full % (0, 0) + full % (0, 0))))
+        self.assertIn('column 2 holds the filter of column 3', said(t.entry(1, full % (2, 3))))
+        for column, end in ((7, 'xl/worksheets/sheet1.xml: column 7 twice in the filter'), (8, '')):
+            with io.BytesIO() as raw:
+                with zipfile.ZipFile(raw, 'w') as z:
+                    z.writestr('xl/worksheets/sheet1.xml', f'<worksheet><autoFilter ref="A2:N16"><filterColumn colId="7" hiddenButton="1"/><filterColumn colId="{column}" hiddenButton="1"/></autoFilter></worksheet>')
+                self.assertEqual(t.refused_by_excel(raw.getvalue()), end)
         self.assertIn('two views named a', said('', 'a', 'a'))
         self.assertIn('two views named a', said('', 'a', 'A'))
         self.assertEqual(said('', 'n' * 127), '')
