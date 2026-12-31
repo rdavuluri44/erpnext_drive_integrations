@@ -32,7 +32,8 @@ OTHER_ROOMS = 'Other rooms'
 # Files of chats the business system is not in (two people, or a few): only the people named may open them.
 BETWEEN_PEOPLE = 'Between people'
 PEOPLE_MAX = 500
-ROOM_ID = re.compile(r'![A-Za-z0-9._=/+-]{1,200}:[A-Za-z0-9.-]{1,200}(?::\d{1,5})?')
+# With the server's name (rooms up to version 11), or the 43 characters of a hash alone (version 12).
+ROOM_ID = re.compile(r'!(?:[A-Za-z0-9._=/+-]{1,200}:[A-Za-z0-9.-]{1,200}(?::\d{1,5})?|[A-Za-z0-9_-]{43})')
 LINK_NAME = re.compile(r'[A-Za-z0-9-]{6,60}')
 NAME_MAX = 120
 PREVIEW_PX = 256

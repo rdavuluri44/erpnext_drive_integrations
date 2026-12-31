@@ -162,7 +162,7 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   page is plain (owner, 30 November 2026, P129). After a sign-out, chat signs in again by itself (owner,
   1 December 2026, P139).
 - **Chat alerts: the gateway runs inside the chat stack, optional and private; alerts carry only an event ID**
-  (owner, 27 and 28 November 2026; CHAT-5).
+  (owner, 27 and 28 November 2026; CHAT-8).
 - **Calls: an admin switch, off; on our own call server** (owner, 1 December 2026, P140; register CHAT-11;
   `CI_CHAT_CONFIGURE_CALLS`). Voice and video with screen sharing, in one-to-one chats and rooms, through Element
   Call. ~~Over the tailnet or the office network when quality matters, through the relay on port 443 from anywhere~~

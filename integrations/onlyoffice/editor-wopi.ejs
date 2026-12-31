@@ -189,6 +189,7 @@ div {
             innerAlert("App ready");
             cloudFileTabKeys();
             cloudCellTyping();
+            cloudVersions();
         };
 
         /* cloud-integrations (P198; owner, 25 December 2026): the Desk's keys work in every editor too: Ctrl + the key above
@@ -298,6 +299,211 @@ div {
                 } catch (e) {}
             }, 250);
         };
+
+        /* VERSIONS-BEGIN */
+        /* cloud-integrations (P61; owner, 31 December 2026): "Version history" opens the file's versions in the Drive page the person
+           already has: no new window, so nothing a browser could block. ONLYOFFICE's own question there ("... leave without saving?", whose
+           OK undoes every unsaved change) never comes: the changes are saved first, written to Drive, and only then Drive is told.
+           If that is not certain within a minute, the person stays in the file, with the editor's own signs.
+           Drive takes the file from its own address; this page names none. */
+        var makeVersions = function () {
+            /* The server answers each question for a write once: begun (0, with its time), nothing newer (NOT_MODIFIED: all written, or somebody's
+               write runs), an error; and it tells everybody in the file when any write ends. The editor keeps that to itself, so the page hears the
+               messages first. BEFORE: see `look`; AGAIN: when it is asked again; SETTLE: the server notes a change just after saying it has it. */
+            var LONGEST = 60000, BEFORE = 30000, AGAIN = 3000, SETTLE = 300, STEP = 200, NOT_MODIFIED = 4;
+            var line = null, signed = true, asked = [], ours = false;   /* the connection; its questions still open: true for ours, false for the editor's own */
+            var newest = 0, written = -1, running = 0;          /* times (whole seconds): the last change, the newest one in Drive, an automatic write under way */
+            var fresh = false, since = Date.now(), noted = 0;   /* the last change came while we listen; since when we do; when this person's last one was saved */
+            var whole = false;                                  /* we have listened from the first moment: the changes of before are known too */
+            var edits = false, own = false, lost = false, said = false, state = '';
+            var excused = 0, goal = 0, turn = 0, clean = false, ends = [];   /* what has to be in Drive; the last answer: our write's time, or "nothing newer"; the ends since */
+            var change = function (time) {
+                if (!(time > 0)) return;
+                newest = Math.max(newest, time);
+                if (time <= written) written = time - 1;
+            };
+            var hear = function (name, data) {
+                var m = data && data.messages, changes = data && data.changes, i;
+                if (name !== 'message' || !data) return;
+                if (data.type === 'auth' || data.type === 'authChanges') {      /* connected again: what was said meanwhile is not known */
+                    signed = data.type === 'auth';
+                    fresh = false;
+                    written = -1;
+                    running = 0;
+                    since = Date.now();
+                }
+                if (data.type === 'saveChanges' || data.type === 'authChanges') {
+                    for (i = 0; changes && i < changes.length; i++) change(+new Date(changes[i].time));
+                    if (data.type === 'saveChanges') fresh = true;
+                } else if (data.type === 'unSaveLock' && data.time > 0) {
+                    change(data.time);
+                    edits = own = fresh = true;
+                    noted = Date.now();
+                } else if (data.type === 'forceSave' && m) {
+                    if (m.start) { running = m.time; return; }
+                    if (m.time === running) running = 0;
+                    if (m.success) written = Math.max(written, m.time);
+                    ends.push(m);
+                } else if (data.type === 'forceSaveStart' && m) {
+                    if (!asked.shift()) return;
+                    turn = !m.code && m.time || 0;
+                    clean = m.code === NOT_MODIFIED;
+                    /* ONLYOFFICE's fault: a write that failed before is repeated at once, its end comes first and then "begun" without a time. The
+                       editor would show "Saving" for 15 minutes and an error at the end: it is told "nothing newer" instead. */
+                    if (!m.code && !turn) data.messages = { code: NOT_MODIFIED, time: null };
+                    if (state === 'asked') state = m.code && !clean ? 'failed' : turn && turn >= goal ? 'writing' : 'unsure';
+                }
+            };
+            var cut = function () {                             /* open questions are lost with the connection */
+                signed = whole = false;
+                asked = [];
+                if (state === 'asked') { state = 'unsure'; turn = 0; clean = false; }
+            };
+            var listen = function (sockets) {
+                ['emit', 'onevent', 'onconnect'].forEach(function (name) {
+                    var was = sockets.prototype[name];
+                    if (was) sockets.prototype[name] = function (what, data) {
+                        if (line !== this) {
+                            whole = !line && name === 'onconnect';
+                            signed = !whole;
+                            line = this;
+                            line.prependAny(hear);
+                            line.on('disconnect', cut);
+                        }
+                        if (name === 'emit' && data && data.type === 'forceSaveStart') { asked.push(ours); edits = true; }
+                        return was.apply(this, arguments);
+                    };
+                });
+            };
+            var ready = function (api, asc, tell, sign) {
+                var action = asc.c_oAscAsyncAction, error = asc.c_oAscError.ID;
+                var modified = function () { return api.asc_isDocumentModified ? api.asc_isDocumentModified() : api.isDocumentModified(); };
+                var typing = function () { return !!api.asc_getCellEditMode && api.asc_getCellEditMode(); };
+                api.asc_registerCallback('asc_onStartAction', function (type, id) { if (id === action.Disconnect) lost = true; });
+                api.asc_registerCallback('asc_onEndAction', function (type, id) { if (id === action.Disconnect) lost = false; });
+                api.asc_registerCallback('asc_onCoAuthoringDisconnect', function () { lost = true; });
+                api.asc_registerCallback('asc_onError', function (id) {
+                    if (state === 'asked' || state === 'failed' || id === error.ForceSaveButton || id === error.ForceSaveTimeout) said = true;
+                });
+                /* Asks the server; false for somebody who may only look. The editor's own way asks once for each change and never for a reader, so it serves
+                   for the first question only. */
+                var ask = function () {
+                    state = 'asked';
+                    ends = [];
+                    said = clean = false;
+                    turn = 0;
+                    ours = true;
+                    var sent = edits && line;
+                    if (sent) line.emit('message', { type: 'forceSaveStart' });
+                    else sent = api.forceSave();
+                    ours = false;
+                    return sent || edits;
+                };
+                /* What has become of the write we asked for. Only 'written' opens the versions. */
+                var look = function (now) {
+                    if (state !== 'writing' && state !== 'unsure') return state;
+                    for (var i = ends.length - 1; i >= 0; i--) {
+                        if (ends[i].success && ends[i].time >= goal) return 'written';
+                        if (!ends[i].success && (turn ? ends[i].time === turn : ends[i].time >= goal)) return 'failed';
+                    }
+                    if (clean && (goal ? written >= goal : whole)) return 'written';      /* `whole` without a goal: nobody has changed anything */
+                    /* The last change is from before we listened, so the end of its write may be too: a write that still ran would end about now. */
+                    if (clean && !fresh && !running && !ends.length && now - since >= BEFORE) return 'written';
+                    return state;
+                };
+                return function () {
+                    if (state) return;
+                    state = 'saving';
+                    var begun = Date.now(), last = 0, timer = null;
+                    var stop = function (open, show) {
+                        clearInterval(timer);
+                        state = '';
+                        if (show && !said) sign();
+                        if (open) tell();
+                    };
+                    var step = function () {
+                        var now = Date.now();
+                        state = look(now);
+                        if (typing()) return now - begun > 1000 ? stop(false) : undefined;      /* a wrong formula, or the person types on: not taken away from them */
+                        if (lost && (state !== 'saving' || own || modified())) return stop(false);
+                        if (state === 'failed') return stop(false, true);
+                        /* a write known to run says itself how it ends (once only for the same automatic one: its end may never come); anything else is not
+                           known to be saved */
+                        if (now - begun > LONGEST && state !== 'written') {
+                            var runs = state === 'writing' || (running && running >= goal && running !== excused);
+                            excused = running;
+                            return stop(false, !runs);
+                        }
+                        if (state === 'asked' || state === 'writing' || (state === 'unsure' && now - last < AGAIN)) return;
+                        if (state !== 'unsure') {
+                            if (now - begun > LONGEST && (modified() || noted > last)) return stop(false);      /* saved up to the press; they typed on */
+                            if (modified()) {                       /* ours are not with the server yet, or it is being told */
+                                state = 'saving';
+                                api.asc_Save(false);
+                                return;
+                            }
+                            if (state === 'written' && noted <= last) return stop(true);     /* else: typed and saved by itself during the write */
+                            goal = newest;
+                        }
+                        if (edits && (now - noted < SETTLE || !signed || asked.length)) return;     /* the editor's own question first: answers carry no number */
+                        last = now;
+                        if (!ask()) stop(true);
+                    };
+                    timer = setInterval(step, STEP);
+                    said = false;
+                    if (typing()) api.asc_closeCellEditor();        /* once: with a wrong formula it stays open and says why */
+                    step();
+                };
+            };
+            return { listen: listen, ready: ready };
+        };
+        var openVersions = null, versions = null;
+        /* from the start: the connection is heard before the server sends what was changed earlier */
+        var cloudLine = function () {
+            var tries = 0;
+            versions = makeVersions();
+            var timer = setInterval(function () {
+                var frame = document.querySelector('iframe[name="frameEditor"]'), w = null, io = null;
+                if (++tries > 4800) clearInterval(timer);
+                try {
+                    w = frame.contentWindow;
+                    io = typeof w.io === 'function' ? w.io : w.require.defined('socketio') && w.require('socketio');
+                } catch (e) {}
+                if (!io || !io.Socket) return;
+                clearInterval(timer);
+                versions.listen(io.Socket);
+            }, 25);
+        };
+        var cloudVersions = function () {
+            var tries = 0, timer = setInterval(function () {
+                var frame = document.querySelector('iframe[name="frameEditor"]'), w = null, menu = null, file = null, main = null;
+                if (++tries > 1200) clearInterval(timer);
+                try {
+                    w = frame && frame.contentWindow;
+                    var editor = w && (w.SSE || w.DE || w.PE || w.PDFE);
+                    menu = editor && editor.getController && editor.getController('LeftMenu');
+                    main = menu && editor.getController('Main');
+                    file = menu && menu.leftMenu && menu.leftMenu.getMenu && menu.leftMenu.getMenu('file');
+                } catch (e) {}
+                if (!file || !menu.api || !main || typeof menu.api.forceSave !== 'function') return;
+                clearInterval(timer);
+                openVersions = versions.ready(menu.api, w.Asc, function () {
+                    try { window.parent.postMessage({ source: 'cloud-editor-ui', type: 'versions' }, '*'); } catch (e) {}
+                }, function () { main.onError(w.Asc.c_oAscError.ID.ForceSaveButton, w.Asc.c_oAscError.Level.NoCritical); });
+                /* the File menu's line is bound to the first function, the two buttons ask for this one */
+                var click = menu.clickMenuFileItem, fire = file.fireEvent;
+                menu.clickMenuFileItem = function (from, action) {
+                    if (action !== 'history') return click.apply(this, arguments);
+                    if (from && from.hide) from.hide();
+                    openVersions();
+                };
+                file.fireEvent = function (name, about) {
+                    if (name === 'item:click' && about && about[1] === 'history') return menu.clickMenuFileItem(file, 'history');
+                    return fire.apply(this, arguments);
+                };
+            }, 100);
+        };
+        /* VERSIONS-END */
 
         var sendEditNotification = function () {
             documentChanged && _postMessage('Edit_Notification', {});
@@ -1324,10 +1530,8 @@ div {
         };
 
        var onRequestHistory = function (event) {
-            if (fileInfo.FileVersionPostMessage)
-                _postMessage('UI_FileVersions', {});
-            else if (fileInfo.FileVersionUrl)
-                window.open(fileInfo.FileVersionUrl, "_blank");
+            /* cloud-integrations (P61): never a new window; see VERSIONS above */
+            if (openVersions) openVersions();
         };
 
         var onRequestInsertImage = function (event) {
@@ -1527,7 +1731,7 @@ div {
                     "onRequestRename": fileInfo.SupportsRename && fileInfo.UserCanRename ? onRequestRename : undefined,
                     "onRequestSharingSettings": undefined, /* cloud-integrations: sharing stays in Drive */
                     "onDocumentReady": cloudEditorReady,
-                    "onRequestHistory": fileInfo.FileVersionUrl || fileInfo.FileVersionPostMessage ? onRequestHistory : undefined,
+                    "onRequestHistory": fileInfo.FileVersionUrl && !fileInfo.IsAnonymousUser ? onRequestHistory : undefined, /* cloud-integrations (P61): Drive shows versions to signed-in people only */
                     "onRequestInsertImage": fileInfo.EnableInsertRemoteImage ? onRequestInsertImage : undefined
                 }
 			});
@@ -1539,6 +1743,7 @@ div {
 
             startTime = Date.now();
             docEditor = new DocsAPI.DocEditor("iframeEditor", config);
+            cloudLine();
 
             fixSize();
         };

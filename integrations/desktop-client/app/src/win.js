@@ -69,6 +69,25 @@ function runQuietly(program, args, done) {
   } catch { end(-1); }
 }
 
+// Asks the updater to switch. It answers with a line for yes, and waits then for us to end; or it ends by itself: no(code). Without any
+// answer within the limit it is ended: it has changed nothing yet. The limit counts the seconds in which the PC is awake. Gives a function
+// that ends the updater; after it neither yes nor no is called. For 10 seconds after its yes the updater still changes nothing.
+const YES = /^\{"result":"yes"\}\s*$/m;
+function askToSwitch(program, args, limit, yes, no) {
+  let over = false, said = '', timer = null, p = null, left = Math.ceil(limit / 1000);
+  const end = (what, ...more) => { if (!over) { over = true; clearInterval(timer); what(...more); } };
+  const stop = () => { end(() => {}); if (p) p.kill(); };
+  try {
+    p = spawn(program, args, { cwd: path.dirname(program), env: { ...cleanEnv(), WC_UPDATE_ANSWER: '1' }, windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    // Its line may have come in this very moment, or while the PC slept: that is read first.
+    timer = setInterval(() => { if (--left <= 0) setImmediate(() => { if (!over) { stop(); no(-1); } }); }, 1000);
+    p.stdout.on('data', d => { said = (said + d).slice(-4096); if (YES.test(said)) end(yes); });
+    p.on('error', () => end(no, -1));
+    p.on('close', code => end(no, code === null ? -1 : code));      // not "exit": a line may still be on its way
+  } catch { end(no, -1); }
+  return stop;
+}
+
 // 'on', 'off', 'none' (no Bluetooth in this PC) or 'unknown' (Windows does not say: then nothing is shown).
 const RADIO = `$ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Runtime.WindowsRuntime
@@ -110,4 +129,4 @@ function alive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code !== 'ESRCH'; }
 }
 
-module.exports = { alive, markOut, markIn, marked, clearLeft, up, cleanEnv, Log, lastOf, readWhole, settings, thisSystem, writeWhole, emptyFolder, runQuietly, bluetooth, lock, today };
+module.exports = { alive, markOut, markIn, marked, clearLeft, up, cleanEnv, Log, lastOf, readWhole, settings, thisSystem, writeWhole, emptyFolder, runQuietly, askToSwitch, bluetooth, lock, today };

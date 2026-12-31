@@ -1,8 +1,9 @@
 """The daily attendance closing (P416; owner, 29 December 2026). The rules are in `closing_rules.py`; the guide is
 `docs/guides/field-attendance.md`, the SOP `docs/sop/daily-attendance-closing.md`.
 
-`attendance_closing_hours` after a site's last shift ends, `run` (every 15 minutes) lists everybody who should have
-worked that day and has no attendance, one **Field Missing Attendance** per person and day; approved leave, holidays and
+The next morning (`attendance_closing_from_hour`), and not before a site's last shift is over for
+`attendance_closing_hours`, `run` (every 15 minutes) lists everybody who should have worked that day and has no
+attendance, one **Field Missing Attendance** per person and day; approved leave, holidays and
 days off are left out. HR settles each one the next day (`enter`), with a reason, until payroll; a project manager only
 looks. The machine marks nobody absent. What a person's day is now is read again at every look, so a row follows a mark
 that is approved, a leave that is decided and a day HR cancels. A mark that arrives after HR entered the day (`late`) is
@@ -651,12 +652,14 @@ def run():
     if not since:
         since = str(now)
         frappe.db.set_default(SINCE, since)
-    since, late, known = get_datetime(since), [], {}
+    since, late, known, from_hour = get_datetime(since), [], {}, int(setting(rules.FROM_HOUR))
     fine = _saved(lambda: known.update(_known())) and _saved(lambda: late.extend(_close_all(now, since, known)))
     _saved(lambda: _not_made(late if fine else None))
     recent = getdate(now) - datetime.timedelta(days=rules.SETTLED_DAYS)
     today, (looked, _bar, reached) = str(getdate(now)), (frappe.db.get_default(LOOKED) or '').partition('|')
-    daily = looked != today or bool(reached)
+    # The daily look runs in the morning too, so whoever it adds to an earlier day is not told of at night. (A leave or
+    # an attendance that is cancelled is looked at at once, at any hour: `look_at`.)
+    daily = now.hour >= from_hour and (looked != today or bool(reached))
     # The open rows of the last month; once a day all of them.
     rows, where = {}, {'state': OPEN} if daily else {'state': OPEN, 'attendance_date': ['>=', recent]}
     for row in frappe.get_all(DOCTYPE, filters=where, fields=FIELDS, limit=0):
@@ -741,7 +744,7 @@ def _open_that_day(site, day):
 
 def _close_all(now, since, known):
     """Closes every site's day that is due; answers the ones that failed and are hours late."""
-    hours, sites, due, late = int(setting(rules.HOURS)), known['sites'], {}, []
+    hours, from_hour, sites, due, late = int(setting(rules.HOURS)), int(setting(rules.FROM_HOUR)), known['sites'], {}, []
     for name in [*sites, None]:   # None: people without a site
         if name in known['broken']:
             if cint(sites[name]['enabled']):
@@ -750,7 +753,7 @@ def _close_all(now, since, known):
         first = max(getdate(since), getdate(sites[name]['creation'])) if name else getdate(since)
         closed = {getdate(d) for d in frappe.get_all(CLOSING, filters={
             'site': name if name else ['is', 'not set'], 'attendance_date': ['>=', first]}, pluck='attendance_date', limit=0)}
-        for day in rules.days_to_close(now, first, closed, known['shifts'].get(name, []), hours):
+        for day in rules.days_to_close(now, first, closed, known['shifts'].get(name, []), hours, from_hour):
             if not name or _open_that_day(sites[name], day):
                 due.setdefault(day, []).append(name)
     for day in sorted(due):
@@ -760,7 +763,7 @@ def _close_all(now, since, known):
             told = []
             made = 'there' in people and _saved(lambda: told.extend(_close(  # noqa: B023
                 name, day, now, [p for p in people['there'].values() if p['site'] == name])))  # noqa: B023
-            if not made and now >= rules.closes_at(day, known['shifts'].get(name, []), hours + rules.LATE_HOURS):
+            if not made and now >= rules.closes_at(day, known['shifts'].get(name, []), hours, from_hour) + datetime.timedelta(hours=rules.LATE_HOURS):
                 late.append(name)
             if made and told:
                 _saved(lambda: _tell_list(name, day, told, sites.get(name)))  # noqa: B023
@@ -904,7 +907,7 @@ def _add_rows(people, day, now, unpaid=False):
 
 def _add_later(day, now, known):
     """A day that is closed already, looked at again: a leave or an attendance cancelled since, a person or a team
-    entered late. Who has nothing now gets a row, HR is told, and the HR Heads' evening comes again."""
+    entered late. Who has nothing now gets a row, HR is told, and the HR Heads' hour comes again."""
     closed = {row['site'] or None: row['name'] for row in frappe.get_all(CLOSING, filters={'attendance_date': day}, fields=[
         'name', 'site'], limit=0)}
     there = set(frappe.get_all(DOCTYPE, filters={'attendance_date': day}, pluck='employee', limit=0))

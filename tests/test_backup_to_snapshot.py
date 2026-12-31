@@ -1,7 +1,13 @@
 """P39: a restored backup becomes the same snapshot archive the exporter writes."""
+import contextlib
+import io
+import json
 from pathlib import Path
 import re
+import subprocess
 import sys
+import tempfile
+import types
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +62,70 @@ class BackupToSnapshotTests(unittest.TestCase):
 
     def test_throwaway_databases_have_no_network(self):
         self.assertIn("'--network', 'none'", SOURCE)
-        self.assertIn("subprocess.run(['docker', 'rm', '-f', erp, dms]", SOURCE)
+
+    def convert(self, starts=(0, 0), held=(), error=LookupError('the first error')):
+        """convert() until its databases are gone; loading a dump gives [error] when there is one. Docker is
+        played by a dictionary: container -> storage."""
+        there, volumes, codes = {}, set(), list(starts)
+
+        def run(argv, check=False, **kw):
+            code, out = 0, ''
+            if argv[1] == 'run':
+                code, name = codes.pop(0), argv[argv.index('--name') + 1]
+                if not code:
+                    there[name] = 'storage-' + name.split('-')[2]; volumes.add(there[name])
+            elif argv[1] == 'inspect':
+                code = 0 if argv[-1] in there else 1
+                out = json.dumps([{'Type': 'volume', 'Name': there.get(argv[-1])}])
+            elif argv[1] == 'rm':
+                self.assertEqual(argv[:4], ['docker', 'rm', '-f', '-v'])
+                gone = there.pop(argv[-1], None)
+                if gone not in held: volumes.discard(gone)
+            elif argv[1] == 'ps':
+                out = '\n'.join(there)
+            elif argv[1] == 'volume':
+                out = '\n'.join(volumes)
+            if check and code: raise subprocess.CalledProcessError(code, argv)
+            return types.SimpleNamespace(returncode=code, stdout=out)
+
+        def load(*_):
+            if error: raise error
+        said = io.StringIO()
+        with tempfile.TemporaryDirectory() as tmp:
+            site = Path(tmp) / 'restore/x/erp_sites/erp.internal'
+            site.mkdir(parents=True)
+            (site / 'site_config.json').write_text('{"db_name": "_abc"}')
+            names = ('wait_ready', 'load', 'dms_database', 'dump_gz', '_counts', 'running')
+            real, running = [getattr(b, name) for name in names], b.running
+            b.wait_ready, b.load, b.dms_database, b.dump_gz, b._counts = lambda *a: None, load, lambda *a: 'dms', lambda *a: None, lambda *a: {}
+            b.running = lambda argv, name, left: running(argv, name, left, run=run, sleep=lambda s: None)
+            try:
+                with contextlib.redirect_stderr(said):
+                    b.convert(config(restore_root=str(Path(tmp) / 'restore'), output=tmp + '/out', work_root=tmp + '/work'))
+            except Exception as ended:
+                return there, volumes, ended, said.getvalue()
+            finally:
+                for name, value in zip(names, real): setattr(b, name, value)
+
+    def test_both_databases_go_with_their_storage(self):
+        there, volumes, error, said = self.convert()
+        self.assertEqual((there, volumes, said), ({}, set(), ''))
+        self.assertIsInstance(error, LookupError)
+
+    def test_the_first_goes_when_the_second_does_not_start(self):
+        there, volumes, error, _ = self.convert(starts=(0, 125))
+        self.assertEqual((there, volumes), ({}, set()))
+        self.assertIsInstance(error, subprocess.CalledProcessError)
+
+    def test_what_is_left_is_said_and_does_not_hide_the_first_error(self):
+        _, _, error, said = self.convert(held=('storage-dms',))
+        self.assertIsInstance(error, LookupError)
+        self.assertEqual(said, 'Left behind: volume storage-dms\n')
+
+    def test_what_is_left_alone_is_an_error(self):
+        _, _, error, said = self.convert(held=('storage-dms',), error=None)
+        self.assertIsInstance(error, RuntimeError)
+        self.assertEqual(said, 'Left behind: volume storage-dms\n')
 
 
 if __name__ == '__main__':

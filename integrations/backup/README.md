@@ -20,7 +20,15 @@ Every dump needs its kind (`mariadb` or `postgres`) in the drill profile's
 - `integrations/backup/restore_drill.py`: restore latest snapshot and verify. A throwaway database counts as
   ready only when it answers over TCP (the images' setup server listens on the socket only); an import cut off
   is tried once more in a fresh container; the report keeps the import's error lines (values masked) and names
-  a failed import instead of stopping with a traceback (P132).
+  a failed import instead of stopping with a traceback (P132). At the end it removes each container with the
+  storage Docker made for it, and checks that they are gone. Anything of its own that is left is named in the
+  report (`left_behind`) and fails the drill. It touches only what it made itself. When it is stopped
+  (`systemctl stop`, a shutdown) it clears up first. A drill that ends early, a profile that is not valid
+  included, writes a failed report (`ended_early`). Without a report: a profile that cannot be read as JSON, is
+  not private to root, or names no full path for `state`; then only the service's own failure shows it.
+- **Killed hard** (a power cut, `kill -9`) the drill cannot clear up, and the next drill does not look for what an
+  earlier one left, apart from its scratch folder. Look for containers named `restore-drill-…` and their volumes by
+  hand.
 - `integrations/backup/*.example.json`: profile templates (no secrets)
 - `integrations/backup/*.service.example`, `*.timer.example`: systemd units
 - `tests/backup/test_backup.py`
@@ -69,7 +77,7 @@ the timer.
   password manager**: without it the backups cannot be read by anyone,
   including the owner. Never store it in Git, chat or the bucket.
 - The drill uses `--no-lock` with the read-only key and network-less
-  throwaway databases from pinned images; it deletes its scratch data.
+  throwaway databases from pinned images; it deletes its scratch data and the databases' storage.
 
 ## SQLite databases (P201)
 
@@ -83,7 +91,8 @@ checks `PRAGMA integrity_check` and the number of tables (`minimum_tables`); a m
 
 - `tests/backup/test_backup.py`: validation, secrets only as files, read-only
   source mounts, ordering (dumps → brief stop → upload → retention),
-  restart after a failed copy, drill restore arguments.
+  restart after a failed copy, drill restore arguments, and that the drill removes what it made: after a good
+  import, a failed one, a database that does not start, and a stop at any moment.
 
 ## Licenses
 

@@ -501,9 +501,9 @@
    "fieldname": "erp_report_in_text",
    "fieldtype": "Int",
    "label": "A scheduled report's table stands in its mail (1) or only in its file (0)",
-   "default": "1",
+   "default": "0",
    "reqd": 1,
-   "description": "0 to 1; default 1."
+   "description": "0 to 1; default 0."
   },
   {
    "fieldname": "erp_mail_waiting_alert_minutes",

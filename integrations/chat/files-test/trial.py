@@ -1,17 +1,18 @@
 """Files sent in Chat go to Drive (P181): our module's files.js in the real Element Web (register CHAT-18).
 
-    python integrations/chat/files-test/trial.py <folder with Element's own files, /app of its image> [folder for pictures]
+    python integrations/chat/files-test/trial.py <folder with Element's own files, /app of its image> [folder for pictures] [room version, 10 or 12]
 
 .github/workflows/chat-files-real.yml runs it with the image we pin. Headless Chrome (Playwright) frames Element as the Desk does. The chat
 server and the Desk's page are stand-ins with made-up names, on 127.0.0.1 only; tests/test_desk_chat_files.py tries the Desk's real page.
 Not covered: our own chat server, Drive, and the thin client's or the Windows client's own handling of a saved file.
 Written with AI assistance.
 """
-import base64, http.server, json, re, sys, threading, time, urllib.parse
+import base64, hashlib, http.server, json, re, sys, threading, time, urllib.parse
 from pathlib import Path
 from playwright.sync_api import sync_playwright
 EL, MOD = Path(sys.argv[1]), Path(__file__).resolve().parents[1] / 'web-module'
 OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else None
+VERSION = sys.argv[3] if len(sys.argv) > 3 else '10'
 DESK, WEB, HS = 8481, 8482, 8483
 S, ME, BOT = 'chat.test', '@asha.k:chat.test', '@erp:chat.test'
 T0 = 1766900000000
@@ -25,14 +26,16 @@ def ev(kind, content, key=None, n=[0], sender=BOT):
     out = {'type': kind, 'content': content, 'sender': sender, 'event_id': '$e%d' % n[0], 'origin_server_ts': T0 + n[0]}
     if key is not None: out['state_key'] = key
     return out
-def rid(name): return '!%s:%s' % (name, S)
+def rid(name):      # version 12 names a room by a hash alone, without the server's name
+    if VERSION == '12': return '!' + base64.urlsafe_b64encode(hashlib.sha256(name.encode()).digest()).decode().rstrip('=')
+    return '!%s:%s' % (name, S)
 def message(link, name, size, kind, **more):
     return dict({'msgtype': 'm.text', 'body': '%s (%d)\nhttps://erp.test/file/%s\nThis link is valid for 30 days.' % (name, size, link),
                  'com.unformat.file_link': {'link': link, 'name': name, 'size': size, 'type': kind}}, **more)
 def member(user, name): return ev('m.room.member', {'membership': 'join', 'displayname': name}, user)
 def room(name, people, line):
-    state = [ev('m.room.create', {'creator': ME, 'room_version': '10'}, ''), *people,
-             ev('m.room.power_levels', {'users_default': 0, 'events_default': 0, 'users': {BOT: 100}}, ''),
+    state = [ev('m.room.create', {'creator': ME, 'room_version': VERSION}, ''), *people,
+             ev('m.room.power_levels', {'users_default': 0, 'events_default': 0, 'users': {} if VERSION == '12' else {BOT: 100}}, ''),
              ev('m.room.join_rules', {'join_rule': 'invite'}, ''), ev('m.room.name', {'name': name}, ''),
              ev('m.room.history_visibility', {'history_visibility': 'shared'}, '')]
     return {'state': {'events': state}, 'timeline': {'events': line, 'limited': False, 'prev_batch': 'p'}, 'ephemeral': {'events': []}, 'account_data': {'events': []},
@@ -117,7 +120,7 @@ class Hs(Quiet):
             return self.out(200, one['content']) if one else self.out(404, {'errcode': 'M_NOT_FOUND', 'error': 'no'})
         if p.endswith('/media/config'): return self.out(200, {'m.upload.size': 50 * 1048576})
         if '/filter' in p: return self.out(200, {'filter_id': 'f'})
-        if p.endswith('/capabilities'): return self.out(200, {'capabilities': {'m.room_versions': {'default': '10', 'available': {'10': 'stable'}}}})
+        if p.endswith('/capabilities'): return self.out(200, {'capabilities': {'m.room_versions': {'default': VERSION, 'available': {VERSION: 'stable'}}}})
         if p.endswith('/pushrules/'): return self.out(200, {'global': {k: [] for k in ('override', 'content', 'room', 'sender', 'underride')}})
         if p.endswith('/keys/upload'): return self.out(200, {'one_time_key_counts': {'signed_curve25519': 50}})
         if p.endswith('/keys/query'): return self.out(200, {'device_keys': {}, 'failures': {}})
@@ -210,7 +213,7 @@ with sync_playwright() as pw:
         check('Element is there', False, str(errors[:3]) + '\n'.join(logs[-30:])); sys.exit(1)
     asked = lambda call: [a for a in page.evaluate('asked') if a['call'] == call]
     words = lambda: frame().locator('.mx_RoomView_MessageList, .mx_RoomView_messagePanel').first.inner_text()
-    go = lambda name: (frame().evaluate("h=>{location.hash=h}", '#/room/' + rid(name)), wait(lambda: name in frame().url and frame().locator('.mx_BasicMessageComposer_input').is_visible()), page.wait_for_timeout(700))
+    go = lambda name: (frame().evaluate("h=>{location.hash=h}", '#/room/' + rid(name)), wait(lambda: rid(name) in urllib.parse.unquote(frame().url) and frame().locator('.mx_BasicMessageComposer_input').is_visible()), page.wait_for_timeout(700))
     choose = lambda name, kind, body: (frame().locator('input[type=file]').first.set_input_files({'name': name, 'mimeType': kind, 'buffer': body}))
     def confirm(): frame().locator('.mx_Dialog [data-testid="dialog-primary-button"], .mx_Dialog .mx_Dialog_primary').first.click(timeout=8000)
     dialog = lambda: ' '.join(frame().locator('.mx_Dialog').all_inner_texts())
@@ -371,7 +374,7 @@ with sync_playwright() as pw:
     check('nobody has written to them yet: the chat is made', wait(lambda: len(made) == 1 and 'Hello Eva' in field() and rid('new') in urllib.parse.unquote(frame().url), 25), (made, frame().url, line()))
     check('with one person, noted as a chat of two', made and made[0]['invite'] == ['@eva.n:' + S] and direct and direct[-1].get('@eva.n:' + S) == [rid('new')] and direct[-1].get(RAVI) == [rid('two')], (made, direct))
     with wake:
-        pushes.append((rid('asked'), {'invite_state': {'events': [ev('m.room.create', {'creator': NOOR, 'room_version': '10'}, '', sender=NOOR), member(NOOR, 'Noor'),
+        pushes.append((rid('asked'), {'invite_state': {'events': [ev('m.room.create', {'creator': NOOR, 'room_version': VERSION}, '', sender=NOOR), member(NOOR, 'Noor'),
                                                                   ev('m.room.member', {'membership': 'invite', 'is_direct': True, 'displayname': 'Asha'}, ME, sender=NOOR)]}})); wake.notify_all()
     page.wait_for_timeout(1500); write('noor.s', 'Hello Noor')
     check('they have asked for a chat already: that one is joined, no second one', wait(lambda: 'Hello Noor' in field() and rid('asked') in urllib.parse.unquote(frame().url), 25)

@@ -396,9 +396,13 @@ def homeserver(values):
     if values['CALLS'] == 'on':
         signal, service = call_addresses(values)
         # Element Call (P140): apps find the call server through Synapse (`/_matrix/client/v1/rtc/transports`)
-        # and, for older apps, the client discovery file. Only the `livekit` kind with its token service: the
-        # Element Call inside Element Web 1.12.36 and Element X (0.28.x) cannot use the newer `m.livekit` kind in
-        # a chat app, and an app that could would pick it and find no token service behind Synapse.
+        # and, for older apps, the client discovery file. One entry of the older kind `livekit` with
+        # both addresses: the call server's (`url`) and the token service's. The Element Call inside Element Web 1.12.38
+        # (0.30.2) takes a `url` as the sign that it may ask Synapse for the ticket (MSC4195), which passes the request to
+        # our token service (MSC4512, below), and asks the token service itself only where Synapse does not know the
+        # request. Older apps (0.28) read only the second address. The `url` must be, letter for letter, the token
+        # service's own LIVEKIT_URL, or it refuses the request. The newer kind `m.livekit` is not announced: 0.30.2
+        # would take it, older apps cannot.
         config['matrix_rtc'] = {'transports': [{'type': 'livekit', 'url': signal, 'livekit_service_url': service}]}
         config['extra_well_known_client_content']['org.matrix.msc4143.rtc_foci'] = [
             {'type': 'livekit', 'livekit_service_url': service}]
@@ -605,7 +609,7 @@ def mas(values):
         # Only our two clients (P18, P73): the Desk's chat screen and the phone app. Another app could only use one
         # by receiving its sign-in at the address listed here, which is ours.
         'clients': [
-            # Element Web returns to its own address with ?no_universal_links=true (Element 1.12.36; CHAT-9).
+            # Element Web returns to its own address with ?no_universal_links=true (Element 1.12.38; CHAT-9).
             {'client_id': DESK_CLIENT_ID, 'client_name': 'Chat in the Desk', 'client_auth_method': 'none',
              'redirect_uris': [values['CHAT_WEB_URL'], values['CHAT_WEB_URL'] + '?no_universal_links=true']},
             {'client_id': APP_CLIENT_ID, 'client_name': 'Phone app', 'client_auth_method': 'none',

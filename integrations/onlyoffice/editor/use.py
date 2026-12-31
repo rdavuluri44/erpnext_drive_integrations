@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Takes our build of ONLYOFFICE's spreadsheet script into use, wholly or not at all (P61). Runs in the editor's container before each start.
+"""Takes our build of ONLYOFFICE's spreadsheet script and our copies of a few files of its start into use, wholly or not at all (P61). Runs in the editor's
+container before each start.
 
-    use.py            exit 0: the editor may start, with our two files or, for any other image, with the image's own two. Anything else: it must not start
+    use.py            exit 0: the editor may start, with our files or, for any other image, with the image's own. Anything else: it must not start
     use.py --check    writes nothing; says as a list what the running editor lacks: [] when it is ours
     use.py --which    writes nothing; says which build runs: ours, the image's own, or neither
 
@@ -10,7 +11,10 @@ Started with python3 -I, so that nothing in this folder is taken for a part of P
 This folder holds the two built files, packed, and build.json with their checksums and those of the image's own files. The two belong together (names
 of one are used in the other), and the server must run the same script as the browsers, so its compiled copy and the packed copies for the web server
 go with them. A stop half-way is put right at the next start: the image's own files are kept beside ours until the container is made anew.
-Only the spreadsheet editor is changed. How the files are made: ../source/build_cell.py.
+Only the spreadsheet editor's script is changed. How the files are made: ../source/build_cell.py.
+
+The folder start holds the files of the editors' start page (web-apps) that build on a part and do not name it, with that part named (register OFFICE-37),
+and files.json with the checksums. All of them or none; they and the script do not need each other. How they are made: ../source/start_files.py.
 """
 import gzip
 import hashlib
@@ -25,7 +29,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = Path(os.environ.get('ONLYOFFICE_ROOT', '/var/www/onlyoffice/documentserver'))
 NAMES = ('sdk-all-min.js', 'sdk-all.js')
 CACHES = ('sdk-all.bin', 'sdk-all.cache')
-BELONGS = {'use.py', 'build.json', '__pycache__', *(name + '.xz' for name in NAMES)}
+BELONGS = {'use.py', 'build.json', 'start', '__pycache__', *(name + '.xz' for name in NAMES)}
 MODE = 0o444                         # as the image's own files
 DONE = 'sdk-all.in-use.json'         # written last: the checksums of everything put there
 
@@ -121,6 +125,79 @@ def unpacked(record):
     return files
 
 
+def web():
+    return ROOT / 'web-apps/apps'
+
+
+def start_files():
+    """The files of the start and their checksums; none when this folder comes without them (a trial's)."""
+    try:
+        return json.loads((HERE / 'start/files.json').read_text(encoding='utf-8'))['files']
+    except FileNotFoundError:
+        return {}
+
+
+def packed_right(path):
+    """The web server gives the packed copy when there is one: it holds the same."""
+    packed = path.with_name(path.name + '.gz')
+    try:
+        return not packed.exists() or hashlib.sha256(gzip.decompress(packed.read_bytes())).hexdigest() == checksum(path)
+    except (OSError, EOFError):
+        return False
+
+
+def start_state(files):
+    """'ours', 'image' or 'neither', of all the files together and of what the browsers get."""
+    if all(packed_right(web() / name) for name in files):
+        for which in ('ours', 'image'):
+            if all(checksum(web() / name) == sums[which] for name, sums in files.items()):
+                return which
+    return 'neither'
+
+
+def start_kept(files):
+    """The image's own files: in place, or kept beside ours."""
+    found = {}
+    for name, sums in files.items():
+        for path in (web() / name, web() / (name + '.image')):
+            if checksum(path) == sums['image']:
+                found[name] = path.read_bytes()
+                break
+    return found if len(found) == len(files) else None
+
+
+def use_start():
+    """Our copies of the start's files, or all of the image's own. A stop half-way is put right at the next start."""
+    files = start_files()
+    now = start_state(files) if files else 'ours'
+    if now == 'ours':
+        print('editor start: our files, already in use' if files else 'editor start: this folder has none of our files for it', file=sys.stdout if files else sys.stderr)
+        return 0
+    own = start_kept(files)
+    if own is None:
+        if any((web() / (name + '.image')).exists() for name in files):
+            print('editor start: the files are neither ours nor the image\'s, and the image\'s own are lost. Make the container anew', file=sys.stderr)
+            return 1
+        print('editor start: another editor image; nothing is changed, OUR REPAIR OF THE START IS NOT IN IT', file=sys.stderr)
+        return 0
+    ours = {name: (HERE / 'start' / name).read_bytes() for name, sums in files.items() if checksum(HERE / 'start' / name) == sums['ours']}
+    if len(ours) != len(files):
+        print('editor start: our files do not have their checksum; the image\'s own are used, OUR REPAIR OF THE START IS NOT IN IT', file=sys.stderr)
+        if now == 'image':
+            return 0
+        ours = own
+    for name, data in own.items():
+        if checksum(web() / (name + '.image')) != files[name]['image']:
+            write(web() / (name + '.image'), data)
+    for name, data in ours.items():
+        write(web() / name, data)
+        if (web() / (name + '.gz')).exists():            # the image packs them after this step at its first start; from then on they are there
+            write(web() / (name + '.gz'), gzip.compress(data, compresslevel=9))
+    now = start_state(files)
+    print('editor start:', {'ours': 'our files', 'image': "the image's own, OUR REPAIR OF THE START IS NOT IN IT", 'neither': 'NOT whole, the editor must not start'}[now])
+    return 1 if now == 'neither' else 0
+
+
 def use():
     if strange := sorted(p.name for p in HERE.iterdir() if p.name not in BELONGS):
         print('editor script: files that do not belong in ' + str(HERE) + ': ' + ', '.join(strange) + '. Render the editor stack again', file=sys.stderr)
@@ -153,18 +230,24 @@ def use():
 def which():
     record = json.loads((HERE / 'build.json').read_text(encoding='utf-8'))
     now = state(record)
-    return now, now + ' ' + ' '.join(f'{name}={(checksum(folder() / name) or "none")[:12]}' for name in NAMES)
+    files = start_files()
+    said = ' '.join(f'{name}={(checksum(folder() / name) or "none")[:12]}' for name in NAMES)
+    return now, f'{now} {said} start={start_state(files) if files else "none"}'
 
 
 def main(asked):
     if asked == ['--check']:
         now, said = which()
-        print(json.dumps([] if now == 'ours' else ['all of them: ' + {'image': "the image's own script runs"}.get(now, 'an unknown script runs') + f' ({said})']))
+        lacks = [] if now == 'ours' else ['all of them: ' + {'image': "the image's own script runs"}.get(now, 'an unknown script runs') + f' ({said})']
+        files = start_files()
+        if files and (start := start_state(files)) != 'ours':
+            lacks.append('the start: ' + {'image': "the image's own files run"}.get(start, 'unknown files run') + ' (OFFICE-37)')
+        print(json.dumps(lacks))
         return 0
     if asked == ['--which']:
         print(which()[1])
         return 0
-    return use()
+    return use() or use_start()
 
 
 if __name__ == '__main__':

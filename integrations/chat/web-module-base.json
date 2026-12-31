@@ -1,7 +1,7 @@
 {
-  "about": "The Element Web image our module (integrations/chat/web-module, register CHAT-5) was checked against. A new pin of the chat screen's image in deployment/stacks/chat.compose.json fails the tests until the module is checked against it on the test site and this record is updated.",
-  "image": "ghcr.io/element-hq/element-web@sha256:8812792403c7b9f94c0cd433bd2eb8dd9f1eb8a7908261aece71c1d5e2540561",
-  "version": "1.12.36",
-  "module_api": "2.5.0",
-  "checked": "2026-11-29"
+  "about": "The Element Web image our module (integrations/chat/web-module, register CHAT-8) was checked against. A new pin of the chat screen's image in deployment/stacks/chat.compose.json fails the tests until the module is checked against it on the test site and this record is updated.",
+  "image": "ghcr.io/element-hq/element-web@sha256:12705b22eedb9345ea42b882e6296730b4c335e4dc02b7831ca2abeb79a9b99f",
+  "version": "1.12.38",
+  "module_api": "2.7.0",
+  "checked": "2026-12-31"
 }

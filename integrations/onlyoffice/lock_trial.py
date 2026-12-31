@@ -9,8 +9,10 @@
 
 Whatever was refused is done again when everything has arrived, as a person would.
 """
+import html
 import io
 import json
+import pathlib
 import random
 import re
 import subprocess
@@ -22,10 +24,11 @@ from http.server import ThreadingHTTPServer
 
 import openpyxl
 import undo_trial as U
-from openpyxl.formatting.rule import ColorScaleRule, FormulaRule
+from openpyxl.formatting.rule import CellIsRule, ColorScaleRule, FormulaRule
 from openpyxl.styles import PatternFill
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.datavalidation import DataValidation
+from openpyxl.worksheet.filters import AutoFilter
 from openpyxl.worksheet.table import Table
 from playwright.sync_api import sync_playwright
 
@@ -36,8 +39,8 @@ RULES = """()=>[0,1].map(i=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.w
 
 
 LISTS = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f;try{f=s.GetRange('F'+r).GetValidation().GetFormula1()}catch(e){}
-    if(f)o.push(r+' '+f)}return o}"""
-SOURCES = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(const c of 'DEFGH')for(let r=1;r<=20;r++){let f;try{f=s.GetRange(c+r).GetValidation().GetFormula1()}catch(e){}
+    if(f)o.push(r+' '+f.replace(/^=/,''))}return o}"""
+SOURCES = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(const c of 'DEFGH')for(let r=1;r<=30;r++){let f;try{f=s.GetRange(c+r).GetValidation().GetFormula1()}catch(e){}
     if(f)o.push(c+r+' '+f.replace(/^=/,''))}return o}"""
 BLIND = False                                             # the fault: see `fault`
 
@@ -191,7 +194,7 @@ def lists_in_file(data):
     found = re.findall(r'<(?:x14:)?dataValidation\b.*?</(?:x14:)?dataValidation>', xml, re.S)
     place = lambda x: re.search(r'sqref="([^"]*)"|<xm:sqref>(.*?)</xm:sqref>', x)
     source = lambda x: re.search(r'<(?:x14:)?formula1>(?:<xm:f>)?(.*?)<', x)
-    return [((place(x)[1] or place(x)[2]) if place(x) else '?', source(x)[1].lstrip('=') if source(x) else '?') for x in found]
+    return [((place(x)[1] or place(x)[2]) if place(x) else '?', html.unescape(source(x)[1]) if source(x) else '?') for x in found]
 
 
 def crossed(first, kind, step, act, put_in, right, soon):
@@ -282,7 +285,8 @@ def goes_on(who, other, ask, where='E2'):
 
 
 def together(kind, first):
-    """Both ask before the server has heard of either. It gives both their locks; only the one that came first may go on."""
+    """Both ask before the server has heard of either. It gives both their locks; only the one that came first may go on.
+    Two undos never ask at the same moment: an undo waits until this page may save, and asks then. Both are taken back, one after the other."""
     def steps(people, ask, tell):
         book('plain')
         a, b = people(), people('B')
@@ -299,18 +303,19 @@ def together(kind, first):
             a.p.wait_for_timeout(5000)
             b.call('8:8', U.insert('insrow'))
             b.p.wait_for_timeout(5000)
-            acts, right = {'A': a.undo, 'B': b.undo}, {'A': '1 2 3 4 5 - 6 7 8', 'B': '1 2 - 3 4 5 6 7 8'}
+            acts, right = {'A': a.undo, 'B': b.undo}, dict.fromkeys('AB', '1 2 3 4 5 6 7 8')
         both = {'A': a, 'B': b}
         a.asking = b.asking = True
         for who in 'AB':
             acts[who]()
         a.p.wait_for_timeout(500)
         second = 'B' if first == 'A' else 'A'
-        ask('both have asked', [both[who].ask() > 0 for who in (first, second)], [True, True])
-        a.p.wait_for_timeout(6000)
+        asked = [both[who].ask() > 0 for who in (first, second)]
+        ask('who has asked', sum(asked) if kind == 'two undos' else asked, 1 if kind == 'two undos' else [True, True])
+        a.p.wait_for_timeout(12000 if kind == 'two undos' else 6000)
         for who in (a, b):
             who.agree()
-            ask('only %s went on: %s' % (first, who.who), who.grid(), records(right[first]))
+            ask('%s: %s' % ('both went on' if kind == 'two undos' else 'only %s went on' % first, who.who), who.grid(), records(right[first]))
         goes_on(both[second], both[first], ask)
         goes_on(both[first], both[second], ask, 'F2')
         people.close(ask)
@@ -360,27 +365,159 @@ def linked(word):
     return steps
 
 
-def chart(people, ask, tell):
-    book('plain')
-    a, b = people(), people('B')
-    b.go('A1:A9')
-    b.js('()=>{Asc.editor.asc_addChartDrawingObject(Asc.editor.asc_getChartSettings())}')
-    b.p.wait_for_timeout(6000)
-    ask('a chart', [p.drawings() for p in (a, b)], [1, 1])
-    b.told()
-    a.slow = True
-    a.type('E3', 'word')
-    b.go('A1')
-    b.undo()
-    b.p.wait_for_timeout(6000)
-    ask('taken back', (b.drawings(), b.told()), (0, []))
-    a.through()
-    ask('gone, the word is there', [(p.drawings(), p.read()[0][2][4]) for p in (a, b)], [(0, 'word')] * 2)
-    people.close(ask)
+CHART = '()=>{Asc.editor.asc_addChartDrawingObject(Asc.editor.asc_getChartSettings())}'
+PICTURE = ("()=>{const c=document.createElement('canvas');c.width=c.height=60;const x=c.getContext('2d');x.fillStyle='#c00';x.fillRect(0,0,60,60);"
+           "Asc.editor.asc_addImageDrawingObject([c.toDataURL('image/png')])}")
+SHAPE = "()=>Asc.editor.asc_addShapeOnSheet('rect')"
+PLACES = """()=>Asc.editor.getJsApi().GetActiveSheet().GetAllDrawings().map(d=>[d.GetClassType(),...[d.GetPosX(),d.GetPosY(),d.GetWidth(),d.GetHeight()].map(Math.round)].join(' ')).sort()"""
+
+
+def drawing(puts, does=None):
+    """B puts drawings on the sheet, or then moves them with an arrow key, copies and pastes them, or deletes them; a word of A is on its way, elsewhere. B takes the last step back.
+    A drawing that was put in last is chosen; Ctrl+A chooses them all."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        look = lambda: [p.js(PLACES) for p in (a, b)]
+        counts, last = [look()], None
+        for put in puts:
+            b.go('A1:A9')
+            last = look()
+            b.js(put)
+            b.p.wait_for_timeout(6000)
+            counts.append(look())
+        ask('put in', [[len(x) for x in seen] for seen in counts], [[n, n] for n in range(len(puts) + 1)])
+        ask('both see the same', *counts[-1])
+        before = last
+        if does:
+            before = look()
+            if len(puts) > 1:
+                b.p.keyboard.press('Control+a')
+                b.p.wait_for_timeout(500)
+            for key in does:
+                b.p.keyboard.press(key)
+                b.p.wait_for_timeout(500)
+            b.p.wait_for_timeout(5500)
+            after = look()
+            ask('the step reached both', after[0], after[1])
+            if 'Control+v' in does:
+                ask('they are there twice', len(after[1]), 2 * len(puts))
+            else:
+                ask('it has changed every one', set(after[1]) & set(before[1]), set())
+        b.told()
+        a.slow = True
+        a.type('E3', 'word')
+        b.go('A1')
+        b.undo()
+        b.p.wait_for_timeout(6000)
+        ask('taken back', (b.js(PLACES), b.told()), (before[1], []))
+        a.through()
+        ask('as before, the word is there', [(p.js(PLACES), p.read()[0][2][4]) for p in (a, b)], [(before[1], 'word')] * 2)
+        people.close(ask)
+    return steps
+
+
+def across(where, refused):
+    """B puts a cell in, sideways, across cells that a sum adds up. Above the last of them it can be taken out again. At the last one that would cut the sum:
+    refused. The sum stays as it is both times."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        b.type('E12', '=SUM(A2:A9)')
+        b.p.wait_for_timeout(4000)
+        look = lambda: [(p.grid(), p.js("()=>Asc.editor.getJsApi().GetSheets()[0].GetRange('E12').GetFormula()")) for p in (a, b)]
+        before = look()
+        ask('the sum', [x[1] for x in before], ['=SUM(A2:A9)'] * 2)
+        b.call(where, U.insert('right'))
+        b.p.wait_for_timeout(5000)
+        after = look()
+        ask('the cell is in', [x[0][int(where[1:]) - 1][:2] for x in after], [['', str(int(where[1:]) - 1)]] * 2)
+        b.told()
+        b.undo()
+        b.p.wait_for_timeout(5000)
+        ask('B is told', b.told(), [U.PLAIN] if refused else [])
+        ask('nothing has changed' if refused else 'as before', look(), after if refused else before)
+        people.close(ask)
+    return steps
+
+
+DAILY = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f='',m=s.GetRange('A'+r).MergeArea.GetAddress(false,false);
+    try{f=s.GetRange('D'+r).GetValidation().GetFormula1()}catch(e){}
+    o.push([s.GetRange('A'+r).GetEntireRow().GetHidden()?'hidden':'',m.includes(':')?m:'',f||'',String(s.GetRange('E'+r).GetFormula())].join(' ').trim())}return o}"""
+
+
+def visible_rows(alone):
+    """A table with a filter; B chooses rows 3 to 10 and deletes the ones that show, in one step, while a word of A is on its way. Then B takes it back.
+    A coloured rule and another one stand over the table, merged cells, a drop-down list and a sum below it."""
+    def steps(people, ask, tell):
+        b = openpyxl.Workbook()
+        s, blue = b.active, PatternFill(bgColor='99CCFF', fill_type='solid')
+        b.create_sheet('Sheet2')
+        s.title = 'Sheet1'
+        s.append(['No', 'Name', 'Town'])
+        for n in range(1, 13):
+            s.append([n, 'name%d' % n, None])
+            s.row_dimensions[n + 1].hidden = n % 3 == 0
+            s.cell(n + 1, 3).value = 'z' if n % 3 == 0 else 'xy'[n % 2]
+        s.add_table(Table(displayName='Data', ref='A1:C13'))
+        s.tables['Data'].autoFilter = AutoFilter(ref='A1:C13')
+        s.tables['Data'].autoFilter.add_filter_column(2, ['x', 'y'])
+        s.conditional_formatting.add('A2:A13', CellIsRule(operator='greaterThan', formula=['0'], fill=blue))
+        s.conditional_formatting.add('B5:B10', FormulaRule(formula=['TRUE'], fill=blue))
+        s['A16'] = 'merged'
+        s.merge_cells('A16:B18')
+        for r, x in zip((20, 21, 22), ('red', 'green', 'blue')):
+            s['B%d' % r] = x
+        s.add_data_validation(DataValidation(type='list', formula1='$B$20:$B$22', sqref='D20:D24'))
+        s['E26'] = '=SUM(A2:A13)'
+        out = io.BytesIO()
+        b.save(out)
+        U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+
+        def in_the(data):
+            """What the file has: values and formulas, hidden rows, merged cells, rules, lists."""
+            s = openpyxl.load_workbook(io.BytesIO(data)).worksheets[0]
+            return {'cells': [[str(s.cell(r, c).value if s.cell(r, c).value is not None else '') for c in range(1, 6)] for r in range(1, 31)],
+                    'hidden': [r for r in range(1, 35) if s.row_dimensions[r].hidden], 'merged': sorted(str(x) for x in s.merged_cells.ranges), 'lists': sorted(lists_in_file(data)),
+                    'rules': sorted((str(where.sqref), rule.type, str(rule.formula)) for where, rules in s.conditional_formatting._cf_rules.items() for rule in rules)}
+        started = in_the(out.getvalue())
+        a, b = None if alone else people(), people('B')
+        pages = [b] if alone else [a, b]
+        look = lambda p: ([row[:5] for row in p.read()[0][:30]], p.js(DAILY), p.js(RULES)[0])
+        before = look(b)
+        ask('filtered', [i + 1 for i, x in enumerate(before[1]) if x.startswith('hidden')], [4, 7, 10, 13])
+        if a:
+            ask('both see the same', look(a), before)
+            a.slow = True
+            a.type('G1', 'word')
+        b.call('3:10', U.delete('delrow'))
+        b.p.wait_for_timeout(5000)
+        after = look(b)
+        ask('only the rows that show are gone', [row[0] for row in after[0][:8]], ['No', '1', '3', '6', '9', '10', '11', '12'])
+        b.told()
+        b.undo()
+        b.p.wait_for_timeout(5000)
+        said = b.told()
+        if a:
+            a.through()
+        now = [look(p) for p in pages]
+        if said:
+            tell('refused %s %s' % (said, b.said[-1:]))
+            ask('with the text', said[0] in (U.PLAIN, U.SOMEONE), True)
+        ask('refused as a whole' if said else 'as before', now, [after if said else before] * len(pages))
+        if a:
+            ask('the word', [p.read()[0][0][6] for p in pages], ['word'] * 2)
+        people.close(ask)
+        in_file()
+        pathlib.Path('out').mkdir(exist_ok=True)
+        pathlib.Path('out', 'visible-rows-%s.xlsx' % ('alone' if alone else 'two')).write_bytes(U.FILE['saved'])
+        if not said:
+            ask('in the file', in_the(U.FILE['saved']), started)
+    return steps
 
 
 def waits(how):
-    """The answer comes after 1.5 seconds, or after 5 when the undo has given up; a colleague's word comes in before it; or the line is lost."""
+    """The answer comes after 1.5 seconds, or after 5 when the undo has given up; a colleague types before it, and that word waits until the undo is through; or the line is lost."""
     def steps(people, ask, tell):
         book('plain')
         a, b = people(), people('B')
@@ -399,9 +536,12 @@ def waits(how):
         else:
             b.ask()
             b.p.wait_for_timeout(5000)
-        refused = how != 'late'
+        refused = how not in ('late', 'a word')
         ask('B is told', b.told(), [U.PLAIN] if refused else [])
         ask('the rows', b.grid()[5][0], '' if refused else '5')
+        if how == 'a word':
+            b.p.wait_for_timeout(4000)
+            ask('the word', [p.grid()[1][4] for p in (a, b)], ['word'] * 2)
         goes_on(b, a, ask, 'F2')
         goes_on(a, b, ask, 'F3')
         if how == 'too late':                             # the lock that came after all has gone back
@@ -455,10 +595,12 @@ def three(people, ask, tell):
     b.agree()
     ask('B has done nothing', b.grid(), records('1 2 3 4 5 6 7 8'))
     a.through()
-    for who in (a, b, c):
+    for who in (a, c):
         ask('only A went on: ' + who.who, who.grid(), records('1 3 4 5 6 7 8'))
     goes_on(c, a, ask, 'E9')
-    b.through()
+    b.through()                                           # B takes nothing in while its own wish to save waits
+    ask('only A went on: B', [row[:4] for row in b.grid()], records('1 3 4 5 6 7 8', 4))
+    ask('B sees what A sees', b.grid(), a.grid())
     goes_on(c, b, ask, 'E3')
     b.call('3:4', U.delete('delrow'))
     b.p.wait_for_timeout(6000)
@@ -474,7 +616,7 @@ def listed(where, code, kind='list', other=None):
         a, b = people(), people('B')
 
         def state():
-            return [(p.grid(), p.js(LISTS)) for p in (a, b)]
+            return [([row[:6] for row in p.read()[0][:30]], p.js(LISTS)) for p in (a, b)]
         before = state()
         ask('the lists of the file', before[0][1], ['%d $C$5' % r for r in (*range(10, 15), *([17] if kind == 'lists' else []))])
         b.call(where, code)
@@ -498,13 +640,18 @@ def listed(where, code, kind='list', other=None):
         elif other[0] == '2:2':                           # the colleague's row above everything stays
             ask('the lists, one row lower', now[0][1], ['%d $C$6' % r for r in range(11, 16)])
         people.close(ask)
+        in_file()
+        got = lists_in_file(U.FILE['saved'])
+        ask('in the file', sorted('%d %s' % (row[0].row, source) for cells, source in got for part in cells.split() for row in openpyxl.Workbook().active[part + ('' if ':' in part else ':' + part)]), sorted(now[0][1]))
+        pathlib.Path('out').mkdir(exist_ok=True)
+        pathlib.Path('out', 'list-%s-%s.xlsx' % (re.sub(r'\W', '', where), 'deleted' if 'elete' in code else 'put-in')).write_bytes(U.FILE['saved'])       # for a look in Excel
     return steps
 
 
 def sourced(text, wanted, moves, both):
-    """`text`: what the list in F10:F14 looks at, {r}: the row of each cell, {r-1}: the one above; a move `cut to X`: cut there; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
+    """`text`: what the list in F10:F14 looks at, {r}: the row of each cell, {r-1}: the one above, {r+3}: three below; a move `cut to X`: cut there; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
     def put(text, r):
-        return text.replace('{r-1}', str(r - 1)).replace('{r}', str(r))
+        return text.replace('{r-1}', str(r - 1)).replace('{r+3}', str(r + 3)).replace('{r}', str(r))
 
     def lists(first, last, text):
         return ['%s%d %s' % (first[0], r, put(text, r)) for r in range(int(first[1:]), int(last[1:]) + 1)]
@@ -604,6 +751,74 @@ def cut_between(where, to, gone, back):
     return steps
 
 
+def meanwhile(step, other, back):
+    """A list in F10:F14; `step`: what B does; `other`: what A does then; B undoes. `back`: does the undo happen? No cell may ever have two lists."""
+    def steps(people, ask, tell):
+        b = openpyxl.Workbook()
+        a = b.active
+        a.title = 'Sheet1'
+        for r in range(1, 21):
+            a.append(['%s%d' % (c, r) for c in 'abcdef'])
+        a.add_data_validation(DataValidation(type='list', formula1='$C$5:$C$8', sqref='F10:F14'))
+        out = io.BytesIO()
+        b.save(out)
+        U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+        first, second = both = [people(), people('B')]
+
+        def state():
+            return [(p.read()[0], p.js(SOURCES)) for p in both]
+        before = state()
+        ask('at first', before[0][1], ['F%d $C$5:$C$8' % r for r in range(10, 15)])
+        second.call(*step)
+        second.p.wait_for_timeout(4000)
+        after = state()
+        ask('something has changed', after != before, True)
+        if other:
+            first.call(*other)
+            first.p.wait_for_timeout(4000)
+            after = state()
+        ask('both see the same', after[0], after[1])
+        second.told()
+        second.undo()
+        second.p.wait_for_timeout(4000)
+        now = state()
+        ask('said', second.told(), [] if back else ["Can't undo this. Someone changed it since."])
+        ask('both see the same after the undo', now[0], now[1])
+        ask('as it was before' if back else 'nothing has changed', now, before if back else after)
+        people.close(ask)
+        in_file()
+        cells = [cell.coordinate for place, _ in lists_in_file(U.FILE['saved']) for part in place.split() for row in openpyxl.Workbook().active[part + ('' if ':' in part else ':' + part)] for cell in row]
+        ask('in the file no cell has two lists', len(cells), len(set(cells)))
+    return steps
+
+
+def looks_on(people, ask, tell):
+    """The smallest case: F10:F28 looks at $C23, B puts in row 15 and takes it back, A only has the file open. No cell may look one row higher afterwards."""
+    b = openpyxl.Workbook()
+    b.active.title = 'Sheet1'
+    b.active.add_data_validation(DataValidation(type='list', formula1='$C23', sqref='F10:F28'))
+    out = io.BytesIO()
+    b.save(out)
+    U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+    both = [people(), people('B')]
+
+    def look(what, last):
+        for p in both:
+            ask('%s: %s' % (what, p.who), p.js(SOURCES), ['F%d $C%d' % (r, r + 13) for r in range(10, last + 1)])
+    look('at first', 28)
+    both[1].call('15:15', U.insert('insrow'), 0)
+    both[1].p.wait_for_timeout(4000)
+    look('a row put in', 29)
+    both[1].told()
+    both[1].undo()
+    both[1].p.wait_for_timeout(4000)
+    ask('no refusal', both[1].told(), [])
+    look('taken back', 28)
+    people.close(ask)
+    in_file()
+    ask('in the file', lists_in_file(U.FILE['saved']), [('F10:F28', '$C23')])
+
+
 def the_sources():
     source, put_in, gone = '$C$5:$C$8', U.insert('insrow'), U.delete('delrow')
     for both in (False, True):
@@ -630,8 +845,22 @@ def the_sources():
                 ('each cell its own row, two of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$C{r}'), (('C10:C11', 'cut to H10', 0),)),
                 ('each cell its own row, three of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$H{r}'), (('C10:C12', 'cut to H10', 0),)),
                 ('two references, most of the cells lose only the second one to a cut', '$C{r}>$C{r-1}', ('F10', 'F14', '$C{r}>$H{r-1}'), (('C9:C11', 'cut to H9', 0),)),
+                # two of the cells stay and what they look at moves; most go along with it
+                ('each cell looks three rows down, a row put in, twice', '$C{r+3}', ('F10', 'F16', '$C{r+3}'), (('12:12', put_in, 0), ('12:12', put_in, 0))),
+                # most of the cells lose what they look at, and the text stays as it is: the undo has to bring it back all the same
+                ('each cell its own row on another sheet, three of the five deleted there', 'Sheet2!$C{r}', ('F10', 'F14', 'Sheet2!$C{r}'), (('12:14', gone, 1),)),
+                ('each cell looks three rows down, three of the five rows deleted', '$C{r+3}', ('F10', 'F14', '$C{r+3}'), (('15:17', gone, 0),)),
+                ('each cell its own row, others cut onto three of the five', '$H{r}', ('F10', 'F14', '$H{r}'), (('A10:A12', 'cut to H10', 0),)),
                 ('a whole column, the first row deleted', '$C:$C', ('F10', 'F13', '$C:$C'), (('10:10', gone, 0),))):
             yield 'a list and its source, %s: %s' % (what, 'two people' if both else 'one person'), sourced(text, wanted, moves, both)
+    yield 'a list and its source, each cell looks 13 rows down, a row put in and taken back while the other looks on', looks_on
+    # the undo would put the noted list on cells that have another one by now
+    clear = 'asc_emptyCells(Asc.c_oAscCleanOptions.All)'
+    theirs = "asc_setDataValidation((v=>(v.asc_setType(Asc.c_oAscEDataValidationType.List),v.asc_setFormula1(new Asc.CDataFormula('=$A$1:$A$3')),v))(Asc.editor.asc_getDataValidationProps()))"
+    yield 'a list cleared, the other puts his own there, undo', meanwhile(('F10:F14', clear), ('F10:F14', theirs), False)
+    yield 'a list made shorter, the other puts his own on the rest, undo', meanwhile(('F12:F14', clear), ('F12:F14', theirs), False)
+    # a sort moves what the cells hold, and neither the list nor what it looks at
+    yield 'a list in a block that is sorted, two people, undo', meanwhile(('A1:F20', U.SORT), None, True)
     # the first and the last cell keep theirs: they don't speak for the ones between them
     yield 'a list and its source, most of the cells it looks at cut by the other before the undo', cut_between('C11:C13', 'H11', '$H10', False)
     yield 'a list and its source, cells elsewhere cut by the other before the undo', cut_between('A2:A3', 'K2', '$C10', True)
@@ -646,7 +875,20 @@ def the_asked():
     yield 'a word beside, two columns taken back', far('B:C', U.insert('inscol'), 'F20', 'D20')
     yield 'a link taken back, a word on its way into the same cell', linked('D3')
     yield 'a link taken back, a word on its way elsewhere', linked('D9')
-    yield 'a chart taken back', chart
+    yield 'a chart taken back', drawing([CHART])
+    yield 'a picture taken back', drawing([PICTURE])
+    yield 'a shape taken back', drawing([SHAPE])
+    yield 'a second chart taken back', drawing([CHART, CHART])
+    yield 'a chart moved', drawing([CHART], ['ArrowRight'])
+    yield 'a chart deleted', drawing([CHART], ['Delete'])
+    yield 'a picture deleted', drawing([PICTURE], ['Delete'])
+    yield 'two charts moved in one step', drawing([CHART, CHART], ['ArrowRight'])
+    yield 'two charts deleted in one step', drawing([CHART, CHART], ['Delete'])
+    yield 'a chart and a picture pasted at once', drawing([CHART, PICTURE], ['Control+c', 'Control+v'])
+    yield 'a cell put in across a sum, above its end', across('A4', False)
+    yield 'a cell put in across a sum, at its end', across('A9', True)
+    yield 'the visible rows of a filtered table deleted and taken back, one person', visible_rows(True)
+    yield 'the visible rows of a filtered table deleted and taken back, while the other types', visible_rows(False)
     yield 'the answer comes after 1.5 seconds', waits('late')
     yield 'the answer comes after 5 seconds', waits('too late')
     for first in 'AB':
@@ -723,7 +965,7 @@ def fault():
 def locks(cases=None):
     bad = []
     for name, steps in cases or the_cases():
-        wrong, told, there = [], [], []
+        wrong, told, there, noted = [], [], [], []
 
         def ask(what, got, right):
             if got != right:
@@ -735,6 +977,7 @@ def locks(cases=None):
 
         def close(ask):
             ask('no error', [e for p in there for e in p.errors], [])
+            noted.extend('the editor of %s noted: %s' % (p.who, x) for p in there for x in p.said)
             while there:
                 there.pop().close()
         people.close = close
@@ -750,7 +993,7 @@ def locks(cases=None):
             while there:
                 there.pop().close()
         print('%-5s %s' % ('WRONG' if wrong else 'ok', name), flush=True)
-        for line in told + wrong:
+        for line in told + wrong + (noted if wrong else []):
             print('      ' + line, flush=True)
         if wrong:
             bad.append(name)

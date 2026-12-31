@@ -96,6 +96,22 @@ saves and recovers stuck files.
 - **A protected sheet that allows filters:** no own view; the filter is for everybody. The same for a slicer and a macro.
 - **Somebody switches the filter buttons of a table off:** ONLYOFFICE removes that table's filter from every view, so everybody's private filter on it is gone too, also
   after the buttons are switched on again. Each person filters again.
+- **Version history** (P61, 31 December 2026; File menu, or the Collaboration tab): the changes are saved and written to Drive, then the file's versions show in the Drive tab the person
+  already has. No new window opens, so a browser has nothing to block. The file stays open in its own tab.
+  - Drive in a browser tab of its own, or a file in its own window: Drive shows the versions in that same tab, in place of the file.
+  - Two people in the file: only the one who pressed it sees the versions; the other one goes on working.
+  - Saving fails: the person stays in the file with everything they typed, and sees the editor's own error. It can come after a few seconds; at the latest it comes after a minute, also when the server
+    gave no answer at all. If their own write or an automatic one still runs after a minute, the editor shows its
+    "Saving" and no error; press again once it is over. If the same write still hasn't ended a minute after that, the error comes. If a colleague's write still runs then, the error comes although that write may end well; press again.
+  - Somebody types on after pressing it, and the minute is over before that is written too: nothing opens and no error comes. Press again.
+  - Somebody who has just opened a file that a colleague changed earlier: the versions can take until 30 seconds after the file was opened. Everybody else gets them as soon as the file is written.
+  - The line to the editor is lost: the person stays in the file, with the editor's own sign. Once the line is back they press again.
+  - A cell is still open with a wrong formula: the editor says so once and the versions don't open. Put the formula right and press again.
+  - Drive checks each written file for viruses. The versions open once that is over, 30 seconds at most. Somebody who types on in the file meanwhile stays there; press again when ready.
+  - Somebody who may only look at the file: nothing needs saving, Drive opens at once and shows the file's details. The versions themselves Drive keeps from readers.
+  - **Setting an old version back:** close the file first, everybody. While it is open for editing Drive refuses, and its page says nothing about it: "Restore" seems to do nothing
+    (Drive's own behaviour, seen 31 December 2026, not changed by us). Closing can add one more version with the newest content on top of the list.
+  - Opened by a link without signing in: "Version history" isn't in the menu (Drive shows versions only to people who are signed in; our Drive has such links off).
 - **A planned host reboot:** stop the editor first (`docker stop -t 300`), because Docker gives containers only
   15 seconds at shutdown.
 
@@ -175,6 +191,8 @@ saves and recovers stuck files.
 - **A saved workbook opens in Excel, also after OK with everything ticked in a view** (P61, register OFFICE-27, 31 December 2026). A file saved before this repair can make Excel offer a repair that loses formats and
   pivot tables: don't take it; open the file here, type into a cell, wait until it is saved and download it again.
   Two views of a sheet never have one name, for the same reason (31 December 2026): a name that is taken, also in other capitals, gets a number behind it, "View1 (2)", as a copy does, and a name over 127 characters is cut. No message says so.
+- **Not repaired yet: a coloured rule that looks at another cell** (P61, register OFFICE-28). After rows, columns or cells were put in, deleted or moved, the rule can look at the old cell once the file is opened again.
+  Look at the rule once (Conditional formatting, Manage rules) and correct the cell in it.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
 - **A drop-down list goes on offering the cells it was made for** when rows or columns are deleted, or cells are cut (P61, register OFFICE-30; ONLYOFFICE's own fault). A list whose cells each look at another cell (`$C10`) keeps
@@ -184,7 +202,7 @@ saves and recovers stuck files.
   colleagues' changes and leaves these alone. When that is not certain, nothing changes, and beside the cell stands for a few seconds "Can't undo this. Someone changed it since." or "Can't undo
   this."; the next Ctrl+Z takes the step before. Rows, columns or cells one has put in stay when a
   colleague has put anything there since: a word, a comment, a link, a colour, a picture; also when a colleague's formula, name or
-  rule elsewhere points into them, and new columns stay once a colleague has filtered on that sheet since. A comment that a colleague has answered stays too. A deleted column or last record of a table does not come back with colleagues in the file. **While a colleague is changing the same cells or rows,** the undo is refused with "Can't undo this."; press Ctrl+Z again a moment later. **When two people change the same cells at the same moment,** the one who came second is refused, with an ordinary step as with an undo. **A very big undo that takes too long is given up:** the editor stops looking, nothing changes, and it says "Can't undo
+  rule elsewhere points into them, and new columns stay once a colleague has filtered on that sheet since. A comment that a colleague has answered stays too. A deleted column or last record of a table does not come back with colleagues in the file. Rows deleted in several blocks at once (the ones that show in a filtered table) don't come back when a coloured rule with a formula has lost all its cells that way. On a sheet with a drop-down list, a row or block that was put in or deleted across the list does not go back once a colleague has put in or deleted a row there. **While a colleague is changing the same cells or rows,** the undo is refused with "Can't undo this."; press Ctrl+Z again a moment later. **When two people change the same cells at the same moment,** the one who came second is refused, with an ordinary step as with an undo. **A very big undo that takes too long is given up:** the editor stops looking, nothing changes, and it says "Can't undo
   this."; put it right by hand. ~~An undo with two people in the file could write over the colleague's cells or do nothing~~ (ONLYOFFICE's own fault).
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
   ONLYOFFICE's error window opens, the document can only be read, and the server's log has a `changesError` line. Open the file again to go on.
@@ -236,6 +254,21 @@ saves and recovers stuck files.
   - **Financial year April to March:** ERPNext keeps it in its Fiscal Year records, made with the company; the locale
     does not make company data.
 
+- **Version history never costs anybody their changes, and never opens a window** (owner, 31 December 2026: "build the version history repair"; P61, OFFICE-31). Before, the versions opened in a
+  new browser window, which a pop-up blocker stops, and with unsaved changes ONLYOFFICE first asked whether to leave without saving; its OK took every unsaved change back.
+  - Saving comes first. Drive is told only when it is certain that everything known at the press, and everything the person types until then, is in Drive: the server has said that a write with it ended
+    well, or that nothing is newer than such a write. If it isn't certain, the person stays in the file.
+  - What a colleague types after the press is not waited for; it is saved as always.
+  - **How the page knows:** the server tells everybody in the file when any write ends, and answers every question for a write once. ONLYOFFICE's page keeps most of that to itself, so our page hears the
+    messages directly. ~~Waiting 3 or 15 seconds for a word and then opening~~ (the first version of 31 December 2026, never released).
+  - Somebody who may only look is never asked about; the versions open at once.
+  - **What the page can't know:** whether a colleague's write that began before this person came is still running. When the last change is older than that, the server says "nothing newer" and nothing is heard
+    for 30 seconds after the person came, the page takes it as written (31 December 2026; first proposed as 15 seconds, but a big file with a virus scan can take longer). If that write lasts longer, the newest version is missing from the list until it is over. Times are
+    whole seconds, so a colleague's change in the very second a write began can also be missing for a moment. Nothing is lost in either case.
+  - **A write that failed before** is repeated by the server at the next press. ONLYOFFICE's page would then show "Saving" for 15 minutes and end with an error, though the file is written (its fault); our page
+    corrects that answer before the editor sees it.
+  - The editor tells Drive only "versions". Which file it is comes from Drive's own address, so no page can send a person to another place this way.
+
 ## 5. In the code
 
 | Part | Where |
@@ -257,7 +290,9 @@ saves and recovers stuck files.
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
 | The source of a drop-down list | `integrations/onlyoffice/source/42-lists-follow.patch`; tried by `integrations/onlyoffice/lock_trial.py sources` |
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py` and `lock_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
-| Upstream register | OFFICE-1 to OFFICE-29 |
+| Every file opens, whichever script comes first (OFFICE-37) | `integrations/onlyoffice/editor/start/`, made by `integrations/onlyoffice/source/start_files.py`, put in place by `use.py`; tried by `integrations/onlyoffice/start_trial.py` |
+| Version history | start page, `VERSIONS-BEGIN` to `VERSIONS-END`; `workspace.js` (`__ufVersions`); the Desk's `linkOf` and `ask` (`place_holder.html`); `tests/test_editor_versions.py`; tried with the real Drive and editor by `integrations/onlyoffice/versions_trial.py` |
+| Upstream register | OFFICE-1 to OFFICE-39 |
 
 **Settings:**
 
@@ -270,6 +305,10 @@ saves and recovers stuck files.
 | Region of new and "General" cells | the site's locale (Desk Web Settings `locale`, default India: en-IN); en-IN when Drive does not answer | start page, `workspace.js`, Desk page |
 | Open dialog: files changed recently | 10, newest first; search windows 7 days, 30 days, this year, last year; up to 500 results each | `workspace.js` (fixed) |
 | Open dialog size | 87% of the width and height | `workspace.js` (fixed) |
+| Version history: longest wait for saving | 60 s, then the person stays in the file | start page (fixed) |
+| Version history: a change from before the person came | taken as written 30 s after they came, when the server says "nothing newer" and nothing else is heard | start page (fixed) |
+| Version history: asked again | every 3 s while it isn't certain | start page (fixed) |
+| Version history: wait for Drive's virus scan | asked every half second, 30 s at most, 5 s for one answer | `workspace.js` (fixed) |
 | Editor stop time | 5 minutes | stack |
 | Safety watch | every 5 minutes; writes down which build of the script runs; the image's own instead of ours is an alarm; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
 | Cache expiry | ONLYOFFICE's own: folders older than one day, hourly | image default (not changed) |

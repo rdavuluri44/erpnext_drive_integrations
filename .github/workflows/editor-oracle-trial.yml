@@ -2,7 +2,7 @@
 name: Editor oracle trial
 on:
   push:
-    branches: ['p61/editor-patch-b-onepass']
+    branches: ['p61/editor-one-pass-joined']
     paths: ['.github/workflows/editor-oracle-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/oracle_trial.py']
 permissions:
   contents: read
@@ -52,9 +52,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [today, new]
+        # page A runs the first build and page B the other one: mixed-new: A today, B new; mixed-old: A new, B today
+        way: [today, new, mixed-new, mixed-old]
         what: [run, two]
-        first: [300, 400]
+        first: [300, 309, 318, 400]
+        exclude:
+          - {what: run, first: 309}
+          - {what: run, first: 318}
+          - {what: run, way: mixed-new}
+          - {what: run, way: mixed-old}
+          - {what: two, first: 400}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -70,9 +77,11 @@ jobs:
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
       - run: |
           PY="$RUNNER_TEMP/page/bin/python -u"
-          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/${{ matrix.way }}" start ours
+          case ${{ matrix.way }} in mixed-new) A=today; export OTHER_KIT="$RUNNER_TEMP/kits/new" ;; mixed-old) A=new; export OTHER_KIT="$RUNNER_TEMP/kits/today" ;; *) A=${{ matrix.way }} ;; esac
+          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/$A" start ours
           mkdir "$RUNNER_TEMP/seen"
-          $PY integrations/onlyoffice/oracle_trial.py ${{ matrix.what }} "$RUNNER_TEMP/seen/${{ matrix.first }}.jsonl" ${{ matrix.first }} 25
+          # two people take three times as long: 27 books in three parts, 300 to 326
+          $PY integrations/onlyoffice/oracle_trial.py ${{ matrix.what }} "$RUNNER_TEMP/seen/${{ matrix.first }}.jsonl" ${{ matrix.first }} ${{ matrix.what == 'two' && 9 || 25 }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -88,7 +97,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [run, two]
+        include:
+          - {what: run, other: new}
+          - {what: two, other: new}
+          - {what: two, other: mixed-new}
+          - {what: two, other: mixed-old}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -96,8 +109,8 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for way in today new; do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p "seen-${{ matrix.what }}-$way-*" -D "$RUNNER_TEMP/$way"; done
+          for way in today ${{ matrix.other }}; do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p "seen-${{ matrix.what }}-$way-*" -D "$RUNNER_TEMP/$way"; done
           python3 -m venv "$RUNNER_TEMP/page"
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
-          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/today" "$RUNNER_TEMP/new"
+          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/today" "$RUNNER_TEMP/${{ matrix.other }}"

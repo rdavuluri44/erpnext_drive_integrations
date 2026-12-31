@@ -544,11 +544,13 @@ the limit, default 4 (owner, 16 December 2026), for 4 GB thin clients.
 | Drive → Desk | `{source:'cloud-session', type:'file', open, path, at, saving}` | what the page shows (a file in an editor, or the place `at`) and whether its changes are saving |
 | Drive → Desk | `{source:'cloud-session', type:'open-file', path}` | a file is about to open in this page |
 | Drive → Desk | `{source:'cloud-session', type:'open-file', path, link:true}` | a file (an editor address or Drive's link `/f/<id>`) asked for in a new window: it gets a tab, never opens in the asking page |
+| Drive → Desk | the same with `path` `/f/<id>?details=versions` | a file's versions, asked for in its editor (P61, 31 December 2026): shown in Drive's own tab, no file tab is made and the file stays open. Only exactly this may follow the id; anything else is dropped |
 | Desk → Drive | `{source:'cloud-desk', type:'open-here' \| 'open-elsewhere', path}` | the answer: open it here, or not (shown elsewhere) |
 | Desk → Drive | `{source:'cloud-desk', type:'file-tabs'}` | the Desk keeps file tabs (every computer since P369 step 1; sent when Drive says it is ready); until then Drive holds nothing back |
 | ~~Desk → Drive~~ | ~~`{source:'cloud-desk', type:'new-tabs'}`~~ | ~~a PC: open each file in a new browser tab~~; no longer sent since P369 step 1 (Drive still understands it; ignored after `file-tabs`) |
 | Desk → Drive | `{source:'cloud-desk', type:'leave-file'}` / `'save-now'` | go back from a file already open elsewhere / save the text editor before closing |
 | Editor → Drive | `{source:'cloud-editor-ui', type:'saving', value}` | changes are saving (true) or saved (false) |
+| Editor → Drive | `{source:'cloud-editor-ui', type:'versions'}` | "Version history" was pressed and everything is saved; it names no file, Drive takes that from its own address |
 | Editor → Desk (to `window.top`; spreadsheets: P275's add-on; other editors: the start page) | `{source:'cloud-editor-keys', type:'file-tab', step: -1 \| 1}` | Ctrl+PageUp (-1) / Ctrl+PageDown (1) pressed in the editor (Alt+PageUp / Alt+PageDown until 20 December 2026); the Desk takes it only from a window inside the Drive page that is shown |
 | Drive → Desk | `{source:'cloud-session', type:'file-tab', step}` | the same keys pressed in Drive's own page |
 
@@ -627,7 +629,7 @@ the lower / upper header) in documents.
   `key:'tab' | 'alt-up'` (Alt+Tab, sent by pages not yet updated) is ignored. Once the strip shows it takes the
   keyboard, so the next keys reach the Desk itself.
 - **How it reaches people:** the Desk page and the business system's script with the ERP release (the script's address
-  carries `?v=20261224-p198`); Drive's script (`workspace-20261224-erp.js`), Mail, Chat, Documents and the editor with
+  carries `?v=20261224-p198`); Drive's script (`workspace-20261231-versions.js` since 31 December 2026), Mail, Chat, Documents and the editor with
   their own releases; the Web window with the thin-client update. Until an application's release is out, Ctrl+Tab
   pressed inside it does nothing; it works from the Desk bar and the other applications.
 - **Needs a real thin client to test:** Chromium in the Desk's kiosk (full screen) hands Ctrl+Tab to the page before
