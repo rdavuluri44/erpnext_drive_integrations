@@ -319,6 +319,17 @@ def cell(grid, where):
 UNKNOWN = []                                               # what a page that did not open has left untried
 
 
+def page(who, old):
+    """`old`: who has the script as it is published. Such a page has no service worker, and without one ONLYOFFICE's own page does not always
+    start (part `open`: about one in six), so it is tried three times."""
+    for left in (2, 1, 0):
+        try:
+            return Person(who, OLD if who in old else None)
+        except Stopped:
+            if not left or who not in old:
+                raise
+
+
 def cases(part):
     bad = []
 
@@ -327,8 +338,8 @@ def cases(part):
         book(**kind)
         a = b = None
         try:
-            a = Person('A', OLD if old == 'A' else None)
-            b = Person('B', OLD if old == 'B' else None) if people == 2 else None
+            a = page('A', old)
+            b = page('B', old) if people == 2 else None
         except Stopped as e:
             a and a.close()
             UNKNOWN.append('%s, %d in the file' % (asked, people))
@@ -708,10 +719,11 @@ def more(case):
         wait()
         a.undo()
 
-    def mixed(what, sheet_rows):
+    published = {}                                         # what the undo leaves when both have the script as published
+
+    def mixed(what, sheet_rows, old):
         def steps(a, b, wait, ask):
-            old = a if a.served else b
-            ask('one has the script as published', sorted(set(old.served)) == ['sdk-all-min.js', 'sdk-all.js'] and not (a.served and b.served), True)
+            ask('who has the script as published', [sorted(set(p.served)) for p in (a, b)], [['sdk-all-min.js', 'sdk-all.js'] if who in old else [] for who in 'AB'])
             start = a.read()
             a.call(*what)
             wait()
@@ -719,9 +731,18 @@ def more(case):
             before = ends(a, 3 if sheet_rows else 4)
             a.undo()
             wait()
-            ask('the put-back record says so, only from the new script', ends(a, 3 if sheet_rows else 4) - before, 0 if old is a else 1)
-            ask('all back for A', a.read() == start, True)
-            ask('all back for B', b.read() == start, True)
+            ask('the put-back record says so, only from the new script', ends(a, 3 if sheet_rows else 4) - before, 0 if 'A' in old else 1)
+            now = [a.read(), b.read()]
+            if old == 'AB':                                # ONLYOFFICE's own undo on both sides: the measure, not a verdict
+                published[sheet_rows] = now
+                print('      both have the script as published: %s' % ('all back for both' if now == [start] * 2 else 'NOT all back: ' + '; '.join(
+                    '%s %s %r -> %r' % (who, name(r, c), start[0][r][c], g[0][r][c]) for who, g in zip('AB', now) for r in range(ROWS) for c in range(COLS) if g[0][r][c] != start[0][r][c])[:900]), flush=True)
+            elif old == 'A' and sheet_rows in published:   # A's undo is ONLYOFFICE's own: it must do what it does without ours in the file
+                ask('A sees what the published script leaves', now[0] == published[sheet_rows][0], True)
+                ask('B sees what the published script leaves', now[1] == published[sheet_rows][1], True)
+            else:
+                ask('all back for A', now[0] == start, True)
+                ask('all back for B', now[1] == start, True)
             b.type('B9', 'after, by B')
             wait(2500)
             a.type('E12', 'after, by A')
@@ -739,9 +760,9 @@ def more(case):
          lambda s, e, m: [r[1] for r in e[0][:33]] == [r[1] for r in s[0][:2]] + [''] * 5 + [r[1] for r in s[0][2:28]] and [r[2:] for r in e[0]] == [r[2:] for r in s[0]])
     if os.path.isdir(OLD):
         table_row, sheet_row = ('A4', "asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)"), ('4:5', delete('delrow'))
-        for who in 'BA':
-            case('%s has the script as published: a table row deleted, undo' % who, 2, mixed(table_row, False), none, 'A1:C9', kind='towns', old=who)
-            case('%s has the script as published: sheet rows deleted, undo' % who, 2, mixed(sheet_row, True), none, old=who)
+        for old, who in (('AB', 'both have'), ('B', 'B has'), ('A', 'A has')):
+            case(who + ' the script as published: a table row deleted, undo', 2, mixed(table_row, False, old), none, 'A1:C9', kind='towns', old=old)
+            case(who + ' the script as published: sheet rows deleted, undo', 2, mixed(sheet_row, True, old), none, old=old)
 
 
 # ---- the sheet as it should be ------------------------------------------------------------------------------------------

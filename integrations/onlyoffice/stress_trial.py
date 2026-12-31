@@ -946,7 +946,6 @@ FIXED = {
 }
 # ONLYOFFICE's own, the same on their untouched editor (10.0.0 build 169, 30 December 2026). When an update changes it, the case fails and says so.
 KNOWN = {
-    'a sort taken back with the undo button, two people': 'undo did not take the step back',
     'a row put in while a colleague looks into the same view': SAME_VIEW,
 }
 assert KNOWN.keys() <= FIXED.keys()

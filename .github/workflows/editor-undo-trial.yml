@@ -4,7 +4,7 @@ name: Editor undo trial
 on:
   push:
     branches: ['p61/editor-patch-c']
-    paths: ['integrations/onlyoffice/undo_trial.py', 'integrations/onlyoffice/source/**', '.github/workflows/editor-undo-trial.yml']
+    paths: ['integrations/onlyoffice/undo_trial.py', 'integrations/onlyoffice/stress_trial.py', 'integrations/onlyoffice/source/**', '.github/workflows/editor-undo-trial.yml']
 permissions:
   contents: read
   actions: read
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [built, joined]               # this repair alone; with all the others, as it will be used; with the filter repair as it was
+        way: [built, joined]               # this repair alone; with all the others, as it will be used
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,9 +35,8 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           mkdir "$RUNNER_TEMP/patches"; cp integrations/onlyoffice/source/40-undo-own-step.patch "$RUNNER_TEMP/patches"
           if [ "$WAY" != built ]; then
-            for side in a:20-filters-kept a:30-headings-stay a:50-own-rules b:10-filter-follows b:15-hidden-rows-stay; do
+            for side in a:20-filters-kept a:30-headings-stay a:50-own-rules b-columns:10-filter-follows b-columns:15-hidden-rows-stay b-columns:17-only-removed-rows; do
               from="p61/editor-patch-${side%%:*}"
-              [ "$WAY:${side%%:*}" != before:b ] || from=32db4a3fbe6435b7154910e6b1ed2e6000962c99      # before it judged rows that come back: shows the fault
               git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$from"; echo "${side#*:} at $(git rev-parse FETCH_HEAD)"
               git show "FETCH_HEAD:integrations/onlyoffice/source/${side#*:}.patch" > "$RUNNER_TEMP/patches/${side#*:}.patch"
             done
@@ -58,7 +57,7 @@ jobs:
       fail-fast: false
       matrix:
         way: [joined]
-        part: [tables, more, '1', '2', '3', '4']       # `cases` and `attached` have their verdict for this patch: run 52917574057
+        part: [cases, attached, tables, more, '1', '2', '3', '4']
         include:
           - way: built
             part: cases
@@ -66,8 +65,6 @@ jobs:
             part: tables
           - way: image
             part: cases
-          - way: image
-            part: open
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,11 +108,15 @@ jobs:
       - name: What the server noted
         if: always()
         run: docker exec editor grep -A3 -E 'changesError|undoOwnStep|ERROR' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true
-  follow:                                          # the filter trial's two cases about an undo, with all repairs joined
+  follow:                                          # the filter trial's parts with an undo by one of two people, with all repairs joined
     needs: build
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [stay, rows]
     env:
       WAY: joined
     steps:
@@ -134,7 +135,7 @@ jobs:
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
       - name: The editor we pin, as the filter trial starts it
         run: |
-          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" p61/editor-patch-b; git rev-parse FETCH_HEAD
+          git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" p61/editor-patch-b-columns; git rev-parse FETCH_HEAD
           git show FETCH_HEAD:integrations/onlyoffice/follow_trial.py > integrations/onlyoffice/follow_trial.py
           IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
           docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 -e JWT_ENABLED=false -e WOPI_ENABLED=true \
@@ -146,4 +147,68 @@ jobs:
           for i in $(seq 50); do [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
           sleep 15
       - name: The trial
-        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/follow_trial.py stay ours'
+        env:
+          PART: ${{ matrix.part }}
+        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/follow_trial.py "$PART" ours'
+  stress:                                          # the stress trial as it will be: both others' steps in it, a table's rows too, undo by two people, no fault of undo known
+    needs: build
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [fixed, '1', '2', '3']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n cell-joined -D "$RUNNER_TEMP/built"
+      - name: The trial, the page and its settings with the changes of the other two branches
+        run: |
+          cp integrations/onlyoffice/source/build_cell.py "$RUNNER_TEMP/"
+          UNDO="'a sort taken back with the undo button, two people': 'undo did not"
+          if grep -F "$UNDO" integrations/onlyoffice/stress_trial.py; then exit 1; fi        # this branch: no fault of undo is known any more
+          for side in a b-columns; do
+            git fetch -q --depth 200 "https://github.com/$GITHUB_REPOSITORY" "p61/editor-patch-$side"; echo "$side at $(git rev-parse FETCH_HEAD)"
+            git show FETCH_HEAD:integrations/onlyoffice/stress_trial.py > "$RUNNER_TEMP/$side.py"
+            [ "$side" != a ] || git checkout -q FETCH_HEAD -- integrations/onlyoffice deployment/config/onlyoffice-local-production-linux.json
+          done
+          git show bfd602180e7f2fca0190431b870496c472dcd113:integrations/onlyoffice/stress_trial.py > "$RUNNER_TEMP/base.py"
+          cp "$RUNNER_TEMP/a.py" "$RUNNER_TEMP/joined.py"
+          git merge-file "$RUNNER_TEMP/joined.py" "$RUNNER_TEMP/base.py" "$RUNNER_TEMP/b-columns.py"
+          grep -vF "$UNDO" "$RUNNER_TEMP/joined.py" > integrations/onlyoffice/stress_trial.py
+          grep -A3 '^KNOWN' integrations/onlyoffice/stress_trial.py; grep -c deltablerow integrations/onlyoffice/stress_trial.py
+      - name: A browser, and a library that writes the made-up workbook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - name: The editor we pin, with our page and all repairs
+        run: |
+          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
+          DS=/var/www/onlyoffice/documentserver
+          docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 -e JWT_ENABLED=false -e WOPI_ENABLED=true \
+            -e GENERATE_FONTS=false --entrypoint /bin/sh \
+            -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
+            -v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro" \
+            -v "$PWD/integrations/onlyoffice/plugins/visiblecells:$DS/sdkjs-plugins/visiblecells:ro" \
+            -v "$RUNNER_TEMP/build_cell.py:/opt/cloud/build_cell.py:ro" \
+            -v "$RUNNER_TEMP/built:/opt/built:ro" "$IMAGE" -c "python3 /opt/cloud/build_cell.py put /opt/built || exit 9; exec /app/ds/run-document-server.sh"
+          for i in $(seq 90); do [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
+          for i in $(seq 50); do [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
+          sleep 15
+      - name: Two people at work
+        working-directory: integrations/onlyoffice
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          case "$PART" in fixed) set -- fixed ;; *) set -- random "undo-$PART" 26 ;; esac
+          "$RUNNER_TEMP/page/bin/python" -u stress_trial.py "$@"
+      - name: What the server noted
+        if: always()
+        run: docker exec editor grep -A3 -E 'changesError|undoOwnStep|ERROR' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true

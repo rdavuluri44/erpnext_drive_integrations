@@ -165,16 +165,20 @@ saves and recovers stuck files.
   manager, delete the own view "Private - ..."; filter again.
 - **Renaming a table keeps everybody's filters in it** (owner, 31 December 2026; P61, register OFFICE-21). The filter window offers every word again, to everybody in the file, and
   "Clear" works; nobody has to filter again. With two people in the file Ctrl+Z does not take a renaming back
-  (ONLYOFFICE's own): rename the table back by hand.
+  (ONLYOFFICE's own; it says "Can't undo this."): rename the table back by hand.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
+- **Undo takes back one's own step, also with colleagues in the file** (owner, 31 December 2026: "build the editor patch"; P61, register OFFICE-24). It finds the place again after the
+  colleagues' changes and leaves these alone. When that is not certain, nothing changes, and beside the cell stands for a few seconds "Can't undo this. Someone changed it since." or "Can't undo
+  this."; the next Ctrl+Z takes the step before. ~~An undo with two people in the file could write over the colleague's cells or do nothing~~ (ONLYOFFICE's own fault).
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
   ONLYOFFICE's error window opens, the document can only be read, and the server's log has a `changesError` line. Open the file again to go on.
   An error in our own layout only gets a line in the log, "editing goes on". ONLYOFFICE itself may still end the editing at a harmless error (OFFICE-15).
   ~~Our page dropped such an error~~ (what was typed after it was not saved).
 - **The own view fails already when the file opens:** open the file once more in the same browser tab. It then starts in Default, and the own view can be deleted
   as above. In a new tab the first opening fails once more.
-- **A change of the editor's files goes in with no file open,** and people load the page again afterwards; the same on the way back.
+- **A change of the editor's files goes in with no file open,** and people load the page again afterwards; the same on the way back. Why: everybody in a file and the server must run the same script; a
+  tab left open keeps the old one, with its old faults ([release SOP](../sop/production-release.md), step 7).
 - **The Open dialog is large, closes with Esc and lists files changed recently** (owner, 16 December 2026, "agreed,
   go"; P275, first version of P268). The size: about 75% of the screen (87% of its width and height; before, Drive's
   own 80% by 60%). "Changed", not "opened": Drive keeps no record of who opened a file, and its search has no
@@ -234,7 +238,8 @@ saves and recovers stuck files.
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
 | Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells, the check of every sheet view, start clean, words of a filter, no redraw while loading, headings of a table, a renamed table | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-21 |
+| Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py`, run by `.github/workflows/editor-undo-trial.yml` |
+| Upstream register | OFFICE-1 to OFFICE-21, OFFICE-24 |
 
 **Settings:**
 
