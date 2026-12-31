@@ -475,10 +475,10 @@ index 05d622d..d4b0c04 100644
  	function UndoRedoSparklines(wb) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..2095c69
+index 0000000..4ebedcc
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,1837 @@
+@@ -0,0 +1,1839 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -669,7 +669,7 @@ index 0000000..2095c69
 +		this.IsLate = false;
 +		this.Current = -1;				// the change that is being taken back
 +		this.Filters = [];				// filters that somebody has set after the step
-+		this.Tables = [];				// formulas that point to a part of a table by its name
++		this.Movable = [];				// changes whose place is known only as it is now: formulas with a table's name, validations and rules
 +		this.IsPutIn = changes.slice(start, end).some(function (change) {
 +			return change && isWorksheet(change) && PUT_IN[change.nActionType];
 +		});
@@ -695,8 +695,8 @@ index 0000000..2095c69
 +			if (AscCommonExcel.g_oUndoRedoCell !== change.oClass && !(isWorksheet(change) && CH.historyitem_Worksheet_RemoveCell === change.nActionType))
 +				this.Later.push({change: change, seq: i});
 +		}
-+		// where a table stands is known only as it is now: not certain when cells came, went or moved, or the table changed, after the formula
-+		this.Tables.forEach(function (item) {
++		// not certain any more when cells came, went or moved, or a table changed, after the change
++		this.Movable.forEach(function (item) {
 +			let isLater = function (other) {
 +				return other.seq > item.seq;
 +			};
@@ -806,6 +806,10 @@ index 0000000..2095c69
 +			// its formula is not in the record, and points elsewhere for other cells
 +			this.Loose.push({change: change, seq: seq, s: null});
 +		}
++		// what is received of a validation or a rule is the very object that the sheet then uses: its cells and its formula go along
++		// with later changes
++		if (ranges)
++			this.Movable.push({change: change, seq: seq});
 +		for (let i = 0; i < texts.length; ++i) {
 +			if (null != texts[i] && "" !== texts[i] && !this.CheckTime() && !this.AddReferencesOf(change, seq, s, String(texts[i]), ranges))
 +				this.Loose.push({change: change, seq: seq, s: null});
@@ -860,13 +864,11 @@ index 0000000..2095c69
 +			return false;
 +		let dr = 0, dc = 0;
 +		if (ranges && ranges.length) {
-+			let get = function (what, name) {
-+				return what.apply(null, ranges.map(function (range) {
-+					return range[name];
-+				}));
-+			};
-+			dr = get(Math.max, 'r2') - get(Math.min, 'r1');
-+			dc = get(Math.max, 'c2') - get(Math.min, 'c1');
++			let all = ranges.reduce(function (sum, range) {
++				return {r1: Math.min(sum.r1, range.r1), c1: Math.min(sum.c1, range.c1), r2: Math.max(sum.r2, range.r2), c2: Math.max(sum.c2, range.c2)};
++			}, ranges[0]);
++			dr = all.r2 - all.r1;
++			dc = all.c2 - all.c1;
 +		}
 +		let isPlaced = this.IsPlaced;
 +		let add = function (range) {
@@ -887,7 +889,7 @@ index 0000000..2095c69
 +					return areas.length > 0 && areas.every(add);
 +				}
 +				case types.table:
-+					t.Tables.push({change: change, seq: seq});
++					t.Movable.push({change: change, seq: seq});
 +					return !!(item.area && item.area.getRange) && add(item.area.getRange());
 +				case types.error:
 +				case types.pivotTable:
