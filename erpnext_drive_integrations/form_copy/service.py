@@ -20,7 +20,7 @@ from erpnext_drive_integrations.form_copy import rules
 DOCTYPE = 'Unsaved Form'
 HEADER = 'X-Form-Copy'      # a save says which copy it makes needless: window, type, name, and the lost copy it was opened from
 DAYS, TOTAL = 'unsaved_form_days', 'unsaved_form_person_mb'
-WAIT = 3     # seconds a person's save waits, at most, for a copy that is locked
+WAIT = 3     # seconds a person's save waits, at most, for one lock on a copy
 
 
 def enabled():

@@ -825,7 +825,8 @@ the documents: their own scripts ask nothing when they leave because of a sign-o
 ### A form that was not saved comes back
 
 **Why:** the sign-in can end by itself or in another window while a purchase order is half typed. Owner, 31 December 2026: "build the private copy of unsaved forms
-into the current build". It replaces the cost accepted on 29 December 2026. **State:** built 31 December 2026, not on the test site yet.
+into the current build". It replaces the cost accepted on 29 December 2026. **State:** built 31 December 2026, not on the test site yet. **To try there with the real phone sign-in:** a PC
+is shut down with an unsaved form, the person signs in on another PC, and the question comes.
 
 | Situation | What shows | What the person can do |
 | --- | --- | --- |
@@ -880,7 +881,8 @@ site's configuration file, can still read them. A report on the table shows who 
 - **A saved document that somebody changed meanwhile:** the copy opens over the document as it is now, and Frappe's own message comes at saving ("... has been modified
   after you have opened it"). Nothing is written over.
 - **The save arrived but its answer was lost:** the page names its copy with every save, and the server drops the copy right after the save is stored. So nobody is asked
-  about a form that is there already. The save's answer waits at most about three seconds for a copy that is locked.
+  about a form that is there already. For a copy that is locked the save's answer waits at most three
+  seconds, then the copy is left. Only where several locks end one after another, each just in time, is it longer.
 - **Files:** a file in a field of a new form is on the server already (Frappe attaches it to the form's temporary name) and joins the document when the opened form is
   saved, because the form keeps that name. Other attachments need a saved form in Frappe, so there are none to lose. A file nobody ever saves a form for stays on the server, as before.
 

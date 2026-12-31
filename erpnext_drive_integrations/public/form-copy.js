@@ -74,7 +74,7 @@
   // took: the key of the lost copy this form was opened from, until the server has a new one}
   const seen = new Map();
   const over = new Map();      // forms whose copy is needed no more, with `took`, until the server has heard it
-  let timer = 0, first = 0, running = null;
+  let timer = 0, first = 0, running = null, dropAt = 0, dropWait = EVERY;      // a drop that failed: 30 seconds later, then twice as long each time, at most 10 minutes
   const stamp = doc => String(doc.modified || '');
   const quiet = () => !frappe.request?.ajax_count;
   function soon(ms = AFTER) {
@@ -110,15 +110,18 @@
       const doc = now.get(key);
       if (!doc || !doc.__unsaved) { seen.delete(key); if (s.sent) over.set(key, s.took); continue; }
       const text = JSON.stringify(content(doc));
+      if (text.length > MOST && s.took) continue;       // too large for a copy: the one it was opened from is the newest there is
       if (text === s.base || text.length > MOST) { if (s.sent) { over.set(key, s.took); s.sent = s.took = null; } continue; }   // as before, or too large: no copy
       if (text === s.sent || text === s.no || s.no === true) continue;
       const left = s.at + EVERY - Date.now();
       if (left > 0) { setTimeout(soon, left, 0); continue; }
       await send(s, doc, text);
     }
-    if (!over.size || stopped) return;
+    if (!over.size || stopped || Date.now() < dropAt) return;
     const gone = [...over.keys()];
-    try { if ((await post('drop', { person: person(), window: own, forms: forms(gone), keys: [...over.values()].filter(Boolean) })).dropped) gone.forEach(key => over.delete(key)); } catch (_) { /* with the next one */ }
+    try { if ((await post('drop', { person: person(), window: own, forms: forms(gone), keys: [...over.values()].filter(Boolean) })).dropped) { gone.forEach(key => over.delete(key)); dropWait = EVERY; return; } } catch (_) { /* later */ }
+    dropAt = Date.now() + dropWait;
+    dropWait = Math.min(2 * dropWait, 600000);
   }
   // Of a saved document the copy says what the person changed: only that goes over the document as it is when the form is opened again.
   function changes(s, doc, now) {
@@ -150,7 +153,7 @@
   setInterval(() => {
     if (stopped || running || !seen.size && !over.size) return;
     const now = held();
-    if (over.size || [...seen].some(([key, s]) => s.sent && !now.get(key)?.__unsaved)) soon(0);
+    if (over.size && Date.now() >= dropAt || [...seen].some(([key, s]) => s.sent && !now.get(key)?.__unsaved)) soon(0);
   }, 5000);
   // The page's own save names its copy, so the server drops it with the save, even if the answer never comes back.
   jQuery(document).ajaxSend((_e, xhr, options) => {
@@ -289,7 +292,7 @@
     if (stopped || opening || !person()) return 'failed';
     let head, right = false, put = false;
     const end = Date.now() + 60000, left = most => Math.max(0, Math.min(most, end - Date.now()));
-    try { head = await post('show', { key, live: await live() }, { most: 30000 }); } catch (_) { return 'failed'; }
+    try { head = await post('show', { key, live: await within(5000, live()) }, { most: 30000 }); } catch (_) { return 'failed'; }
     if (head.code === 'gone') return 'gone';
     const { kind, name } = head;
     if (!kind || window.locals?.[kind]?.[name]?.__unsaved) return 'failed';     // the second: open and changed in this page already
@@ -317,7 +320,7 @@
       if (!(await asLeft(name, was, left))) return 'failed';
       window.cur_frm.dirty();
       seen.set(id(kind, name), { base, stamp: stamp(window.cur_frm.doc), sent: 'opened', no: null, at: 0, took: key });
-      await new Promise(r => { try { navigator.locks.request(LOCK + key, { ifAvailable: true }, () => { r(); return new Promise(() => {}); }).catch(r); } catch (_) { r(); } });
+      await within(5000, new Promise(r => { try { navigator.locks.request(LOCK + key, { ifAvailable: true }, () => { r(); return new Promise(() => {}); }).catch(r); } catch (_) { r(); } })).catch(() => {});
       right = true;
       return 'open';
     } catch (_) { return 'failed'; } finally {
