@@ -177,7 +177,10 @@ def person(values, name):
 
 # Kept by every page and frame: the connections of the call, and every window that asked something, also one that was gone again at once.
 WATCH = '''
-window.all = []; window.asked = [];
+window.all = []; window.asked = []; window.ringing = new Set();
+{ const Sound = window.AudioBufferSourceNode?.prototype; if (Sound) { const { start, stop } = Sound   // a sound that goes round and round: Element's ringing
+  Sound.start = function (...a) { if (this.loop) window.ringing.add(this); return start.apply(this, a) }
+  Sound.stop = function (...a) { window.ringing.delete(this); return stop.apply(this, a) } } }
 { const Real = window.RTCPeerConnection; if (Real) window.RTCPeerConnection = new Proxy(Real, { construct: (t, a, n) => { const pc = Reflect.construct(t, a, n); window.all.push(pc); return pc } }) }
 new MutationObserver(() => { for (const one of document.querySelectorAll('%s')) { const words = (one.innerText || '').trim().slice(0, 200); if (words && !window.asked.includes(words)) window.asked.push(words) } })
   .observe(document, { childList: true, subtree: true, characterData: true })
@@ -190,12 +193,27 @@ ARRIVED = '''async () => { const out = { energy: 0, frames: 0, ways: [] }
       if (s.type === 'inbound-rtp' && s.kind === 'video') out.frames += s.framesDecoded || 0
       if (s.type === 'transport' && s.selectedCandidatePairId) { const r = by[by[s.selectedCandidatePairId].remoteCandidateId]; out.ways.push(r.protocol + ' ' + r.address + ':' + r.port) } } }
   return out }'''
+# The pictures of the own camera that go out: how many tracks there are, and how many pictures were sent.
+SENT = '''async () => { const out = { tracks: 0, frames: 0 }
+  for (const pc of window.all) { out.tracks += pc.getSenders().filter(s => s.track && s.track.kind === 'video' && s.track.readyState === 'live').length
+    ;(await pc.getStats()).forEach(s => { if (s.type === 'outbound-rtp' && s.kind === 'video') out.frames += s.framesSent || 0 }) }
+  return out }'''
 # How many pictures on the page have light in them and move.
 MOVING = '''async () => { const shot = v => { const c = document.createElement('canvas'); c.width = 64; c.height = 36; const x = c.getContext('2d'); x.drawImage(v, 0, 0, 64, 36); return [...x.getImageData(0, 0, 64, 36).data] }
   const all = [...document.querySelectorAll('video')].filter(v => v.videoWidth && v.getBoundingClientRect().width > 20), first = all.map(shot)
   await new Promise(r => setTimeout(r, 1500))
   return all.map((v, n) => { const now = shot(v), light = now.reduce((a, b) => a + b, 0) / now.length; return light > 70 && now.some((one, i) => Math.abs(one - first[n][i]) > 24) }).filter(Boolean).length }'''
 CALLED = '''() => [...document.querySelectorAll('.mx_ToastContainer .mx_Toast_toast')].map(e => e.innerText.replace(/\\s+/g, ' ').slice(0, 80) + (e.getBoundingClientRect().width ? '' : ' [not shown]'))'''
+
+# The call window as a person sees it: its visible words, where it stands, whether its buttons can be reached, and what else of Element's pop-ups is seen.
+WINDOW = '''() => { const seen = e => e.getClientRects().length > 0 && getComputedStyle(e).visibility === 'visible', words = e => e.innerText.replace(/\\s+/g, ' ').trim()
+  const all = [...document.querySelectorAll('.mx_ToastContainer .mx_Toast_toast')].filter(seen), box = all.find(e => e.querySelector('.mx_IncomingCallToast_content'))
+  const out = { waiting: window.mxToastStore.getToasts().map(t => t.priority), others: all.filter(e => e !== box).map(words), ringing: window.ringing.size }
+  if (!box) return out
+  const at = box.getBoundingClientRect(), buttons = [...box.querySelectorAll('.mx_IncomingCallToast_buttons button')], edge = getComputedStyle(box.closest('.mx_ToastContainer'), '::before')
+  return Object.assign(out, { words: words(box), title: words(box.querySelector('.mx_IncomingCallToast_title h2')), width: at.width, camera: box.querySelector('input[type=checkbox]')?.checked ?? null,
+    inside: at.left >= 0 && at.top >= 0 && at.right <= innerWidth && at.bottom <= innerHeight, buttons: buttons.map(words), edge: edge.display !== 'none' && edge.content !== 'none',
+    free: buttons.every(b => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }) }) }'''
 
 
 class Page:
@@ -326,6 +344,87 @@ def one_call(one, two, room, words, button, name, rooms):
     return took
 
 
+def rung(one, two, button, title, name, room, elsewhere, picture):
+    """The first person calls; the second is in another room and has another pop-up of Element waiting. What the second sees."""
+    one.room(room)
+    two.room(elsewhere)
+    two.page.evaluate("window.mxToastStore.addOrReplaceToast({ key: 'trial', priority: 99, title: 'Another pop-up', component: () => null })")
+    two.page.wait_for_timeout(500)
+    calm = two.page.evaluate(WINDOW)
+    check('before the call no pop-up is seen, though one waits', calm['waiting'] and not calm['others'] and 'words' not in calm, calm)
+    check('the first person calls', one.press(button) and one.in_call(), one.errors[-3:])
+    until(lambda: two.page.evaluate("window.mxToastStore.getToasts().some(t => t.priority === 100)"), 20)
+    until(lambda: 'words' in two.page.evaluate(WINDOW), 5)
+    two.page.wait_for_timeout(1000)
+    now = two.page.evaluate(WINDOW)
+    print('        the window:', now, flush=True)
+    two.shot(picture)
+    seen = check('the second person sees the call window', now.get('width', 0) > 200 and now['inside'], now)
+    video = button == 'Video call'
+    says = '%s (\\w )?%s%s Decline Join' % (title, name, ' Join with video' if video else '')      # the letter is the round picture's
+    check('it says "%s" and "%s", and nothing that was not agreed' % (title, name), seen and re.fullmatch(says, now['words']), now.get('words'))
+    check('"Join with video" is off' if video else 'a voice call has no camera switch', seen and now['camera'] is (False if video else None), now.get('camera'))
+    check('Decline and Join can be pressed', seen and now['buttons'] == ['Decline', 'Join'] and now['free'], now.get('buttons'))
+    check('no technical address', seen and '@' not in now['words'] and SERVER not in now['words'], now.get('words'))
+    check('no other pop-up, and nothing that shows that one waits', len(now['waiting']) > 1 and not now['others'] and not now.get('edge'), now)
+    own = one.page.evaluate(WINDOW)
+    check('the caller sees no window', 'words' not in own and not own['others'], own)
+    return seen
+
+
+def call_window(one, two, site, direct):
+    here = lambda room: until(lambda: two.page.evaluate('decodeURIComponent(location.hash)').startswith('#/room/' + room), 10)
+    gone = lambda: 'words' not in two.page.evaluate(WINDOW)
+    pressed = lambda word: two.page.locator('.mx_IncomingCallToast_buttons').get_by_role('button', name=word, exact=True).click(timeout=5000)
+    both = sorted((one.who['user_id'], two.who['user_id']))
+
+    def over(room):
+        for who in (two, one):
+            if who.frame() and who.who['user_id'] in in_the_call(one.who, room):
+                who.hang_up()
+                who.page.wait_for_timeout(1500)
+        check('the call is over', until(lambda: not in_the_call(one.who, room), 30), in_the_call(one.who, room))
+        until(lambda: one.frame() is None and two.frame() is None, 15)
+
+    def joined(room, camera=False):
+        if camera:
+            two.page.locator('.mx_IncomingCallToast_content input[type=checkbox]').click(timeout=5000)
+            check('the person switches the camera on', two.page.evaluate(WINDOW)['camera'] is True, two.page.evaluate(WINDOW))
+        pressed('Join')
+        check('Join opens the room of the call', here(room), two.page.evaluate('location.hash'))
+        check('and the second person is in it', two.in_call() and until(lambda: in_the_call(one.who, room) == both, 20), (in_the_call(one.who, room), last[0]))
+        check('and hears the other', until(lambda: two.arrived()['energy'] > 0, 40), two.arrived())
+        sent = lambda: two.frame().evaluate(SENT)
+        if camera:
+            check('the own camera is sent, as switched on', until(lambda: sent()['frames'] > 10, 30), sent())
+        else:
+            two.page.wait_for_timeout(5000)
+            check('no picture of the own camera is sent', sent() == {'tracks': 0, 'frames': 0}, sent())
+        two.shot('7-in-the-call-camera-%s-%s' % ('on' if camera else 'off', 'room' if room == site else 'direct'))
+        after = two.page.evaluate(WINDOW)
+        check('the window is gone, the ringing too, and no other pop-up comes in its place', 'words' not in after and not after['others'] and not after['ringing'], after)
+
+    for button, title in (('Voice call', 'Incoming voice call'), ('Video call', 'Incoming video call')):
+        picture = '7-direct-' + button.split()[0].lower()
+        print('\n7. %s, one-to-one: declined' % title, flush=True)
+        if rung(one, two, button, title, 'Asha', 'Ravi', 'North site', picture):
+            check('it rings', two.page.evaluate(WINDOW)['ringing'] == 1, two.page.evaluate(WINDOW))
+            pressed('Decline')
+            check('Decline sends the window away', until(gone, 10), two.page.evaluate(WINDOW))
+            check('and the ringing ends', until(lambda: not two.page.evaluate(WINDOW)['ringing'], 5), two.page.evaluate(WINDOW))
+            check('and the person stays in the room that was open', here(site), two.page.evaluate('location.hash'))
+        over(direct)
+        print('\n7. %s, one-to-one: joined' % title, flush=True)
+        if rung(one, two, button, title, 'Asha', 'Ravi', 'North site', picture + '-again'):
+            joined(direct)
+        over(direct)
+    for camera in (False, True):
+        print('\n7. A call in a room: joined with the camera %s' % ('on' if camera else 'off'), flush=True)
+        if rung(one, two, 'Video call', 'Group call started', 'North site', 'North site', 'Asha', '7-room'):
+            joined(site, camera)
+        over(site)
+
+
 def freeze():
     """The second person's Chrome stops at once, as a computer that lost its power: its connections stay open and nothing comes any more."""
     rows = [line.split(None, 2) for line in run('ps', '-eo', 'pid=,ppid=,args=').splitlines()]
@@ -389,7 +488,9 @@ def tried(launch, browser, asha, ravi, site, direct, same):
     two.hang_up()
     check('one hangs up, and a call between two is over for both', until(lambda: not in_the_call(asha, direct), 20), in_the_call(asha, direct))
 
-    print('\n7. What people were asked, and where the pages went', flush=True)
+    call_window(one, two, site, direct)
+
+    print('\n8. What people were asked, and where the pages went', flush=True)
     asked += one.asked() + two.asked()
     check('no window asked anything', not asked, asked)
     outside |= one.outside | two.outside

@@ -41,7 +41,8 @@ def room(name, children=None, unread=0, space=False):
             'unread_notifications': {'notification_count': unread, 'highlight_count': 0}, 'summary': {'m.joined_member_count': 2, 'm.invited_member_count': 0}}
 ROOMS = {'north': room('North', ['nsite', 'nplan'], space=True), 'south': room('South', ['splan'], space=True), 'ho': room('Office', ['acc'], space=True),
          'nsite': room('North site', unread=2), 'nplan': room('North Plan'), 'splan': room('South Plan', unread=1), 'acc': room('Accounts'), 'team': room('A team')}
-FIRST = {'next_batch': 's1', 'rooms': {'join': {rid(k): v for k, v in ROOMS.items()}}, 'account_data': {'events': [{'type': 'm.push_rules', 'content': {'global': {}}}]},
+FIRST = {'next_batch': 's1', 'rooms': {'join': {rid(k): v for k, v in ROOMS.items()}}, 'account_data': {'events': [{'type': 'm.push_rules', 'content': {'global': {'override': [{'rule_id': 'trial.call', 'default': False, 'enabled': True, 'actions': ['notify'],
+             'conditions': [{'kind': 'event_match', 'key': 'type', 'pattern': 'org.matrix.msc4075.rtc.notification'}]}]}}}]},
          'device_one_time_keys_count': {'signed_curve25519': 50}, 'device_unused_fallback_key_types': ['signed_curve25519'], 'device_lists': {'changed': [], 'left': []}, 'to_device': {'events': []}, 'presence': {'events': []}}
 
 # In the place of Element Call: it says that it joined, and counts on. A new start of the page would begin at 0 again.
@@ -132,6 +133,15 @@ for port, handler in ((WEB, Web), (HS, Hs)) if SERVE else ((DESK, Desk), (WEB, W
 def push(**rooms):
     with wake: pushes.append(rooms); wake.notify_all()
 def leave(name): push(leave={rid(name): {'timeline': {'events': [ev('m.room.member', {'membership': 'leave'}, ME)], 'limited': False}, 'state': {'events': []}}})
+def rings(name):
+    """Somebody starts a call in this room: the entry in the call, and the word that a call has started."""
+    now = int(time.time() * 1000)
+    entry = dict(ev('org.matrix.msc3401.call.member', {'application': 'm.call', 'call_id': '', 'scope': 'm.room', 'device_id': 'THEIRS', 'expires': 14400000, 'created_ts': now, 'm.call.intent': 'video',
+                 'focus_active': {'type': 'livekit', 'focus_selection': 'oldest_membership'}, 'foci_preferred': [{'type': 'livekit', 'livekit_service_url': 'http://127.0.0.1:%d/lk' % HS, 'livekit_alias': rid(name)}]},
+                 '_@erp:%s_THEIRS_m.call' % S), origin_server_ts=now)
+    word = dict(ev('org.matrix.msc4075.rtc.notification', {'notification_type': 'notification', 'sender_ts': now, 'lifetime': 60000, 'm.call.intent': 'video', 'm.mentions': {'user_ids': [], 'room': True},
+                'm.relates_to': {'rel_type': 'm.reference', 'event_id': entry['event_id']}}), origin_server_ts=now)
+    push(join={rid(name): {'timeline': {'events': [entry, word], 'limited': False}}})
 def message(name, n): push(join={rid(name): {'timeline': {'events': [ev('m.room.message', {'msgtype': 'm.text', 'body': 'x%d' % n})], 'limited': False}, 'unread_notifications': {'notification_count': n, 'highlight_count': 0}}})
 if SERVE:
     print('serving for', ORIGIN, flush=True)
@@ -193,6 +203,28 @@ with sync_playwright() as pw:
     check('and the room is beside it again', wait(lambda: wide() < 1000, 4), wide())
     say(type='tab', round=7, kind='project', id=rid('nobody')); page.wait_for_timeout(1500); check('an unknown id changes nothing, and its round is told', last()['round'] == 7 and title() == 'Accounts', last())
     say(type='tab', round=2, kind='project', id=rid('south')); page.wait_for_timeout(500); check('an old round changes nothing', title() == 'Accounts')
+    # The call window (owner, 31 December 2026) while a tab shows one other room: dark, then as narrow as a phone; Join opens the call's room.
+    window = lambda: frame().evaluate('''() => { const box = document.querySelector('.mx_ToastContainer .mx_Toast_toast:has(.mx_IncomingCallToast_content)'); if (!box || !box.getClientRects().length) return null
+      const at = box.getBoundingClientRect(), join = [...box.querySelectorAll('.mx_IncomingCallToast_buttons button')].pop(), r = join.getBoundingClientRect()
+      return { words: box.innerText.replace(/\\s+/g, ' '), left: at.left, right: at.right, wide: innerWidth, back: getComputedStyle(box).backgroundColor, ink: getComputedStyle(box.querySelector('h2')).color,
+        free: join.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) } }''')
+    light = lambda colour: sum(float(n) for n in re.findall(r'[\d.]+', colour)[:3]) / 3
+    say(type='tab', round=8, kind='room', id=rid('acc')); wait(lambda: not frame().locator('#uf-chat-pane').is_visible(), 5)
+    say(type='look', font=1, theme='dark'); rings('nplan')
+    check('a call in another room is seen in the tab of one room', wait(window, 15), frame().evaluate("mxToastStore.getToasts().map(t=>t.priority+' '+t.key)"))
+    here = window() or {}; print('     the window:', here); shot('call-window-dark')
+    check('with its words, and Join within reach', 'Group call started' in here.get('words', '') and 'North Plan' in here['words'] and '@' not in here['words'] and here['free'], here)
+    check('dark: light words on a dark window', here and light(here['back']) < 60 and light(here['ink']) > 180, here)
+    page.evaluate("f.style.width='360px'"); page.wait_for_timeout(700); here = window() or {}; shot('call-window-narrow')
+    check('narrow: the whole window is on the screen', here and here['wide'] == 360 and here['left'] >= 0 and here['right'] <= 360 and here['free'], here)
+    page.evaluate("f.style.width='1200px'"); say(type='look', font=1, theme='light'); page.wait_for_timeout(500)
+    if window(): frame().locator('.mx_IncomingCallToast_buttons button').last.click(timeout=5000)
+    check("Join opens the call's room", wait(lambda: title() == 'North Plan', 8), title())
+    check('the pane is back, and the Desk is told the room', wait(lambda: frame().locator('#uf-chat-pane').count() and last()['current'] == {'project': rid('north'), 'room': rid('nplan')}, 6), last())
+    check('the call opened there, and the window is gone', wait(lambda: any('element-call' in f.url for f in page.frames) and not window(), 10), window())
+    there = next((f for f in page.frames if 'element-call' in f.url), None)
+    if there: wait(lambda: there.evaluate('ticks') > 5, 10); there.evaluate("send('io.element.hangup',{});send('set_always_on_screen',{value:false});send('io.element.close',{})")
+    check('that call is over', wait(lambda: not any('element-call' in f.url for f in page.frames), 8))
     # A call goes on when the tab changes.
     say(type='tab', round=20, kind='room', id=rid('acc')); wait(lambda: title() == 'Accounts')
     call = lambda: next((f for f in page.frames if 'element-call' in f.url), None)
