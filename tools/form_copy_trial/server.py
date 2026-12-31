@@ -4,6 +4,7 @@ import os
 import sys
 import threading
 import time
+from pathlib import Path
 
 sys.path[:0] = ['/src/tools/new_site', '/src/tools/form_copy_trial']
 import trial  # noqa: E402
@@ -13,6 +14,7 @@ from trial import Browser, check  # noqa: E402
 A, B, CALL = 'buyer@example.com', 'other@example.com', '/api/method/erpnext_drive_integrations.form_copy.api.'
 WINDOW, SECOND, THIRD, FOURTH = 'a' * 32, 'b' * 32, 'c' * 32, 'd' * 32
 ORDER = 'Purchase Order'
+ENDED = Path('/bench/logs/server-part-ended')
 IN = '''
 import json, frappe
 frappe.init(site="new.localhost"); frappe.connect(); frappe.set_user("Administrator")
@@ -268,6 +270,23 @@ frappe.connect()
 other, frappe.local.db = frappe.local.db, ours
 frappe.set_user("Administrator")
 table = frappe.qb.DocType("Sessions")
+def others(statement):
+    """The other call, each time in a transaction of its own: how many rows it changed, and at which try."""
+    for turn in range(1, 11):
+        other.rollback()
+        try:
+            other.sql(str(statement))
+            changed = other._cursor.rowcount
+            other.commit()
+            return changed, turn
+        except frappe.QueryDeadlockError:
+            if turn == 10:
+                raise
+def left(look):
+    other.rollback()
+    rows = len(other.sql(str(look)))
+    other.rollback()
+    return rows
 out = []
 for what in ("used", "deleted"):
     raw = "trial-" + what
@@ -276,20 +295,17 @@ for what in ("used", "deleted"):
     frappe.qb.into(table).columns(table.sid, table.user, table.sessiondata, table.lastupdate, table.status).insert(hash_sid(raw), {A!r}, "{{}}", frappe.utils.now(), "Active").run()
     frappe.db.commit()
     seen = len(look.run())       # and this call goes on seeing it so
-    other.sql(str(frappe.qb.update(table).set(table.lastupdate, frappe.utils.add_to_date(None, seconds=5, as_string=True)).where(row) if what == "used" else frappe.qb.from_(table).delete().where(row)))
-    hit = other.sql("select row_count()")[0][0]
-    other.commit()
+    hit, turn = others(frappe.qb.update(table).set(table.lastupdate, frappe.utils.add_to_date(None, seconds=5, as_string=True)).where(row) if what == "used" else frappe.qb.from_(table).delete().where(row))
     tried = []
     def logout(raw=raw):
         tried.append(raw)
         delete_session(raw, user={A!r}, reason="trial")
     frappe.local.login_manager = types.SimpleNamespace(logout=logout)
     sso.end_session_here()
-    other.commit()
-    out.append([what, seen, hit, len(tried), len(other.sql(str(look)))])
+    out.append([what, seen, hit, len(tried), left(look), turn])
 other.close()''')
-    print('    which, seen before, changed by the other, how often tried, left:', said)
-    check('used by another call: refused by the database once, then done', said[0] == ['used', 1, 1, 2, 0], said)
+    print('    which, seen before, changed by the other, how often tried, left, tries of the other call:', said)
+    check('used by another call: refused by the database once, then done', said[0][:5] == ['used', 1, 1, 2, 0], said)
     check('deleted by another call: gone all the same', said[1][:3] == ['deleted', 1, 1] and said[1][4] == 0, said)
 
     print('The end of a copy')
@@ -304,11 +320,13 @@ other.close()''')
     site(f'doc = frappe.get_doc("User", {A!r}); doc.enabled = 1; doc.save(ignore_permissions=True)\nout = 1')
     errors = site('out = [r for r in frappe.get_all("Error Log", fields=["method", "error"], limit=0) if "nsaved form" in str(r) or "form_copy" in str(r) or "Cement" in str(r)]')
     check('the error log has nothing of it', not errors, errors)
-    site('frappe.db.sql("delete from `tabPurchase Order`"); frappe.db.sql("delete from `tabPurchase Order Item`")\nout = 1')
+    site('frappe.db.sql("delete from `tabPurchase Order`"); frappe.db.sql("delete from `tabPurchase Order Item`"); frappe.db.sql("delete from `tabUnsaved Form`")\nout = 1')
 
 
 if __name__ == '__main__':
     os.chdir('/bench/sites')
+    ENDED.unlink(missing_ok=True)
     main()
+    ENDED.touch()       # its own orders and copies are gone; the browser part looks for this
     print('FORMS_FAILED: ' + '; '.join(trial.failed) if trial.failed else 'FORMS_OK')
     sys.exit(bool(trial.failed))

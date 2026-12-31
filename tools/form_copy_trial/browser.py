@@ -704,6 +704,8 @@ def stop(why):
 
 
 def main():
+    if subprocess.run(['docker', 'exec', 'erp', 'test', '-e', '/bench/logs/server-part-ended'], capture_output=True).returncode:
+        sys.exit('NOT RUN: the server part did not run to its end. What it left in the site would decide the results here.')
     serve()
     tax = site('out = frappe.get_all("Purchase Taxes and Charges Template", {"title": "Works tax"}, pluck="name")[0]')
     with sync_playwright() as play:
