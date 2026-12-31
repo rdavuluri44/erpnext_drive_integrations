@@ -1,0 +1,76 @@
+diff --git a/cell/model/Serialize.js b/cell/model/Serialize.js
+index 07aaa66..6376cbe 100644
+--- a/cell/model/Serialize.js
++++ b/cell/model/Serialize.js
+@@ -5328,9 +5328,12 @@
+ 			var oThis = this;
+ 			var hasColorFilter = false;
+ 			this.wb.forEach(function (ws, index) {
++				// Changed by Unformat, 2026-12-31: Excel does not open a file in which a table's heading cell is empty
++				let emptyAgain = !oThis.isCopyPaste && ws.autoFilters.fillEmptyHeadings();
+ 				oThis.bs.WriteItem(c_oSerWorksheetsTypes.Worksheet, function () {
+ 					oThis.WriteWorksheet(ws);
+ 				});
++				emptyAgain && emptyAgain();
+ 				hasColorFilter = ws.aNamedSheetViews.some(function(namedSheetView){
+ 					return namedSheetView.hasColorFilter();
+ 				});
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+index b92b5b0..076b163 100644
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -5735,6 +5735,34 @@
+ 				return res;
+ 			},
+ 
++			// Added by Unformat, 2026-12-31: while the file is written, an empty heading cell holds its column's name; afterwards the page is as it was
++			fillEmptyHeadings: function () {
++				let ws = this.worksheet, filled = [];
++				this.forEachTables(function (table) {
++					for (let i = 0; table.isHeaderRow() && table.TableColumns && i < table.TableColumns.length; i++) {
++						let name = table.TableColumns[i].getTableColumnName();
++						let cell = ws.getCell3(table.Ref.r1, table.Ref.c1 + i);
++						if (name && !cell.isFormula() && cell.getValueWithFormat() === "") {
++							filled.push({cell: cell, name: name});
++						}
++					}
++				});
++				let set = function (put) {
++					History.TurnOff();
++					filled.forEach(put);
++					History.TurnOn();
++				};
++				set(function (one) {
++					one.cell.setValue(one.name);
++					one.cell.setType(CellValueType.String);
++				});
++				return function () {
++					set(function (one) {
++						one.cell.setValue("");
++					});
++				};
++			},
++
+ 			//TODO remove strikethrough
+ 			_setColorStyleTable: function (range, options, isOpenFilter, isSetVal, isSetTotalRowType) {
+ 				var worksheet = this.worksheet;
+@@ -5754,7 +5782,9 @@
+ 					totalsRowCount = options.TotalsRowCount;
+ 				}
+ 
+-				if (style && worksheet.workbook.TableStyles && worksheet.workbook.TableStyles.AllStyles) {
++				// Changed by Unformat, 2026-12-31: a table may have no style at all, as files made by other programs do. A new column's heading needs its
++				// word there too: Excel does not open a file in which the cell is empty
++				if (worksheet.workbook.TableStyles && worksheet.workbook.TableStyles.AllStyles) {
+ 					//fill column names
+ 					if (true !== isOpenFilter && isSetVal && !bRedoChanges) {
+ 						if ((headerRowCount > 0 || totalsRowCount > 0) && options.TableColumns) {
+@@ -5790,7 +5820,7 @@
+ 						}
+ 					}
+ 
+-					styleForCurTable = worksheet.workbook.TableStyles.AllStyles[style.Name];
++					styleForCurTable = style && worksheet.workbook.TableStyles.AllStyles[style.Name];
+ 					if (!styleForCurTable) {
+ 						return;
+ 					}

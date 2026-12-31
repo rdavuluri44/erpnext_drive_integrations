@@ -11,6 +11,7 @@ Drive, a headless browser for the people.
 """
 import io
 import json
+import posixpath
 import re
 import subprocess
 import sys
@@ -119,11 +120,43 @@ def book(kind='table', views=None):
     return out.getvalue()
 
 
-def refused_by_excel(data):
-    """What in a saved workbook's sheet views Excel does not take (register OFFICE-27), or an empty text. Tried with Excel LTSC 2021 itself on 31 December 2026:
-    a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals, and a view with a name over 127 characters; a column twice in one filter opens and is watched for tidiness."""
+def headings_unlike(z):
+    """Tables whose heading cell does not hold exactly its column's name (register OFFICE-39). Excel LTSC 2021 does not open a file with an empty one
+    (tried on 31 December 2026); a cell with another word is told too, but what Excel does with it was not tried."""
+    tree = lambda part: ElementTree.fromstring(re.sub(rb'\sxmlns="[^"]*"', b'', z.read(part)))
+    strings = [''.join(t.text or '' for r in [si, *si.findall('r')] for t in r.findall('t')) for si in tree('xl/sharedStrings.xml').findall('si')] if 'xl/sharedStrings.xml' in z.namelist() else []
+    plain = lambda word: re.sub(r'_x([0-9A-Fa-f]{4})_', lambda m: chr(int(m[1], 16)), word or '').replace('\r\n', '\n')
     wrong = []
+    for rels in z.namelist():
+        if not (found := re.fullmatch(r'xl/worksheets/_rels/([^/]+)\.rels', rels)):
+            continue
+        parts = [posixpath.normpath(posixpath.join('/xl/worksheets', one.get('Target')))[1:] for one in tree(rels) if one.get('Type').endswith('/table')]
+        cells = {c.get('r'): c for c in tree('xl/worksheets/' + found[1]).iter('c')} if parts else {}
+        for part in parts:
+            table = tree(part)
+            if table.get('headerRowCount') == '0':
+                continue
+            letters, row = re.match(r'\$?([A-Z]+)\$?(\d+)', table.get('ref')).groups()
+            first = sum((ord(x) - 64) * 26 ** i for i, x in enumerate(reversed(letters)))
+            for n, column in enumerate(table.iter('tableColumn'), first):
+                at = ''
+                while n:
+                    n, rest = divmod(n - 1, 26)
+                    at = chr(65 + rest) + at
+                cell = cells.get(at + row)
+                value = '' if cell is None else cell.findtext('v') or ''.join(t.text or '' for t in cell.iter('t'))
+                if cell is not None and cell.get('t') == 's' and value:
+                    value = strings[int(value)]
+                if plain(value) != plain(column.get('name')):
+                    wrong.append(f'{table.get("displayName")}: the heading in {at}{row} is {value!r}, the column is {column.get("name")!r}')
+    return wrong
+
+
+def refused_by_excel(data):
+    """What in a saved workbook Excel does not take, or an empty text: in the sheet views (register OFFICE-27) and in the headings of tables. The views were tried with Excel LTSC 2021 itself on 31 December 2026:
+    a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals, and a view with a name over 127 characters; a column twice in one filter opens and is watched for tidiness."""
     with zipfile.ZipFile(io.BytesIO(data)) as z:
+        wrong = headings_unlike(z)
         for part in z.namelist():
             if not re.fullmatch(r'xl/namedSheetViews/[^/]+\.xml', part):
                 continue

@@ -116,6 +116,24 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(t.EXCEL, 'Excel refuses a saved file')
         self.assertEqual(t.EXCEL, faults.EXCEL)
 
+    def test_a_table_heading_without_its_word_in_the_cell_is_refused(self):
+        import filter_trial as t
+
+        def said(cell, table='', name='Column1', strings=''):
+            with io.BytesIO() as raw:
+                with zipfile.ZipFile(raw, 'w') as z:
+                    z.writestr('xl/worksheets/_rels/sheet1.xml.rels', '<Relationships xmlns="r"><Relationship Id="a" Type="x/table" Target="../tables/table1.xml"/></Relationships>')
+                    z.writestr('xl/worksheets/sheet1.xml', f'<worksheet xmlns="s"><sheetData><row r="4">{cell}</row></sheetData></worksheet>')
+                    z.writestr('xl/tables/table1.xml', f'<table xmlns="s" displayName="Data" ref="AB4:AB9" {table}><tableColumns><tableColumn name="{name}"/></tableColumns></table>')
+                    z.writestr('xl/sharedStrings.xml', f'<sst xmlns="s"><si><r><t>Col</t></r><r><t>umn1</t></r></si>{strings}</sst>')
+                return t.refused_by_excel(raw.getvalue())
+        self.assertEqual(said('<c r="AB4" t="s"><v>0</v></c>'), '')
+        self.assertEqual(said('<c r="AB4" t="s"><v>1</v></c>', name='two_x000a_lines', strings='<si><t>two\nlines</t></si>'), '')
+        self.assertIn('the heading in AB4 is \'\'', said('<c r="AB4" s="1"/>'))
+        self.assertIn('the heading in AB4 is \'\'', said(''))
+        self.assertIn('the column is \'Town\'', said('<c r="AB4" t="s"><v>0</v></c>', name='Town'))
+        self.assertEqual(said('', table='headerRowCount="0"'), '')
+
     def test_what_ran_only_with_ours_is_said_under_the_table(self):
         ours = self.all_right()
         image = {'side': 'image', 'version': 'x', 'said': {k: v for k, v in ours[0]['said'].items() if k != 'undo_trial.py attached'}}

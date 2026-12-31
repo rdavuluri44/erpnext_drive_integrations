@@ -4,7 +4,8 @@
     copy_trial.py PART     PART: copies (two people at the same moment), copies-undo (the own Undo with two people, only with our build),
                            typed (a formula typed while somebody else deletes the cells it looks at; ONLYOFFICE's own fault, not repaired by us),
                            renamed (a table's heading or total gets another word while somebody else puts a row or a column in before the table, OFFICE-36),
-                           renamed-old (the same, one page with the script of before: OLD_KIT, a folder with its two files), moved (one person: a formula that names a table which has moved, OFFICE-23), counted (two notes)
+                           renamed-old (the same, one page with the script of before: OLD_KIT, a folder with its two files), moved (one person: a formula that names a table which has moved, OFFICE-23),
+                           headings (has every new, emptied or overwritten heading a word in its cell, with and without a table style? OFFICE-39), counted (two notes)
 
 A table "Data" of eight records, and formulas under it, outside its rows and columns, that use its name. After each step: what the formulas show for
 both, a formula typed newly, the range behind the table's name, where two comments stand, and the saved file.
@@ -21,7 +22,7 @@ import openpyxl
 from openpyxl.comments import Comment
 from openpyxl.workbook.defined_name import DefinedName
 from openpyxl.worksheet.filters import AutoFilter
-from openpyxl.worksheet.table import Table, TableColumn
+from openpyxl.worksheet.table import Table, TableColumn, TableStyleInfo
 
 import follow_trial as t
 
@@ -254,9 +255,10 @@ def headed(pushed):
     return steps
 
 
-def listed(spelled=None, beside=False, apart=False):
+def listed(spelled=None, beside=False, apart=False, style=None, blank=False):
     """A table with a free column and free rows before it, and a total row. spelled: what the file says about its heading row; nothing, as Excel does it.
-    beside: a second table, `Other`, begins in the very next column. apart: the formula stands on a sheet of its own, `Sums`."""
+    beside: a second table, `Other`, begins in the very next column. apart: the formula stands on a sheet of its own, `Sums`.
+    style: the table's own; None: the file names none at all, as other programs write it. blank: the cell of the last heading is empty in the file already."""
     book = openpyxl.Workbook()
     s = book.active
     s.title = 'Sheet'
@@ -267,7 +269,10 @@ def listed(spelled=None, beside=False, apart=False):
     table = Table(displayName='Data', ref='B4:D13', totalsRowCount=1, headerRowCount=spelled)
     table.autoFilter = AutoFilter(ref='B4:D12')
     table.tableColumns = [TableColumn(id=n + 1, name=name, **({} if n else {'totalsRowLabel': 'Total'})) for n, name in enumerate(rows[0])]
+    table.tableStyleInfo = style
     s.add_table(table)
+    if blank:
+        s['D4'] = None
     if apart:
         book.create_sheet('Sums')['A1'] = '=COUNTA(Data[Town])'
     else:
@@ -333,7 +338,7 @@ COLUMN = '()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)
 def agreed(ask, a, b, tables, formulas, free, new=None):
     """Both pages and the saved file: tables: name -> (range, headings); formulas: (sheet, cell) -> (text, what it shows); free: the sheet, a free cell and
     the column that a formula typed now by A names; new: the place in `Data` of a column
-    whose name the editor finds: the heading's cell is empty or has it."""
+    whose name the editor finds: the heading's cell has it (Excel does not open the file when that cell is empty, OFFICE-39)."""
     heads = {name: [f'{openpyxl.utils.get_column_letter(c)}{row}' for c in range(first, last + 1)]
              for name, (ref, _) in tables.items() for first, row, last, _ in (openpyxl.utils.range_boundaries(ref),)}
     for who, x in (('A', a), ('B', b)):
@@ -356,7 +361,7 @@ def agreed(ask, a, b, tables, formulas, free, new=None):
             own, inside = one.tableColumns[new].name, book['Sheet'][heads[name][new]].value
             ask('saved: the new column has a name of its own', own not in (None, '', 'No', 'Name', 'Town', 'City'), True)
             ask('NOTE saved: its name, and what stands in the cell of its heading', (own, inside), None)
-            ask('saved: that cell is empty or has the name', inside in (None, '', own), True)
+            ask('saved: that cell has the name', inside, own)
             ask('saved: the other columns', [c.name for i, c in enumerate(one.tableColumns) if i != new], [w for i, w in enumerate(words) if i != new])
             ask('saved: the other headings', [book['Sheet'][c].value for i, c in enumerate(heads[name]) if i != new], [w for i, w in enumerate(words) if i != new])
             continue
@@ -367,10 +372,10 @@ def agreed(ask, a, b, tables, formulas, free, new=None):
     ask('saved: the formulas', [book[s][c].value for s, c in texts], list(texts.values()))
 
 
-def at_the_heading(ask):
+def at_the_heading(ask, style=None):
     """A puts a whole column in exactly where the heading stands, inside the table; B, who has not heard of it, gives that heading another word. (Not the
     other way round: by the server's code, compareExcelBlock, a column cannot be put in over a cell that a colleague has locked.)"""
-    listed()
+    listed(style=style)
     a, b = Person('A'), Person('B')
     t.CLOSED.extend((a, b))
     b.deaf = b.slow = True                                    # slow too: on a real line B's wish to save is never answered before A's column is there
@@ -381,6 +386,7 @@ def at_the_heading(ask):
     ask('the column was on its way', b.hear() > 0, True)
     ask('the word was on its way', b.arrive() > 0, True)
     new = a.read('Sheet', ['D4'])[0]
+    ask('the new heading has a word', new != '', True)
     agreed(ask, a, b, {'Data': ('B4:E13', ['No', 'Name', new, 'City'])}, {('Sheet', 'I20'): ('=COUNTA(Data[City])', '8')}, ('Sheet', 'I25', 'City'), new=2)
 
 
@@ -536,6 +542,71 @@ def moved_and_renamed(inside):
     return steps
 
 
+MEDIUM, NAMELESS = TableStyleInfo(name='TableStyleMedium2', showRowStripes=True), TableStyleInfo(showRowStripes=True)
+TO_THE_LEFT, TO_THE_RIGHT = (t.table('asc_insert', 'InsertOptions.InsertTableCol' + side) for side in ('Left', 'Right'))
+HEADING_ROW = '()=>{for(const on of [false,true])Asc.editor.asc_changeFormatTableInfo("Data",Asc.c_oAscChangeTableStyleInfo.rowHeader,on)}'
+
+
+def pasted_empty(a):
+    for cell, key in (('F2', 'Control+c'), ('D4', 'Control+v')):
+        a.go(cell)
+        a.p.keyboard.press(key)
+        a.p.wait_for_timeout(2500)
+
+
+def emptied(a):
+    a.go('D4')
+    a.p.keyboard.press('Delete')
+    a.p.wait_for_timeout(2500)
+
+
+def back_and_again(a):
+    a.at('D1', COLUMN)
+    a.undo()
+    a.redo()
+
+
+def headings(name, do, columns, style=None, blank=False):
+    """One person. After it: does every heading of the table have a word, on the page and in the saved file, the one its column has in the table? The file is
+    kept, so that Excel itself can be asked."""
+    def steps(ask):
+        listed(style=style, blank=blank)
+        a = Person('A')
+        t.CLOSED.append(a)
+        a.p.bring_to_front()
+        do(a)
+        read = lambda: a.f.evaluate("()=>{const x=Asc.editor.getJsApi().GetActiveSheet(),o={};for(const r of ['3','4','5'])for(const c of 'BCDEF')o[c+r]=String(x.GetRange(c+r).GetValue());return o}")
+        page = read()
+        t.saved()
+        if os.environ.get('KEEP_DIR'):
+            os.makedirs(os.environ['KEEP_DIR'], exist_ok=True)
+            open(os.path.join(os.environ['KEEP_DIR'], re.sub(r'\W+', '-', name) + '.xlsx'), 'wb').write(t.FILE['data'])
+        s = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))['Sheet']
+        data = s.tables['Data']
+        names, cells = [c.name for c in data.tableColumns], s[data.ref][0]
+        ask('NOTE the table in the file, its columns', (data.ref, names), None)
+        ask('so many columns', len(names), columns)
+        ask('saved: the headings in the cells', [c.value for c in cells], names)
+        ask(('NOTE ' if blank else '') + 'the headings on the page', [page.get(c.coordinate) for c in cells], names)
+        total = [one for row in s.iter_rows() for one in row if str(one.value).startswith('=COUNTA(')]
+        ask('saved: the formula beside the table', [one.value for one in total], [f'=COUNTA(Data[{names[-2 if name.endswith("right of the last") else -1]}])'])
+    return steps
+
+
+HEADINGS = {name: headings(name, do, columns, **more) for name, do, columns, more in [
+    (f'{what}{", " + word if word else ""}', do, columns, {'style': style})
+    for style, word, only in ((None, '', None), (MEDIUM, 'the table has a style', ('D1', 'D5', 'keys')), (NAMELESS, 'the style has no name', ('D1',)))
+    for key, what, do, columns in (
+        ('B1', 'a sheet column put in before the first heading', lambda a: a.at('B1', COLUMN), 3), ('C1', 'a sheet column put in before the middle heading', lambda a: a.at('C1', COLUMN), 4),
+        ('D1', 'a sheet column put in before the last heading', lambda a: a.at('D1', COLUMN), 4), ('B5', 'a table column put in before the first', lambda a: a.at('B5', TO_THE_LEFT), 4),
+        ('C5', 'a table column put in before the middle one', lambda a: a.at('C5', TO_THE_LEFT), 4), ('D5', 'a table column put in before the last', lambda a: a.at('D5', TO_THE_LEFT), 4),
+        ('D5R', 'a table column put in right of the last', lambda a: a.at('D5', TO_THE_RIGHT), 4), ('keys', 'the last heading emptied with Delete', emptied, 3),
+        ('keys', 'an empty cell pasted over the last heading', pasted_empty, 3), ('row', 'the heading row switched off and on', lambda a: a.at('B5', HEADING_ROW), 3),
+        ('back', 'a sheet column put in before the last heading, Undo, Redo', back_and_again, 4))
+    if only is None or key in only]}
+HEADINGS['a file whose last heading is empty already, a word typed elsewhere'] = headings('a file whose last heading is empty already', lambda a: a.type('H2', 'x'), 3, blank=True)
+
+
 def counted(ask):
     """Does the heading count along where the file spells the heading row out (OFFICE-20)?"""
     for spelled in (None, 1):
@@ -572,6 +643,7 @@ t.PARTS.update({
     'renamed': {**{f'a {change} gets another word, a {what} put in before the table, {words} first': renamed(change, what, first) for change in ('heading', 'total')
                 for what in ('row', 'column') for first, words in ((what, 'the ' + what), ('word', 'the word'))},
                 'a heading gets another word, a column put in exactly there': at_the_heading,
+                'the same, and the table has a style': lambda ask: at_the_heading(ask, MEDIUM),
                 'two tables side by side, a heading of the second gets another word, a column put in before both': side_by_side,
                 'a heading gets another word, a column put in before the table, both look at another sheet': not_open,
                 'a heading gets another word, a column put in before the table, undo as soon as the word is sent': undone_at_once},
@@ -582,6 +654,7 @@ t.PARTS.update({
               'one column put in before the table, Undo, Redo, the formula typed anew': moved_and_back,
               'one column put in before the table, its first heading gets another word': moved_and_renamed(False),
               'one column put in inside the table, its first heading gets another word': moved_and_renamed(True)},
+    'headings': HEADINGS,
     'counted': {'the heading row spelled out, or not': counted, 'a new table in the saved file': new_table},
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),

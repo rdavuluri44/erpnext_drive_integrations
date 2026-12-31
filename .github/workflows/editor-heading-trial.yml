@@ -28,15 +28,15 @@ jobs:
           echo "$(jq -r .compiler.sha256 $LOCK)  $RUNNER_TEMP/compiler.tgz" | sha256sum -c -
           tar xzf "$RUNNER_TEMP/compiler.tgz" -C "$RUNNER_TEMP" package/compiler.jar
           echo "COMPILER_JAR=$RUNNER_TEMP/package/compiler.jar" >> "$GITHUB_ENV"
-      - name: Our build without and with this repair
+      - name: Our build with the repairs
         run: |
           BUILD=integrations/onlyoffice/source/build_cell.py; SOURCE=integrations/onlyoffice/source
           IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
           docker pull -q "$IMAGE"; docker create --name own "$IMAGE" > /dev/null
           mkdir "$RUNNER_TEMP/own" "$RUNNER_TEMP/kits"
           for f in sdk-all-min.js sdk-all.js; do docker cp -q "own:/var/www/onlyoffice/documentserver/sdkjs/cell/$f" "$RUNNER_TEMP/own/"; done
-          for kit in without ours; do
-            PATCHES=(); for p in $SOURCE/*.patch; do [ $kit = without ] && [[ $p = */46-* ]] || PATCHES+=("$p"); done
+          for kit in ours; do
+            PATCHES=(); for p in $SOURCE/*.patch; do PATCHES+=("$p"); done
             echo "$kit: ${PATCHES[*]}"
             git -C "$RUNNER_TEMP/sdkjs" checkout -q -- . && git -C "$RUNNER_TEMP/sdkjs" clean -qfd
             python3 $BUILD build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built-$kit" "${PATCHES[@]}"
@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{way: image, part: renamed}, {way: ours, part: renamed}]
+        include: [{way: image, part: headings}, {way: ours, part: headings}, {way: ours, part: renamed}]
     env:
       WAY: ${{ matrix.way }}
       PART: ${{ matrix.part }}
@@ -77,7 +77,7 @@ jobs:
       - name: Trial
         run: |
           IN=integrations/onlyoffice; PY="$RUNNER_TEMP/page/bin/python -u"
-          mkdir -p out; KEEP="out/at-heading-$WAY.xlsx" $PY $IN/faults.py --kit "$RUNNER_TEMP/kits/ours" try "$WAY" "$PART"          # as the joined trial does it; red when a case is wrong with ours
+          mkdir -p out; export KEEP_DIR="out/headings-$WAY"; KEEP="out/at-heading-$WAY.xlsx" $PY $IN/faults.py --kit "$RUNNER_TEMP/kits/ours" try "$WAY" "$PART"          # as the joined trial does it; red when a case is wrong with ours
       - name: What the server noted
         if: always()
         run: |
@@ -89,4 +89,5 @@ jobs:
           path: |
             out/*.json
             out/*.xlsx
+            out/headings-*/*.xlsx
           retention-days: 5
