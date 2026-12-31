@@ -17,12 +17,13 @@
 #   btpc.sh kiosk                    the kiosk started again (the browser starts with the state as it is now)
 #   btpc.sh paired                   the devices BlueZ has paired; none is this run's baseline (no phone takes part, and
 #                                    phone sign-in pairs nothing: it scans, then goes over the internet)
-#   btpc.sh check WHEN LABEL         the pairable check (31 December 2026), read over D-Bus with no agent of its own:
-#                                    idle     no prompt: Pairable no, Discoverable no, no paired devices (else FAIL)
-#                                    prompt   a prompt open: Discoverable no (else FAIL); Pairable recorded, not failed
-#                                             (the browser may register its own agent while its prompt is open)
-#                                    closed   a few seconds after the prompt closed: Pairable no again (else FAIL)
-#                                    no adapter: NOT RUN
+#   btpc.sh check WHEN LABEL         reads the adapter's Pairable, Discoverable and Connectable over D-Bus (busctl) and
+#                                    its paired devices; one CHECK line. FAIL rules (a value counts only when read false):
+#                                    idle     no prompt: Pairable, Discoverable or Connectable not false, or a paired device
+#                                    prompt   a prompt open: Discoverable or Connectable not false (Pairable recorded)
+#                                    closed   a few seconds after the prompt closed: Pairable or Connectable not false
+#                                    no adapter: NOT RUN. For the unit test: BT_SYS (default /sys/class/bluetooth) and
+#                                    BT_CLOSED_WAIT (seconds, default 4)
 #   btpc.sh control                  the check's control: a default agent registered on purpose (bluetoothctl's own),
 #                                    Pairable read (yes expected), the agent ended, read again (no expected)
 #   btpc.sh pairable                 the adapter's Pairable and Discoverable as BlueZ reports them (read over D-Bus,
@@ -197,19 +198,20 @@ paired)
   ;;
 check)
   when=$2 label=$3
-  a=$(ls /sys/class/bluetooth 2>/dev/null | grep -m1 -E '^hci[0-9]+$')
+  case "$when" in idle|prompt|closed) ;; *) echo "check: idle, prompt or closed"; exit 2 ;; esac
+  a=$(ls "${BT_SYS:-/sys/class/bluetooth}" 2>/dev/null | grep -m1 -E '^hci[0-9]+$')
   [ -n "$a" ] || { echo "CHECK $when $label: no adapter: NOT RUN"; exit 0; }
-  [ "$when" = closed ] && sleep 4
-  pr=$(busctl get-property org.bluez /org/bluez/$a org.bluez.Adapter1 Pairable 2>&1 | awk '{print $2}')
-  di=$(busctl get-property org.bluez /org/bluez/$a org.bluez.Adapter1 Discoverable 2>&1 | awk '{print $2}')
+  [ "$when" = closed ] && sleep "${BT_CLOSED_WAIT:-4}"
+  rd() { local x; x=$(busctl get-property org.bluez /org/bluez/$a org.bluez.Adapter1 "$1" 2>/dev/null | awk '$1 == "b" {print $2}')
+         case "$x" in true|false) echo "$x" ;; *) echo unreadable ;; esac; }
+  pr=$(rd Pairable); di=$(rd Discoverable); co=$(rd Connectable)
   pd=$(bluetoothctl --timeout 3 devices Paired 2>&1 | grep -c '^Device ')
   case "$when" in
-    idle)   [ "$pr" = false ] && [ "$di" = false ] && [ "$pd" = 0 ] && v=PASS || v=FAIL ;;
-    prompt) [ "$di" = false ] && v="PASS (Pairable recorded: $pr)" || v=FAIL ;;
-    closed) [ "$pr" = false ] && v=PASS || v=FAIL ;;
-    *) echo "check: idle, prompt or closed"; exit 2 ;;
+    idle)   [ "$pr" = false ] && [ "$di" = false ] && [ "$co" = false ] && [ "$pd" = 0 ] && v=PASS || v=FAIL ;;
+    prompt) [ "$di" = false ] && [ "$co" = false ] && v="PASS (Pairable recorded: $pr)" || v=FAIL ;;
+    closed) [ "$pr" = false ] && [ "$co" = false ] && v=PASS || v=FAIL ;;
   esac
-  echo "CHECK $when $label: pairable=${pr:-?} discoverable=${di:-?} paired=$pd$([ "$pd" = 0 ] && echo ' (baseline)'): $v"
+  echo "CHECK $when $label: pairable=$pr discoverable=$di connectable=$co paired=$pd$([ "$pd" = 0 ] && echo ' (baseline)'): $v"
   ;;
 pairable)
   for a in /sys/class/bluetooth/hci*; do
@@ -252,5 +254,5 @@ conftry)
   echo "the image's settings file back: $(grep -c '^Pairable' /etc/bluetooth/main.conf) Pairable lines"
   bash "$0" pairable | head -2
   ;;
-*) sed -n 2,35p "$0" ;;
+*) sed -n 2,36p "$0" ;;
 esac

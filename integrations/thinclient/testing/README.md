@@ -193,7 +193,9 @@ repository), and lists whether the image's Bluetooth and passkey files equal the
 the kernel's `hci_vhci` with `btvirt`; powered off by BlueZ; its radio switch blocked; powered off with the kiosk started
 again) the stand-in Desk and a stand-in site ask `PublicKeyCredential.getClientCapabilities()`, then make a passkey and
 use one; each prompt is photographed and read (`shots/bt-STATE-WINDOW-make.png` and its `.txt`), with BlueZ's state
-while it is up, and the page cancels its own request. Two desks sharing one adapter cannot run here (a desk is a third
+while it is up, and the page cancels its own request. At set points `bt/btpc.sh check` reads the adapter's
+Pairable, Discoverable and Connectable and its paired devices (the points and FAIL rules are in the scripts' headers;
+`--part checks` runs only these readings). Two desks sharing one adapter cannot run here (a desk is a third
 level of virtualisation). It drives the PC with `tcend_try.py`, `tcend_pc.py` and `tcbrowser_pc.py` of the dialogs
 branch (`--tools`), as the sound run.
 

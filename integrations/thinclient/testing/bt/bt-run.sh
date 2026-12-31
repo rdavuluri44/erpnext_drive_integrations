@@ -5,8 +5,8 @@
 # PublicKeyCredential.getClientCapabilities(), then make a passkey and use one; every prompt is photographed and read.
 #
 #   bt-run.sh --config tc.conf --work DIR --stick VERSION_TEST_DIR --tools TESTING_DIR_WITH_TCEND_TRY --btvirt FILE \
-#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks|rest] [--box NAME] \
-#             [--mem MB] [--mem-wait SECONDS] [--pc-mem MB]
+#             --build-lock FILE --vm-lock FILE [--queue REGEX] [--since EPOCH] [--part states|clicks|rest|checks] \
+#             [--box NAME] [--mem MB] [--mem-wait SECONDS] [--pc-mem MB]
 #
 #   States: a  no Bluetooth adapter (the virtual PC has none)
 #           b  a virtual adapter (hci_vhci with BlueZ's btvirt), powered on by BlueZ and the image's radio switch step
@@ -23,21 +23,26 @@
 #           and c2 the prompt opens on the list, and after the click the "Turn on Bluetooth?" step is pressed too, so
 #           c1 shows the click leading to the QR sheet with the adapter on. Each PHONE line says its expected result:
 #           c1 QR sheet yes; c2 no (the browser's "Turn on" cannot lift a software block on the radio switch).
-#   The pairable check (31 December 2026, review): after the adapter comes up and at the end with no prompt (Pairable
-#           no, Discoverable no, no paired devices), with each prompt open (Discoverable no; Pairable recorded), and a
-#           few seconds after each prompt closes (Pairable no again): CHECK lines, counted in a CHECKS line at the end.
-#           No paired devices is the baseline here: no phone takes part. A control first proves the check can see a
-#           "yes": a default agent registered on purpose (Pairable yes), then ended (no). Then the one case that could
-#           turn pairing on: BlueZ started again with a prompt open, read, the prompt closed, read again. The CHECKS
-#           line also counts checks with no adapter (NOT RUN) and NOT PROOF lines; a FAIL makes the run end 1.
+#   The checks (31 December 2026, review): btpc.sh check reads Pairable, Discoverable, Connectable and the paired
+#           devices at these points: after the adapter comes up and at the end with no prompt (idle), with each prompt
+#           open (prompt), and a few seconds after each prompt closes (closed). FAIL rules: idle, any of the three not
+#           false or a paired device; prompt, Discoverable or Connectable not false (Pairable recorded); closed,
+#           Pairable or Connectable not false. No paired devices is the baseline: no phone takes part. The control
+#           reads Pairable with bluetoothctl's default agent registered (yes expected) and after it ended (no
+#           expected). Case r reads prompt, closed and idle around a BlueZ restart with a prompt open. The CHECKS line
+#           counts PASS, FAIL and NOT RUN (no adapter) CHECK lines, prompt readings with Pairable yes, readings with
+#           Connectable yes, PHONE lines and NOT PROOF lines; a FAIL makes the run end 1.
 #           A PHONE "QR sheet: no" counts only when the picture shows "Turn on Bluetooth?" (else NOT PROOF: the
 #           click may have missed).
 #   Host memory around each click (31 December 2026: twice the build machine lost about 470 MB within 20 s of c2's
 #           "Turn on"): from the click until 30 s after it, every 2 s a HOSTMEM line with the host's available memory
-#           and its 8 largest processes by resident memory ("*" marks a process of this run's PC container), and one
+#           and its 8 largest processes by resident memory (pid, user, command line; "*" marks a process of this run's
+#           PC container), and one
 #           more line just before the screen is read, after a 2 s pause, so a drop before the reading is told apart.
 #   --part rest (31 December 2026): only what runs 5 and 6 did not reach before the build machine's memory floor: the
 #           adapter up, c1's Web window "Use a phone or tablet" click, all of c2, the end readings and the CHECKS line.
+#   --part checks (31 December 2026): only the checks, for a short run: the adapter up (idle), one Desk passkey use
+#           prompt (prompt, closed), the adapter powered off and on again (idle each), the CHECKS line.
 #   --pc-mem MB: the virtual PC's memory (default the driver's, 3072 MB for two Chromiums). The host backs all of it
 #           once the guest has touched it, about 20 minutes in; the guest's own memory and its out-of-memory kills are
 #           read at each state (btpc.sh mem).
@@ -70,7 +75,7 @@ while [ $# -gt 0 ]; do
 done
 for v in CONF WORK STICK TOOLS BTVIRT BLOCK VLOCK; do [ -n "${!v}" ] || { sed -n 7,10p "$0"; exit 2; }; done
 case "$MEM$MEMWAIT$PCMEM" in *[!0-9]*) sed -n 7,10p "$0"; exit 2 ;; esac
-case "$PART" in states|clicks|rest) ;; *) sed -n 7,10p "$0"; exit 2 ;; esac
+case "$PART" in states|clicks|rest|checks) ;; *) sed -n 7,10p "$0"; exit 2 ;; esac
 mkdir -p "$WORK"
 LOG=$WORK/bt-$(date -u +%m%dT%H%M).log
 exec > "$LOG" 2>&1
@@ -108,8 +113,9 @@ S() { $T sh "$*"; }
 hostmem() {   # one HOSTMEM line: LABEL
   local mine top
   mine=" $(docker top "$BOX" -eo pid 2>/dev/null | tail -n +2 | tr '\n' ' ') "
-  top=$(ps -eo pid=,rss=,comm= --sort=-rss | head -8 | while read -r pid rss comm; do
-          case "$mine" in *" $pid "*) m='*' ;; *) m= ;; esac; printf '%s%s %s %d MB; ' "$m" "$comm" "$pid" $((rss / 1024)); done)
+  top=$(ps -eo pid=,user=,rss=,args= --sort=-rss | head -8 | while read -r pid user rss args; do
+          case "$mine" in *" $pid "*) m='*' ;; *) m= ;; esac
+          printf '%s%s %s %s %d MB; ' "$m" "$pid" "$user" "$(echo "$args" | cut -c1-70)" $((rss / 1024)); done)
   echo "HOSTMEM $(date -u +%T) $1: available $(awk '/MemAvailable/ {print int($2 / 1024)}' /proc/meminfo) MB; top: $top"
 }
 memwatch() {  # in the background: a HOSTMEM line every 2 s for 30 s: LABEL
@@ -296,14 +302,29 @@ end_readings() {
   S "$D conftry"
   say "PAIRABLE: the kiosk stopped (its browser gone)"
   S "systemctl stop thinclient-kiosk; sleep 3"; S "$D pairable"; S "$D check idle kiosk-stopped"
+  checks_line
+}
+checks_line() {   # the CHECKS line; FAILS from CHECK and PHONE FAIL lines
   local cp cf cn np pp pf
   cp=$(grep -c '^CHECK .*: PASS' "$LOG"); cf=$(grep -c '^CHECK .*: FAIL' "$LOG"); cn=$(grep -c '^CHECK .*: NOT RUN' "$LOG")
   np=$(grep -c '^== .*NOT PROOF' "$LOG"); pp=$(grep -c '^== .* PHONE .*: PASS' "$LOG"); pf=$(grep -c '^== .* PHONE .*: FAIL' "$LOG")
-  say "CHECKS: $cp PASS, $cf FAIL, $cn NOT RUN (no adapter); prompt readings with Pairable yes: $(grep -c '^CHECK prompt .*Pairable recorded: true' "$LOG") of $(grep -c '^CHECK prompt ' "$LOG"); PHONE: $pp PASS, $pf FAIL; NOT PROOF lines: $np"
+  say "CHECKS: $cp PASS, $cf FAIL, $cn NOT RUN (no adapter); prompt readings with Pairable yes: $(grep -c '^CHECK prompt .*Pairable recorded: true' "$LOG") of $(grep -c '^CHECK prompt ' "$LOG"); readings with Connectable yes: $(grep -c '^CHECK .*connectable=true' "$LOG"); PHONE: $pp PASS, $pf FAIL; NOT PROOF lines: $np"
   FAILS=$((cf + pf))
 }
 FAILS=0
 ending() { say "done ($FAILS FAIL)"; [ "$FAILS" = 0 ] && exit 0; exit 1; }
+
+if [ "$PART" = checks ]; then
+  say "STATE b: a virtual adapter, both browsers started after it (part checks)"
+  adapter_up
+  ask b desk 9223 desk.tcdesk.example use
+  say "STATE c1: powered off by BlueZ (part checks)"
+  S "$D poweroff"; sleep 2; S "$D check idle c1-off"
+  S "$D poweron"; sleep 2; S "$D check idle b-on-again"
+  S "$D mem"
+  checks_line
+  ending
+fi
 
 if [ "$PART" = rest ]; then
   say "STATE b: a virtual adapter, both browsers started after it (part rest: no b cases)"
