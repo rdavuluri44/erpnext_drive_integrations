@@ -231,8 +231,8 @@ define([
 
 
                     if ( !Common.Utils.isIE ) {
-                        if ( /^https?:\/\//.test('{{HELP_CENTER_WEB_DE}}') ) {
-                            const _url_obj = new URL('{{HELP_CENTER_WEB_DE}}');
+                        if ( /^https?:\/\//.test('https://helpcenter.onlyoffice.com/userguides/docs-de.aspx') ) {
+                            const _url_obj = new URL('https://helpcenter.onlyoffice.com/userguides/docs-de.aspx');
                             if ( !!_url_obj.searchParams )
                                 _url_obj.searchParams.set('lang', Common.Locale.getCurrentLanguage());
 
@@ -400,12 +400,12 @@ define([
                     });
                 }
 
-                me.defaultTitleText = '{{APP_TITLE_TEXT}}';
-                me.warnNoLicense  = (me.warnNoLicense || '').replace(/%1/g, '{{COMPANY_NAME}}');
-                me.warnNoResources  = (me.warnNoResources || '').replace(/%1/g, '{{COMPANY_NAME}}');
-                me.warnNoLicenseUsers = (me.warnNoLicenseUsers || '').replace(/%1/g, '{{COMPANY_NAME}}');
-                me.textNoLicenseTitle = (me.textNoLicenseTitle || '').replace(/%1/g, '{{COMPANY_NAME}}');
-                me.textNoResourcesTitle = (me.textNoResourcesTitle || '').replace(/%1/g, '{{COMPANY_NAME}}');
+                me.defaultTitleText = 'ONLYOFFICE';
+                me.warnNoLicense  = (me.warnNoLicense || '').replace(/%1/g, 'ONLYOFFICE');
+                me.warnNoResources  = (me.warnNoResources || '').replace(/%1/g, 'ONLYOFFICE');
+                me.warnNoLicenseUsers = (me.warnNoLicenseUsers || '').replace(/%1/g, 'ONLYOFFICE');
+                me.textNoLicenseTitle = (me.textNoLicenseTitle || '').replace(/%1/g, 'ONLYOFFICE');
+                me.textNoResourcesTitle = (me.textNoResourcesTitle || '').replace(/%1/g, 'ONLYOFFICE');
             },
 
             loadConfig: function(data) {
@@ -1021,7 +1021,7 @@ define([
             },
 
             onSuggest: function() {
-                window.open('{{SUGGEST_URL}}', "_blank");
+                window.open('https://community.onlyoffice.com/c/suggestions/', "_blank");
             },
 
             closeEditor: function() {
@@ -1646,9 +1646,9 @@ define([
                         primary: primary,
                         callback: function(btn) {
                             if (btn == 'buynow')
-                                window.open('{{PUBLISHER_URL}}', "_blank");
+                                window.open('https://www.onlyoffice.com', "_blank");
                             else if (btn == 'contact')
-                                window.open('mailto:{{SALES_EMAIL}}', "_blank");
+                                window.open('mailto:sales@onlyoffice.com', "_blank");
                         }
                     });
                 } else if (!this.appOptions.isDesktopApp && !this.appOptions.canBrandingExt &&
@@ -1661,7 +1661,7 @@ define([
                         primary: 'contact',
                         callback: function(btn) {
                             if (btn == 'contact')
-                                window.open('mailto:{{SALES_EMAIL}}', "_blank");
+                                window.open('mailto:sales@onlyoffice.com', "_blank");
                         }
                     });
                 }

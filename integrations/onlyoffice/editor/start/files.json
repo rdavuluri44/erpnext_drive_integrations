@@ -34,12 +34,12 @@
       "ours": "35f6e955210af3104349ee7a6fe5eb76f77c0617d572c9af742198cb03e84eeb"
     },
     "documenteditor/main/app/controller/Main.js": {
-      "image": "21b098f24e3542909b0e32600be8b94d8a261e3beddee2ccb21dec47643b948f",
-      "ours": "19bf6cc06ac1383539fcff06f78d31e84f935b69869993389cae6612cab3516b"
+      "image": "ecbad0538b6aa663f86f541161ead108e884099dd0cb5fa99e340795917d0aa1",
+      "ours": "06659c487f4b39be22b3fc039c4a59cb0171c993affeb06eba73fe12f34b6de3"
     },
     "presentationeditor/main/app/controller/Main.js": {
-      "image": "f9c5d2dfe010a1c7ba6da7b48c1b685f2136f64813571edebda2c1f5dd7106de",
-      "ours": "9e0a945d6c0e357e88cc5bd0fea112d9f688e404e39142a0b5fdc48fdd8ceee7"
+      "image": "5de1d720c0e2d19fe315bdb35d6bd4d73daa58a41350566df746e90655e28841",
+      "ours": "763ed32f3d9908d8f45314ccd9a375fd17773a6ab097f1f865efdc943b6eaffd"
     }
   }
 }

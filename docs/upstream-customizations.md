@@ -4097,10 +4097,11 @@ on the pinned image 26 November 2026).
 - **Taken into use** by the same `use.py`, after the spreadsheet script: all ten or none, with the packed copies for browsers. The image's own stay beside them. A stop half-way is put right at the next start. If one of the
   ten is not the file we made ours from, none is changed; the spreadsheet script does not depend on them. `use.py --check` says when the image's own run. `tools/prepare_runtime.py` refuses a
   revision without them, with another checksum, made for another image, or with a file too many.
-- **The browser's cache:** the image puts a new mark into the scripts' address at each start, to the minute, so browsers fetch ours after a release. A page that is still open can hold some old files and some new
+- **The browser's cache:** the editor's own service worker keeps the scripts one by one, under a name with the mark of the editor's start; the mark is also in their address and is a new one at each start, to the
+  minute, so browsers fetch ours after a release. A page that is still open can hold some old files and some new
   ones: tried in Node in all four editors, with a random part of the ten files ours. None failed more often than the image's own, and all ten together never failed, also with each script as the last one. Only loading the page again gives a person all of ours.
 - **Upgrade:** **drop our files when a release has the entries.** With every new image: 1. does it have ONLYOFFICE's web-apps pull request 3228, or the names in another way? Take those files out of `start_files.py`.
-  2. `start_files.py make` with the new image's `web-apps/apps` for the rest; it stops when a list is not the one it knows. 3. `start_trial.py` on the plain image and on ours.
+  2. `start_files.py make` with the new image's own `web-apps/apps` for the rest (not the public source: the image has names and addresses filled in); it stops when a list is not the one it knows. 3. `start_trial.py` on the plain image and on ours.
 - **Tests:** `tests/test_onlyoffice_built_script.py`; `source/swap_trial.sh` in the image; `integrations/onlyoffice/start_trial.py` with all four editors in Chrome.
 - **Upstream:** their issues 3822 (our comment of 31 December 2026) and 3815, web-apps pull request 3228 (not merged; it names five of the files; five more are needed for all four editors).
   **Workaround to retire:** yes, the whole entry.
