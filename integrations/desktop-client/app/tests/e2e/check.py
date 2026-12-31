@@ -2712,7 +2712,7 @@ def front_facts(wc):
                 again = bool(until(lambda: front() == wc.window, 2))
             print("CLICK after", wait, "s at", (x, y), "on", at, "->", got[1], "second:", again, "front", who(front()), "messages", main.run("it.seen.map(m => m.slice())"), flush=True)
     stack("end")
-    desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\\"position:fixed;left:600px;top:20px;width:200px;height:40px\\">'); 0")
+    desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
 
     def clear():
         for _ in range(5):
