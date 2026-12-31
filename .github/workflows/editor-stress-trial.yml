@@ -55,9 +55,12 @@ jobs:
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
           docker run -d --name editor -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true "$IMAGE"
-          for i in $(seq 90); do [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done; sleep 40
+          for i in $(seq 90); do [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
+          # the image starts its services twice; a file opened in between is closed again
+          for i in $(seq 50); do [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
+          docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log || true; sleep 30
       - name: The steps
-        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/${{ matrix.script }}.py'
+        run: 'for i in 1 2 3; do "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/${{ matrix.script }}.py; done'
   trial:
     if: ${{ !inputs.untouched }}
     runs-on: ubuntu-24.04

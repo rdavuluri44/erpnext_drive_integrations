@@ -87,8 +87,9 @@ def saved():
     for i in range(120):
         if FILE['version'] != version: break
         time.sleep(1)
+    else: return 'not known, it was not saved'
     s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
-    return [r for r in range(1, 21) if s.cell(r, 6).value == 'word']
+    return ' '.join(str(r) for r in range(1, 21) if s.cell(r, 6).value == 'word') or 'none'
 
 ENTIRE = '()=>{Asc.editor.asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteRows)}'                          # right-click > Delete > Entire row
 for chosen, typed, late, right in (('A5', 'F9', False, 9), ('A2:A8', 'F10', True, 6)):
