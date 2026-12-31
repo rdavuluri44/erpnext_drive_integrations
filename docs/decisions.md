@@ -13,7 +13,8 @@ discussion that led to a decision is not repeated here.
 - **The HR Head is told at noon** what is still open: `attendance_closing_head_hour` has the default 12 instead of 20; its range stays 12 to 23.
 - **The two hours cannot contradict each other:** the morning ends at 11 and the HR Head's hour begins at 12. Alternative: a check between the two when they are saved; not needed
   while the ranges do not meet.
-- **A list made at noon or later** (a night shift that ends at 10:00 or later, a server that was down) is told of at noon of the day after it was made. Alternative: at once; HR would have had no time.
+- **A list made at noon or later** (a night shift that ends after 9:45, as the job runs every 15 minutes; a server that was down) is told of at noon of the day after it was made. Alternative: at once; HR would have had no time.
+  One made shortly before noon is told of at noon all the same: HR's time is short then.
 - **The daily look at earlier days waits for the morning too.** It ran after midnight, and told HR at night of whoever it added.
 - **Noon closes nothing:** HR may still enter a day until payroll is done; from noon on the HR Head knows of it.
 - **Every day of the week:** Saturday is listed on Sunday morning, also where Sunday is a day off.

@@ -19,7 +19,7 @@ Nobody stays without attendance: for every worker without a mark, HR finds out w
 ## When
 
 Every morning, for the day before, day and night shift together. The list is ready at 9:00, or two hours after the end of a night shift that ends later than 7:00.
-Settle it **by noon**: what is still open then goes to the HR Head. Both hours can be changed in Phone App Settings.
+Settle it **by noon**: what is still open then goes to the HR Head. After a late night shift the time until noon can be short. Both hours can be changed in Phone App Settings.
 
 ## Steps
 

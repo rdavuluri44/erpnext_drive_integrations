@@ -493,7 +493,7 @@
    "label": "Hours after a site's last shift ends until its list is made",
    "fieldtype": "Int",
    "default": "2",
-   "description": "Default 2; allowed 0 to 12. A site without a shift: after midnight; never before the hour of the morning below."
+   "description": "Default 2; allowed 0 to 12. The list never comes before the morning hour below."
   },
   {
    "fieldname": "attendance_closing_from_hour",

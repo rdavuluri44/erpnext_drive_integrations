@@ -158,7 +158,7 @@ SETTINGS = (
     Setting('attendance_closing', 'yes', 'yes_no', 'List the people without attendance every day',
             'the next morning; no: nothing new is listed and nobody is told, the lists there stay', phone=False),
     Setting('attendance_closing_hours', 2, 'number', "Hours after a site's last shift ends until its list is made",
-            'a site without a shift: after midnight; never before the hour of the morning below', 0, 12, phone=False),
+            'the list never comes before the morning hour below', 0, 12, phone=False),
     # Owner, 30 December 2026: the list in the morning, the day closed by noon. The morning ends at 11 and the HR Head's hour
     # begins at 12, so the two can never stand the wrong way round (tests/test_attendance_closing.py).
     Setting('attendance_closing_from_hour', 9, 'number', 'Hour of the next morning from which the list is made',

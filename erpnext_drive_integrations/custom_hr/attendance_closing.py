@@ -2,7 +2,8 @@
 `docs/guides/field-attendance.md`, the SOP `docs/sop/daily-attendance-closing.md`.
 
 The next morning (`attendance_closing_from_hour`), and not before a site's last shift is over for
-`attendance_closing_hours`, `run` (every 15 minutes) lists everybody who should have worked that day and has no attendance, one **Field Missing Attendance** per person and day; approved leave, holidays and
+`attendance_closing_hours`, `run` (every 15 minutes) lists everybody who should have worked that day and has no
+attendance, one **Field Missing Attendance** per person and day; approved leave, holidays and
 days off are left out. HR settles each one the next day (`enter`), with a reason, until payroll; a project manager only
 looks. The machine marks nobody absent. What a person's day is now is read again at every look, so a row follows a mark
 that is approved, a leave that is decided and a day HR cancels. A mark that arrives after HR entered the day (`late`) is
@@ -656,7 +657,8 @@ def run():
     _saved(lambda: _not_made(late if fine else None))
     recent = getdate(now) - datetime.timedelta(days=rules.SETTLED_DAYS)
     today, (looked, _bar, reached) = str(getdate(now)), (frappe.db.get_default(LOOKED) or '').partition('|')
-    # Once a day, in the morning too: whoever it adds to an earlier day is told of then, never at night.
+    # The daily look runs in the morning too, so whoever it adds to an earlier day is not told of at night. (A leave or
+    # an attendance that is cancelled is looked at at once, at any hour: `look_at`.)
     daily = now.hour >= from_hour and (looked != today or bool(reached))
     # The open rows of the last month; once a day all of them.
     rows, where = {}, {'state': OPEN} if daily else {'state': OPEN, 'attendance_date': ['>=', recent]}

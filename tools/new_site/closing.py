@@ -414,6 +414,35 @@ class Trial:
                         'except Exception as wrong:\n    state = "refused: " + str(wrong)\nout(state)')
         self.check('(broken) without the late mark, a mark after HR would wait for the project manager', said != 'Cancelled', said)
 
+    def over_the_update(self):
+        """A list made the evening before by the rule of before, with 20 stored; then the update: one list, one notice, at the hour it was given."""
+        day = self.today() + datetime.timedelta(days=2)
+        after, a, said = day + datetime.timedelta(days=1), self.made['sites']['a'], day.strftime('%d-%b').lower()
+        told = lambda reason, user: len([1 for u, text, at in self.told(reason) if u == user and at == a and said in text.lower()])
+        stored = 'frappe.db.get_single_value("Phone App Settings", "attendance_closing_head_hour")'
+        evening = self.run('second = frappe.db.get_value("Field Site", S["a"], "night_shift")\nfrappe.db.set_value("Field Site", S["a"], "night_shift", None, update_modified=False)\n'
+                           'frappe.db.set_single_value("Phone App Settings", "attendance_closing_head_hour", 20); out(second)')
+        self.run('closing.rules.closes_at = lambda day, shifts, hours, from_hour: closing.rules.day_ends(day, shifts) + datetime.timedelta(hours=hours)\n'
+                 f'clock("{day} 18:00:00"); closing.run(); out(1)')
+        self.run(f'frappe.db.set_value("Field Site", S["a"], "night_shift", {evening!r}, update_modified=False); out(1)')
+        look = lambda: self.run(f'out([[str(c.closed_at)[:19], str(c.head_due_at)[:19]] for c in frappe.get_all("Field Day Closing", filters={{"attendance_date": "{day}", "site": S["a"]}}, '
+                                'fields=["closed_at", "head_due_at"], limit=0)])')
+        rows = lambda: self.run(f'out(frappe.db.count("Field Missing Attendance", {{"attendance_date": "{day}", "site": S["a"]}}))')
+        before, listed = look(), rows()
+        self.check('before the update: listed that evening, the HR Head due at 20:00', before == [[f'{day} 18:00:00', f'{after} 20:00:00']] and listed > 0 and told('closing_list', HRA) == 1,
+                   (before, listed, told('closing_list', HRA)))
+        hours = self.run(f'was = {stored}\nfrom erpnext_drive_integrations.operations.patches import closing_at_noon\nclosing_at_noon.execute(); frappe.clear_cache(); out([int(was), int({stored})])')
+        self.check('the update step: 20 becomes 12', hours == [20, 12], hours)
+        self.job(f'{after} 09:00:00')
+        self.check('at nine: no second list, no second notice', (look(), rows(), told('closing_list', HRA)) == (before, listed, 1), (look(), rows(), told('closing_list', HRA)))
+        self.job(f'{after} 12:00:00')
+        self.check('at noon: not yet, that day keeps the hour it was given', told('closing_open', HEAD) == 0, self.told('closing_open'))
+        self.job(f'{after} 20:00:00')
+        self.check('at 20:00: the HR Head, once', told('closing_open', HEAD) == 1, self.told('closing_open'))
+        self.job(f'{after} 20:15:00')
+        self.check('one list and one notice in all', (look(), rows(), told('closing_list', HRA), told('closing_open', HEAD)) == (before, listed, 1, 1),
+                   (look(), rows(), told('closing_list', HRA), told('closing_open', HEAD)))
+
     def off(self):
         self.run('frappe.db.set_single_value("Phone App Settings", "attendance_closing", "no"); out(1)')
         shown = len(self.listing(HRA, day=self.day)['rows'])
@@ -445,7 +474,7 @@ def tried(check, in_site):
                     time.sleep(1)
         trial.people()
         for step in (trial.made_list, trial.who_sees_what, trial.who_enters, trial.entered, trial.leave, trial.late_mark, trial.the_head, trial.on_the_phone, trial.without_the_rules,
-                     trial.off):
+                     trial.over_the_update, trial.off):
             try:
                 step()
             except (Exception, SystemExit) as wrong:  # noqa: BLE001 - one run shows every step

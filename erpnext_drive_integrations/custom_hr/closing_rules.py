@@ -74,8 +74,8 @@ def days_to_close(now, first, closed, shifts, hours, from_hour):
 
 def head_told_from(day, made_at, hour):
     """When the HR Heads are told of what is still open: that hour of the day after `day`. A list made only then or
-    later (a night shift that ends late, a server that was down) waits for the same hour of the day after it was made,
-    so HR always has the time in between."""
+    later (a night shift that ends late, a server that was down) waits for the same hour of the day after it was made.
+    One made shortly before that hour does not wait: the time HR has then is short (the owner's rule: closed by noon)."""
     at = datetime.combine(day + timedelta(days=1), time(hour))
     return at if made_at < at else datetime.combine(made_at.date() + timedelta(days=1), time(hour))
 
