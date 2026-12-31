@@ -367,9 +367,9 @@ def simple(kind='table', views='', before=None, cell='D2', team=True, right=KH):
     return run, good
 
 
-# How many columns with nothing inside the views of this sheet hold now.
+# How many columns with nothing inside the views of this sheet hold now: without a filter, or with one that holds no words, dates, condition or colour (what OK with everything ticked left).
 EMPTY = """()=>(Asc.editor.asc_getNamedSheetViews()||[]).reduce((n,v)=>n+(Object.values(v).find(x=>Array.isArray(x))||[]).reduce((m,f)=>
-  m+(Object.values(f).find(x=>Array.isArray(x))||[]).filter(e=>!Object.values(e).some(x=>x&&typeof x==='object')).length,0),0)"""
+  m+(Object.values(f).find(x=>Array.isArray(x))||[]).filter(e=>!Object.values(e).some(x=>x&&typeof x==='object'&&Object.values(x).some(y=>y&&typeof y==='object'))).length,0),0)"""
 
 
 def button(v, cells):
