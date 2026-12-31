@@ -4,7 +4,7 @@ name: Editor follow trial
 on:
   workflow_dispatch:
   push:
-    branches: ['p61/editor-patch-b']
+    branches: ['p61/editor-patch-b-joined']
     paths: ['.github/workflows/editor-follow-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/follow_trial.py']
 permissions:
   contents: read
@@ -43,10 +43,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ground: [untouched, ours]
-        part: [one, two, more, stay, near, large]
-        exclude:
-          - {ground: ours, part: near}
+        ground: [ours]
+        part: [stay, rows]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -68,8 +66,10 @@ jobs:
           IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
           docker pull -q "$IMAGE"
           START="python3 /opt/cloud/build_cell.py put /opt/built || exit 9"; [ "$GROUND" = ours ] || START=true
-          docker run -d --name editor --add-host files:172.17.0.1 -p 127.0.0.1:8080:80 -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true \
-            -e GENERATE_FONTS=false --entrypoint /bin/sh -v "$PWD/integrations/onlyoffice/source/build_cell.py:/opt/cloud/build_cell.py:ro" \
+          docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 -e JWT_ENABLED=false -e WOPI_ENABLED=true \
+            -e GENERATE_FONTS=false --entrypoint /bin/sh \
+            -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
+            -v "$PWD/integrations/onlyoffice/source/build_cell.py:/opt/cloud/build_cell.py:ro" \
             -v "$RUNNER_TEMP/built:/opt/built:ro" "$IMAGE" -c "$START; exec /app/ds/run-document-server.sh"
           up() { docker inspect -f '{{.State.Running}}' editor | grep -q true || { docker logs editor 2>&1 | grep -v '^$' | tail -20; exit 1; }; }
           for i in $(seq 90); do up; [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done

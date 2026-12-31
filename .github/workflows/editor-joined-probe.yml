@@ -2,7 +2,7 @@
 name: Editor joined probe
 on:
   push:
-    branches: ['p61/editor-patch-b-joined']
+    branches: ['none/probe-is-running']
     paths: ['.github/workflows/editor-joined-probe.yml', 'integrations/onlyoffice/play*.json']
 permissions:
   contents: read
