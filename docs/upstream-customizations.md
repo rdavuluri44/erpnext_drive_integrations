@@ -3916,7 +3916,11 @@ on the pinned image 26 November 2026).
 - **What and why:** rows 3 to 5 chosen under a filter that hides record 4, then the table's Delete > Row: record 4 was deleted as well, unseen. Delete > Entire row leaves hidden rows alone.
 - **How:** `integrations/onlyoffice/source/15-hidden-rows-stay.patch`: `WorksheetView.af_deleteCellsInTable` asks the same question as the sheet's command (`bIsExcludeHiddenRows`) and deletes only the
   rows that show, in one step. As there, a row hidden by hand or in a closed group also stays, but only while a filter is on. A macro that names cells gets exactly these cells, as before.
+  A table that becomes longer or shorter now calls only the formulas that name it (`DependencyGraph.tableListeners`); before, every formula pointing at any cell of the table was built again for each block of rows.
 - **The change record:** same form; one record for each block of rows.
+- **Time and limit (measured 31 December 2026, 5,000 records with a formula beside each, 2,499 separate rows deleted at once, two people, one run):** the table's "Row" shows after 11 seconds for the one and 21 for the
+  other; the editor is busy for 11.9 and 8.2 seconds (10.8 and 7.9 when the formula reads the record under its own). "Entire row": busy for 1.9 and 2.0 (2.1 and 2.2). All formulas and records were right, in the saved file too.
+  The formulas are moved once for each block of rows, so the time grows with both numbers. Moving them once for all blocks is not built.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
 ### OFFICE-24 Undo takes back the person's own step with two people in the file (31 December 2026; re-apply)
