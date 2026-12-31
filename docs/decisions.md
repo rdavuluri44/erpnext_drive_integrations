@@ -4,6 +4,20 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A scheduled report's mail holds only the link (owner, 31 December 2026, P182)
+
+- **Decided (owner, 31 December 2026):** "build scheduled reports with only the link, table off by default".
+- **What:** the mail says "{report} is ready." and holds the link to the report's file, which asks for the sign-in. The figures no longer stand in the mail.
+  **Why:** whoever gets the mail forwarded could read them. This answers the point left open on 29 December 2026.
+- **A setting:** `erp_report_in_text` (File Link Settings), default 0 instead of 1. An administrator can put the table back for all scheduled reports.
+- **A site that already runs:** the patch `report_table_off` turns a stored 1 into 0 once, with one line in the migrate output and the change in the page's
+  history. A 1 that somebody chose on purpose looks the same and changes too.
+- **Alternatives:** the table always in the mail, as Frappe does it; a choice for each report, which is easily forgotten.
+- **State:** built, not on the test site yet.
+- **Where:** `erpnext_drive_integrations/file_links/rules.py`, `erpnext_drive_integrations/file_links/erp_senders.py`,
+  `erpnext_drive_integrations/operations/patches/report_table_off.py`; guide `docs/guides/files-and-links.md`; tests `tests/test_mail_erp_links.py`,
+  `tests/test_settings_defaults.py`, `tools/new_site/erp_mails.py`. AI-assisted by Claude Code.
+
 ### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".
@@ -218,7 +232,7 @@ discussion that led to a decision is not repeated here.
   rules for mail links; one mail for each recipient. A payslip opens for its employee only. If a PDF cannot be made or Drive is down, the mail waits.
 - **Decided with the coordinator:** an employee without an account gets a code at their own address (the rule for sensitive files, 4 December); Frappe's
   "Attach view link" and "Store sent PDF" stay off; no backup links by mail; "Download your data" asks for the sign-in; a scheduled report's
-  table is a setting, in the mail as Frappe does it, until the owner answers.
+  table is a setting; it was in the mail until the owner answered on 31 December 2026 (entry of that day).
 - **Why one place:** seven parts of the ERP write mails with files, and any app may add one. All end in Frappe's mail queue.
 - **Alternatives:** changing each sender (the next one is forgotten); the mail server's filter (it cannot make a PDF or know whose payslip it is).
 - **Not as before:** 5 December, one shared link for an ordinary file: now one for each recipient. 23 December, the owner kept

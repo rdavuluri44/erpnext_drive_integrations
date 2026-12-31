@@ -2,7 +2,7 @@
 The files themselves become links in one place, `erp_queue.py`. Everything here is Frappe's own while the switch is off.
 
 * A payslip's mail says only that it is ready: no amount, no template, no password.
-* A scheduled report's table stays in its mail or not (setting `erp_report_in_text`); its file is a link in any case.
+* A scheduled report's table does not stand in its mail (setting `erp_report_in_text`, off by default); its file is a link in any case.
 * "Download your data": the link asks for the sign-in.
 * Off and held off: Frappe's "Attach view link" (a link that opens the document without signing in), "Store sent PDF" (a second copy beside
   the one in Drive), and the mail with the links of a backup.
