@@ -1,18 +1,15 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..21411ef 100644
+index 06af40c..906fb5b 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
-@@ -31,6 +31,8 @@
-  * Public License v3.
+@@ -32,4 +32,6 @@
   *
   * SPDX-License-Identifier: AGPL-3.0-only
 + *
 + * Modified by Unformat on 2026-12-31: undo of an own step in co-editing. Same licence.
   */
  
- "use strict";
-@@ -1073,6 +1075,87 @@
- 			return true;
+@@ -1074,4 +1076,95 @@
  		};
  
 +		/**
@@ -92,28 +89,34 @@ index 06af40c..21411ef 100644
 +					result.push(item);
 +				});
 +			}
++			let attached = step[0] && step[0].Attached && trace.GetReverseAttached(step[0].Attached, position, count);
++			if (null === attached)
++				return null;
++			if (attached) {
++				attached.forEach(function(item) {
++					item.ReverseOf = step[0];
++					item.SetReverted(true);
++					result.push(item);
++				});
++			}
 +			let param = this.CoEditing.oRedoObjectParam;
 +			return trace.UpdateFormulas(this.Changes, param && param.snapshot) ? result : null;
 +		};
 +
  		AscCommon.CCollaborativeHistory.prototype.saveChanges = function(changesToSend)
  		{
- 			this.CoEditing.sendChanges(false, true, changesToSend);
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index 05d622d..d6fd41f 100644
+index 05d622d..be1fe03 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
-@@ -31,6 +31,8 @@
-  * Public License v3.
+@@ -32,4 +32,6 @@
   *
   * SPDX-License-Identifier: AGPL-3.0-only
 + *
 + * Modified by Unformat on 2026-12-31: undo of an own step in co-editing. Same licence.
   */
  
- "use strict";
-@@ -472,13 +474,9 @@ function (window, undefined) {
- 			if (!AscCommonExcel.g_oUndoRedoWorkbook.CommuteRelatedRemoveSheet(oActionToUndo.nSheetId, oActionOther)) {
+@@ -473,11 +475,7 @@ function (window, undefined) {
  				return false;
  			}
 -
@@ -128,9 +131,20 @@ index 05d622d..d6fd41f 100644
 +				return true;
  			}
  			return oActionToUndo.oClass.CommuteRelated(oActionToUndo, oActionOther);
- 		} else if (oActionToUndo.oClass.WriteToBinary) {
-@@ -520,6 +518,9 @@ function (window, undefined) {
- 	UndoRedoItemSerializable.prototype.IsSpreadsheetChange = function () {
+@@ -509,5 +507,11 @@ function (window, undefined) {
+ 				return;
+ 			}
+-			AscCommon.History.RedoExecuteItem(this.ToHistoryItem(), api.collaborativeEditing.oRedoObjectParam, true);
++			//the sender of an own undo has to shift what the others will shift
++			api.wbModel.bUndoOwnChanges = true;
++			try {
++				AscCommon.History.RedoExecuteItem(this.ToHistoryItem(), api.collaborativeEditing.oRedoObjectParam, true);
++			} finally {
++				api.wbModel.bUndoOwnChanges = false;
++			}
+ 		}, this);
+ 	};
+@@ -521,4 +525,7 @@ function (window, undefined) {
  		return true;
  	};
 +	UndoRedoItemSerializable.prototype.IsPointStart = function () {
@@ -138,9 +152,7 @@ index 05d622d..d6fd41f 100644
 +	};
  
  	function CChangesPointChange(Class, Point, snapshot)
- 	{
-@@ -553,20 +554,6 @@ function (window, undefined) {
- 		Point.UndoSheetId = tmp;
+@@ -554,18 +561,4 @@ function (window, undefined) {
  		return new CChangesPointChange(this.Class, Point, this.snapshot);
  	};
 -	CChangesPointChange.prototype.CommuteRelated = function (oActionToUndo, oActionOther) {
@@ -159,9 +171,7 @@ index 05d622d..d6fd41f 100644
 -	}
  	window['AscDFH'].CChangesPointChange = CChangesPointChange;
  
- //for saving to history and sending changes
-@@ -3397,14 +3384,6 @@ function (window, undefined) {
- 		oData = oData.CreateReverseChangeSpreadsheet();
+@@ -3398,12 +3391,4 @@ function (window, undefined) {
  		return new UndoRedoItemSerializable(ToClass, nActionType, nSheetId, oRange, oData, LocalChange, null)
  	};
 -	UndoRedoCell.prototype.CommuteRelated = function (oActionToUndo, oActionOther) {
@@ -174,9 +184,7 @@ index 05d622d..d6fd41f 100644
 -	};
  	UndoRedoCell.prototype.UndoRedo = function (Type, Data, nSheetId, bUndo) {
  		let ws = this.wb.getWorksheetById(nSheetId), t = this;
- 		if (null == ws) {
-@@ -3583,7 +3562,9 @@ function (window, undefined) {
- 		} else if (AscCH.historyitem_Worksheet_ShiftCellsBottom === Type) {
+@@ -3584,5 +3569,7 @@ function (window, undefined) {
  			Type = AscCH.historyitem_Worksheet_ShiftCellsTop;
  		} else if (AscCH.historyitem_Worksheet_Sort === Type) {
 -			;
@@ -185,9 +193,7 @@ index 05d622d..d6fd41f 100644
 +			}), Data.sortByRow);
  		} else if (AscCH.historyitem_Worksheet_MoveRange === Type || AscCH.historyitem_Worksheet_Rename === Type ||
  			AscCH.historyitem_Worksheet_Hide === Type || AscCH.historyitem_Worksheet_SetDisplayGridlines === Type ||
- 			AscCH.historyitem_Worksheet_SetDisplayHeadings === Type || AscCH.historyitem_Worksheet_ChangeMerge === Type ||
-@@ -3599,105 +3580,6 @@ function (window, undefined) {
- 		}
+@@ -3600,103 +3587,4 @@ function (window, undefined) {
  		return new UndoRedoItemSerializable(ToClass, Type, nSheetId, oRange, Data, LocalChange);
  	};
 -	UndoRedoWoorksheet.prototype.CommuteRelated = function (oActionToUndo, oActionOther) {
@@ -291,18 +297,14 @@ index 05d622d..d6fd41f 100644
 -	};
  	UndoRedoWoorksheet.prototype.Undo = function (Type, Data, nSheetId, opt_wb) {
  		this.UndoRedo(Type, Data, nSheetId, true, opt_wb);
- 	};
-@@ -4626,7 +4508,7 @@ function (window, undefined) {
- 					index += len;
+@@ -4627,5 +4515,5 @@ function (window, undefined) {
  				}
  			} else if (isRemove) {
 -				if (index > from){
 +				if (index > to){
  					index -= len;
  				} else if (from <= index && index <= to) {
- 					//we don't restore actions inside a range that has already been deleted. like google drive
-@@ -4835,40 +4717,6 @@ function (window, undefined) {
- 		this.tmpRange.c2 = c2;
+@@ -4836,38 +4724,4 @@ function (window, undefined) {
  		return true;
  	}
 -	UndoRedoWoorksheet.prototype.CommuteRelatedRowCol = function (oData, isRow, oActionOther) {
@@ -341,9 +343,7 @@ index 05d622d..d6fd41f 100644
 -	}
  	function UndoRedoRowCol(wb, bRow) {
  		UndoRedoClassBase.call(this);
- 		this.wb = wb;
-@@ -4892,9 +4740,6 @@ function (window, undefined) {
- 		Data = Data.CreateReverseChangeSpreadsheet();
+@@ -4893,7 +4747,4 @@ function (window, undefined) {
  		return new UndoRedoItemSerializable(ToClass, Type, nSheetId, oRange, Data, LocalChange);
  	};
 -	UndoRedoRowCol.prototype.CommuteRelated = function (oActionToUndo, oActionOther) {
@@ -351,9 +351,7 @@ index 05d622d..d6fd41f 100644
 -	}
  	UndoRedoRowCol.prototype.Undo = function (Type, Data, nSheetId) {
  		this.UndoRedo(Type, Data, nSheetId, true);
- 	};
-@@ -5104,8 +4949,10 @@ function (window, undefined) {
- 		if (Data.bFilter) {
+@@ -5105,6 +4956,8 @@ function (window, undefined) {
  			if (Data.tableName) {
  				var table = ws.model.autoFilters._getFilterByDisplayName(Data.tableName);
 -				table.SortState = bUndo ? Data.from : Data.to;
@@ -364,9 +362,7 @@ index 05d622d..d6fd41f 100644
 +			} else if (ws.model.AutoFilter) {
  				ws.model.AutoFilter.SortState = bUndo ? Data.from : Data.to;
  			}
- 		} else {
-@@ -5180,19 +5027,6 @@ function (window, undefined) {
- 		}
+@@ -5181,17 +5034,4 @@ function (window, undefined) {
  		return new UndoRedoItemSerializable(ToClass, type, nSheetId, oRange, data, LocalChange);
  	};
 -	UndoRedoAutoFilters.prototype.CommuteRelated = function (oActionToUndo, oActionOther) {
@@ -384,13 +380,12 @@ index 05d622d..d6fd41f 100644
 -	}
  
  	function UndoRedoSparklines(wb) {
- 		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..672430a
+index 0000000..4aacea7
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,836 @@
+@@ -0,0 +1,912 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -1178,6 +1173,82 @@ index 0000000..672430a
 +		return res;
 +	};
 +	/**
++	 * What was attached to the cells and went away with them, or lost a part. Its shifts are not sent, so the opposite changes above do not
++	 * bring it back: it is put back for everybody, to where it belongs now
++	 * @param {[]} attached - the local items of the history, see Workbook.SerializeHistory
++	 * @param {number} start - the number of the first change of the step
++	 * @param {number} count - of its changes
++	 * @returns {?[]} the changes, or null: not with certainty
++	 */
++	CUndoTrace.prototype.GetReverseAttached = function (attached, start, count) {
++		let BBox = AscCommonExcel.UndoRedoData_BBox, t = this, res = [];
++		let step = this.Steps.filter(function (item) {
++			return item.seq >= start && item.seq < start + count;
++		});
++		let isSorted = step.some(function (item) {
++			return CH.historyitem_Worksheet_Sort === item.change.nActionType;
++		});
++		let follow = function (sheet, range) {
++			let place = t.FollowRigid(sheet, range, start - 1, 0);
++			return place && place.s === sheet ? new Asc.Range(place.c1, place.r1, Math.min(place.c2, AscCommon.gc_nMaxCol0), Math.min(place.r2, AscCommon.gc_nMaxRow0)) : null;
++		};
++		for (let i = 0; i < attached.length; ++i) {
++			let item = attached[i], data = item.Data, type = item.Type, s = item.SheetId;
++			let isShrunkRule = AscCommonExcel.g_oUndoRedoCF === item.Class;
++			if (isShrunkRule || CH.historyitem_Worksheet_CFRuleDelete === type) {
++				let isChanged = this.Later.some(function (later) {
++					return later.seq >= start + count && later.change.oData && later.change.oData.id === data.id && !later.change.IsReverted();
++				});
++				let ranges = (isShrunkRule ? data.from : data.from.ranges).map(function (range) {
++					return follow(s, range);
++				});
++				let isPlaced = !isChanged && -1 === ranges.indexOf(null);
++				if (isShrunkRule) {
++					// it is still there: when somebody has changed it or moved a part, it stays as it is
++					if (isPlaced)
++						res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, type, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, ranges.map(function (range) {
++							return new BBox(range);
++						})), false));
++					continue;
++				}
++				if (!isPlaced)
++					return null;
++				let rule = data.from.clone();
++				rule.id = data.id;
++				rule.ranges = ranges;
++				res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Worksheet_CFRuleAdd, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, rule), false));
++				continue;
++			}
++			// sorting carries the hyperlinks by itself
++			if (isSorted)
++				continue;
++			let place = follow(s, data.from);
++			if (!place)
++				return null;
++			let now = null;
++			if (data.to && null != data.to.r1) {
++				let isFirstLost = step.some(function (item) {
++					let zone = item.zones[0];
++					return zone && zone.kill && zone.s === s && zone.r1 <= data.from.r1 && data.from.r1 <= zone.r2 && zone.c1 <= data.from.c1 && data.from.c1 <= zone.c2;
++				});
++				let isLastLost = step.some(function (item) {
++					let zone = item.zones[0];
++					return zone && zone.kill && zone.s === s && zone.r1 <= data.from.r2 && data.from.r2 <= zone.r2 && zone.c1 <= data.from.c2 && data.from.c2 <= zone.c2;
++				});
++				// cells came back in the middle: it has grown by itself
++				if (!isFirstLost && !isLastLost)
++					continue;
++				let h = data.to.r2 - data.to.r1, w = data.to.c2 - data.to.c1;
++				now = isFirstLost ? {r1: place.r2 - h, c1: place.c2 - w, r2: place.r2, c2: place.c2} : {r1: place.r1, c1: place.c1, r2: place.r1 + h, c2: place.c1 + w};
++			}
++			let change = data.CreateReverseChangeSpreadsheet();
++			change.from = new BBox(now);
++			change.to = new BBox(place);
++			res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, type, s, place, change, false));
++		}
++		return res;
++	};
++	/**
 +	 * An opposite change is found: the places of the ones after it are counted with it
 +	 */
 +	CUndoTrace.prototype.Accept = function (reverse, change) {
@@ -1228,22 +1299,80 @@ index 0000000..672430a
 +	window['AscCommonExcel'].CUndoTrace = CUndoTrace;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 18ef9ef..cd007b7 100644
+index 18ef9ef..0365315 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
-@@ -31,6 +31,8 @@
-  * Public License v3.
+@@ -32,4 +32,6 @@
   *
   * SPDX-License-Identifier: AGPL-3.0-only
 + *
 + * Modified by Unformat on 2026-12-31: undo of an own step in co-editing. Same licence.
   */
  
- "use strict";
-@@ -4801,6 +4803,32 @@
+@@ -3241,4 +3243,5 @@
+ 		this.aCollaborativeActions = [];
+ 		this.bCollaborativeChanges = false;
++		this.bUndoOwnChanges = false;//an own undo in co-editing
+ 		this.bUndoChanges = false;
+ 		this.bRedoChanges = false;
+@@ -4555,4 +4558,5 @@
+ 			{
+ 				let items = aActions[i];
++				let attached = [], firstChange = aResSerializable.length;
+ 				for (j = 0, length2 = items.length; j < length2; ++j) {
+ 					var item = items[j];
+@@ -4597,6 +4601,12 @@
+ 						aResData.push(data);
+ 						aResSerializable.push(AscCommon.History.Item_ToSerializable(item));
++					} else if (this._isAttachedLost(item)) {
++						attached.push(item);
+ 					}
+ 				}
++				//not sent; an own undo needs it, see CUndoTrace.GetReverseAttached
++				if (attached.length > 0 && aResSerializable[firstChange]) {
++					aResSerializable[firstChange].Attached = attached;
++				}
  			}
+ 			this.aCollaborativeActions = [];
+@@ -4605,4 +4615,28 @@
+ 		return [aResData, aResSerializable];
+ 	};
++	/**
++	 * A local item: a merged area, a hyperlink or a rule of conditional formatting went away with its cells or lost a part
++	 */
++	Workbook.prototype._isAttachedLost = function(item) {
++		let getArea = function(ranges) {
++			return ranges.reduce(function(sum, range) {
++				return sum + (range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1);
++			}, 0);
++		};
++		let data = item.Data;
++		if (AscCommonExcel.g_oUndoRedoCF === item.Class) {
++			return AscCH.historyitem_CFRule_SetRanges === item.Type && !!data.from && !!data.to && getArea(data.to) < getArea(data.from);
++		}
++		if (AscCommonExcel.g_oUndoRedoWorksheet !== item.Class) {
++			return false;
++		}
++		if (AscCH.historyitem_Worksheet_CFRuleDelete === item.Type) {
++			return !!data.from;
++		}
++		if (AscCH.historyitem_Worksheet_ChangeMerge === item.Type || AscCH.historyitem_Worksheet_ChangeHyperlink === item.Type) {
++			return !!data.from && null != data.from.r1 && (!data.to || null == data.to.r1 || getArea([data.to]) < getArea([data.from]));
++		}
++		return false;
++	};
+ 	Workbook.prototype._getSnapshot = function() {
+ 		var wb = new Workbook(new AscCommonExcel.asc_CHandlersList(), this.oApi, false);
+@@ -4802,4 +4836,37 @@
  		}
  	};
++	/**
++	 * What is attached to cells (merged areas, hyperlinks, conditional formatting...) moves with them, and these shifts are not sent:
++	 * each side makes its own. An undo or redo from the local history brings them itself, an own undo in co-editing does not
++	 */
++	Workbook.prototype.isShiftAttached = function() {
++		return !this.bUndoChanges && (!this.bRedoChanges || this.bCollaborativeChanges || this.bUndoOwnChanges);
++	};
 +	/**
 +	 * Rewrite the formulas of some changes as if the other changes had been made before them
 +	 */
@@ -1272,22 +1401,123 @@ index 18ef9ef..cd007b7 100644
 +	};
  	Workbook.prototype._DeserializeUndoRedoElems = function(aChanges){
  		var oThis = this;
- 		var aUndoRedoElems = [];
+@@ -8452,5 +8519,5 @@
+ 			this.updateUserProtectedRangesOffset(oActualRange, offset);
+ 		}
+-		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
++		if (this.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			this.updateSortStateOffset(oActualRange, offset);
+@@ -8561,5 +8628,5 @@
+ 			this.updateUserProtectedRangesOffset(oActualRange, offset);
+ 		}
+-		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
++		if (this.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			this.updateSortStateOffset(oActualRange, offset);
+@@ -8648,5 +8715,5 @@
+ 			this.updateUserProtectedRangesOffset(oActualRange, offset);
+ 		}
+-		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
++		if (this.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			this.updateSortStateOffset(oActualRange, offset);
+@@ -8732,5 +8799,5 @@
+ 			this.updateUserProtectedRangesOffset(oActualRange, offset);
+ 		}
+-		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
++		if (this.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			this.updateSortStateOffset(oActualRange, offset);
+@@ -9951,5 +10018,5 @@
+ 	Worksheet.prototype._moveMergedAndHyperlinksPrepare = function(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset) {
+ 		var res = {merged: [], hyperlinks: []};
+-		if (!(false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges))) {
++		if (!(this.workbook.isShiftAttached())) {
+ 			return res;
+ 		}
+@@ -10278,5 +10345,5 @@
+ 		var renameRes = this.renameDependencyNodes(offset, oBBox);
+ 		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif );
+-		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
++		if (this.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			this.updateSortStateOffset(oBBox, offset);
+@@ -10340,5 +10407,5 @@
+ 		var renameRes = this.renameDependencyNodes(offset, oBBox);
+ 		var redrawTablesArr = this.autoFilters.insertRows("delCell", oBBox, c_oAscDeleteOptions.DeleteCellsAndShiftTop);
+-		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
++		if (this.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			this.updateSortStateOffset(oBBox, offset);
+@@ -10389,5 +10456,5 @@
+ 		var renameRes = this.renameDependencyNodes(offset, oBBox);
+ 		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif, displayNameFormatTable );
+-		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
++		if (this.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			this.updateSortStateOffset(oBBox, offset);
+@@ -10486,5 +10553,5 @@
+ 
+ 		this._updateFormulasParents(oActualRange.r1, oActualRange.c1, oActualRange.r2, oActualRange.c2, oBBox, offset, renameRes.shiftedShared);
+-		if (false == this.workbook.bUndoChanges && (false == this.workbook.bRedoChanges || this.workbook.bCollaborativeChanges)) {
++		if (this.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			this.updateSortStateOffset(oBBox, offset);
+@@ -21276,5 +21343,5 @@
+ 		AscCommon.History.StartTransaction();
+ 		var oShiftGet = null;
+-		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
++		if (this.worksheet.workbook.isShiftAttached())
+ 		{
+ 			AscCommon.History.LocalChange = true;
+@@ -21313,5 +21380,5 @@
+ 				this.worksheet._insertColsBefore(oBBox.c1, nWidth);
+ 		}
+-		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
++		if (this.worksheet.workbook.isShiftAttached())
+ 		{
+ 			AscCommon.History.LocalChange = true;
+@@ -21387,5 +21454,5 @@
+ 		AscCommon.History.StartTransaction();
+ 		var oShiftGet = null;
+-		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
++		if (this.worksheet.workbook.isShiftAttached())
+ 		{
+ 			AscCommon.History.LocalChange = true;
+@@ -21424,5 +21491,5 @@
+ 				this.worksheet._insertRowsBefore(oBBox.r1, nHeight);
+ 		}
+-		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges))
++		if (this.worksheet.workbook.isShiftAttached())
+ 		{
+ 			AscCommon.History.LocalChange = true;
+@@ -22043,5 +22110,5 @@
+ 		//only single hyperlinks are sorted, all non-single ones are left as is
+ 		var aSortedHyperlinks = [], hyp;
+-		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges)) {
++		if (this.worksheet.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			var aHyperlinks = this.worksheet.hyperlinkManager.get(this.bbox);
+@@ -22144,5 +22211,5 @@
+ 		}
+ 
+-		if (false == this.worksheet.workbook.bUndoChanges && (false == this.worksheet.workbook.bRedoChanges || this.worksheet.workbook.bCollaborativeChanges)) {
++		if (this.worksheet.workbook.isShiftAttached()) {
+ 			AscCommon.History.LocalChange = true;
+ 			//restore deleted hyperlinks
 diff --git a/common/collaborativeHistory.js b/common/collaborativeHistory.js
 index effbd0a..ffd50c5 100644
 --- a/common/collaborativeHistory.js
 +++ b/common/collaborativeHistory.js
-@@ -31,6 +31,8 @@
-  * Public License v3.
+@@ -32,4 +32,6 @@
   *
   * SPDX-License-Identifier: AGPL-3.0-only
 + *
 + * Modified by Unformat on 2026-12-31: undo of an own step in co-editing. Same licence.
   */
  
- "use strict";
-@@ -129,20 +131,41 @@
- 	};
+@@ -130,18 +132,39 @@
  	CCollaborativeHistory.prototype.AddOwnChanges = function(ownChanges, deleteIndex)
  	{
 -		// TODO: When deleting changes, OwnRanges that could reference these changes are not deleted
@@ -1334,17 +1564,13 @@ index effbd0a..ffd50c5 100644
 +			}
  			this.Changes = this.Changes.concat(ownChanges);
  		}
- 	};
-@@ -365,6 +388,7 @@
- 
+@@ -366,4 +389,5 @@
  		let historyPoint = this.CreateLocalHistoryPointByReverseChanges(reverseChanges);
  		let changesToSend = [], changesToRecalc = [];
 +		let reverseIndex = 0;
  		for (let index = 0, count = historyPoint.Items.length; index < count; ++index)
  		{
- 			let historyItem   = historyPoint.Items[index];
-@@ -374,6 +398,14 @@
- 			//todo: Refactor Class and Data in spreadsheet to follow other editors design
+@@ -375,4 +399,12 @@
  			if (AscCommon.History.Item_ToSerializable) {
  				historyChange = AscCommon.History.Item_ToSerializable(historyItem);
 +				// This new object stands for the reverse change: later undos must know that it is one, and of what
@@ -1357,16 +1583,13 @@ index effbd0a..ffd50c5 100644
 +				}
  			} else {
  				historyChange = historyItem.Data;
- 			}
 diff --git a/configs/cell.json b/configs/cell.json
 index f16cdc6..5db6e7a 100644
 --- a/configs/cell.json
 +++ b/configs/cell.json
-@@ -159,6 +159,7 @@
- 
+@@ -160,4 +160,5 @@
  			"cell/document/empty.js",
  			"cell/model/UndoRedo.js",
 +			"cell/model/UndoTrace.js",
  			"cell/model/clipboard.js",
  			"cell/model/autofilters.js",
- 			"cell/graphics/DrawingContext.js",

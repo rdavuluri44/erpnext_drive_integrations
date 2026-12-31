@@ -3,6 +3,7 @@
 
     undo_trial.py cases                 the six cases of ONLYOFFICE/DocumentServer#4044 and two sort cases, one and two people
     undo_trial.py tables                rows of a table under a filter, sorting, formulas; what the server saves; 5,000 rows
+    undo_trial.py attached              a merged area, a link and a coloured rule keep to their cells
     undo_trial.py random SEED MINUTES   mixes of both people's steps and undos, compared with what the sheet should be
 
 What the sheet should be: every cell has an identity that travels with it. The steps are kept as "what was done to which
@@ -21,6 +22,9 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import openpyxl
+from openpyxl.formatting.rule import CellIsRule
+from openpyxl.styles import PatternFill
+from openpyxl.worksheet.hyperlink import Hyperlink
 from openpyxl.worksheet.table import Table
 from playwright.sync_api import sync_playwright
 
@@ -80,6 +84,10 @@ def book(kind='address', table=False):
         for s in b:
             for r in range(28):
                 s.append(['%s%02d' % (chr(97 + c), r + 1) if kind == 'words' else name(r, c) for c in range(6)])
+        if kind == 'attached':
+            b.active.merge_cells('B20:C21')
+            b.active['D22'].hyperlink = Hyperlink(ref='D22', location='Sheet2!A1')
+            b.active.conditional_formatting.add('E20:F22', CellIsRule(operator='notEqual', formula=['0'], fill=PatternFill(bgColor='FFFF00', fill_type='solid')))
     out = io.BytesIO()
     b.save(out)
     FILE.update(data=out.getvalue(), version=FILE['version'] + 1, saved=None)
@@ -178,6 +186,17 @@ class Person:
         self.p.wait_for_timeout(1500)
         self.f.locator('.filter-dlg .btn.primary').first.click()
         self.p.wait_for_timeout(4000)
+
+    def attached(self):
+        """Where the merged area, the link and the rule are for this person."""
+        found = {'merged': [], 'link': []}
+        for r in range(17, 25):
+            for what, where, code in (('merged', 'B%d', 'asc_getMerge()'), ('link', 'D%d', 'asc_getHyperlink()')):
+                self.go(where % r)
+                if self.js('()=>!!Asc.editor.asc_getCellInfo().%s' % code):
+                    found[what].append(where % r)
+        found['rule'] = self.js("""()=>Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet,Asc.editor.asc_getActiveWorksheetIndex())[0].map(r=>String(r.asc_getLocation()[1]))""")
+        return found
 
     def seen(self):
         """The records in the rows that show."""
@@ -392,6 +411,35 @@ def cases(part):
             wait(8000)
         print('      5,000 rows, two people, ms until the undo was there (sort, 12,000 cells emptied, one row):', took, flush=True)
         return took
+    if part == 'attached':
+        def kept(first, second=None):
+            def steps(a, b, wait):
+                before = a.attached()
+                first(a)
+                wait()
+                middle = a.attached()
+                if second:
+                    second(b)
+                    wait()
+                a.undo()
+                wait()
+                after = [p.attached() for p in (a, b) if p]
+                if any(x != before for x in after):
+                    print('      before %s\n      after the step %s\n      after the undo %s' % (before, middle, after), flush=True)
+                return all(x == before for x in after)
+            return steps
+
+        def fits(s, e, m):
+            return m and s[0][:24] == e[0][:24]
+        for people in (2, 1):
+            case('two rows above deleted, undo', people, kept(lambda a: a.call('5:6', delete('delrow'))), fits, kind='attached')
+            case('two rows above put in, undo', people, kept(lambda a: a.call('5:6', insert('insrow'))), fits, kind='attached')
+            case('a column before put in, undo', people, kept(lambda a: a.call('A:A', insert('inscol'))), fits, kind='attached')
+            case('their own rows deleted, undo', people, kept(lambda a: a.call('20:22', delete('delrow'))), fits, kind='attached')
+            case('cells above deleted, the rest moves up, undo', people, kept(lambda a: a.call('A5:F6', delete('up'))), fits, kind='attached')
+            case('cut and put elsewhere, undo', people, kept(lambda a: (a.keys('B20:F22', 'Control+x'), a.keys('B30', 'Control+v'))), fits, kind='attached')
+        print('%d wrong' % bad)
+        return bad
     if part == 'tables':
         for people in (2, 1):
             case('rows 3 to 5 deleted under a filter, undo', people, in_table(in_rows('A4:A6', DELETE)), back, 'A1:C9', kind='towns')
@@ -687,6 +735,6 @@ def random_walk(seed, minutes):
 if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
-    failed = cases(sys.argv[1]) if sys.argv[1] in ('cases', 'tables') else random_walk(int(sys.argv[2]), float(sys.argv[3]))
+    failed = cases(sys.argv[1]) if sys.argv[1] in ('cases', 'tables', 'attached') else random_walk(int(sys.argv[2]), float(sys.argv[3]))
     browser.close()
     sys.exit(bool(failed))
