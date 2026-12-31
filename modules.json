@@ -1715,6 +1715,7 @@
         "integrations/onlyoffice/**",
         "tests/test_editor_own_process.py",
         "tests/test_onlyoffice_editor.py",
+        "tests/test_editor_versions.py",
         "deployment/config/onlyoffice-local-production-linux.json",
         "tests/test_onlyoffice_private_views.py",
         "tests/test_onlyoffice_sheetview_filter.py",
@@ -1735,6 +1736,7 @@
       "tests": [
         "tests/test_editor_own_process.py",
         "tests/test_onlyoffice_editor.py",
+        "tests/test_editor_versions.py",
         "tests/test_onlyoffice_private_views.py",
         "tests/test_onlyoffice_sheetview_filter.py",
         "tests/test_editor_safety.py",

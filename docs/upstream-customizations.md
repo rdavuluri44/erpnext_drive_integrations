@@ -224,7 +224,6 @@ Made against: frappe_docker `0ad1a11`, bench 5.31.1, Node 24.22.1, Yarn 1.22.22
 - **Upgrade:** **re-check:** move to tags when upstream publishes them; review the
   commit range by hand, because no release notes exist.
 
-
 ### BUILD-11 Face models fetched into the ERP add-on image (P95)
 
 - **What (since 29 November 2026):** OpenCV Zoo's YuNet detector (`face_detection_yunet_2023mar.onnx`, commit
@@ -3014,7 +3013,8 @@ re-checked on the test site from main before that release, and again for the fin
   Drive's router (vue-router 4) keeps for each page (`back`, `current`, `forward`, `position`; an empty record made
   the router's next change go to `<Drive>undefined`, P138). The Desk opens
   Drive at `/files/spaces/projects`. The script's file name carries a date
-  (`workspace-20261224-erp.js` in `web-with-picker.json`, from 24 December 2026: Ctrl+Tab to the Desk's application
+  (`workspace-20261231-versions.js` in `web-with-picker.json`, from 31 December 2026: version history, P61;
+  before it `workspace-20261224-erp.js`, from 24 December 2026: Ctrl+Tab to the Desk's application
   switcher instead of Alt+Tab, P198; before it `workspace-20261222-erp.js`, from 22 December 2026: the locale region
   and the recent list without times); change it whenever the script changes, or
   browsers keep the old one. **Upgrade: re-check** each of the five points on a space's top level, a
@@ -3118,7 +3118,7 @@ re-checked on the test site from main before that release, and again for the fin
   /remote.php/dav/spaces/`, `oc:search-files`, KQL `mtime:"last 7 days"` widened to `"last year"`, folders left
   out), with the token Web keeps under `oc_oAuth.user:*`, asking as a script; "No recent files yet." or "Recent files
   could not be loaded." otherwise. A click calls `window.open('/f/<file id>')`, which P277's wrapper hands to the
-  Desk. The list shows names only (owner, 22 December 2026). The script's file name is `workspace-20261224-erp.js` (from 24 December 2026). **Upgrade: re-check** on the test site the list under
+  Desk. The list shows names only (owner, 22 December 2026). The script's file name is `workspace-20261231-versions.js` (from 31 December 2026). **Upgrade: re-check** on the test site the list under
   the pane's entries (a space, Shares, Preferences), a click inside the Desk on a PC and on a thin client, and the
   folded pane. **Silent** if `#web-nav-sidebar`, `.oc-sidebar-nav`, the token key or the KQL `mtime` values change
   (the list is not shown, or says it could not be loaded). Test: `tests/test_drive_recent.py` (node, with a
@@ -4111,6 +4111,26 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply**; first run `sources` on the untouched new version. **To retire:** probably soon: on 31 December 2026 ONLYOFFICE's test images 10.0.5.68 and 10.1.0.7 offered the right cells to one
   person after rows and after a column were deleted, on the screen and in the saved file; 10.0.0 did not (`report_lists.py`, branch `p61/editor-report-lists`). Their undo, two people, and sources that are not fixed with `$`
   were not tried there. Not reported to them, as it looks repaired. **It is dropped at the next release only after our own cases (`lock_trial.py sources` and `asked`) pass there without it.**
+
+### OFFICE-31 Version history: saved first, shown in Drive's own tab (31 December 2026; re-check)
+
+- **What and why:** ONLYOFFICE's start page opens the versions with `window.open`, long after the click, so a browser's pop-up blocker stops it. With unsaved changes its web-apps first ask whether
+  to leave without saving, and the OK of that question calls `undoAllChanges`: everything not saved yet is taken back (`LeftMenu.js`, `clickMenuFileItem`, case `history`, in all four editors).
+- **How:** `integrations/onlyoffice/editor-wopi.ejs`, the block `VERSIONS-BEGIN` to `VERSIONS-END`, called once at the end of `onAppReady`, and `onRequestHistory`. It puts itself before
+  `clickMenuFileItem` and the File menu's `fireEvent`, for `history` only; saves (`asc_Save`), has the server write the file (`forceSave`), waits for the answer and then sends Drive the message
+  `versions`. Drive's half: `integrations/drive/workspace.js`, served as `workspace-20261231-versions.js` so that no browser keeps the old one; the Desk's: `linkOf` and `ask` in `place_holder.html`.
+- **Relies on:** the controllers `LeftMenu` and `Main` by their names; `asc_Save`, `forceSave`, `asc_isDocumentModified` / `isDocumentModified`, `asc_onStartAction`, `asc_onEndAction`, `asc_onError`
+  with the `ForceSaveButton`, `ForceSaveTimeout` and `Disconnect` numbers, `asc_onDocumentModifiedChanged`, `asc_onCoAuthoringDisconnect`; that `forceSave()` may be asked again only after an answer without a
+  time; the 15 minutes of `c_nMaxConversionTime`; that Drive answers 425 for the properties of a file it still checks; Drive's link `/f/<id>?details=versions`.
+- **If it goes at an upgrade:** without the two controllers ONLYOFFICE's own question comes back and the versions don't open (**silent**).
+- **Not changed, and good to know:** while somebody edits the file, Drive refuses to set an old version back (answer 423, the file is locked) and its page tells the person nothing; the file stays as it is.
+  Some seconds after everybody closed it, it works. Closing the editor can add one more version with the newest content, so the old one is then the second in the list.
+- **Their fault that we go round:** a write that failed is repeated from the server's cache at the next `forceSaveStart` (`applyForceSaveCache`). The answer then has no time and comes after the "done", so the editor
+  waits 15 minutes and shows an error, though the file is written. We ask again after 5 seconds and end its timer and its "Saving" sign. **To retire** when the server's answer carries the time.
+- **Order at a release:** the Desk, then Drive, then the editor's page. A new editor page with an old Drive script saves and then shows nothing. Afterwards everybody whose Drive tab was open before
+  **reloads Drive** (in the Desk: reload the page), or "Version history" does nothing there.
+- **Upgrade:** **re-check.** **Tests:** `tests/test_editor_versions.py`; `integrations/onlyoffice/versions_trial.py` with the real Drive and editor, in Chrome with its pop-up blocker on.
+  **Upstream:** the repeated write is to be reported. **To retire:** no.
 
 ### OFFICE-32 A sheet view that is brought back, or copied with its sheet, holds its tables twice (31 December 2026; re-apply)
 

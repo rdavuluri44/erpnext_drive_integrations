@@ -96,6 +96,18 @@ saves and recovers stuck files.
 - **A protected sheet that allows filters:** no own view; the filter is for everybody. The same for a slicer and a macro.
 - **Somebody switches the filter buttons of a table off:** ONLYOFFICE removes that table's filter from every view, so everybody's private filter on it is gone too, also
   after the buttons are switched on again. Each person filters again.
+- **Version history** (P61, 31 December 2026; File menu, or the Collaboration tab): the changes are saved and written to Drive, then the file's versions show in the Drive tab the person
+  already has. No new window opens, so a browser has nothing to block. The file stays open in its own tab.
+  - Drive in a browser tab of its own, or a file in its own window: Drive shows the versions in that same tab, in place of the file.
+  - Two people in the file: only the one who pressed it sees the versions; the other one goes on working.
+  - Saving fails, or takes over a minute: the person stays in the file with everything they typed, and sees the editor's own signs about saving.
+  - The line to the editor is lost: the person stays in the file, with the editor's own sign. Once the line is back they press again.
+  - A cell is still open with a wrong formula: the editor says so once and the versions don't open. Put the formula right and press again.
+  - Drive checks each written file for viruses. The versions open once that is over, 30 seconds at most.
+  - Somebody who may only look at the file: nothing needs saving, Drive opens at once and shows the file's details. The versions themselves Drive keeps from readers.
+  - **Setting an old version back:** close the file first, everybody. While it is open for editing Drive refuses, and its page says nothing about it: "Restore" seems to do nothing
+    (Drive's own behaviour, seen 31 December 2026, not changed by us). Closing can add one more version with the newest content on top of the list.
+  - Opened by a link without signing in: "Version history" isn't in the menu (Drive shows versions only to people who are signed in; our Drive has such links off).
 - **A planned host reboot:** stop the editor first (`docker stop -t 300`), because Docker gives containers only
   15 seconds at shutdown.
 
@@ -237,6 +249,17 @@ saves and recovers stuck files.
   - **Financial year April to March:** ERPNext keeps it in its Fiscal Year records, made with the company; the locale
     does not make company data.
 
+- **Version history never costs anybody their changes, and never opens a window** (owner, 31 December 2026: "build the version history repair"; P61, OFFICE-31). Before, the versions opened in a
+  new browser window, which a pop-up blocker stops, and with unsaved changes ONLYOFFICE first asked whether to leave without saving; its OK took every unsaved change back.
+  - Saving comes first. Drive is told only when the editor's server has everything the person typed and has written it to Drive, or had nothing newer.
+  - What a colleague types in that moment is not waited for; it is saved as always.
+  - **What the page can't know:** the server says nothing when Drive has everything already, and nothing either when a colleague's write that holds the changes is still running. The page follows every write it
+    hears of. When it knows the person's own changes are in Drive it waits 3 seconds for an answer, otherwise 15. If a write takes longer than that without a word, the newest version can still
+    be missing from the list; it comes with the next look. Nothing is lost.
+  - **A write that failed before** is repeated by the server when the person presses, but the editor then goes on showing "Saving" for 15 minutes and ends with an error, though the file is written (a fault of
+    ONLYOFFICE's). The page asks again after 5 seconds, sees that the file is written, takes the sign away and opens the versions. If it goes on failing for a minute, the editor's own error shows.
+  - The editor tells Drive only "versions". Which file it is comes from Drive's own address, so no page can send a person to another place this way.
+
 ## 5. In the code
 
 | Part | Where |
@@ -258,7 +281,8 @@ saves and recovers stuck files.
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
 | The source of a drop-down list | `integrations/onlyoffice/source/42-lists-follow.patch`; tried by `integrations/onlyoffice/lock_trial.py sources` |
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py` and `lock_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
-| Upstream register | OFFICE-1 to OFFICE-33 (31: Version history) |
+| Version history | start page, `VERSIONS-BEGIN` to `VERSIONS-END`; `workspace.js` (`__ufVersions`); the Desk's `linkOf` and `ask` (`place_holder.html`); `tests/test_editor_versions.py`; tried with the real Drive and editor by `integrations/onlyoffice/versions_trial.py` |
+| Upstream register | OFFICE-1 to OFFICE-33 |
 
 **Settings:**
 
@@ -271,6 +295,9 @@ saves and recovers stuck files.
 | Region of new and "General" cells | the site's locale (Desk Web Settings `locale`, default India: en-IN); en-IN when Drive does not answer | start page, `workspace.js`, Desk page |
 | Open dialog: files changed recently | 10, newest first; search windows 7 days, 30 days, this year, last year; up to 500 results each | `workspace.js` (fixed) |
 | Open dialog size | 87% of the width and height | `workspace.js` (fixed) |
+| Version history: longest wait for saving | 60 s, then the person stays in the file | start page (fixed) |
+| Version history: wait for the server's word | 3 s when the person's own changes are known to be in Drive, else 15 s; asked again every 5 s while a write runs | start page (fixed) |
+| Version history: wait for Drive's virus scan | asked every half second, 30 s at most | `workspace.js` (fixed) |
 | Editor stop time | 5 minutes | stack |
 | Safety watch | every 5 minutes; writes down which build of the script runs; the image's own instead of ours is an alarm; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
 | Cache expiry | ONLYOFFICE's own: folders older than one day, hourly | image default (not changed) |
