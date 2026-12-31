@@ -927,10 +927,10 @@ index ba268ee..4102645 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..a9e9a01
+index 0000000..2e8355a
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,2769 @@
+@@ -0,0 +1,2777 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -1701,9 +1701,6 @@ index 0000000..a9e9a01
 +		return pieces;
 +	};
 +	/**
-+	 * A step with thousands of parts, and others that moved since, can take too long: the page must not stand still for it
-+	 */
-+	/**
 +	 * Where single cells are after all steps, for many cells: the same answer as CUndoTrace.Follow gives, without asking each step.
 +	 * A step that does not reach the column of a cell is passed over. Of blocks of rows that were taken out from below upwards, or put in
 +	 * from above downwards, the first one that reaches the cell is searched, and all after it move it too
@@ -1911,6 +1908,9 @@ index 0000000..a9e9a01
 +			return from <= item.index && item.index <= to && item.write.s === place.s && item.write.c1 <= place.c1 && place.c1 <= item.write.c2;
 +		});
 +	};
++	/**
++	 * A step with thousands of parts, and others that moved since, can take too long: the page must not stand still for it
++	 */
 +	CUndoTrace.prototype.CheckTime = function () {
 +		if (!this.IsLate && Date.now() > this.Until)
 +			this.IsLate = true;
@@ -2458,6 +2458,14 @@ index 0000000..a9e9a01
 +	CUndoTrace.prototype.GetReverseAutoFilter = function (change, seq) {
 +		let type = change.nActionType, data = change.oData, s = change.nSheetId;
 +		if (CH.historyitem_AutoFilter_Change === type) {
++			let was = data.undo && data.undo.oldFilter && data.undo.oldFilter.Ref, now = data.undo && data.undo.newFilterRef;
++			// ... but cells that come back make it longer only between its others: after its last row nothing says that they belong to it, and a
++			// column has lost its name
++			if (was && now && (now.c2 - now.c1 < was.c2 - was.c1 ||
++				(now.r2 - now.r1 < was.r2 - was.r1 && (!data.activeCells || data.activeCells.r2 >= was.r2)))) {
++				this.Reason = "the size of a table";
++				return null;
++			}
 +			// the size of a table goes back together with the cells that are taken out or put back
 +			return !data.displayName || false === data.type ? [] : null;
 +		}

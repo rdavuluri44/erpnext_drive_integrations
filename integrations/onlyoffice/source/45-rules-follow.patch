@@ -1,5 +1,5 @@
 diff --git a/cell/model/ConditionalFormatting.js b/cell/model/ConditionalFormatting.js
-index 31ffb4e..bf470bd 100644
+index 31ffb4e..d51e8a5 100644
 --- a/cell/model/ConditionalFormatting.js
 +++ b/cell/model/ConditionalFormatting.js
 @@ -31,6 +31,8 @@
@@ -11,20 +11,38 @@ index 31ffb4e..bf470bd 100644
   */
  
  "use strict";
-@@ -85,6 +87,12 @@
+@@ -74,6 +76,11 @@
+ 	};
+ 
+ 	//todo need another approach
++	// Changed by Unformat, 2026-12-31
++	function isCellsMove(type) {
++		let types = AscCommon.c_oNotifyType;
++		return types.Shift === type || types.Move === type || types.Delete === type;
++	}
+ 	function CConditionalFormattingFormulaParent(ws, rule, isDefName) {
+ 		this.ws = ws;
+ 		this.rule = rule;
+@@ -85,6 +92,18 @@
  			return {bbox: this.rule.getBBox(), ranges: this.rule.ranges};
  		} else if (AscCommon.c_oNotifyParentType.Change === type) {
  			this.ws.setDirtyConditionalFormatting(new AscCommonExcel.MultiplyRange(this.rule.ranges));
++		} else if (AscCommon.c_oNotifyParentType.ProcessNotify === type && this.ws.workbook.isPlainRedo && isCellsMove(eventData.notifyData.type)) {
++			// Changed by Unformat, 2026-12-31: a redo puts the noted formula back, see historyitem_CFRule_ChangeFormulaUndo
++			return true;
 +		} else if (AscCommon.c_oNotifyParentType.ProcessNotify === type && this.isDefName) {
 +			// Changed by Unformat, 2026-12-31: a formula that goes along from cell to cell of the rule
 +			return this.rule.shiftRelativeFormula(eventData.formula, eventData.notifyData, this.ws);
 +		} else if (AscCommon.c_oNotifyParentType.ChangeFormula === type) {
 +			// Changed by Unformat, 2026-12-31: what is shown in the panel and saved is the text, so it goes along
++			if (this.ws.workbook.isPlainRedo && isCellsMove(eventData.notifyData && eventData.notifyData.type)) {
++				return;
++			}
 +			this.rule.onChangeFormula(eventData.formula, eventData.assemble, this.ws);
  		}
  	};
  	CConditionalFormattingFormulaParent.prototype.clone = function () {
-@@ -118,6 +126,11 @@
+@@ -118,6 +137,11 @@
  
  		this.isLock = null;
  
@@ -36,7 +54,7 @@ index 31ffb4e..bf470bd 100644
  		return this;
  	}
  
-@@ -508,12 +521,17 @@
+@@ -508,12 +532,17 @@
  
  
  		if (!compareElements(this.aRuleElements, val.aRuleElements)) {
@@ -55,7 +73,7 @@ index 31ffb4e..bf470bd 100644
  		}
  
  		if ((this.dxf && val.dxf && !this.dxf.isEqual(val.dxf)) || (this.dxf && !val.dxf) || (!this.dxf && val.dxf)) {
-@@ -544,7 +562,7 @@
+@@ -544,7 +573,7 @@
  			History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_SetRanges,
  				ws.getId(), this.getUnionRange(location), new AscCommonExcel.UndoRedoData_CF(this.id, getUndoRedoRange(this.ranges), getUndoRedoRange(location)));
  		}
@@ -64,7 +82,7 @@ index 31ffb4e..bf470bd 100644
  		if (ws) {
  			ws.cleanConditionalFormattingRangeIterator();
  		}
-@@ -561,7 +579,8 @@
+@@ -561,7 +590,8 @@
  		return propOld;
  	};
  
@@ -74,7 +92,7 @@ index 31ffb4e..bf470bd 100644
  		var newRanges = [];
  		var isChange = false;
  
-@@ -582,7 +601,13 @@
+@@ -582,7 +612,13 @@
  						_newRanges.push(intersection);
  						_offset = new AscCommon.CellBase(offset.row > 0 ? diff : -diff, 0);
  						otherPart = _newRanges[0].difference(_range);
@@ -89,7 +107,7 @@ index 31ffb4e..bf470bd 100644
  						//exclude shifted part from the range
  						_newRanges = _newRanges.concat(otherPart);
  
-@@ -598,7 +623,13 @@
+@@ -598,7 +634,13 @@
  						_newRanges.push(intersection);
  						_offset = new AscCommon.CellBase(0, offset.col > 0 ? diff : -diff, 0);
  						otherPart = _newRanges[0].difference(_range);
@@ -104,7 +122,7 @@ index 31ffb4e..bf470bd 100644
  						//exclude shifted part from the range
  						_newRanges = _newRanges.concat(otherPart);
  					}
-@@ -617,6 +648,10 @@
+@@ -617,6 +659,10 @@
  					} else {
  						isChange = true;
  					}
@@ -115,7 +133,7 @@ index 31ffb4e..bf470bd 100644
  				}
  				newRanges.push(newRange);
  			} else {
-@@ -633,7 +668,11 @@
+@@ -633,7 +679,11 @@
  				}
  			}
  		}
@@ -128,7 +146,7 @@ index 31ffb4e..bf470bd 100644
  			this.setLocation(newRanges, ws, addToHistory);
  			if (ws) {
  				ws.setDirtyConditionalFormatting(new AscCommonExcel.MultiplyRange(newRanges))
-@@ -646,7 +685,7 @@
+@@ -646,7 +696,7 @@
  			for (let i = 0; i < this.aRuleElements.length; i++) {
  				let _formula = this.aRuleElements[i] && this.aRuleElements[i]._f && this.aRuleElements[i].getFormula && this.aRuleElements[i].getFormula(ws);
  				if (_formula && _formula.Formula && this.aRuleElements[i] && this.aRuleElements[i].Text && this.aRuleElements[i].Text !== _formula.Formula) {
@@ -137,7 +155,7 @@ index 31ffb4e..bf470bd 100644
  				}
  			}
  		}
-@@ -670,6 +709,7 @@
+@@ -670,6 +720,7 @@
  					var cfvo = elem.aCFVOs[j];
  					if (cfvo && cfvo.formula) {
  						cfvo.formula.setOffset(offset, ws);
@@ -145,7 +163,7 @@ index 31ffb4e..bf470bd 100644
  					}
  				}
  			}
-@@ -975,6 +1015,343 @@
+@@ -975,6 +1026,343 @@
  			}
  		}
  	};
@@ -489,7 +507,7 @@ index 31ffb4e..bf470bd 100644
  	CConditionalFormattingRule.prototype.getBBox = function () {
  		var bbox = null;
  		if (this.ranges && this.ranges.length > 0) {
-@@ -2214,8 +2591,9 @@
+@@ -2214,8 +2602,9 @@
  			}
  		} else {
  			if (opt_parent && !this._f.parent) {
@@ -501,7 +519,7 @@ index 31ffb4e..bf470bd 100644
  		}
  	};
 diff --git a/cell/model/History.js b/cell/model/History.js
-index d576fd7..f3bf044 100644
+index d576fd7..601d74f 100644
 --- a/cell/model/History.js
 +++ b/cell/model/History.js
 @@ -31,6 +31,8 @@
@@ -521,8 +539,21 @@ index d576fd7..f3bf044 100644
  
  	window['AscCH'].historyitem_Protected_SetSqref = 1;
  	window['AscCH'].historyitem_Protected_SetName = 2;
+@@ -560,6 +563,12 @@ CHistory.prototype.Undo = function(Options)
+ 	if (this.Index === this.Points.length - 1)
+ 		this.LastState = this.workbook.handlers.trigger("getSelectionState");
+ 
++	// Changed by Unformat, 2026-12-31: a redo needs the formulas of rules as they are now, before anything is taken back
++	this.workbook.aWorksheets.forEach(function (ws) {
++		ws.forEachConditionalFormattingRules(function (rule) {
++			rule.closeRecord();
++		});
++	});
+ 	var oRedoObjectParam = this.oRedoObjectParam = new AscCommonExcel.RedoObjectParam();
+ 	this.UndoRedoPrepare(oRedoObjectParam, true);
+ 
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index be7c675..a73f8a7 100644
+index be7c675..cff4e4f 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
 @@ -2772,6 +2772,9 @@ function (window, undefined) {
@@ -535,7 +566,7 @@ index be7c675..a73f8a7 100644
  	}
  	UndoRedoData_CF.prototype.CreateReverseChangeSpreadsheet = function () {
  		return new UndoRedoData_CF(this.id, this.to, this.from);
-@@ -6109,14 +6112,28 @@ function (window, undefined) {
+@@ -6109,14 +6112,29 @@ function (window, undefined) {
  						return ascRanges;
  					};
  
@@ -556,8 +587,9 @@ index be7c675..a73f8a7 100644
 +					break;
 +				}
 +				case AscCH.historyitem_CFRule_ChangeFormulaUndo: {
-+					// what the opposite shift does not bring back, #REF! above all. A redo shifts again by itself
-+					if (bUndo) {
++					// what the opposite shift does not bring back, #REF! above all. A redo has the cells of the rule at their new place before
++					// the rows go, so it can not follow again: it takes the formula from here too
++					if (value && (bUndo || oModel.workbook.isPlainRedo)) {
 +						cfRule.stopListening();
 +						cfRule.aRuleElements = cfRule.cloneRuleElements(value);
 +						oModel.workbook.dependencyFormulas.addToBuildDependencyRule(oModel, cfRule);
@@ -567,7 +599,7 @@ index be7c675..a73f8a7 100644
  				}
  			}
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index 0f5e8ea..de33703 100644
+index 7d85ed6..420fe2e 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
 @@ -1486,6 +1486,13 @@
@@ -584,7 +616,7 @@ index 0f5e8ea..de33703 100644
  		let follow = function (ranges) {
  			let places = ranges.map(function (range) {
  				let place = t.FollowRigid(s, range, seq, 0);
-@@ -1772,6 +1779,15 @@
+@@ -1780,6 +1787,15 @@
  				let rule = data.from.clone();
  				rule.id = data.id;
  				rule.ranges = ranges;
@@ -600,7 +632,7 @@ index 0f5e8ea..de33703 100644
  				res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Worksheet_CFRuleAdd, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, rule), false));
  				continue;
  			}
-@@ -2174,6 +2190,21 @@
+@@ -2262,6 +2278,21 @@
  		}
  		// one formula can be rewritten several times in a step: what it was at first, and at last
  		let chains = [], places = {}, t = this;
@@ -622,7 +654,7 @@ index 0f5e8ea..de33703 100644
  		let paths = new CCellPaths(this, WRITE.Value);
  		formulas.forEach(function (elem, index) {
  			if (t.IsLate || (0 === (index & 63) && t.CheckTime()))
-@@ -2207,6 +2238,17 @@
+@@ -2295,6 +2326,17 @@
  			return new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCell, CH.historyitem_Cell_ChangeValue, chain.item.SheetId || (step[0] && step[0].change.nSheetId),
  				null, new AscCommonExcel.UndoRedoData_CellSimpleData(0, 0, null, value), false);
  		});
@@ -640,7 +672,7 @@ index 0f5e8ea..de33703 100644
  		let isOtherSheet = false;
  		let opposite = step.map(function (item) {
  			let change = item.change;
-@@ -2254,6 +2296,28 @@
+@@ -2342,6 +2384,28 @@
  			this.Formulas.push({change: change, seq: start - 1});
  			res.push(change);
  		}
@@ -670,7 +702,7 @@ index 0f5e8ea..de33703 100644
  	};
  	/**
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 474d6db..863adfe 100644
+index 474d6db..4c485a6 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -645,6 +645,7 @@
@@ -850,15 +882,16 @@ index 474d6db..863adfe 100644
  		this.cleanConditionalFormattingRangeIterator();
  		if (addToHistory) {
  			AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleAdd, this.getId(), val.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(val.id, null, val.clone ? val.clone() : val));
-@@ -14348,6 +14399,7 @@
+@@ -14348,6 +14399,8 @@
  		let oRule = this.getCFRuleById(id);
  		if (oRule) {
  			delete this.aConditionalFormattingRules[id];
++			oRule.closeRecord();
 +			oRule.stopListening();
  			this.cleanConditionalFormattingRangeIterator();
  			if (addToHistory) {
  				AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleDelete, this.getId(), oRule.getUnionRange(),
-@@ -14386,7 +14438,21 @@
+@@ -14386,7 +14439,21 @@
  			oRule.setOffset(offset, range, t, true);
  		});
  	};
@@ -881,7 +914,7 @@ index 474d6db..863adfe 100644
  		var t = this;
  		if (!wsTo) {
  			wsTo = this;
-@@ -14438,6 +14504,13 @@
+@@ -14438,6 +14505,13 @@
  							if (_moveRanges.length) {
  								_newRule = _rule.clone();
  								_newRule.ranges = _moveRanges;
