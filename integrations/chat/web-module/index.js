@@ -436,7 +436,7 @@ function applyLook() {
     const { font, theme } = wantedLook;
     wantedLook = null;
     try {
-        if ([0.9, 1, 1.15].includes(font)) store.setValue('baseFontSizeV2', null, 'device', Math.round(16 * font));
+        if ([0.9, 1, 1.15].includes(font)) store.setValue('fontSizeDelta', null, 'device', Math.round(16 * font) - 16);     // pixels more or less than the browser's own size
         if (theme === 'dark' || theme === 'light') {
             store.setValue('use_system_theme', null, 'device', false);
             store.setValue('theme', null, 'device', theme);

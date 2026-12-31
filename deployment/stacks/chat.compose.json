@@ -197,7 +197,7 @@
       "stop_grace_period": "30s"
     },
     "web": {
-      "image": "ghcr.io/element-hq/element-web@sha256:12705b22eedb9345ea42b882e6296730b4c335e4dc02b7831ca2abeb79a9b99f",
+      "image": "ghcr.io/element-hq/element-web@sha256:8812792403c7b9f94c0cd433bd2eb8dd9f1eb8a7908261aece71c1d5e2540561",
       "restart": "unless-stopped",
       "environment": {
         "ELEMENT_WEB_PORT": "8080"

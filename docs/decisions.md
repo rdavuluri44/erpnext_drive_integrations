@@ -21,7 +21,7 @@ discussion that led to a decision is not repeated here.
   before the update of a site.
 - **Repaired with it:** the Desk's smaller or larger text now also counts in Chat, as decided on 29 November 2026. It had stopped working unnoticed, because Element had renamed its setting.
 - **New check:** a real call between two made-up people, in the pinned pages and servers, on GitHub ("Real call").
-- **State:** built; the trials on GitHub are running. Not on the test site.
+- **State:** built; the call between two made-up people works on GitHub (pictures, sound, a shared screen, no new question). Not on the test site.
 - **Where:** `deployment/stacks/chat.compose.json`, `integrations/chat/` (`configure.py`, `web-module/index.js`, `web-module-base.json`, `call-test/two_people.py`, `tabs-test/trial.py`);
   register CHAT-2, 7, 8, 9, 11, 12, 18 and 19; [calls in chat](sop/chat-calls.md).
 
