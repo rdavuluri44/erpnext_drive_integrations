@@ -654,6 +654,29 @@
       ]
     },
     {
+      "id": "onlyoffice-undo-crosses-shifted-cells",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4059",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "An undo of inserted rows that crosses another user's Shift cells down leaves that user's screen without a record; the saved file is right (our correction OFFICE-24, the locks in patch 40)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-24"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T11:22:41Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7, without a table"
+        }
+      ]
+    },
+    {
       "id": "onlyoffice-undo-table-sort",
       "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4044#issuecomment-8235728868",
       "kind": "comment",
