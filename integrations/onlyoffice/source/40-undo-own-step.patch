@@ -1011,10 +1011,10 @@ index 14c0f5e..f67f5ae 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..068317b
+index 0000000..8c6491f
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,3246 @@
+@@ -0,0 +1,3314 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -1069,6 +1069,7 @@ index 0000000..068317b
 +	const MAX_PIECES = 20000;
 +	const MAX_LOCKS = 50;			// blocks of cells to lock for one undo, for each sheet; with more than that it is one block around them
 +	const MAX_LINES = 25;			// the same for blocks of whole rows or columns, where one that is put in takes two locks
++	const MAX_CHECKED = 2000000;	// formulas of one step, each counted once for each of its blocks: up to here all of them are checked once more
 +	const MAX_LOST = 20000;			// formulas rewritten in one step, counted once for each block that rewrote them: more do not fit into the time
 +	const MAX_COMPARED = 2000000;	// single cells beside areas, compared one by one: with more it is one area around all of them
 +	const MAX_TIME = 3000;			// ms to look for the places of one step; after that it is refused
@@ -3576,7 +3577,7 @@ index 0000000..068317b
 +			let after = isCell(item) ? data.oNewVal.formula : isName(item) ? data.to.ref : data.oNewVal;
 +			let chain = places[key];
 +			if (!chain) {
-+				chain = places[key] = {item: item, seq: seq, place: place, before: before, after: after, isRemoved: false};
++				chain = places[key] = {item: item, seq: seq, place: place, before: before, noted: before, after: after, isRemoved: false};
 +				chains.push(chain);
 +			}
 +			chain.after = after;
@@ -3585,23 +3586,46 @@ index 0000000..068317b
 +		if (this.CheckTime())
 +			return null;
 +		// what the opposite changes alone make of them
-+		let probes = chains.map(function (chain) {
++		let getProbe = function (chain, text) {
 +			let value = new AscCommonExcel.UndoRedoData_CellValueData();
-+			value.formula = chain.after;
++			value.formula = text;
 +			return new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCell, CH.historyitem_Cell_ChangeValue, chain.item.SheetId || (step[0] && step[0].change.nSheetId),
 +				null, new AscCommonExcel.UndoRedoData_CellSimpleData(0, 0, null, value), false);
++		};
++		let probes = chains.map(function (chain) {
++			// cells that were taken out get their first text in any case
++			return chain.isRemoved ? null : getProbe(chain, chain.after);
 +		});
 +		let isOtherSheet = false;
++		let numbers = [];
 +		let opposite = step.map(function (item) {
 +			let change = item.change;
 +			isOtherSheet = isOtherSheet || !!(change.oData.sheetIdTo && change.oData.sheetIdTo !== change.nSheetId);
-+			return change.CreateReverseChange();
++			let reverse = change.CreateReverseChange();
++			reverse && numbers.push(item.seq);
++			return reverse;
 +		}).filter(function (change) {
 +			return !!change;
 +		}).reverse();
++		numbers.reverse();
++		// Cells that share one formula and move together with what they point to get no note of it. So the first text that was noted can be
++		// one from the middle of the step: the opposites of the blocks before it lead it back to what stood there before the step
++		let firsts = chains.map(function (chain) {
++			let at = isCell(chain.item) ? findFirst(0, numbers.length, function (k) {
++				return numbers[k] <= chain.seq;
++			}) : numbers.length;
++			if (at === numbers.length)
++				return null;
++			let probe = getProbe(chain, chain.before);
++			probe.JoinAt = at;
++			return probe;
++		});
++		let isProbe = function (probe) {
++			return !!probe;
++		};
 +		// all of them in one replay: it is the blocks that take the time
 +		if (!isOtherSheet && opposite.length > 0)
-+			window["Asc"]["editor"].wbModel.transformFormulasByChanges(snapshot, probes, opposite, this.Until);
++			window["Asc"]["editor"].wbModel.transformFormulasByChanges(snapshot, probes.concat(firsts).filter(isProbe), opposite, this.Until);
 +		if (this.CheckTime())
 +			return null;
 +
@@ -3611,6 +3635,23 @@ index 0000000..068317b
 +		};
 +		for (let i = 0; i < chains.length; ++i) {
 +			let chain = chains[i], item = chain.item, data = item.Data, seq = chain.seq, change;
++			if (firsts[i]) {
++				// cells went to another sheet in the same step: nothing was led back
++				if (isOtherSheet)
++					return null;
++				let first = firsts[i].oData.oNewVal.formula;
++				if (plain(first) !== plain(chain.before))
++					chain.before = first;
++			}
++		}
++		// in a very large step only the texts that were changed on the way back: blocks that reach nothing of a text leave it alone both ways
++		let isAll = chains.length * step.length <= MAX_CHECKED;
++		if (!this.IsSameForward(chains.filter(function (chain, i) {
++			return !!firsts[i] && (isAll || plain(firsts[i].oData.oNewVal.formula) !== plain(chain.noted));
++		}), step, snapshot, getProbe, plain))
++			return null;
++		for (let i = 0; i < chains.length; ++i) {
++			let chain = chains[i], item = chain.item, data = item.Data, seq = chain.seq, change;
 +			if (!chain.isRemoved && plain(probes[i].oData.oNewVal.formula) === plain(chain.before))
 +				continue;
 +			if (isCell(item)) {
@@ -3618,6 +3659,7 @@ index 0000000..068317b
 +				if (!this.IsKnown(place.s, seq) || (data.oOldVal.formulaRef && this.IsMoved(null, seq, false)))
 +					return null;
 +				let value = Object.assign(Object.create(Object.getPrototypeOf(data.oOldVal)), data.oOldVal);
++				value.formula = chain.before;
 +				change = new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Cell_ChangeValue, place.s,
 +					new Asc.Range(place.c1, place.r1, place.c1, place.r1),
 +					new AscCommonExcel.UndoRedoData_CellSimpleData(place.r1, place.c1, clearType(data.oNewVal), value), false);
@@ -3639,6 +3681,32 @@ index 0000000..068317b
 +			res.push(change);
 +		}
 +		return res;
++	};
++	/**
++	 * The check of formulas whose first note comes from the middle of a step: the changes before that note, done once more on the text that is
++	 * to come back, have to end at the text that was noted. Otherwise the step is not taken back
++	 */
++	CUndoTrace.prototype.IsSameForward = function (chains, step, snapshot, getProbe, plain) {
++		if (!chains.length)
++			return true;
++		let probes = chains.map(function (chain) {
++			let probe = getProbe(chain, chain.before);
++			probe.LeaveAt = findFirst(0, step.length, function (k) {
++				return step[k].seq > chain.seq;
++			});
++			return probe;
++		});
++		window["Asc"]["editor"].wbModel.transformFormulasByChanges(snapshot, probes, step.map(function (item) {
++			return item.change;
++		}), this.Until);
++		if (this.CheckTime())
++			return false;
++		return chains.every(function (chain, i) {
++			if (plain(probes[i].oData.oNewVal.formula) === plain(chain.noted))
++				return true;
++			this.Reason = "the check: a formula";
++			return false;
++		}, this);
 +	};
 +	/**
 +	 * An opposite change is found: the places of the ones after it are counted with it
@@ -4262,7 +4330,7 @@ index 0000000..068317b
 +	CUndoTrace.GetName = getName;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 9cae694..121e523 100644
+index 9cae694..59314de 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -31,6 +31,8 @@
@@ -4459,8 +4527,32 @@ index 9cae694..121e523 100644
  		if (formulas.length > 0) {
  			var i, elem, ftFormula, ws;
  			//parse formulas
-@@ -4789,6 +4938,11 @@
+@@ -4777,7 +4926,9 @@
+ 				if (ws) {
+ 					ftFormula.parsed = new parserFormula(ftFormula.formula, ftFormula, ws);
+ 					ftFormula.parsed.parse();
+-					ftFormula.parsed.buildDependencies();
++					// Changed by Unformat, 2026-12-31: a text from the middle of a step takes part from there on, or up to there, only
++					if (!ftFormula.elem.JoinAt)
++						ftFormula.parsed.buildDependencies();
+ 				}
  			}
+ 			//rename sheet first to prevent name conflict
+@@ -4787,8 +4938,30 @@
+ 					ws.setName(res.renameSheet[oldName]);
+ 				}
+ 			}
++			let joining = new Map(), leaving = new Map();
++			let addAt = function(all, at, parsed) {
++				if (at && parsed) {
++					all.has(at) || all.set(at, []);
++					all.get(at).push(parsed);
++				}
++			};
++			formulas.forEach(function(ftFormula) {
++				addAt(joining, ftFormula.elem.JoinAt, ftFormula.parsed);
++				addAt(leaving, ftFormula.elem.LeaveAt, ftFormula.parsed);
++			});
  			//apply useful theirs changes
  			for (i = 0; i < changes.length; ++i) {
 +				// Changed by Unformat, 2026-12-31: an undo has only so much time
@@ -4468,10 +4560,16 @@ index 9cae694..121e523 100644
 +					res.isLate = true;
 +					break;
 +				}
++				(joining.get(i) || []).forEach(function(parsed) {
++					parsed.buildDependencies();
++				});
++				(leaving.get(i) || []).forEach(function(parsed) {
++					parsed.removeDependencies();
++				});
  				elem = changes[i];
  				elem.oClass.Redo(elem.nActionType, elem.oData, elem.nSheetId, wbSnapshot);
  			}
-@@ -4802,6 +4956,53 @@
+@@ -4802,6 +4975,53 @@
  			}
  		}
  	};
@@ -4525,7 +4623,7 @@ index 9cae694..121e523 100644
  	Workbook.prototype._DeserializeUndoRedoElems = function(aChanges){
  		var oThis = this;
  		var aUndoRedoElems = [];
-@@ -4912,6 +5113,7 @@
+@@ -4912,6 +5132,7 @@
  						if (!window["native"]["CheckNextChange"]())
  							break;
  					}
@@ -4533,7 +4631,7 @@ index 9cae694..121e523 100644
  					if (true === oThis.oApi.collaborativeEditing.private_AddOverallChange(item))
  					{
  						// TODO if(g_oUndoRedoGraphicObjects == item.oClass && item.oData.drawingData)
-@@ -8479,7 +8681,7 @@
+@@ -8479,7 +8700,7 @@
  			this.updatePivotOffset(oActualRange, offset);
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
@@ -4542,7 +4640,7 @@ index 9cae694..121e523 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
  			this.updateSparklineGroupOffset(oActualRange, offset);
-@@ -8592,7 +8794,7 @@
+@@ -8592,7 +8813,7 @@
  			this.updatePivotOffset(oActualRange, offset);
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
@@ -4551,7 +4649,7 @@ index 9cae694..121e523 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
  			this.updateSparklineGroupOffset(oActualRange, offset);
-@@ -8681,7 +8883,7 @@
+@@ -8681,7 +8902,7 @@
  			this.updatePivotOffset(oActualRange, offset);
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
@@ -4560,7 +4658,7 @@ index 9cae694..121e523 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
  			this.updateSparklineGroupOffset(oActualRange, offset);
-@@ -8766,7 +8968,7 @@
+@@ -8766,7 +8987,7 @@
  			this.updatePivotOffset(oActualRange, offset);
  			this.updateUserProtectedRangesOffset(oActualRange, offset);
  		}
@@ -4569,7 +4667,7 @@ index 9cae694..121e523 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oActualRange, offset);
  			this.updateSparklineGroupOffset(oActualRange, offset);
-@@ -9986,7 +10188,7 @@
+@@ -9986,7 +10207,7 @@
  	};
  	Worksheet.prototype._moveMergedAndHyperlinksPrepare = function(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset) {
  		var res = {merged: [], hyperlinks: []};
@@ -4578,7 +4676,7 @@ index 9cae694..121e523 100644
  			return res;
  		}
  		var i, elem, bbox, data, wsFrom = this;
-@@ -10326,7 +10528,7 @@
+@@ -10326,7 +10547,7 @@
  		//renameDependencyNodes before move cells to store current location in history
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif );
@@ -4587,7 +4685,7 @@ index 9cae694..121e523 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
  			this.updateSparklineGroupOffset(oBBox, offset);
-@@ -10592,7 +10794,7 @@
+@@ -10592,7 +10813,7 @@
  		//renameDependencyNodes before move cells to store current location in history
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertRows("delCell", oBBox, c_oAscDeleteOptions.DeleteCellsAndShiftTop);
@@ -4596,7 +4694,7 @@ index 9cae694..121e523 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
  			this.updateSparklineGroupOffset(oBBox, offset);
-@@ -10641,7 +10843,7 @@
+@@ -10641,7 +10862,7 @@
  		//renameDependencyNodes before move cells to store current location in history
  		var renameRes = this.renameDependencyNodes(offset, oBBox);
  		var redrawTablesArr = this.autoFilters.insertColumn( oBBox, dif, displayNameFormatTable );
@@ -4605,7 +4703,7 @@ index 9cae694..121e523 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
  			this.updateSparklineGroupOffset(oBBox, offset);
-@@ -10741,7 +10943,7 @@
+@@ -10741,7 +10962,7 @@
  		}
  
  		this._updateFormulasParents(oActualRange.r1, oActualRange.c1, oActualRange.r2, oActualRange.c2, oBBox, offset, renameRes.shiftedShared);
@@ -4614,7 +4712,7 @@ index 9cae694..121e523 100644
  			AscCommon.History.LocalChange = true;
  			this.updateSortStateOffset(oBBox, offset);
  			this.updateSparklineGroupOffset(oBBox, offset);
-@@ -14266,7 +14468,14 @@
+@@ -14266,7 +14487,14 @@
  	Worksheet.prototype.setConditionalFormattingOffset = function (range, offset) {
  		let t = this;
  		this.forEachConditionalFormattingRules(function (oRule) {
@@ -4629,7 +4727,7 @@ index 9cae694..121e523 100644
  		});
  	};
  	Worksheet.prototype.moveConditionalFormatting = function (oBBoxFrom, oBBoxTo, copyRange, offset, wsTo, wsFrom, bTransposeTo) {
-@@ -21556,7 +21765,7 @@
+@@ -21556,7 +21784,7 @@
  		AscCommon.History.Create_NewPoint();
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
@@ -4638,7 +4736,7 @@ index 9cae694..121e523 100644
  		{
  			AscCommon.History.LocalChange = true;
  			oShiftGet = mergeManager.shiftGet(this.bbox, true);
-@@ -21593,7 +21802,7 @@
+@@ -21593,7 +21821,7 @@
  			else
  				this.worksheet._insertColsBefore(oBBox.c1, nWidth);
  		}
@@ -4647,7 +4745,7 @@ index 9cae694..121e523 100644
  		{
  			AscCommon.History.LocalChange = true;
  			mergeManager.shift(this.bbox, !bLeft, true, oShiftGet);
-@@ -21667,7 +21876,7 @@
+@@ -21667,7 +21895,7 @@
  		AscCommon.History.Create_NewPoint();
  		AscCommon.History.StartTransaction();
  		var oShiftGet = null;
@@ -4656,7 +4754,7 @@ index 9cae694..121e523 100644
  		{
  			AscCommon.History.LocalChange = true;
  			oShiftGet = mergeManager.shiftGet(this.bbox, false);
-@@ -21704,7 +21913,7 @@
+@@ -21704,7 +21932,7 @@
  			else
  				this.worksheet._insertRowsBefore(oBBox.r1, nHeight);
  		}
@@ -4665,7 +4763,7 @@ index 9cae694..121e523 100644
  		{
  			AscCommon.History.LocalChange = true;
  			mergeManager.shift(this.bbox, !bUp, false, oShiftGet);
-@@ -22328,7 +22537,7 @@
+@@ -22328,7 +22556,7 @@
  		}
  		//only single hyperlinks are sorted, all non-single ones are left as is
  		var aSortedHyperlinks = [], hyp;
@@ -4674,7 +4772,7 @@ index 9cae694..121e523 100644
  			AscCommon.History.LocalChange = true;
  			var aHyperlinks = this.worksheet.hyperlinkManager.get(this.bbox);
  			for (i = 0, length = aHyperlinks.inner.length; i < length; i++) {
-@@ -22429,7 +22638,7 @@
+@@ -22429,7 +22657,7 @@
  			this.worksheet.workbook.handlers.trigger("changeDocument", AscCommonExcel.docChangedType.sheetContent, this.worksheet, null, this.worksheet.getId());
  		}
  
