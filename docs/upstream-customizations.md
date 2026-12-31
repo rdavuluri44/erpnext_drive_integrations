@@ -4020,16 +4020,21 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `blocks` (see the table) and part `rows` (a hidden row chosen; the colleague's words sent before and after the deletion, each reaching the other late; the undo, when the repair of
   Undo is in the build). **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4056. **To retire:** yes, when a release holds the fix.
 
-### OFFICE-27 Excel refuses a saved file when a column filter of a view was cleared (31 December 2026; re-apply)
+### OFFICE-27 Excel refuses a saved file: a cleared column filter in a view, two views of one name (31 December 2026; re-apply)
 
 - **What and why:** a column filtered in a sheet view (also in one's own private view) and cleared again could stay in the view as a column without a filter. Excel LTSC 2021 ends
   itself on such a file and then offers to repair it; after the repair the formats and pivot tables are gone. Proven on 31 December 2026 with Excel itself: the same file with only these empty
   entries (`<columnFilter ...></columnFilter>` in `xl/namedSheetViews`) taken out opens whole. In ONLYOFFICE the file always opens; no cell is lost.
 - **How:** `integrations/onlyoffice/source/20-filters-kept.patch`. A column that filters nothing is not kept when OK is given with everything ticked (OFFICE-2), and none is written into the file
   (`CT_NsvFilter.toStream`), whichever way it came there. A file saved before is put right by its next save in our editor.
+- **Two views of one name on a sheet** are refused by Excel LTSC 2021 in the same way, also when the names differ only in capitals (tried with Excel itself, 31 December 2026; accented letters and other
+  scripts not tried). The editor could make them: two people adding a view at the same moment both got "View1" (each page looks only at the views it knows), and a rename never asked whether the name was
+  taken. Now the second one gets the next free name, as a copy does ("View1 (2)"), without a message. Because every page holds the views in an order of its own, the names follow from the views' numbers,
+  which are the same on every page and on the server: the lowest number keeps the name (views of the file first, in the file's order). When the first view goes or gets another name, the second gets back the
+  name it was given. An opened file that already has two such views is put right by its next save. Our page (`editor-wopi.ejs`, `sameName`) knows that such a number is not a name a person gave.
 - **Files saved before the repair** stay refused by Excel until then: open the file here, type into a cell, let it be saved, download it again.
-- **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name. Excel's behaviour with the last two is not known.
-- **The change record:** the same bytes; only the saved file differs.
+- **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name (capitals make no difference). A column twice in one filter opens in Excel (tried 31 December 2026): that check is only for tidiness. A column with only its button hidden opens too.
+- **The change record:** the same bytes; a view that waits for its name is recorded with the name it was given. A page with an older script shows two equal names until it is opened again; nothing is lost.
 - **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** a report is ready, not posted yet.
   **To retire:** yes, when a release passes the part `excel` by itself.
 

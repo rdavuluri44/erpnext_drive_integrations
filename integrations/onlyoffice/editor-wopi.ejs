@@ -983,9 +983,11 @@ div {
                         (bin[key] = bin[key] || []).push({ view: created[key], name: was[key] });
                         delete created[key];
                     };
+                    /* The editor puts " (2)" behind the name of a view while another person's has it (our patch 20, OFFICE-27): that is not a person's doing */
+                    var sameName = function (a, b) { return String(a).replace(/ \(\d+\)$/, '') === String(b).replace(/ \(\d+\)$/, ''); };
                     var emptyBin = function (key, list) {
                         if (!bin[key]) return false;
-                        bin[key] = bin[key].filter(function (b) { return list.indexOf(b.view) >= 0 && b.view.asc_getName() === b.name; });   /* gone, or named after all, by us or by a person */
+                        bin[key] = bin[key].filter(function (b) { return list.indexOf(b.view) >= 0 && sameName(b.view.asc_getName(), b.name); });   /* gone, or named after all, by us or by a person */
                         if (!bin[key].length) { delete bin[key]; binTries = 0; return false; }
                         if (bin[key].some(function (b) { return b.view === activeIn(list); })) act(function () { api.asc_setActiveNamedSheetView(null); });
                         if (Date.now() - binAt < (binTries < 3 ? RETRY_MS : 30000)) return true;
@@ -1039,7 +1041,7 @@ div {
                                         var now = views();
                                         if (mineIn(now)) { settled = true; finished = true; }
                                         else if (created[key] && now.indexOf(created[key]) < 0) { delete created[key]; finished = true; }   /* gone: undone, or deleted by hand */
-                                        else if (created[key] && created[key].asc_getName() !== was[key]) {      /* the person gave it a name: it is theirs now */
+                                        else if (created[key] && !sameName(created[key].asc_getName(), was[key])) {      /* the person gave it a name: it is theirs now */
                                             delete created[key];
                                             if (held && heldKey === key) fail();
                                             finished = true;

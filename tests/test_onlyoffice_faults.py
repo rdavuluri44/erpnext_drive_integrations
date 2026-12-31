@@ -109,6 +109,7 @@ class VerdictTests(unittest.TestCase):
         self.assertIn('column 3 without a filter', said(t.entry(1, '<columnFilter colId="3"><filter colId="3"/></columnFilter>')))
         self.assertIn('column 0 twice', said(t.entry(1, full % (0, 0) + full % (0, 0))))
         self.assertIn('two views named a', said('', 'a', 'a'))
+        self.assertIn('two views named a', said('', 'a', 'A'))
         self.assertEqual(t.EXCEL, 'Excel refuses a saved file')
         self.assertEqual(t.EXCEL, faults.EXCEL)
 

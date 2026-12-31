@@ -12,7 +12,8 @@ FOLLOW, STAY, NOTED = ((ROOT / 'integrations/onlyoffice/source' / name).read_tex
 # error. So each bracket that is not a plain place in a list is named here, for its patch, with its reason; the object must keep its names, or be a map that our own code fills by the same key.
 BRACKETS = {
     '10-filter-follows.patch': {'maps by row number': ['newRows[row]', 'newRows[newRow]', 'row in newRows', 'res[row]', 'oSortedIndexes[row]', 'inClosedGroups[row]']},
-    '20-filters-kept.patch': {'a map by the value of a cell, as their own next line': ['Values[isText ? reader.GetString2() : reader.GetLong()]']},
+    '20-filters-kept.patch': {'a map by the value of a cell, as their own next line': ['Values[isText ? reader.GetString2() : reader.GetLong()]'],
+                              'names that ONLYOFFICE keeps (its own exports)': ["window['AscCommonExcel']"]},
     '30-headings-stay.patch': {'text read from a file (JSON)': ['oParsed["headerRowCount"]']},
     '40-undo-own-step.patch': {
         'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
