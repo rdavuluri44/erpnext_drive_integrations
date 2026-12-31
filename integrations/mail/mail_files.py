@@ -8,8 +8,8 @@
 - the mail server's hand-over to the filter, after the virus scanner's, so an infected mail never gets there;
 - the mail server's report to the ERP of each mail it has queued, signed with the same key.
 
-What the filter does is decided by the switches in the ERP (File Link Settings), all off at first. While they are off `apply`
-prepares everything and the mail server asks the filter nothing. `back` begins the hand-over, and only when the ERP has just
+What the filter does is decided by the switches in the ERP (File Link Settings), all off at first but the refusal of programs.
+`apply` prepares everything; while the ERP has not answered the filter yet, or every switch is off, the mail server asks it nothing. `back` begins the hand-over, and only when the ERP has just
 taken a report of the filter; run it before the first switch goes on. `pass-whole` ends the hand-over: when the last switch
 is off, or when the filter cannot be repaired soon. Mails then arrive whole, with their files in them; a mail one of us sends
 with files as links is refused meanwhile, because its links would be missing. Every change restarts the mail server.

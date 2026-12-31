@@ -21,6 +21,8 @@ import zipfile
 import zlib
 from collections import namedtuple
 
+from erpnext_drive_integrations.file_links import programs
+
 SCANNER_HOST = os.environ.get('CLOUD_SCANNER_HOST', 'clamav')
 SCANNER_PORT = int(os.environ.get('CLOUD_SCANNER_PORT', '3310'))
 SCAN_SECONDS = 45          # the scanner answers after about 28 s while it reloads its signatures
@@ -266,6 +268,13 @@ def content_problem(path):
             return 'locked_archive', str(why)
         except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, ValueError, OSError, EOFError, struct.error):
             return 'locked_archive', 'damaged'
+
+
+def program(path, *names):
+    """What makes this file a program or script, or a zip with one (`programs.py`), or None. A mail with one is refused (P17); a file by
+    a link has the longer list above."""
+    with open(path, 'rb') as stream:
+        return programs.program(stream, [str(name) for name in names], programs.Room(size=UNPACKED_MAX, one=ENTRY_MAX))
 
 
 def answers(timeout=5):

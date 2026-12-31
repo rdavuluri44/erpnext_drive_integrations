@@ -9,6 +9,7 @@ else and has no key. If it ends without an answer, the mail counts as not readab
 """
 import hashlib
 import html
+import io
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mime_parts as mime  # noqa: E402
+import programs  # noqa: E402
 
 INSIDE = re.compile(r'/received-file\?id=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])')
 OUTSIDE = re.compile(r'/file-link#([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])')        # the address an outsider gets for a colleague's file
@@ -69,28 +71,66 @@ class Out:
         return begin
 
 
+RETURNED_MAX = 20       # programs in mails a delivery report brings back: whether each left from here only the filter knows
+
+
+def programs_in(found, out, room):
+    """The programs among files that stay in the mail, [{program, returned, name, kind, size, sha256, at}]. One is enough, but not one in a mail
+    that a delivery report brings back."""
+    rows = []
+    for one in found:
+        kind = 'unreadable' if one.odd else programs.program(io.BytesIO(one.data), one.names, room)
+        if kind and one.returned not in {row['returned'] for row in rows}:
+            rows.append({'program': kind, 'returned': one.returned, 'name': (one.names or [''])[0], 'kind': one.kind, 'size': len(one.data),
+                         'sha256': hashlib.sha256(one.data).hexdigest(), 'at': out.put(one.data)})
+            if one.returned is None or len(rows) > RETURNED_MAX:
+                break
+    return rows
+
+
 def arrived(raw, question, out):
-    """{links, left: why the mail stays whole or None, parts, files}."""
+    """What `_arrived` finds, and `partly`: a limit was reached, so that something in a zip of this mail was not looked at."""
+    # A zip in a zip is no larger than the mail as long as it does not unpack to more. The reader may use five times the mail and 48 MB.
+    room = programs.Room(size=(64 << 20) + len(raw), one=(8 << 20) + len(raw) * 4 // 5)
+    found = _arrived(raw, question, out, room)
+    return {**found, 'partly': room.unseen}
+
+
+def _arrived(raw, question, out, room):
+    """{links, left: why the mail stays whole or None, parts, files, programs}. A file that is a program has its kind as `program`; `programs` are
+    the ones among the files that stay in the mail. The archive's check (`archive_check.py`) asks too, only for the files.
+    A mail that stays whole has no `files` at all: that says nothing about what it holds."""
+    question = {'take': True, 'look': False, 'report': False, **question}
+
+    def stays(links, why):
+        look = question['files'] and question['look']
+        return {'links': links, 'left': why, 'programs': programs_in(mime.every_file(raw, question['report']), out, room) if look else []}
+    if question['files'] and question['look'] and mime.too_long(raw):
+        return {'links': digests([raw.decode('latin-1')]), 'left': 'odd', 'programs': programs_in([mime.ODD], out, room)}
     try:
         found = mime.parts(raw)
         links = digests(mime.text(raw, part) for part in mime.texts(found))
     except mime.Odd:
-        return {'links': digests([raw.decode('latin-1')]), 'left': 'odd'}
+        return stays(digests([raw.decode('latin-1')]), 'odd')
     if not question['files']:
-        return {'links': links, 'left': None, 'files': []}
+        return {'links': links, 'left': None, 'files': [], 'programs': []}
+    if not question['take']:
+        return stays(links, None)
     if mime.whole(found) or mime.sealed_text(raw):
-        return {'links': links, 'left': 'whole'}
+        return stays(links, 'whole')
     files = []
     try:
         # Everything is read once before the first file is written: a mail that is odd in its last part stays whole.
         wanted = [(part, mime.server_size(raw, part)) for part in mime.files(raw, found) if mime.content(raw, part)]
     except mime.Odd:
-        return {'links': links, 'left': 'odd'}
+        return stays(links, 'odd')
     for part, size in wanted:
         data = mime.content(raw, part)
         files.append({'number': part.number, 'kind': part.kind, 'name': mime.name(part), 'counted': size, 'size': len(data),
-                      'sha256': hashlib.sha256(data).hexdigest(), 'at': out.put(data)})
-    return {'links': links, 'left': None, 'parts': len(found), 'files': files}
+                      'sha256': hashlib.sha256(data).hexdigest(), 'at': out.put(data),
+                      'program': programs.program(io.BytesIO(data), mime.part_names(part), room) if question['look'] else None})
+    look = programs_in(mime.staying(raw, found, [part for part, _ in wanted]), out, room) if question['look'] else []
+    return {'links': links, 'left': None, 'parts': len(found), 'files': files, 'programs': look}
 
 
 def sent(raw, question, out):

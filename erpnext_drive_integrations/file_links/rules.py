@@ -213,7 +213,7 @@ SETTINGS = (
     {'key': 'mail_check_inside_links', 'label': 'The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_refuse_programs', 'label': 'An arriving mail with a program attached is refused (1) or arrives with it (0)',
-     'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
+     'default': 1, 'low': 0, 'high': 1, 'empty_is_default': True},
     # Mail between colleagues (owner, 29 December 2026): off until everybody has Chat; then the choice in `inside_mail` counts.
     {'key': 'inside_mail_on', 'label': 'Mail between colleagues follows the choice below (1) or goes as before (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
