@@ -4158,11 +4158,11 @@ on the pinned image 26 November 2026).
 ### OFFICE-39 A table's heading that is not a text with its column's name: Excel does not open the file (31 December 2026; re-apply)
 
 - **What and why:** Excel LTSC 2021 opens a file only if every heading cell of a table is a text cell with exactly its column's name (tried on 31 December 2026: an empty cell, another word, and the number
-  2024 under a column called 2024 are refused, also a space more at the end; the text 2024 opens, and capitals do not matter). By the source the editor breaks this in three ways, with one person alone:
+  2024 under a column called 2024 are refused, also a space more at the end; the text 2024 opens, and capitals do not matter). The untouched editor breaks this in three ways, with one person alone (seen, run 53013596346):
   1. A table without any style (files made by other programs can be so) gets a new column, and the cell of its heading stays empty.
-  2. A heading that reads like a date or an amount, "Jan-26", "5%", "12.50": whenever a row or a column is put into the table, every heading is written anew as if somebody typed it. "Jan-26" becomes the
-     number of a day, for the reader too. A year stays as it is.
-  3. A macro writes into a heading cell: the table's list of columns does not hear of it.
+  2. A heading that reads like a date or a percentage, "Jan-26", "5%": whenever a row or a column is put into the table, every heading is written anew as if somebody typed it. "Jan-26" becomes the
+     number of a day, for the reader too and for a colleague, "5%" becomes 0.05. A year, 12.50 and 007 (shown as 12.5 and 7) stay as they are.
+  3. A macro writes into a heading cell, or numbers are pasted over headings: the table's list of columns does not hear of it.
 
   Beside it, seen by the reader only: a list whose headings are dates or amounts is made a table, and "Jan-26" becomes the bare number of the day. The file opens. Not part of this patch: formulas that read such a heading change with it.
 - **Cause (ONLYOFFICE's own):** `_setColorStyleTable` (`cell/model/autofilters.js`) writes the headings with `setValue` and turns the result into a text afterwards, and only when the table has a style.
@@ -4173,6 +4173,8 @@ on the pinned image 26 November 2026).
 - **The change record:** no new kind. A heading is sent as a text cell, as before after a rename. A page with the script of before reads it.
 - **Tests:** `copy_trial.py`, parts `headings` (columns put in, a heading emptied or pasted over, the heading row off and on, Undo and Redo; with a style, without one, one without a name) and `headings-text`
   (years, months, amounts, a formula, two equal headings, two lines, a text format, macros, slicers, files that are wrong already, a write that stops halfway, two people). `filter_trial.headings_unlike` looks at every workbook that any trial gets back.
+  Run 53013596346, the version before the last changes: with the patch every case was right, except two whose expectation was wrong in the trial and which end the same in the untouched editor: a column
+  put in to the left of a table's first one moves the whole table (the editor's own way), and the heading row of a table without a style can't be switched, so nothing was tried there.
 - **Upgrade:** **re-apply**. **Upstream:** to be reported. **To retire:** yes, when a release passes both parts by itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)

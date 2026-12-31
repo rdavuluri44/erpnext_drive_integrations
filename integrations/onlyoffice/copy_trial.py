@@ -641,17 +641,19 @@ def headings(name, do, columns, blank=False, book=listed, names_right=None, **ki
     return steps
 
 
+# before the first column the editor moves the whole table to the right, with its own image too: three columns stay. The heading row can be
+# switched only in a table that has a style: without one the editor does nothing.
 HEADINGS = {name: headings(name, do, columns, **more) for name, do, columns, more in [
     (f'{what}{", " + word if word else ""}', do, columns, {'style': style})
-    for style, word, only in ((None, '', None), (MEDIUM, 'the table has a style', ('D1', 'D5', 'keys')), (NAMELESS, 'the style has no name', ('D1',)))
+    for style, word, only in ((None, '', None), (MEDIUM, 'the table has a style', ('D1', 'D5', 'keys', 'row')), (NAMELESS, 'the style has no name', ('D1',)))
     for key, what, do, columns in (
         ('B1', 'a sheet column put in before the first heading', lambda a: a.at('B1', COLUMN), 3), ('C1', 'a sheet column put in before the middle heading', lambda a: a.at('C1', COLUMN), 4),
-        ('D1', 'a sheet column put in before the last heading', lambda a: a.at('D1', COLUMN), 4), ('B5', 'a table column put in before the first', lambda a: a.at('B5', TO_THE_LEFT), 4),
+        ('D1', 'a sheet column put in before the last heading', lambda a: a.at('D1', COLUMN), 4), ('B5', 'a table column put in before the first', lambda a: a.at('B5', TO_THE_LEFT), 3),
         ('C5', 'a table column put in before the middle one', lambda a: a.at('C5', TO_THE_LEFT), 4), ('D5', 'a table column put in before the last', lambda a: a.at('D5', TO_THE_LEFT), 4),
         ('D5R', 'a table column put in right of the last', lambda a: a.at('D5', TO_THE_RIGHT), 4), ('keys', 'the last heading emptied with Delete', emptied, 3),
         ('keys', 'an empty cell pasted over the last heading', pasted_empty, 3), ('row', 'the heading row switched off and on', lambda a: a.at('B5', HEADING_ROW), 3),
         ('back', 'a sheet column put in before the last heading, Undo, Redo', back_and_again, 4))
-    if only is None or key in only]}
+    if (only is None and key != 'row') or key in (only or ())]}
 HEADINGS['a file whose last heading is empty already, a word typed elsewhere'] = headings('a file whose last heading is empty already', lambda a: a.type('H2', 'x'), 3, blank=True, over={'D4': None})
 
 
@@ -671,11 +673,12 @@ def range_of_dates():
 
 
 def made_table(a):
-    before = shown_at(a)
+    """The first row is said to be the headings: the editor by itself offers a heading row of its own above numbers."""
+    heads = ['B4', 'C4', 'D4']
+    before = a.read('Sheet', heads, 'GetText')
     a.p.bring_to_front()
-    a.at('B4:D12', "()=>{const e=Asc.editor;e.asc_addAutoFilter('TableStyleMedium2',e.asc_getAddFormatTableOptions())}")
-    after = shown_at(a)
-    return [('NOTE the headings after it became a table', [after[c] for c in ('B4', 'C4', 'D4')], [before[c] for c in ('B4', 'C4', 'D4')])]
+    a.at('B4:D12', "()=>{const e=Asc.editor,o=e.asc_getAddFormatTableOptions();o.asc_setIsTitle(true);e.asc_addAutoFilter('TableStyleMedium2',o)}")
+    return [('NOTE the headings after it became a table', a.read('Sheet', heads, 'GetText'), before)]
 
 
 def then_a_row(first):
