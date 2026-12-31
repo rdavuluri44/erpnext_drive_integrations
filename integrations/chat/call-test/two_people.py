@@ -132,10 +132,12 @@ def servers(second):
     (WORK / 'call/start.sh').write_text(configure.call_start(values))
     page = json.loads((CHAT / 'element-config.json').read_text(encoding='utf-8'))
     page['default_server_config']['m.homeserver']['base_url'] = 'https://' + SERVER
-    page['custom_translations_url'] = page['custom_translations_url'].replace('chat-web.example.com', WEB)
     for part in ('oidc_static_clients', 'sso_redirect_options', 'oidc_metadata'):
         del page[part]      # the sign-in service, which is not here
-    (WORK / 'config.json').write_text(json.dumps(page))
+    texts = page['custom_translations_url']
+    for name, host in (('web', WEB), ('web-second', SECOND)):
+        page['custom_translations_url'] = texts.replace('chat-web.example.com', host)
+        (WORK / (name + '.json')).write_text(json.dumps(page))
     run('chmod', '-R', 'a+rX', WORK)
     run('chmod', '-R', 'a+rwX', WORK / 'data')
 
@@ -151,7 +153,7 @@ def servers(second):
                     LIVEKIT_HS_SERVER_NAME=SERVER, LIVEKIT_CS_API_URL_OVERRIDES=SERVER + '=http://chat-synapse:8008')
     run(*here, '--name', 'call-auth', '-v', '%s:/config:ro' % (WORK / 'auth'), *trust, *given(settings), STACK['call-auth']['image'])
     for name, image, port in (('web', STACK['web']['image'], 8081), ('web-second', second, 8082)):
-        run(*here, '--name', name, '-e', 'ELEMENT_WEB_PORT=%d' % port, '-v', '%s:/app/config.json:ro' % (WORK / 'config.json'),
+        run(*here, '--name', name, '-e', 'ELEMENT_WEB_PORT=%d' % port, '-v', '%s:/app/config.json:ro' % (WORK / (name + '.json')),
             '-v', '%s:/modules/cloud-desk:ro' % (CHAT / 'web-module'), image)
     run(*here, '--name', 'proxy', '-v', '%s:/etc/nginx/nginx.conf:ro' % (WORK / 'nginx.conf'), '-v', '%s:/own:ro' % WORK, STACK['links']['image'])
     return values
@@ -240,7 +242,8 @@ class Page:
         """The first of these buttons that the room's header has."""
         def found():
             for word in words:
-                button = self.page.locator('.mx_RoomHeader').get_by_role('button', name=word, exact=True)
+                head = self.page.locator('.mx_RoomHeader')
+                button = head.locator('.mx_RoomHeader_join_button') if word == 'Join' else head.get_by_role('button', name=word, exact=True)
                 if button.count() and button.first.is_enabled():
                     button.first.click(timeout=5000)
                     return word
@@ -291,7 +294,7 @@ def one_call(one, two, room, words, button, name, rooms):
     check('the first person finds the button', one.press(button), [b.get_attribute('aria-label') or b.inner_text() for b in one.page.locator('.mx_RoomHeader button').all()])
     check('and is in the call', one.in_call(), one.errors[-3:])
     print('        what the page of the second person has about the call:', until(lambda: two.page.evaluate(CALLED), 6), flush=True)
-    joined = two.press('Join', button)
+    joined = two.press('Join')      # the button shown while a call runs
     if not check('the second person joins', joined and two.in_call(), (joined, two.errors[-3:], last[0])):
         two.shot(name + '-second-not-in')
         print('        the page said:', *two.said[-25:], sep='\n          ', flush=True)
@@ -330,7 +333,7 @@ def tried(browser, asha, ravi, site, direct, same):
     two.hang_up()
     alone = lambda: in_the_call(asha, site) == [asha['user_id']]
     check('the chat server hears it', until(alone, 20), in_the_call(asha, site))
-    check('and joins again', two.press('Join', 'Video call') and two.in_call())
+    check('and joins again', two.press('Join') and two.in_call(), last[0])
     check('and hears again', until(lambda: two.arrived()['energy'] > 0, 40))
 
     print("\n4. The second one's page is gone without a word", flush=True)
