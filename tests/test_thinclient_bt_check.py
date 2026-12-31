@@ -13,7 +13,7 @@ BTPC = ROOT / 'integrations/thinclient/testing/bt/btpc.sh'
 
 BUSCTL = '''#!/bin/bash
 # busctl get-property org.bluez /org/bluez/hci0 org.bluez.Adapter1 NAME
-v=$(cat "$BT_FAKE/$6" 2>/dev/null) || { echo "Failed to get property $6: Unknown property" >&2; exit 1; }
+v=$(cat "$BT_FAKE/$5" 2>/dev/null) || { echo "Failed to get property $5: Unknown property" >&2; exit 1; }
 echo "b $v"
 '''
 BLUETOOTHCTL = '''#!/bin/bash
