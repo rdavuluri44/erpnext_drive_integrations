@@ -605,6 +605,47 @@ def cut_between(where, to, gone, back):
     return steps
 
 
+def meanwhile(step, other, back):
+    """A list in F10:F14; `step`: what B does; `other`: what A does then; B undoes. `back`: does the undo happen? No cell may ever have two lists."""
+    def steps(people, ask, tell):
+        b = openpyxl.Workbook()
+        a = b.active
+        a.title = 'Sheet1'
+        for r in range(1, 21):
+            a.append(['%s%d' % (c, r) for c in 'abcdef'])
+        a.add_data_validation(DataValidation(type='list', formula1='$C$5:$C$8', sqref='F10:F14'))
+        out = io.BytesIO()
+        b.save(out)
+        U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+        first, second = both = [people(), people('B')]
+
+        def state():
+            return [(p.read()[0], p.js(SOURCES)) for p in both]
+        before = state()
+        ask('at first', before[0][1], ['F%d $C$5:$C$8' % r for r in range(10, 15)])
+        second.call(*step)
+        second.p.wait_for_timeout(4000)
+        after = state()
+        ask('something has changed', after != before, True)
+        if other:
+            first.call(*other)
+            first.p.wait_for_timeout(4000)
+            after = state()
+        ask('both see the same', after[0], after[1])
+        second.told()
+        second.undo()
+        second.p.wait_for_timeout(4000)
+        now = state()
+        ask('said', second.told(), [] if back else ["Can't undo this. Someone changed it since."])
+        ask('both see the same after the undo', now[0], now[1])
+        ask('as it was before' if back else 'nothing has changed', now, before if back else after)
+        people.close(ask)
+        in_file()
+        cells = [cell.coordinate for place, _ in lists_in_file(U.FILE['saved']) for part in place.split() for row in openpyxl.Workbook().active[part + ('' if ':' in part else ':' + part)] for cell in row]
+        ask('in the file no cell has two lists', len(cells), len(set(cells)))
+    return steps
+
+
 def looks_on(people, ask, tell):
     """The smallest case: F10:F28 looks at $C23, B puts in row 15 and takes it back, A only has the file open. No cell may look one row higher afterwards."""
     b = openpyxl.Workbook()
@@ -667,6 +708,13 @@ def the_sources():
                 ('a whole column, the first row deleted', '$C:$C', ('F10', 'F13', '$C:$C'), (('10:10', gone, 0),))):
             yield 'a list and its source, %s: %s' % (what, 'two people' if both else 'one person'), sourced(text, wanted, moves, both)
     yield 'a list and its source, each cell looks 13 rows down, a row put in and taken back while the other looks on', looks_on
+    # the undo would put the noted list on cells that have another one by now
+    clear = 'asc_emptyCells(Asc.c_oAscCleanOptions.All)'
+    theirs = "asc_setDataValidation((v=>(v.asc_setType(Asc.c_oAscEDataValidationType.List),v.asc_setFormula1(new Asc.CDataFormula('=$A$1:$A$3')),v))(Asc.editor.asc_getDataValidationProps()))"
+    yield 'a list cleared, the other puts his own there, undo', meanwhile(('F10:F14', clear), ('F10:F14', theirs), False)
+    yield 'a list made shorter, the other puts his own on the rest, undo', meanwhile(('F12:F14', clear), ('F12:F14', theirs), False)
+    # a sort moves what the cells hold, and neither the list nor what it looks at
+    yield 'a list in a block that is sorted, two people, undo', meanwhile(('A1:F20', U.SORT), None, True)
     # the first and the last cell keep theirs: they don't speak for the ones between them
     yield 'a list and its source, most of the cells it looks at cut by the other before the undo', cut_between('C11:C13', 'H11', '$H10', False)
     yield 'a list and its source, cells elsewhere cut by the other before the undo', cut_between('A2:A3', 'K2', '$C10', True)
