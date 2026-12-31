@@ -218,7 +218,7 @@ WINDOW = '''() => { const seen = e => e.getClientRects().length > 0 && getComput
   if (!box) return out
   const at = box.getBoundingClientRect(), buttons = [...box.querySelectorAll('.mx_IncomingCallToast_buttons button')], edge = getComputedStyle(box.closest('.mx_ToastContainer'), '::before')
   return Object.assign(out, { words: words(box), title: words(box.querySelector('.mx_IncomingCallToast_title h2')), width: at.width, camera: box.querySelector('input[type=checkbox]')?.checked ?? null,
-    inside: at.left >= 0 && at.top >= 0 && at.right <= innerWidth && at.bottom <= innerHeight, buttons: buttons.map(words), edge: edge.display !== 'none' && edge.content !== 'none',
+    inside: at.left >= 0 && at.top >= 0 && at.right <= innerWidth && at.bottom <= innerHeight, buttons: buttons.map(words), grey: buttons.length > 1 && (buttons.at(-1).disabled || buttons.at(-1).getAttribute('aria-disabled') === 'true'), name: (n => ({ cut: n.scrollWidth > n.clientWidth, isolated: getComputedStyle(n).unicodeBidi }))(box.querySelector('.mx_IncomingCallToast_AvatarWithDetails > :last-child > :first-child')), edge: edge.display !== 'none' && edge.content !== 'none',
     free: buttons.every(b => { const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)) }) }) }'''
 
 
@@ -284,6 +284,8 @@ class Page:
             frame = self.frame()
             before = frame.get_by_test_id('lobby_joinCall')
             if before.count() and before.first.is_visible():
+                self.page.wait_for_timeout(1500)
+                print('        THE PAGE BEFORE THE CALL: %s' % frame.evaluate("[...document.querySelectorAll('button')].filter(b => b.getClientRects().length).map(b => [b.dataset.testid, b.getAttribute('aria-label') || b.innerText, b.getAttribute('aria-checked') || b.getAttribute('aria-pressed') || b.dataset.kind].join(' | ')).concat('own picture: ' + [...document.querySelectorAll('video')].some(v => v.videoWidth && v.getClientRects().length))"), flush=True)
                 before.first.click(timeout=5000)
                 self.said.append('%.1f --- pressed: Join call' % (time.time() % 1000))
                 self.page.wait_for_timeout(1500)
@@ -291,7 +293,13 @@ class Page:
         return until(there, 60)
 
     def hang_up(self):
-        self.frame().get_by_test_id('incall_leave').first.click(timeout=8000)
+        """The caller's page leaves by itself once the other has declined, perhaps in this very moment."""
+        try:
+            self.frame().get_by_test_id('incall_leave').first.click(timeout=8000)
+        except Exception as error:
+            if self.frame() is not None:
+                raise
+            print('        the call had ended already: %s' % str(error).splitlines()[0][:100], flush=True)
 
     def shot(self, name):
         self.page.screenshot(path=str(OUT / (name + '.png')))
@@ -313,6 +321,74 @@ else { let up = false; setInterval(() => { try { if (!up && window.mxMatrixClien
   let was = ''; setInterval(() => { const now = [...(window.ringing || [])].map(s => s.context.state).join(); if (now !== was) { was = now; say('ring', now || 'none') } }, 100) } }""" % DESK
 
 
+def announced(one, room, kind):
+    """Another device of the first person starts a call in this room, told by the chat server alone. Gives what ends it."""
+    me, now = one.who, int(time.time() * 1000)
+    entry = '/_matrix/client/v3/rooms/%s/state/org.matrix.msc3401.call.member/%s' % (room, urllib.parse.quote('_%s_OTHER_m.call' % me['user_id']))
+    status, member = ask('PUT', entry, {'application': 'm.call', 'call_id': '', 'scope': 'm.room', 'device_id': 'OTHER', 'expires': 14400000, 'created_ts': now, 'm.call.intent': 'video',
+        'focus_active': {'type': 'livekit', 'focus_selection': 'oldest_membership'}, 'foci_preferred': [{'type': 'livekit', 'livekit_service_url': 'https://%s/livekit/jwt' % CALLS, 'livekit_alias': room}]}, me['access_token'])
+    told, word = ask('PUT', '/_matrix/client/v3/rooms/%s/send/org.matrix.msc4075.rtc.notification/%s' % (room, secrets.token_hex(8)), {'notification_type': kind, 'sender_ts': now, 'lifetime': 60000,
+        'm.call.intent': 'video', 'm.mentions': {'user_ids': [], 'room': True}, 'm.relates_to': {'rel_type': 'm.reference', 'event_id': member.get('event_id', '')}}, me['access_token'])
+    check('another device of the first person starts a call', status == told == 200, (member, word))
+    return lambda: ask('PUT', entry, {}, me['access_token'])
+
+
+def more_calls(one, two, site, direct):
+    look = lambda: two.page.evaluate(WINDOW)
+    gone = lambda: 'words' not in look()
+    title = lambda name: check('the room is named', ask('PUT', '/_matrix/client/v3/rooms/%s/state/m.room.name' % site, {'name': name}, one.who['access_token'])[0] == 200)
+    for name, picture in (('Coordination of the night shift for the second section of the northern bypass and its bridges', '7-long-name'), ('\u0642\u0627\u0639\u0629 \u0627\u0644\u0627\u062c\u062a\u0645\u0627\u0639\u0627\u062a', '7-right-to-left')):
+        print('\n7. A call in a room with %s' % ('a long name' if picture == '7-long-name' else 'a name written from right to left'), flush=True)
+        title(name)
+        end = announced(one, site, 'notification')
+        check('the window is seen', until(lambda: not gone(), 15), look())
+        two.page.wait_for_timeout(700)
+        now = look()
+        check('not wider than 360, whole on the screen, and its buttons free', now.get('width', 999) <= 360 and now['inside'] and now['free'], now)
+        check('the name stands by itself' + (', cut with ...' if picture == '7-long-name' else ''), now.get('name') == {'cut': picture == '7-long-name', 'isolated': 'isolate'}, now.get('name'))
+        two.shot(picture)
+        end()
+        check('the call ends, and the window goes', until(gone, 20), look())
+    title('North site')
+
+    print('\n7. A room calls, then a person', flush=True)
+    ends = [announced(one, site, 'notification')]
+    check("the room's window is seen", until(lambda: not gone(), 15), look())
+    ends.append(announced(one, direct, 'ring'))
+    two.page.wait_for_timeout(4000)
+    now = look()
+    print('        THE WINDOW NOW: %r, ringing: %s, waiting: %s' % (now.get('title'), now['ringing'], now['waiting']), flush=True)
+    two.shot('7-room-then-person')
+    for end in ends:
+        end()
+    check('both end', until(gone, 20), look())
+
+    print('\n7. A person calls while the second one is in another call', flush=True)
+    two.room('North site')
+    check('the first person calls', one.room('North site') is None and one.press('Video call') and one.in_call(), one.errors[-3:])
+    line = two.page.locator('.mx_RoomView_MessageList').get_by_role('button', name='Join', exact=True)
+    by_line = until(lambda: line.count() and line.last.is_visible(), 15)
+    print("        joined by the call's line in the room:", bool(by_line), flush=True)
+    if by_line:
+        line.last.click(timeout=5000)
+    else:
+        two.press('Join')
+    check('the second one is in the call', two.in_call(), two.errors[-3:])
+    end = announced(one, direct, 'ring')
+    check('the window is seen', until(lambda: not gone(), 15), look())
+    check('Join is grey, Decline is not', look().get('grey') is True and look()['buttons'] == ['Decline', 'Join'], look())
+    two.page.locator('.mx_IncomingCallToast_buttons').get_by_role('button', name='Join', exact=True).hover(force=True, timeout=5000)
+    check('the hint says why', until(lambda: two.page.get_by_text('Ongoing call', exact=True).count() > 0, 5), last[0])
+    two.shot('7-in-another-call')
+    end()
+    for who in (two, one):
+        if who.frame() and who.who['user_id'] in in_the_call(one.who, site):
+            who.hang_up()
+            who.page.wait_for_timeout(1500)
+    check('the calls are over', until(lambda: not in_the_call(one.who, site) and gone(), 30), in_the_call(one.who, site))
+    until(lambda: one.frame() is None and two.frame() is None, 15)
+
+
 class Desk(Page):
     """The second person in the Desk: its real page as the server would draw it (tests/test_desk_windows_client.py), with stand-ins for the ERP and the sign-in service. Chat is the real one."""
 
@@ -326,6 +402,7 @@ class Desk(Page):
         if not drawn:
             whole, cut = re.subn(r'body:not\(\.ph-active\) #ph-frames:has\(>\[name=place-holder-chat\]\)\{[^}]*\}#ph-frames>\.ph-frame\[name=place-holder-chat\]\[hidden\]\{[^}]*\}', '', whole)
             assert cut == 1
+        whole = whole.replace('data-colour=""', 'data-colour="unformat"', 1)      # for the pictures
         self.browser = browser
         self.context = browser.new_context(ignore_https_errors=True, viewport={'width': 1280, 'height': 800})
         self.context.add_init_script(WATCH)
@@ -755,6 +832,7 @@ def tried(launch, browser, asha, ravi, site, direct, same):
     check('one hangs up, and a call between two is over for both', until(lambda: not in_the_call(asha, direct), 20), in_the_call(asha, direct))
 
     call_window(one, two, site, direct)
+    more_calls(one, two, site, direct)
 
     asked += two.asked()
     two.page.context.close()

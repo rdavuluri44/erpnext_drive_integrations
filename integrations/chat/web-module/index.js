@@ -30,6 +30,9 @@ const STYLE = `
 .mx_ToastContainer_stacked::before,.mx_IncomingCallToast_expandButton,.mx_IncomingCallToast_AvatarWithDetails>:last-child>:last-child,
 .mx_HomePage_default_buttons,.mx_HomePage_default_wrapper>*,
 .mx_UserSettingsDialog,.mx_SpaceCreateMenu_wrapper{display:none!important}
+.mx_ToastContainer:has(.mx_IncomingCallToast){grid-template-columns:minmax(0,1fr);max-width:min(360px,calc(100vw - 24px))}
+.mx_IncomingCallToast_AvatarWithDetails>:last-child{min-width:0}
+.mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child{display:block;unicode-bidi:isolate}
 .mx_AuthPage:has(.mx_CompleteSecurity_header){visibility:hidden!important}
 #uf-chat-pane .uf-search{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 10px;padding:7px 10px;border:1px solid var(--cpd-color-border-interactive-secondary);border-radius:8px;background:var(--cpd-color-bg-canvas-default);color:var(--cpd-color-text-secondary);font:var(--cpd-font-body-md-regular);cursor:pointer;text-align:left}
 #uf-chat-pane .uf-search span{flex:1 1 auto}
@@ -62,7 +65,7 @@ const STYLE = `
 html.uf-chat-one-room .mx_MatrixChat>[data-group]>#left-panel,html.uf-chat-one-room .mx_MatrixChat>[data-group]>.mx_Separator,html.uf-chat-one-room .uf-chat-menu{display:none!important}
 html.uf-chat-one-room .mx_MatrixChat>[data-group]>[data-panel]:not(#left-panel){flex:1 1 auto!important;min-width:0}
 @media (max-width: 767.98px){
-.mx_ToastContainer{left:12px!important;max-width:calc(100vw - 24px)}
+.mx_ToastContainer{left:12px!important}
 .uf-chat-menu{display:inline-flex}
 .mx_MatrixChat>[data-group] .mx_Separator{display:none!important}
 .mx_RoomHeader>div:has(>.mx_FacePile),.mx_RoomHeader>.mx_FacePile{display:none!important}

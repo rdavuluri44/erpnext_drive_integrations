@@ -169,7 +169,7 @@ module). The ERP's bot `@erp` keeps the spaces and rooms in step with the sites 
   (1 December 2026; replaced below).
 - **An incoming call is seen on the Chat page** (owner, 31 December 2026, P140; register CHAT-8). Element's own window says "Incoming voice call" or
   "Incoming video call" with the caller's name, or "Group call started" with the room's name; the buttons are Join and Decline. "Join with video" is off until the person
-  switches it on; the microphone is on after Join. Join opens the call in its room, also when another room is open. No technical address and no other pop-up is shown. ~~All of Element's pop-ups hidden~~
+  switches it on; after Join in this window the microphone is on and the camera off. While the person is in another call Join is grey. The window is at most 360 pixels wide; a longer name ends in "…". Join opens the call in its room, also when another room is open. No technical address and no other pop-up is shown. ~~All of Element's pop-ups hidden~~
   (29 November 2026: a computer rang with nothing to press). Code: `integrations/chat/web-module/index.js`.
 - **A call is seen in every application of the Desk** (owner, 31 December 2026, P140), in the browser, on a thin client and in the Windows client: "Ravi is calling." with Join and
   Decline, or "Call started in Accounts." with Join and ×. Join opens Chat in the call's room, with the microphone on and the camera off; the other work stays as it is. It goes when the call is

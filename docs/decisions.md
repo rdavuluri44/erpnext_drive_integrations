@@ -36,9 +36,10 @@ discussion that led to a decision is not repeated here.
   | A person calls | "Incoming voice call" or "Incoming video call", the caller's name and picture | Join, Decline |
   | A call starts in a room | "Group call started", the room's name and picture | Join, Decline |
   | Any video call | the switch "Join with video", off | switch the camera on before Join |
+  | A call comes while the person is in another one | the same window; Join is grey, and "Ongoing call" stands beside it under the mouse | Decline |
 
 - **Not shown:** the technical address under the name, "Expand", the line of who is in the call, every other pop-up of Element, and any sign that one waits.
-- **After Join** the microphone is on and the camera off, unless the person switched it on. With the camera off Element opens the call as it opens voice calls: in its small window over the room.
+- **After Join in this window,** or in the Desk's message (the entry above), the microphone is on and the camera off, unless the person switched it on. This holds for these two alone, not for the call button of a room. With the camera off Element opens the call as it opens voice calls: in its small window over the room.
 - **Why:** the module hid all of Element's pop-ups, the incoming call among them. The computer rang for up to 90 seconds with nothing to press.
 - **Alternatives:** a window of our own (a second one to keep, for what Element has); leaving the camera switch on, as Element does (Join would start the camera at once).
 - **Changes** the decision of 29 November 2026 "Chat: one left pane with a drop-down per space": prompts stay hidden, except the window of a call.
