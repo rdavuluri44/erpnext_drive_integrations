@@ -32,7 +32,8 @@ BRACKETS = {
         "the server's answer, which ONLYOFFICE reads by this name everywhere": ['result["lock"]', 'data["locks"]', 'Object.keys(data["locks"])', '["user"]', '[key1]', '[key2]'],
     },
     '42-lists-follow.patch': {'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
-                              'lists, by a counted place': ['all[index - 1]', 'formulas[index]', 'starts[index + 1]']},
+                              'lists, by a counted place': ['all[index - 1]', 'formulas[index]', 'starts[index + 1]'],
+                              'pairs, first for rows, then for columns': ['reach[axis]', 'isFixed[axis]', 'isOwn[axis]']},
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
     '60-one-pass.patch': {
         'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],

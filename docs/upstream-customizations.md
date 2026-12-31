@@ -3951,6 +3951,8 @@ on the pinned image 26 November 2026).
 - **A colleague's validation or coloured rule, and cells that moved after it:** refused as well. What the editor receives of them is the object it goes on using, so its cells and its formula
   move along and no longer say where they were.
 - **Columns, and cells put in sideways,** also stay when a colleague has set any filter on that sheet since.
+- **A table that lost a column, or its last row,** is not made whole by an undo with others in the file: the undo is refused. Cells that come back widen a table only between its other rows; before this, the cells came back and the
+  table stayed one row or column short, or its column came back as "Column1". A row from the middle and rows above it come back. (Seen in the browser for a column, in node for all of them.)
 - **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
 - **Time:** looking for the places of one step stops after 3 seconds and refuses with "Can't undo this."; the clock is looked at inside the formulas and lists that have to be written anew too. A step in which cells
   moving rewrote more than 20,000 formulas (each counted once for each block that rewrote it) is refused before any work. 50 blocks beside 100 formulas (about 1,200) and 100 blocks
@@ -4103,7 +4105,8 @@ on the pinned image 26 November 2026).
   receives it moves it with them. All other records keep their bytes. Every page works out the followed text itself, from the same state; the note of the text before and after stays on the page that made the step, for its undo. A
   page on the old script would show such a list wrong, so: no file open while this goes in, and every tab loaded anew, as for OFFICE-24.
 - **One person's undo and redo** put back the exact text, also after `#REF!`. **An own undo with two people** gives the exact text or is refused, for example when a colleague has deleted the list's first cell since, or when
-  part of a list was cut, or a source was cut and a colleague has put rows in since.
+  part of a list was cut, or a source was cut and a colleague has put rows in since. For a source without `$` it is also refused when the cells of the list did not all go the same way since: a colleague cut some of the cells they
+  look at, or put in or deleted a row between the cells and what they look at. The first and the last cell alone don't show that. Cuts and rows elsewhere don't refuse it.
 - **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
 - **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew.
 - **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, saved and opened again, on the untouched image and with ours.
@@ -4115,14 +4118,20 @@ on the pinned image 26 November 2026).
 ### OFFICE-33 A copy of the workbook changes the real one's name of a table (31 December 2026; re-apply)
 
 - **What and why:** the editor works out how formulas look after somebody else's change on a copy of the workbook that nobody sees. When a table on that copy became longer or shorter, or lost a column, it
-  told the real workbook. The real name of the table got the range of the copy, and all formulas that use the name were worked out again, for each block of rows.
+  told the real workbook. The real name of the table got the range of the copy, and all formulas that use the name were worked out again, for each block of rows. The
+  comments, watched cells and frozen rows on the page also moved, or went away, for steps that were only repeated on the copy.
 - **Cause (ONLYOFFICE's own):** `Worksheet.getSnapshot` clones each table together with what it tells its changes to; `setHandlers` fills that only where it is empty, so the copy never gets its own.
-- **How:** `integrations/onlyoffice/source/38-copy-keeps-to-itself.patch` (`Workbook.js`, one place): it is emptied in the copy, and the copy then tells itself.
+  And `UndoRedoWoorksheet.UndoRedo` asks the page for the sheet by its number, also when it works on a copy.
+- **How:** `integrations/onlyoffice/source/38-copy-keeps-to-itself.patch` (`Workbook.js`, one place): it is emptied in the copy, and the copy then tells itself. `UndoRedo.js`: the page is told only about
+  steps on the real workbook.
 - **Its own file, before `40-undo-own-step`:** our Undo with two people makes such copies much more often, also when the Undo is refused in the end. Patch 40 must not be released without it.
-- **The change record:** the same bytes. A formula with the name of a table column that somebody else deletes at the same moment is now worked out on the copy too, so its text can differ from what an older
-  script makes of it; both show an error, as the column is gone.
+- **The change record:** the same bytes.
+- **Not part of it, and not repaired:** a formula typed while somebody else deletes the row or column it looks at can differ between the two. The editor's own step for this
+  (`_forwardTransformation`) passes over the changes that are not sent yet. `copy_trial.py`, part `typed`, shows it.
+  And a comment whose cell moved because rows, columns or cells went away beside it: the pages show it in the right place, the saved file has it at the old one, with the untouched editor too
+  (`WriteComment` in `Serialize.js` writes the place from `coords`, which is not kept up). `copy_trial.py` says it as a note.
 - **Tests:** `copy_trial.py` (`editor-source-trial.yml`, parts `copies` and `copies-undo`): a table row or column deleted while the other person types formulas with the table's name, in both orders; the own
-  Undo, made and refused; what both see, formulas typed after it, the range of the name, the saved file.
+  Undo, made and refused; what both see, formulas typed after it, the range of the name, two comments, the saved file.
 - **Upgrade:** **re-apply**. **Upstream:** not reported yet. **To retire:** yes, when their copy tells itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
@@ -4135,6 +4144,17 @@ on the pinned image 26 November 2026).
 - **The change record:** the same bytes, one record for each view.
 - **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file. **Upstream:** to
   be reported. **To retire:** yes, when a release passes the part `several` by itself.
+
+### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
+
+| Fault | How we know |
+|---|---|
+| A formula in a cell, `=Sheet2!$B$12`, whose source is cut to Sheet1: it gets the new place but keeps the name Sheet2, so it shows another cell | seen, in the untouched 10.0.0 build 169 script without a browser |
+| Something is pasted over the first cells of a drop-down list or condition, or it is taken away from them (`CDataValidations.clear`): its text is not written anew for the cell that is the first one now, so a source without `$` is off for the cells that keep it | only read in the code |
+| A drop-down list is cut to a place that overlaps its old one (`_moveDataValidation` empties the new place first): cells lose the list | only read in the code |
+| Rows are deleted while hidden rows between them stay: drop-down lists below move by the whole range instead of by the rows that went | only read in the code |
+
+None of them is reported to ONLYOFFICE yet.
 
 ## Stalwart mail
 

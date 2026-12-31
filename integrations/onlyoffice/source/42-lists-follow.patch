@@ -1,5 +1,5 @@
 diff --git a/cell/model/DataValidation.js b/cell/model/DataValidation.js
-index aed3d40..1d7a8ee 100644
+index aed3d40..4772ab0 100644
 --- a/cell/model/DataValidation.js
 +++ b/cell/model/DataValidation.js
 @@ -60,7 +60,8 @@
@@ -12,7 +12,7 @@ index aed3d40..1d7a8ee 100644
  	}
  
  	function CDataFormula(value) {
-@@ -97,20 +98,296 @@
+@@ -97,20 +98,306 @@
  		}
  		return res;
  	};
@@ -289,6 +289,16 @@ index aed3d40..1d7a8ee 100644
 +			}
 +		});
 +	};
++	/**
++	 * Changed by Unformat, 2026-12-31: what the text looks at, see getArea
++	 * @returns {[]}
++	 */
++	CDataFormula.prototype.getAreas = function (ws) {
++		this._init(ws, undefined, true);
++		return this._formula ? this._formula.outStack.map(getArea).filter(function (area) {
++			return !!area;
++		}) : [];
++	};
  	CDataFormula.prototype.onFormulaEvent = function (type, eventData) {
 -		if (AscCommon.c_oNotifyParentType.ChangeFormula === type) {
 -			// Changed by Unformat, 2026-12-31: noted for an own undo with others in the file, not sent
@@ -321,7 +331,7 @@ index aed3d40..1d7a8ee 100644
  		}
  	};
  	CDataFormula.prototype.getValue = function (ws, returnRaw, local, offset) {
-@@ -288,6 +565,228 @@
+@@ -288,6 +575,228 @@
  			this.formula2._init(ws, null, doNotBuildDependencies);
  		}
  	};
@@ -550,7 +560,7 @@ index aed3d40..1d7a8ee 100644
  	CDataValidation.prototype._buildDependencies = function (ws, doNotBuildDependencies) {
  		if (this.formula1 && this.formula1._formula) {
  			this.formula1._formula.buildDependencies();
-@@ -1004,6 +1503,15 @@
+@@ -1004,6 +1513,15 @@
  	};
  	CDataValidation.prototype.shift = function (bInsert, type, updateRange) {
  
@@ -566,7 +576,7 @@ index aed3d40..1d7a8ee 100644
  		var _setDiff = function (_range) {
  			var _newRanges, offset, tempRange, intersection, otherPart, diff;
  
-@@ -1014,14 +1522,9 @@
+@@ -1014,14 +1532,9 @@
  					if (intersection) {
  						diff = updateRange.r2 - updateRange.r1 + 1;
  
@@ -583,7 +593,7 @@ index aed3d40..1d7a8ee 100644
  
  					}
  					break;
-@@ -1031,14 +1534,9 @@
+@@ -1031,14 +1544,9 @@
  					intersection = tempRange.intersection(_range);
  					if (intersection) {
  						diff = updateRange.c2 - updateRange.c1 + 1;
@@ -601,7 +611,7 @@ index aed3d40..1d7a8ee 100644
  					}
  					break;
  			}
-@@ -1336,6 +1834,9 @@
+@@ -1336,6 +1844,9 @@
  			} else if (isUpdate) {
  				var to = this.elems[i].clone();
  				to.ranges = isUpdate;
@@ -611,7 +621,7 @@ index aed3d40..1d7a8ee 100644
  				this.change(ws, this.elems[i], to, addToHistory);
  			}
  		}
-@@ -1343,6 +1844,10 @@
+@@ -1343,6 +1854,10 @@
  
  	CDataValidations.prototype.add = function (ws, val, addToHistory) {
  		this.elems.push(val);
@@ -622,7 +632,7 @@ index aed3d40..1d7a8ee 100644
  		if (addToHistory) {
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationAdd, ws.getId(), null,
  				new AscCommonExcel.UndoRedoData_DataValidation(val.Id, null, val));
-@@ -1354,9 +1859,11 @@
+@@ -1354,9 +1869,11 @@
  			return;
  		}
  		to.Id = from.Id;
@@ -634,7 +644,7 @@ index aed3d40..1d7a8ee 100644
  			}
  		}
  		if (addToHistory) {
-@@ -1366,6 +1873,11 @@
+@@ -1366,6 +1883,11 @@
  			data.after = to.clone();
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationChange, ws.getId(), null, data);
  		}
@@ -646,7 +656,7 @@ index aed3d40..1d7a8ee 100644
  	};
  
  	CDataValidations.prototype.delete = function (ws, id, addToHistory) {
-@@ -1383,6 +1895,9 @@
+@@ -1383,6 +1905,9 @@
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationDelete, ws.getId(), null, data);
  		}
  
@@ -656,7 +666,7 @@ index aed3d40..1d7a8ee 100644
  		return deleteElem;
  	};
  
-@@ -1794,6 +2309,11 @@
+@@ -1794,6 +2319,11 @@
  			if (changedRanges) {
  				var newDataValidation = this.elems[i].clone();
  				newDataValidation.ranges = changedRanges;
@@ -733,10 +743,10 @@ index 4102645..be7c675 100644
  		} else if (AscCH.historyitem_Worksheet_DataValidationDelete === Type) {
  			if (bUndo) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index a9e9a01..0f5e8ea 100644
+index 2e8355a..7d85ed6 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
-@@ -1987,6 +1987,8 @@
+@@ -1995,6 +1995,8 @@
  				let text = getValidationText(item.after, k), before = getValidationText(validation, k);
  				if (text === before && (null === text || !AscCommonExcel.isRelativeReference(text)))
  					return true;
@@ -745,7 +755,7 @@ index a9e9a01..0f5e8ea 100644
  				let probe = createProbe(item.s, text);
  				if (snapshot && opposite.length > 0)
  					wb.transformFormulasByChanges(snapshot, [probe], opposite, t.Until);
-@@ -2009,7 +2011,10 @@
+@@ -2017,7 +2019,10 @@
  				let text = getValidationText(validation, k);
  				if (null === text || !hasNames(text))
  					continue;
@@ -757,7 +767,7 @@ index a9e9a01..0f5e8ea 100644
  				if (done.length > 0 && (k ? item.change.oData.isListening2 : item.change.oData.isListening1)) {
  					// only lines and cells that were put in can be taken out of a formula again without a loss
  					let back = done.map(function (step) {
-@@ -2018,18 +2023,20 @@
+@@ -2026,18 +2031,20 @@
  					}).reverse();
  					if (!snapshot || -1 !== back.indexOf(null))
  						return null;
@@ -782,7 +792,7 @@ index a9e9a01..0f5e8ea 100644
  			}
  			create(live ? CH.historyitem_Worksheet_DataValidationChange : CH.historyitem_Worksheet_DataValidationAdd, item.s, item.id, validation);
  		}
-@@ -2067,11 +2074,13 @@
+@@ -2075,11 +2082,13 @@
  						continue;
  					if (!snapshot)
  						return null;
@@ -799,7 +809,7 @@ index a9e9a01..0f5e8ea 100644
  						this.Reason = "used since";
  						return null;
  					}
-@@ -2097,11 +2106,6 @@
+@@ -2105,11 +2114,6 @@
  		});
  		if (!isRelative)
  			return true;
@@ -811,13 +821,89 @@ index a9e9a01..0f5e8ea 100644
  		let from = getFirst(was), to = getFirst(validation.ranges);
  		let place = this.FollowSpan(sheet, new Asc.Range(from.c, from.r, from.c, from.r), seq);
  		if (place && !place.isGone && place.r1 === to.r && place.c1 === to.c)
-@@ -2109,13 +2113,35 @@
+@@ -2117,13 +2121,115 @@
  		this.Reason = "used since";
  		return false;
  	};
 +	/**
-+	 * A relative reference goes along for all cells of a validation. The first and the last one of them are followed, each as one formula: when
-+	 * they come to the same text, it holds for the others too
++	 * Did all cells of a validation go the same way with what they look at, at every step that somebody made since? The first and the last one
++	 * do not speak for those between them: cells can be cut there, or a row put in between a cell and what it looks at
++	 * @param ws
++	 * @param {[]} areas - what the text looks at, for the first cell
++	 * @param {[]} was - the ranges the text belongs to
++	 * @param {number} seq
++	 * @returns {boolean} false: not with certainty
++	 */
++	CUndoTrace.prototype.IsAlikeSince = function (ws, areas, was, seq) {
++		let own = ws.getId(), first = getFirst(was), isSince = seq >= this.Count - 1, t = this;
++		// the smallest and the largest row and column that the cells have, and that each reference has for them
++		// (reach: first for rows, then for columns)
++		let cells = {s: own, reach: [[first.r, first.r], [first.c, first.c]]};
++		was.forEach(function (range) {
++			cells.reach[0][1] = Math.max(cells.reach[0][1], range.r2);
++			cells.reach[1][1] = Math.max(cells.reach[1][1], range.c2);
++		});
++		let getReach = function (corners, isAll, axis) {
++			let from = cells.reach[axis][0], to = cells.reach[axis][1];
++			let isFixed = isAll || corners.every(function (corner) {
++				return corner.isAbs;
++			});
++			let last = corners.map(function (corner) {
++				return corner.at + (corner.isAbs ? 0 : to - from);
++			});
++			return {reach: [Math.min(corners[0].at, corners[1].at), Math.max(last[0], last[1])], isFixed: isFixed, isOwn: !isFixed && corners.every(function (corner) {
++				return !corner.isAbs && corner.at === from;
++			})};
++		};
++		let places = areas.map(function (area) {
++			let row = getReach(area.rows, area.isAllRows, 0), col = getReach(area.cols, area.isAllCols, 1);
++			return {s: area.sheet, reach: [row.reach, col.reach], isFixed: [row.isFixed, col.isFixed], isOwn: [row.isOwn && own === area.sheet, col.isOwn && own === area.sheet]};
++		});
++		let all = [cells].concat(places);
++		let getIsTheirs = function (step) {
++			return step.seq > seq && (isSince || (step.seq >= t.End && step.seq < t.Count && !step.change.IsReverted() && !step.change.ReverseOf));
++		};
++		return !this.Steps.some(getIsTheirs) || this.Steps.every(function (step) {
++			let line = t.GetLineChange(step.change), isTheirs = getIsTheirs(step);
++			if (step.seq <= seq || (!isTheirs && step.seq >= t.End))
++				return true;				// before it, taken back, or the opposite of the step itself
++			let zones = step.zones.places ? [{s: step.zones.s, r1: step.zones.bbox.r1, c1: step.zones.bbox.c1, r2: step.zones.bbox.r2, c2: step.zones.bbox.c2}] : step.zones;
++			let isApart = all.every(function (item) {
++				return zones.every(function (zone) {
++					return zone.s !== item.s || item.reach[0][1] < zone.r1 || zone.r2 < item.reach[0][0] || item.reach[1][1] < zone.c1 || zone.c2 < item.reach[1][0];
++				});
++			});
++			if (isApart)
++				return true;
++			if (!line || 0 !== line.b1 || INF !== line.b2)
++				return false;
++			let axis = line.isRow ? 0 : 1, end = line.at + line.n;
++			let isOneSide = function (item) {
++				return item.reach[axis][1] < line.at || item.reach[axis][0] >= (line.isAdd ? line.at : end);
++			};
++			if (isTheirs && !places.every(function (item) {
++				if (item.isFixed[axis] || item.isOwn[axis] || (item.s !== line.s && own !== line.s))
++					return true;
++				let moving = [cells, item].filter(function (one) {
++					return one.s === line.s;
++				});
++				return moving.every(isOneSide);
++			}))
++				return false;
++			all.forEach(function (item) {
++				if (item.s !== line.s)
++					return;
++				item.reach[axis] = item.reach[axis].map(function (at) {
++					// where lines were taken out, their place stands for the cells next to it
++					return at < line.at ? at : line.isAdd ? at + line.n : Math.max(at - line.n, line.at);
++				});
++			});
++			return true;
++		});
++	};
++	/**
++	 * A relative reference goes along for all cells of a validation. The first and the last one of them are followed, each as one formula. When
++	 * they come to the same text, and all cells have gone the same way, it holds for the others too
 +	 * @param ws
 +	 * @param {string} text - written for the first cell
 +	 * @param {[]} was - the ranges the text belongs to
@@ -834,6 +920,10 @@ index a9e9a01..0f5e8ea 100644
 +			return null;
 +		}
 +		let formula = new Asc.CDataFormula(text);
++		if (!this.IsAlikeSince(ws, formula.getAreas(ws), was, seq)) {
++			this.Reason = "used since";
++			return null;
++		}
 +		formula.moveText(ws, last.r - first.r, last.c - first.c);
 +		return {ws: ws, probe: createProbe(ws.getId(), formula.text), row: to.r - place.r1, col: to.c - place.c1};
 +	};
@@ -848,7 +938,7 @@ index a9e9a01..0f5e8ea 100644
  		});
  		if (isLostOne) {
  			this.Reason = "used since";
-@@ -2424,6 +2450,23 @@
+@@ -2432,6 +2538,23 @@
  		};
  		return AscCommonExcel.isRelativeReference(before) && count(after) > count(before);
  	}
