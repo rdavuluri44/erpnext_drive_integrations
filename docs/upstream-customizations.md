@@ -3920,7 +3920,7 @@ on the pinned image 26 November 2026).
   in before the table, or ten rows above it, left the sum of the first column at 0, on the page and in the saved file, one person alone. With this patch such a formula is found by the table's name.
   `copy_trial.py`, part `moved`, run 53007027472, 31 December 2026, untouched image: one column hits the first column's formula, three columns or ten rows all three, one row none. The 0 is in the saved
   file and still there when it is opened again; a number that changes then repairs the formula of its own column only. With ours every number was right (the run is red all the same: it expected `Data` where the
-  editor writes `Data[]`, the whole table).
+  editor writes `Data[]`, the whole table; Excel LTSC 2021 opens that spelling without a complaint). Reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4067.
 - **The change record:** same form; one record for each block of rows.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
