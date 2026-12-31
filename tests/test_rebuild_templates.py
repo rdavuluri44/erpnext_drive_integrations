@@ -105,7 +105,7 @@ class Reconstruction(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'retired'):prepare(ROOT,Path(folder)/'r3',dict(profile,editor_product='collabora'))
             # ONLYOFFICE is the default when a profile names no editor.
             plain={k:v for k,v in profile.items() if k!='editor_product'}
-            prepare(ROOT,Path(folder)/'r4',plain)
+            with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':str(kit)}):prepare(ROOT,Path(folder)/'r4',plain)
             self.assertEqual(list(json.loads((Path(folder)/'r4/compose/editor.json').read_text())['services']),['onlyoffice'])
             self.assertFalse((ROOT/'deployment/stacks/editor.compose.json').exists())
             self.assertFalse((ROOT/'integrations/collabora').exists())
