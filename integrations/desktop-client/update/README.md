@@ -57,7 +57,7 @@ From `versions\<version>\` the app finds the others at `..\..\`. The app:
   10 the disk is full, 11 no connection, 12 damaged, 13 still open, 14 another one runs; 1 and every other number: none that is known. The app shows the text by that number;
 - calls `update.exe apply` after its own question about unsaved work, and then ends itself. `update.exe apply --quiet` is the same without
   a person who asked for it: when the update does not come, no box says so. After 10 seconds what is left
-  is ended. A `failed` within 2 seconds means that nothing was changed; a later one starts the app again by itself;
+  is ended. A `failed` within 5 seconds means that nothing was changed; a later one starts the app again by itself;
 - starts both outside any job object that ends them together with the app;
 - sets its Windows id (`SetCurrentProcessExplicitAppUserModelID`) to `product`: notifications and a taskbar pin need it.
 

@@ -7,7 +7,7 @@ discussion that led to a decision is not repeated here.
 ### The Windows client says why it did not start or update (owner, 31 December 2026, P198)
 
 - **Decided (owner, 31 December 2026):** "build the eight texts into the current build". The eight texts are in the guide's table.
-- **After the review:** a setup file whose end is missing says that it is damaged: only `wc.exe` in the product's own folder is the starter. The causes with which `update.exe` ends start at 10, because a program that crashes ends with 2. A file that another program holds is tried again for 2 seconds, and the waiting update is kept.
+- **After the review:** a setup file whose end is missing says that it is damaged: only `wc.exe` in the product's own folder is the starter. The causes with which `update.exe` ends start at 10, because a program that crashes ends with 2. A file that another program holds is tried again for 2 seconds, and the waiting update is kept. The app waits 5 seconds for the answer, so it stays open and says why.
 - **What:** until now every failure said "It did not work. Nothing was changed." or "The program could not start. ...". A full disk, no connection, a damaged file, a program that is still open, an update that
   runs, a Windows that is too old and a version that gave way to the earlier one now have a sentence of their own. **Why:** a person can do something about most of them.
 - **Named only when known:** by Windows' own error numbers and by our own checks, never by the words of an error. Every other cause keeps its sentence of before. No text says which check refused a file.

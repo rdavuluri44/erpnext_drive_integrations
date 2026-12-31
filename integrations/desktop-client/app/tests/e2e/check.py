@@ -3596,6 +3596,15 @@ def too_old():
         check(f"its cause, by how the updater ends: {text}", wc.press_button("Try again") and until(lambda: wc.named(text), 15), win.names(wc.window))
         time.sleep(1)
     (program / "update.end").unlink()
+    ready, held = root / "update-ready.json", program / "update.held"
+    offered = ready.read_bytes() if ready.exists() else None
+    ready.write_text('{"version":"0.2.0"}')
+    held.touch()
+    check("a file of the update stays held: the app says so", wc.press_button("Try again") and until(lambda: wc.named("The program is still open. Restart the PC."), 15), win.names(wc.window))
+    time.sleep(6)
+    check("and it is still open", wc.process.poll() is None and wc.named("The program is still open. Restart the PC."), wc.process.poll())
+    held.unlink()
+    ready.unlink() if offered is None else ready.write_bytes(offered)
     (program / "update.log").unlink(missing_ok=True)
     updater.unlink() if before is None else updater.write_bytes(before)
     wc.session_ends()

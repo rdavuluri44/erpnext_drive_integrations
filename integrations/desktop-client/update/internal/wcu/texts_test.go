@@ -74,6 +74,10 @@ func TestTheTextsAreTheSameEverywhere(t *testing.T) {
 			t.Errorf("core.js: %s", word)
 		}
 	}
+	// The app waits longer for a "no" than a file that is held is tried again (2 seconds): it must not close for that.
+	if !strings.Contains(read("app/src/app.js"), "const UPDATE_ANSWER = 5000;") || slowAnswer <= 3*time.Second || slowAnswer >= 5*time.Second {
+		t.Errorf("the app's time for an answer, and ours: %v", slowAnswer)
+	}
 	main := read("app/src/main.js")
 	for _, text := range []string{TextNotStart, TextFreeSpace} {
 		if !strings.Contains(main, "'"+text+"'") {

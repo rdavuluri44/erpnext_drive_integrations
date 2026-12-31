@@ -173,12 +173,13 @@ try {
   Check 'the pause stays until it runs' (Test-Path "$root\paused.json")
   Check 'the app still runs, with its helpers' ((Apps).Count -eq 1 -and (Helpers '1.0.0').Count -eq 4)
   $held = [IO.File]::Open("$root\versions\1.1.0\resources\app.asar", 'Open', 'Read', 'None')
-  $p = Start-Process "$root\versions\1.0.0\update.exe" 'apply' -RedirectStandardOutput "$work\answer.json" -PassThru; $null = $p.Handle
-  Says 'a file that stays in use' "$root\versions\1.0.0\update.exe" 'The program is still open. Restart the PC.'
-  $p.WaitForExit(30000) | Out-Null
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  Updater '1.0.0' 'apply'
+  $took = $clock.Elapsed.TotalSeconds
+  while ($clock.Elapsed.TotalSeconds -lt 10) { Start-Sleep -Milliseconds 200 }
   $held.Close()
-  $answer = Get-Content "$work\answer.json" -Raw | ConvertFrom-Json
-  Check 'nothing is switched, and the update still waits' ($p.ExitCode -eq 13 -and $answer.code -eq 'file_in_use' -and (Pointer).current -eq '1.0.0' -and (Apps).Count -eq 1 -and (Test-Path "$root\update-ready.json"))
+  Check "a file held for 10 seconds: the app hears it in time ($took s)" ($took -gt 1.5 -and $took -lt 5 -and -not [Box]::Take("$root\versions\1.0.0\update.exe"))
+  Check 'the app is still open, nothing is switched, and the update still waits' ($ended -eq 13 -and $answer.code -eq 'file_in_use' -and (Pointer).current -eq '1.0.0' -and (Apps).Count -eq 1 -and (Test-Path "$root\update-ready.json"))
   Updater '1.0.0' 'apply'
   Await 'the new version runs, the old one is kept' { $p = Pointer; $p.current -eq '1.1.0' -and $p.previous -eq '1.0.0' -and @(Starts)[-1] -like '1.1.0*' -and (Apps).Count -eq 1 }
   Check 'nothing of the old version runs beside it' ((Helpers '1.0.0').Count -eq 0)

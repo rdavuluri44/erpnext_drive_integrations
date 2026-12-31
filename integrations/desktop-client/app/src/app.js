@@ -24,6 +24,7 @@ const EMPTY = -379;      // the engine's code for an answer of 400 or more witho
 const REFUSALS = 5;      // answers with an error to a sign-out; after them the server is not asked any more
 const SETTLED = 3000;      // milliseconds a page of a sign-out or a sign-in has been there: nothing of the sign-out is on its way any more
 const BAR = 44, FIND = 340, NOTE_SECONDS = 20, MINUTE = 60000, CLICK = 5000;
+const UPDATE_ANSWER = 5000;  // milliseconds for the updater's no: it tries a file that is held for 2 seconds (slowAnswer in update/internal/wcu/work.go)
 const OVER_SLOW = 2000;      // milliseconds the Desk's page has to answer while it lies above a website
 const BYE = 3000;      // milliseconds the Desk has to end full rights when the program ends
 const IN_CALL = 3500;      // a page of Chat's says each second that a call runs
@@ -1727,12 +1728,12 @@ class App {
     this.log('update: installs while paused');
     this.apply(() => { this.log('update: did not work'); this.faults.update(s.ready); this.forgetAway(); }, true);
   }
-  // It says no within a moment (nothing ready, a damaged file); otherwise it is waiting for us to end.
+  // It says no within UPDATE_ANSWER (nothing ready, a damaged file, one that is held); otherwise it is waiting for us to end.
   // alone: nobody asked for it, so the updater shows no box either.
   apply(failed, alone) {
     let over = false;
     win.runQuietly(this.updater, alone ? ['apply', '--quiet'] : ['apply'], code => { over = true; if (!this.state.ending) failed(code); });
-    setTimeout(() => { if (!over) this.end(); }, 2000);
+    setTimeout(() => { if (!over) this.end(); }, UPDATE_ANSWER);
   }
   // The next start is a person's own, or the window came to the front.
   forgetAway() { const t = core.pauseTry.read(win.readWhole(this.pauseFile, 4096) || ''); if (t && t.until) win.writeWhole(this.pauseFile, core.pauseTry.write({ good: t.good, until: '' })); }

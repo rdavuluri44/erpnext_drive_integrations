@@ -342,8 +342,8 @@ func (s *Store) Apply(grace time.Duration) error {
 	return err
 }
 
-// slowAnswer: the app ends itself when it has heard nothing for 2 seconds after it asked for the switch.
-var slowAnswer = 1500 * time.Millisecond
+// slowAnswer: the app ends itself when it has heard nothing for 5 seconds after it asked for the switch.
+var slowAnswer = 4500 * time.Millisecond
 
 func (s *Store) apply(grace time.Duration) error {
 	free, err := s.lock(lockIn, 30*time.Second)
