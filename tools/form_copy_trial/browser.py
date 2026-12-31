@@ -445,8 +445,8 @@ def saved_orders(me, name):
     except Error:
         told = False
     me.shot('changed-by-somebody')
-    note = site(f'out = frappe.db.get_value("Purchase Order", {name!r}, "trial_note")')
-    check("Frappe's own message comes and nothing is written over", told and note == 'by the office', (told, note))
+    stored = site(f'out = frappe.db.get_value("Purchase Order", {name!r}, "trial_note")')
+    check("Frappe's own message comes and nothing is written over", told and stored == 'by the office', (told, stored))
     me.ended()
     me.sign_in(A)
     check('asked', me.asked(20) == QUESTION)
@@ -681,7 +681,7 @@ def main():
                          the_page_goes, it_does_not_open, one_refused, two_and_large):
                 try:
                     part(me)
-                except (Error, SystemExit, IndexError) as error:      # the next part starts anew, so one run says as much as it can
+                except (Exception, SystemExit) as error:  # noqa: BLE001 - the next part starts anew, so one run says as much as it can
                     check('the part runs to its end', False, error)
                     me.shot(f'stopped-{len(failed)}')
                     ends(A)
