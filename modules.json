@@ -1228,6 +1228,33 @@
       ]
     },
     {
+      "id": "form-copy",
+      "title": "Private copy of an unsaved form",
+      "summary": "When the sign-in ends before a form of the business system is saved, the person gets it back after the next sign-in, still unsaved. The copy is encrypted, only that person opens it, and it goes with the save or after some days.",
+      "readme": "erpnext_drive_integrations/form_copy/README.md",
+      "paths": [
+        "erpnext_drive_integrations/form_copy/**",
+        "erpnext_drive_integrations/public/form-copy.js",
+        "tests/test_form_copy.py",
+        "tools/form_copy_trial/**"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "custom-hr",
+        "portal-sso"
+      ],
+      "tests": [
+        "tests/test_form_copy.py"
+      ],
+      "upstream": [
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
+        }
+      ]
+    },
+    {
       "id": "support-help",
       "title": "Help inside the Desk",
       "summary": "A person asks for help on their thin client or Windows client; someone above them or an administrator sees that screen inside the Desk, view only, after the person allowed it on the device itself. The ERP's side: the request, who may help, the device's and the relay's questions, and which pages a helper may see (P198, P347).",

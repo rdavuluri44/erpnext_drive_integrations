@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A form that was not saved comes back after the next sign-in (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the private copy of unsaved forms into the current build".
+- **What:** while a person changes a form of the business system, the server keeps a private copy. When the sign-in ended before they saved, the Desk asks "Purchase Order not
+  saved. Open it again?" with Open and Delete. The opened form is still unsaved. The copy goes with the save, or after 7 days (setting, 1 to 30).
+- **Why:** the Desk leaves when the sign-in ends, and what was typed was lost. This **replaces** the cost accepted on 29 December 2026 ("Mail signs in inside its own frame").
+- **Only the person opens it:** encrypted, no role has a right on it, and today's rights count again. It is no document: no number, no approval, no report.
+- **Alternatives:** a copy in the browser (computers are shared); Frappe's own drafts, which are documents with a number and visible to others; holding the Desk until the person
+  saves (the session is over, the server takes nothing).
+- **Into a saved document goes only what the person changed;** a form that cannot be shown as it was left does not stay on the screen. **A page that goes deletes nothing**
+  (a shutdown, an update, a closed browser): only the save, Delete, the person's own press on the Desk's question, and the clean-up do.
+- **Cost:** what was typed in the last half minute can be missing; whoever has the server itself can still read a copy; after a reload the browser asked about, the form is
+  offered once more.
+- **State:** built, not on the test site yet.
+- **Where:** guide `docs/guides/desk-portal.md` ("A form that was not saved comes back"); `erpnext_drive_integrations/form_copy/`, `public/form-copy.js`; register FRAPPE-FORMS; tests
+  `tests/test_form_copy.py`, `tools/form_copy_trial/`. AI-assisted by Claude Code.
+
 ### A scheduled report's mail holds only the link (owner, 31 December 2026, P182)
 
 - **Decided (owner, 31 December 2026):** "build scheduled reports with only the link, table off by default".
@@ -369,7 +386,8 @@ discussion that led to a decision is not repeated here.
   other sign-out counts. **Why:** a person whose names differ would get the bar for ever, and on a shared PC the next leftover must be told.
 - **The Desk leaves although nobody clicked** (the session ended by itself or in another window): Mail saves the message being written, then the
   applications are taken out and the window goes, with no "Leave site?" box. **Why:** that box could stand unseen and stop the whole Desk. **Cost:** an
-  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser.
+  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser. (*Replaced* 31 December 2026: the server
+  keeps a private copy, guide `docs/guides/desk-portal.md`, "A form that was not saved comes back".)
 - **No application may take the whole window away,** but for Admin's own pages.
 - **Alternatives:** allow the sign-in service in frames (any page could then show it inside itself); only Mail's own sign-in page, without the bar.
 - **Also:** Ctrl+Shift+U in Chat opens the file window of the paperclip; "Reply all" names nobody twice and never the person who writes; the checks

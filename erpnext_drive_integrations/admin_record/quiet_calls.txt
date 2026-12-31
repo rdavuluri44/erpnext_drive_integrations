@@ -569,6 +569,10 @@ erpnext_drive_integrations.file_links.mail_files.state
 erpnext_drive_integrations.file_links.own_people.signed_in
 erpnext_drive_integrations.file_links.public.look
 erpnext_drive_integrations.file_links.request_public.open_link
+erpnext_drive_integrations.form_copy.api.drop
+erpnext_drive_integrations.form_copy.api.keep
+erpnext_drive_integrations.form_copy.api.newest
+erpnext_drive_integrations.form_copy.api.show
 erpnext_drive_integrations.notifications.api.approval
 erpnext_drive_integrations.notifications.api.approval_document
 erpnext_drive_integrations.notifications.api.approvals

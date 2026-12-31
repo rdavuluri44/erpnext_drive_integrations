@@ -813,7 +813,7 @@ saw it, everything waited for it, and after "Stay" the Desk never looked again.
 | Unsaved work | What happens to it |
 | --- | --- |
 | A message being written in Mail | Kept in Drafts. Mail saves two seconds after each pause anyway. Lost: what was typed last, if Mail's server does not answer in time or Mail's own sign-in is over too; an attachment still uploading |
-| A form of the business system that was not saved | **Lost.** Its session is over, so the server takes nothing more, and a copy in the browser would stay for the next person |
+| A form of the business system that was not saved | Asked about after the next sign-in, as it was at most about 30 seconds before ([below](#a-form-that-was-not-saved-comes-back)). ~~**Lost.** Its session is over, so the server takes nothing more, and a copy in the browser would stay for the next person~~ (*replaced* 31 December 2026) |
 | A document in the office editor | Kept up to the last change that reached the document server, normally within a second |
 | A file in Drive's own text editor, a contact or calendar entry in Mail, details of a document in the documents, not saved | **Lost** |
 | A chat message not sent | Kept by the chat screen in this browser until the chat itself is signed out |
@@ -821,6 +821,102 @@ saw it, everything waited for it, and after "Stay" the Desk never looked again.
 
 **Code:** `public/session.js` (`leaveAlone`, `endFrames`), `portal/sso.py` (`/signed-out`), `www/place_holder.html` (`__cloudKeep`, `finish`); Mail: `lib/cloud-session.ts` (`keepDrafts`); Drive and
 the documents: their own scripts ask nothing when they leave because of a sign-out elsewhere.
+
+### A form that was not saved comes back
+
+**Why:** the sign-in can end by itself or in another window while a purchase order is half typed. Owner, 31 December 2026: "build the private copy of unsaved forms
+into the current build". It replaces the cost accepted on 29 December 2026. **State:** built 31 December 2026, not on the test site yet. **To try there with the real phone sign-in:** a PC
+is shut down with an unsaved form, the person signs in on another PC, and the question comes.
+
+| Situation | What shows | What the person can do |
+| --- | --- | --- |
+| Signs in again after losing a form | "Purchase Order not saved. Open it again?" in the Desk's place for messages | Open, Delete |
+| Open | the form as it was left, still unsaved | check it and save |
+| Saved normally | nothing; the copy is deleted | |
+| Never comes back | nothing; deleted after 7 days | |
+| Open did not work | "It did not open. Try again later." (31 December 2026, proposal) | "OK"; the copy is kept, asked again at the next start |
+| Nothing to open any more: the copy or the right is gone | "It can't be opened any more." (31 December 2026, proposal) | "OK" |
+
+Several lost forms are asked about one after another, the newest first. The business system in a window of its own, without the Desk, asks at the top of its page.
+
+**Which form counts as lost:** one the person had changed and not saved, whose window is gone without their choice: the sign-in ended (by itself, by a newer one, by a
+sign-out in another window), or the browser or the PC stopped, also in good order: a shutdown, an update of the client, a browser that is closed. **A page that goes deletes
+nothing.** Not lost, so its copy is deleted: saved; given up by the person's own press on a question of the Desk ("Close anyway", the sign-out, "Switch off"). After a reload
+the browser itself had asked about, the form is offered once more: the page cannot tell that press from a shutdown. A form still open in another window is not offered: a window of the same
+browser, or of another sign-in that still stands. An older computer that a newer sign-in has ended counts as gone at once, also when it is switched off. (Only for a sign-in with
+a password, without our sign-in service: a form left on another computer is offered when that session has ended.) The
+questions of the Desk count every changed form of the page now, also one behind the form that shows.
+
+**What a copy is**
+
+- It is no document: no number, no approval, no report. Making, opening and deleting one saves nothing, submits nothing and runs none of ERPNext's checks.
+- Sent in the background five seconds after the last change, at most every 30 seconds, and only when something differs. **So what was typed in the last half minute can be
+  missing.** A price or tax that is still being fetched is waited for.
+- **Only what the person may both read and write** at that moment: no field of a level they have no right to, none that is shown masked, never a password, never a
+  signature, not the workflow's state. Such a field is left out by name: when the form is opened again it has the saved document's own value, never an empty one; on a new
+  form it is empty.
+- **Today's rights count again at Open.** Who may no longer make or change the document is not asked. A field whose right is gone is left out.
+- **No copy** of: the set-up of the system (accounts, roles, scripts, connections, workflows, settings pages), every type with a password field, a form of more than
+  2,000,000 characters or 5,000 rows. More types: the hook `form_copy_left_out`, a list of type names in any app's `hooks.py`. At most 20 copies for a person, and
+  `unsaved_form_person_mb` together; the oldest go, never the newest. A form whose copy went that way has one again at its next change.
+- **Salary forms are kept too:** encrypted, and only for the person who typed them.
+- Small windows that open over a form ("quick entry", a dialog) are no forms: what is typed there is not kept.
+
+**Who can open one:** only the person, in their own sign-in in a browser. Not HR, not an administrator, not through a list, a report, an export, the search or the REST
+address (the built-in Administrator can fetch a row by its key there: the person, the times, the size and the encrypted text, never the content), not with an API key, and not somebody who works as that person through Frappe's "Impersonate". The next person on the same computer sees nothing and no hint, and
+the page of the person before cannot send anything under the new sign-in. Nothing is kept in the browser.
+
+**What stays possible:** the form's type, name and content are encrypted with the site's own key. Whoever has the server itself, or both a backup of the database and the
+site's configuration file, can still read them. A report on the table shows who had an unsaved form, when, and its size. A backup keeps a copy as long as the backup itself is kept.
+
+**Open**
+
+- The form's own scripts run when a form shows, and could set today's price or tax. The page waits until they are done and puts back what the person left: rows and
+  sums together. Saving calculates as always, with today's price rules, as for any
+  form. A form that cannot be shown as it was left does not stay on the screen; the copy is kept.
+- **Nothing is waited for longer than 30 seconds,** and an Open not longer than about a minute. Then the message comes, and screen and keys are free again.
+- **The old copy stays until there is something newer:** it goes in one step with the first new copy that arrives, with the save, or when the person gives the form up.
+  While the page that opened it is open, nobody is asked about it. An Open that failed changes nothing.
+- **Into a saved document goes only what the person had changed,** a table's rows by their names. What somebody else changed there meanwhile stays.
+- **A saved document that somebody changed meanwhile:** the copy opens over the document as it is now, and Frappe's own message comes at saving ("... has been modified
+  after you have opened it"). Nothing is written over.
+- **The save arrived but its answer was lost:** the page names its copy with every save, and the server drops the copy right after the save is stored. So nobody is asked
+  about a form that is there already. For a copy that is locked the save's answer waits at most three
+  seconds, then the copy is left. Only where several locks end one after another, each just in time, is it longer.
+- **Files:** a file in a field of a new form is on the server already (Frappe attaches it to the form's temporary name) and joins the document when the opened form is
+  saved, because the form keeps that name. Other attachments need a saved form in Frappe, so there are none to lose. A file nobody ever saves a form for stays on the server, as before.
+
+**The end of a copy:** the save, Delete, the person's choice to lose it, a block, an account that is switched off, deleted or renamed, an employee who left, and the daily job.
+A test site refreshed from the real one keeps none.
+
+| Setting (Phone App Settings, administrators) | Default | Range |
+| --- | --- | --- |
+| `unsaved_form_days` | 7 | 1 to 30 days |
+| `unsaved_form_person_mb` | 10 | 1 to 100 MB |
+
+Switch: `cloud_features.form_copy` in the site configuration (on unless `false`); the deletion runs also while it is off.
+
+**Code:** `form_copy/` (`rules.py` what a copy may hold, `service.py`, `api.py`, the record Unsaved Form), `public/form-copy.js`, `www/place_holder.html` (block
+"P198-FORMS", `giveUpForms`). Calls, each `POST` with the person's own session: `form_copy.api.keep`, `newest`, `show`, `drop`.
+
+| Code | Meaning |
+| --- | --- |
+| `off` | the switch is off |
+| `not_own_sign_in` | not the person's own sign-in in a browser |
+| `other_person` | the page belongs to somebody else than who is signed in |
+| `left_out` | this type has no copy |
+| `no_right` | the person may not make or change this document |
+| `too_big` | more than a copy may hold |
+| `too_many` | too many calls in a minute |
+| `busy` | the form is being saved at this moment |
+| `saved` | the form was saved already |
+| `gone` | nothing to open any more |
+| `bad_request` | not what the page sends |
+| `not_available` | a fault of ours; the error log has its kind and place, never a value |
+
+**Tests:** `tests/test_form_copy.py`; `tools/form_copy_trial/` with the real Frappe and ERPNext in a browser (GitHub, "Unsaved forms").
+
+**Setup checklist:** nothing to set up. On the test site: type a purchase order, wait a minute, sign out in another window, sign in, Open, save; the same with another person in between.
 
 ## The Desk's keys, the menu, the command box and links (P198, third build)
 

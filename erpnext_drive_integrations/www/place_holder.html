@@ -531,10 +531,14 @@ const talks=f=>{try{return f.contentWindow.location.origin!==location.origin||!!
 /* What holds unsaved work, by application: the pages' own answers, a file still saving, and an open file whose page does not
    answer in 1.5 seconds (it cannot say that it is saved). */
 let answered=null;const heard=e=>{if(!asking)return;answered.add(e.source);if(e.data.value===true)asking.add(e.source);};
+/* The pages of the business system that keep a private copy of an unsaved form (form-copy.js). Once the person was asked and gives the
+   work up, the copies go before the page does; only a form that was lost is offered again. */
+const formPages=()=>[...frames.values(),...tabFrames].filter(f=>{try{return!!f.contentWindow.__formCopy;}catch(_){return false;}});
+function giveUpForms(then,only){const all=only?formPages().filter(f=>f===only):formPages();if(!all.length)return then();return Promise.all(all.map(f=>Promise.resolve(f.contentWindow.__formCopy.forget()).catch(()=>{}))).then(then);}
 const askUnsaved=()=>new Promise(resolve=>{asking=new Set();answered=new Set();let sent=0;for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'unsaved?'))sent++;
- const silent=()=>(fileTabs?fileTabs.opened():[]).filter(w=>!answered.has(w)),end=()=>{const found=new Set([...asking].map(nameOf));if(fileTabs&&(silent().length||fileTabs.saving()))found.add(manifest.get('drive')?.name||'Drive');asking=null;resolve([...found].filter(Boolean));};
+ const silent=()=>(fileTabs?fileTabs.opened():[]).filter(w=>!answered.has(w)),end=()=>{const found=new Set([...asking].map(nameOf));for(const f of formPages())try{if(f.contentWindow.__formCopy.unsaved())found.add(nameOf(f.contentWindow));}catch(_){}if(fileTabs&&(silent().length||fileTabs.saving()))found.add(manifest.get('drive')?.name||'Drive');asking=null;resolve([...found].filter(Boolean));};
  setTimeout(()=>{if(silent().length)setTimeout(end,1050);else end();},sent?450:0);});const leave=()=>{if(leaving)return;for(const h of signoutEnds)try{h();}catch(_){}leaving=new Set();for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'signout'))leaving.add(f.contentWindow);if(!leaving.size){finish();return;}setTimeout(finish,2500);};const leaveDialog=$('ph-leave');$('ph-signout').addEventListener('click',async()=>{closePops();if(leaving||asking)return;for(const check of signoutChecks)if(!(await check()))return;const dirty=await askUnsaved();if(!dirty.length){leave();return;}askLeave(dirty);});
-const askLeave=dirty=>{$('ph-leave-text').textContent='You have unsaved work in '+dirty.join(', ')+'. If you sign out now, it will be lost.';leaveDialog.returnValue='stay';leaveDialog.showModal();};leaveDialog.addEventListener('close',()=>{if(leaveDialog.returnValue==='leave')leave();});
+const askLeave=dirty=>{$('ph-leave-text').textContent='You have unsaved work in '+dirty.join(', ')+'. If you sign out now, it will be lost.';leaveDialog.returnValue='stay';leaveDialog.showModal();};leaveDialog.addEventListener('close',()=>{if(leaveDialog.returnValue==='leave')void giveUpForms(leave);});
 /* The bar's Reload: with unsaved work the sign-out's own question, and its answer is a sign-out. */
 window.__cloudMayReload=async()=>{if(leaving||asking||leaveDialog.open)return false;const dirty=await askUnsaved();if(dirty.length)askLeave(dirty);return!dirty.length;};
 /* Font size and mode: kept in this browser, applied to the bar, and told to every application; each applies
@@ -934,7 +938,7 @@ function linkOf(t){const a=t&&t.closest?t.closest(LINKS):null;if(!a)return null;
  if(u.origin!==location.origin||!/^\/(desk|app)(\/|$)/.test(u.pathname)||(a.getAttribute('href')||'').startsWith('#'))return null;
  const own=a.querySelector('.sidebar-item-label')||(a.closest('.desktop-icon')||a).querySelector('.icon-title')||a;return{path:u.pathname+u.search+u.hash,name:own.textContent.trim().slice(0,60)};}
 /* Unsaved work: the form's own check, the one that asks when a browser tab is closed, and then the page's own answer. */
-async function unsaved(f){try{const w=f.contentWindow,e=new w.Event('beforeunload',{cancelable:true});w.dispatchEvent(e);if(e.defaultPrevented)return true;}catch(_){}return holdsUnsaved(f);}
+async function unsaved(f){try{const w=f.contentWindow,e=new w.Event('beforeunload',{cancelable:true});w.dispatchEvent(e);if(e.defaultPrevented||w.__formCopy&&w.__formCopy.unsaved())return true;}catch(_){}return holdsUnsaved(f);}
 /* The Windows client's question at its own end, word for word. */
 const box=$('ph-tab-unsaved'),ask=name=>new Promise(done=>{$('ph-tab-unsaved-text').textContent='You have unsaved work in '+name+'. If you close now, it will be lost.';box.returnValue='stay';box.addEventListener('close',()=>done(box.returnValue==='leave'),{once:true});box.showModal();});
 if(!ownWindow&&deskTabs)for(const app of apps.filter(a=>/^\/desk(\/|$)/.test(a.url))){const tabs=[];let view='';
@@ -946,7 +950,7 @@ if(!ownWindow&&deskTabs)for(const app of apps.filter(a=>/^\/desk(\/|$)/.test(a.u
   frame.addEventListener('load',()=>{t.up=true;wait.remove();try{deskKeys.listen(frame.contentWindow);}catch(_){}hook(frame);sendLook(frame);for(const ms of[1500,5000])setTimeout(()=>sendLook(frame),ms);});
   container.append(frame,wait);tabFrames.add(frame);tabApps.set(frame,app.id);tabs.push(t);view=t.key;paint(true);}
  function drop(t){const i=tabs.indexOf(t);if(i<0)return;tabs.splice(i,1);held--;tabFrames.delete(t.frame);tabApps.delete(t.frame);t.frame.remove();t.wait.remove();if(view===t.key)view=(tabs[Math.min(i,tabs.length-1)]||{key:''}).key;paint(true);}
- async function close(t){if(t.asked)return;t.asked=true;try{if(await unsaved(t.frame)){if(!tabs.includes(t)||box.open)return;view=t.key;paint(true);if(!(await ask(t.name)))return;}drop(t);}finally{t.asked=false;}}
+ async function close(t){if(t.asked)return;t.asked=true;try{if(await unsaved(t.frame)){if(!tabs.includes(t)||box.open)return;view=t.key;paint(true);if(!(await ask(t.name)))return;await giveUpForms(()=>{},t.frame);}drop(t);}finally{t.asked=false;}}
  container.addEventListener('load',e=>{if(e.target===frames.get(app.id))hook(e.target);},true);if(frames.get(app.id))hook(frames.get(app.id));
  deskTabs.add(app.id,{label:app.name,row:()=>tabs.length>0,holds:()=>!!at(),frames:()=>tabs.map(t=>t.frame),note:()=>'',
   tabs:()=>tabs.length?[{key:'',label:app.name,current:!at(),closable:false,select:()=>{view='';paint(true);}},...tabs.map(t=>({key:t.key,label:t.name,title:t.name,current:t.key===view,closable:true,select:()=>{view=t.key;paint(true);},close:()=>void close(t)}))]:[],
@@ -1219,7 +1223,7 @@ const offChecks=[];
 async function switchOff(){closePops();if(hostBusy||leaving||asking)return;hostBusy=true;try{
  const dirty=new Set(await askUnsaved());for(const check of offChecks)try{const n=await check();if(n)dirty.add(n);}catch(_){}
  if(dirty.size){const box=$('ph-off');$('ph-off-text').textContent='You have unsaved work in '+[...dirty].join(', ')+'. If you switch off now, it will be lost.';box.returnValue='stay';box.showModal();await new Promise(r=>box.addEventListener('close',r,{once:true}));if(box.returnValue!=='leave')return;}
- const a=await askThinClient('switch-off');if(a.ok)leave();else sayIt({busy:'The thin client is installing something. Try again in a few minutes.','other-desk-signed-in':'Someone else is still signed in on this thin client. It was not switched off.'}[a.error]||'It did not work. The thin client is still on. Try again.');}finally{hostBusy=false;}}
+ const a=await askThinClient('switch-off');if(a.ok)void giveUpForms(leave);else sayIt({busy:'The thin client is installing something. Try again in a few minutes.','other-desk-signed-in':'Someone else is still signed in on this thin client. It was not switched off.'}[a.error]||'It did not work. The thin client is still on. Try again.');}finally{hostBusy=false;}}
 function paintHost(){$('ph-put-away').hidden=!hostCan('put-away');$('ph-lock').hidden=!hostCan('lock');$('ph-switch-off').hidden=!hostCan('switch-off');}
 paintHost();addEventListener('thinclient-info',paintHost);$('ph-put-away').addEventListener('click',()=>{closePops();wcCall('putAway');});$('ph-lock').addEventListener('click',()=>void lockNow());$('ph-switch-off').addEventListener('click',()=>void switchOff());
 /* P198-HOST-END */
@@ -1901,6 +1905,18 @@ async function archiveNotes(kind,rows,still){if(!rows.size)return;const ids=[...
  for(const[id,x]of rows)if(['archived','coming'].includes(states[id]))paint(x,states[id]);}
 /* m.open, and a link in a mail: the file page of this host with its id, nothing else (fileLink). Such a page gives the file as a download, which a quiet frame takes like any other of
    our own; a page instead of a file (it went away again, a sign-in) is shown in the business system's place. */
+/* P198-FORMS-BEGIN */
+/* A form of the business system that was not saved when the sign-in ended (docs/guides/desk-portal.md): asked about one after another, the
+   newest first, until the person answers. Its page puts it back as it was; the Desk never sees what is in it. */
+async function lostForm(){if(ownWindow||!erpId()||leaving)return;let live=null;try{live=(await navigator.locks.query()).held.map(l=>l.name).filter(n=>n.startsWith('form-copy-')).map(n=>n.slice(10));}catch(_){}
+ const a=await deskErp('form_copy.api.newest',{live}),f=a&&a.lost;if(!f||typeof f.key!=='string'||typeof f.type!=='string')return;
+ notices.put({key:'form-copy',stay:'act',text:f.type.slice(0,140)+' not saved. Open it again?',actions:[{label:'Open',main:true,run:()=>void openForm(f.key)},{label:'Delete',run:()=>void deskErp('form_copy.api.drop',{keys:[f.key]}).then(r=>{if(r)void lostForm();})}]});}
+async function openForm(key){let said='failed';const id=erpId();if(deskTabs)deskTabs.openIn(id,'');show(id);for(let i=0;i<300;i++){const f=frames.get(id);let page=null;try{const w=f.contentWindow;page=w.frappe.app&&w.frappe.router.current_route&&w.__formCopy;}catch(_){}
+  if(page){try{said=await page.open(key);}catch(_){}break;}await new Promise(r=>setTimeout(r,200));}
+ if(said!=='open')notices.put({key:'form-copy-told',stay:'seen',bad:true,text:said==='gone'?'It can\'t be opened any more.':'It did not open. Try again later.',actions:[{label:'OK',run(){}}]});
+ /* a form that did not open is asked about at the next start, not again and again */if(said!=='failed')void lostForm();}
+if(!ownWindow)setTimeout(()=>void lostForm(),3000);
+/* P198-FORMS-END */
 function archiveOpen(path){const f=document.createElement('iframe'),end=()=>{clearTimeout(t);f.remove();},t=setTimeout(end,600000);f.hidden=true;f.title='';f.addEventListener('load',()=>{end();openIn(erpId(),path);});f.src=path;document.body.append(f);}
 /* Told until seen; the ERP keeps them until then. An ERP without the archive is asked once a load. */
 if(!ownWindow){let known=true;const seen=new Set();async function archiveNews(){if(document.hidden||!known)return;const a=await archiveErp('news');if(!a)return;if(!Array.isArray(a.news)){known=false;return;}

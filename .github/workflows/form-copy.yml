@@ -1,0 +1,58 @@
+# The private copy of an unsaved form with the real Frappe and ERPNext we pin, their built pages and a browser: a form is typed, the sign-in ends,
+# the person comes back. Everything on the runner, made-up names, nothing private.
+name: Unsaved forms
+on:
+  workflow_dispatch:      # by hand, when the path filters below skip a commit
+  push:
+    branches: ['p198/**', main]
+    paths: &paths ['erpnext_drive_integrations/form_copy/**', 'erpnext_drive_integrations/public/form-copy.js', 'tools/form_copy_trial/**', '.github/workflows/form-copy.yml', 'deployment/upstream-lock.json']
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  forms:
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The database, Redis and Python we pin
+        run: |
+          image() { python3 -c "import json;print(json.load(open('deployment/stacks/erp.compose.json'))['services']['$1']['image'])"; }
+          docker network create site
+          docker run -d --name db --network site -e MARIADB_ROOT_PASSWORD=throwaway "$(image db)" \
+            --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci --skip-character-set-client-handshake
+          docker run -d --name redis --network site "$(image redis-cache)"
+          docker run -d --name erp --network site -p 127.0.0.1:8000:8000 -v "$PWD:/src:ro" "$(python3 -c "import json;print(json.load(open('deployment/build-lock.json'))['python_image'])")" sleep infinity
+      - name: The apps
+        run: docker exec erp bash /src/tools/new_site/prepare.sh
+      - name: Their pages, built
+        run: docker exec erp bash /src/tools/form_copy_trial/pages.sh > pages.txt 2>&1 || { tail -n 60 pages.txt; exit 1; }
+      - name: A site with people, prices and taxes
+        run: docker exec -w /bench/sites erp /bench/env/bin/python -u /src/tools/form_copy_trial/make_site.py
+      - name: Start it
+        run: |
+          docker exec -d -w /bench/sites erp bash -c '/bench/env/bin/python -m frappe.utils.bench_helper frappe --site new.localhost serve --port 8000 --noreload > /bench/logs/serve.txt 2>&1'
+          for _ in $(seq 60); do curl -fsS http://127.0.0.1:8000/api/method/ping >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1
+      - name: Who may open a copy, and what it holds
+        run: docker exec -w /bench/sites erp /bench/env/bin/python -u /src/tools/form_copy_trial/server.py
+      - name: Type, lose, come back, in a browser
+        if: ${{ !cancelled() }}
+        run: |
+          python3 -m venv ../page && ../page/bin/pip install -q --require-hashes --only-binary=:all: -r tests/browser-requirements.txt
+          mkdir pictures && ../page/bin/python -u tools/form_copy_trial/browser.py pictures
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures
+          path: pictures
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: What the server wrote
+        if: failure()
+        run: docker exec erp bash -c 'grep -v "Form Dict" /bench/logs/serve.txt | grep -v "\" 200 -" | tail -n 120' || true
