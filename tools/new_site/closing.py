@@ -79,7 +79,7 @@ for user, roles in PEOPLE.items():
 department = frappe.get_all("Department", filters={"company": company, "is_group": 0}, pluck="name")[0]
 common = dict(company=company, gender="Female", department=department, date_of_birth="1990-01-02", date_of_joining="2021-01-01", status="Active")
 shift = lambda name, start, end: make(doctype="Shift Type", name=name, start_time=start, end_time=end, enable_auto_attendance=0).name
-early, late, night = shift("Closing day", "08:00:00", "16:00:00"), shift("Closing evening", "16:00:00", "23:00:00"), shift("Closing night", "22:00:00", "06:00:00")
+early, late, night = shift("Closing day", "08:00:00", "16:00:00"), shift("Closing evening", "16:00:00", "23:00:00"), shift("Closing night", "22:00:00", "07:30:00")
 staff = {}   # a member of a site has an employee record
 for name, user in (("takenoff", OFF), ("puton", ON)):
     staff[name] = make(doctype="Employee", first_name="Closing " + name, user_id=user, **common).name
@@ -191,25 +191,29 @@ class Trial:
     def made_list(self):
         check, w, s = self.check, self.made['workers'], self.made['sites']
         ours = lambda found: {name for name, employee in w.items() if employee in found}
-        check('before the hour nobody is listed', not ours(self.job(f'{self.next} 00:59:00')))
-        found = self.job(f'{self.next} 01:00:00')
+        check('before the morning nobody is listed', not ours(self.job(f'{self.next} 08:59:00')))
+        check('and nobody is told at night', self.told('closing_list') == [], self.told('closing_list'))
+        found = self.job(f'{self.next} 09:00:00')
         # The approver's right on a day: a project manager, a supervisor or HR without an employee record is nobody's row.
-        check('two hours after the last shift: who has nothing, a draft, or waits', ours(found) == {
+        check('at nine in the morning: who has nothing, a draft, or waits', ours(found) == {
             'missing', 'half', 'absent', 'leave', 'waits', 'paid', 'late', 'draft', 'own', 'race', 'dayoffbyhand', 'last', 'hra', 'takenoff'}, ours(found))
         now = self.run('real = closing.rules.members_then\nclosing.rules.members_then = lambda rows, *_: real(rows, ())\nout([r["employee"] for r in closing._people(frappe.utils.getdate(DAY), closing._known()).values()])')
         check('(broken) by the member list of now the one taken off would be lost', w['takenoff'] not in now and 'takenoff' in ours(found), ours(now))
         check('a site switched off that evening still has its list', found.get(w['last']) == s['x'], found.get(w['last']))
         check('and the HR Head hears of it', HEAD in [u for u, _t, at in self.told('closing_list') if at == s['x']], self.told('closing_list'))
         check('not listed: on leave, day off, approved, not yet joined, the night site', not ours(found) & {'onleave', 'off', 'approved', 'new', 'night'}, ours(found))
-        found = self.job(f'{self.next} 08:00:00')
-        check('the night shift: listed after it ended, for the day it began', 'night' in ours(found) and found[w['night']] == s['n'], found)
-        check('the job again lists nobody twice', len(self.job(f'{self.next} 08:15:00')) == len(found))
+        check('the night shift ended at 7:30: not yet at 9:15', 'night' not in ours(self.job(f'{self.next} 09:15:00')))
+        found = self.job(f'{self.next} 09:30:00')
+        check('the night shift: listed two hours after it ended, for the day it began', 'night' in ours(found) and found[w['night']] == s['n'], found)
+        check('the job again lists nobody twice', len(self.job(f'{self.next} 09:45:00')) == len(found))
         told = self.told('closing_list')
         check('site A: its HR Execs and its project manager are told, once', sorted(u for u, _t, at in told if at == s['a']) == sorted([HRA, BOTH, PM]), told)
         check('site N: its own', sorted(u for u, _t, at in told if at == s['n']) == sorted([HRN, PMN, BOTH]), told)
         check('the notice names nobody', told and all('Worker' not in text and 'without attendance' in text for _u, text, _s in told), told)
         check('the machine marked nobody', self.attendance('missing') == [])
         check('the HR Head is not told yet', self.told('closing_open') == [])
+        due = self.run('out(sorted({str(c.head_due_at) for c in frappe.get_all("Field Day Closing", filters={"attendance_date": DAY, "site": ["in", list(S.values())]}, fields=["head_due_at"], limit=0)}))')
+        check('but at noon, for every site', [each[:19] for each in due] == [f'{self.next} 12:00:00'], due)
 
     def who_sees_what(self):
         check = self.check
@@ -348,9 +352,9 @@ class Trial:
         row = self.at['computer'][HRA].call(API + 'attendance_closing_late_seen', name=row['name'], revision=str(row['revision']), request_id=secrets.token_hex(16))
         check('the first is seen, the second comes', row['late_mark'] and not row['late_mark']['seen'], row)
         today = self.today()
-        self.job(f'{today + datetime.timedelta(days=1)} 19:59:00')
+        self.job(f'{today + datetime.timedelta(days=1)} 11:59:00')
         check('the HR Head not before the hour', HEAD not in [u for u, _t, _s in self.told('closing_late')])
-        self.job(f'{today + datetime.timedelta(days=1)} 20:00:00')
+        self.job(f'{today + datetime.timedelta(days=1)} 12:00:00')
         check('unseen at the hour of the next day: the HR Head is told', HEAD in [u for u, _t, _s in self.told('closing_late')], self.told('closing_late'))
         self.refused('the project manager cannot tick it off', lambda: self.at['computer'][PM].call(API + 'attendance_closing_late_seen', name=row['name'], revision=str(row['revision']),
                                                                                                    request_id=secrets.token_hex(16)), 'Only HR')
@@ -410,6 +414,35 @@ class Trial:
                         'except Exception as wrong:\n    state = "refused: " + str(wrong)\nout(state)')
         self.check('(broken) without the late mark, a mark after HR would wait for the project manager', said != 'Cancelled', said)
 
+    def over_the_update(self):
+        """A list made the evening before by the rule of before, with 20 stored; then the update: one list, one notice, at the hour it was given."""
+        day = self.today() + datetime.timedelta(days=2)
+        after, a, said = day + datetime.timedelta(days=1), self.made['sites']['a'], day.strftime('%d-%b').lower()
+        told = lambda reason, user: len([1 for u, text, at in self.told(reason) if u == user and at == a and said in text.lower()])
+        stored = 'frappe.db.get_single_value("Phone App Settings", "attendance_closing_head_hour")'
+        evening = self.run('second = frappe.db.get_value("Field Site", S["a"], "night_shift")\nfrappe.db.set_value("Field Site", S["a"], "night_shift", None, update_modified=False)\n'
+                           'frappe.db.set_single_value("Phone App Settings", "attendance_closing_head_hour", 20); out(second)')
+        self.run('closing.rules.closes_at = lambda day, shifts, hours, from_hour: closing.rules.day_ends(day, shifts) + datetime.timedelta(hours=hours)\n'
+                 f'clock("{day} 18:00:00"); closing.run(); out(1)')
+        self.run(f'frappe.db.set_value("Field Site", S["a"], "night_shift", {evening!r}, update_modified=False); out(1)')
+        look = lambda: self.run(f'out([[str(c.closed_at)[:19], str(c.head_due_at)[:19]] for c in frappe.get_all("Field Day Closing", filters={{"attendance_date": "{day}", "site": S["a"]}}, '
+                                'fields=["closed_at", "head_due_at"], limit=0)])')
+        rows = lambda: self.run(f'out(frappe.db.count("Field Missing Attendance", {{"attendance_date": "{day}", "site": S["a"]}}))')
+        before, listed = look(), rows()
+        self.check('before the update: listed that evening, the HR Head due at 20:00', before == [[f'{day} 18:00:00', f'{after} 20:00:00']] and listed > 0 and told('closing_list', HRA) == 1,
+                   (before, listed, told('closing_list', HRA)))
+        hours = self.run(f'was = {stored}\nfrom erpnext_drive_integrations.operations.patches import closing_at_noon\nclosing_at_noon.execute(); frappe.clear_cache(); out([int(was), int({stored})])')
+        self.check('the update step: 20 becomes 12', hours == [20, 12], hours)
+        self.job(f'{after} 09:00:00')
+        self.check('at nine: no second list, no second notice', (look(), rows(), told('closing_list', HRA)) == (before, listed, 1), (look(), rows(), told('closing_list', HRA)))
+        self.job(f'{after} 12:00:00')
+        self.check('at noon: not yet, that day keeps the hour it was given', told('closing_open', HEAD) == 0, self.told('closing_open'))
+        self.job(f'{after} 20:00:00')
+        self.check('at 20:00: the HR Head, once', told('closing_open', HEAD) == 1, self.told('closing_open'))
+        self.job(f'{after} 20:15:00')
+        self.check('one list and one notice in all', (look(), rows(), told('closing_list', HRA), told('closing_open', HEAD)) == (before, listed, 1, 1),
+                   (look(), rows(), told('closing_list', HRA), told('closing_open', HEAD)))
+
     def off(self):
         self.run('frappe.db.set_single_value("Phone App Settings", "attendance_closing", "no"); out(1)')
         shown = len(self.listing(HRA, day=self.day)['rows'])
@@ -441,7 +474,7 @@ def tried(check, in_site):
                     time.sleep(1)
         trial.people()
         for step in (trial.made_list, trial.who_sees_what, trial.who_enters, trial.entered, trial.leave, trial.late_mark, trial.the_head, trial.on_the_phone, trial.without_the_rules,
-                     trial.off):
+                     trial.over_the_update, trial.off):
             try:
                 step()
             except (Exception, SystemExit) as wrong:  # noqa: BLE001 - one run shows every step

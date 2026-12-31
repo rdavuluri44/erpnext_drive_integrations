@@ -20,25 +20,50 @@ def at(day, hour, minute=0):
 
 class When(unittest.TestCase):
     def test_after_the_last_shift_a_night_shift_counts_for_the_day_it_began(self):
-        self.assertEqual(r.closes_at(DAY, [MORNING, EVENING], 2), at(29, 1))
-        self.assertEqual(r.closes_at(DAY, [NIGHT, MORNING], 2), at(29, 8))
-        self.assertEqual(r.closes_at(DAY, [('Round', time(8), time(8))], 0), at(29, 8))
-        self.assertEqual(r.closes_at(DAY, [], 2), at(29, 2), 'no shift: midnight')
+        self.assertEqual(r.day_ends(DAY, [MORNING, EVENING]), at(28, 23))
+        self.assertEqual(r.day_ends(DAY, [NIGHT, MORNING]), at(29, 6))
+        self.assertEqual(r.day_ends(DAY, [('Round', time(8), time(8))]), at(29, 8))
+        self.assertEqual(r.day_ends(DAY, []), at(29, 0), 'no shift: midnight')
+
+    def test_in_the_morning_and_never_before_the_last_shift_is_over_for_its_hours(self):
+        night = lambda hour, minute=0: [MORNING, ('Night', time(22), time(hour, minute))]
+        self.assertEqual(r.closes_at(DAY, [MORNING], 2, 9), at(29, 9), 'a day shift: not the same evening')
+        self.assertEqual(r.closes_at(DAY, [MORNING, EVENING], 2, 9), at(29, 9), 'not at one in the night')
+        self.assertEqual(r.closes_at(DAY, [], 2, 9), at(29, 9), 'no shift')
+        self.assertEqual(r.closes_at(DAY, night(6), 2, 9), at(29, 9))
+        self.assertEqual(r.closes_at(DAY, night(7), 2, 9), at(29, 9), 'over exactly then')
+        self.assertEqual(r.closes_at(DAY, night(7, 30), 2, 9), at(29, 9, 30))
+        self.assertEqual(r.closes_at(DAY, night(10, 30), 2, 9), at(29, 12, 30))
+        self.assertEqual(r.closes_at(DAY, night(6), 2, 7), at(29, 8), 'an earlier morning still waits for the hours')
+        self.assertEqual(r.closes_at(DAY, night(6), 0, 5), at(29, 6))
 
     def test_a_day_is_closed_once_and_a_missed_run_is_made_up(self):
-        due = lambda now, closed=(): r.days_to_close(now, date(2026, 12, 26), set(closed), [MORNING], 2)
-        self.assertEqual(due(at(26, 17, 59)), [])
-        self.assertEqual(due(at(26, 18)), [date(2026, 12, 26)])
-        self.assertEqual(due(at(28, 18)), [date(2026, 12, d) for d in (26, 27, 28)])
-        self.assertEqual(due(at(28, 18), [date(2026, 12, 26), DAY]), [date(2026, 12, 27)])
+        due = lambda now, closed=(): r.days_to_close(now, date(2026, 12, 26), set(closed), [MORNING], 2, 9)
+        self.assertEqual(due(at(27, 8, 59)), [], 'the evening and the night before')
+        self.assertEqual(due(at(27, 9)), [date(2026, 12, 26)], 'a Saturday, on Sunday morning')
+        self.assertEqual(due(at(29, 9)), [date(2026, 12, d) for d in (26, 27, 28)])
+        self.assertEqual(due(at(29, 9), [date(2026, 12, 26), DAY]), [date(2026, 12, 27)])
+        self.assertEqual(due(at(29, 9), [date(2026, 12, d) for d in (26, 27, 28)]), [], 'listed before the update: not again')
 
     def test_nothing_before_the_first_day(self):
-        self.assertEqual(r.days_to_close(at(28, 18), date(2026, 12, 29), set(), [MORNING], 2), [])
+        self.assertEqual(r.days_to_close(at(29, 18), date(2026, 12, 29), set(), [MORNING], 2, 9), [])
 
     def test_the_hr_head_the_next_day_and_never_before_hr_had_time(self):
-        self.assertEqual(r.head_told_from(DAY, at(29, 1), 20), at(29, 20))
-        self.assertEqual(r.head_told_from(DAY, at(29, 20), 20), at(30, 20))
-        self.assertEqual(r.head_told_from(DAY, at(30, 9), 20), at(31, 20), 'a list made late after a stop')
+        self.assertEqual(r.head_told_from(DAY, at(29, 9), 12), at(29, 12))
+        self.assertEqual(r.head_told_from(DAY, at(29, 11, 30), 12), at(29, 12), 'a night shift that ended at 9:30')
+        self.assertEqual(r.head_told_from(DAY, at(29, 12), 12), at(30, 12))
+        self.assertEqual(r.head_told_from(DAY, at(29, 12, 30), 12), at(30, 12), 'a night shift that ended at 10:30')
+        self.assertEqual(r.head_told_from(DAY, at(30, 9), 12), at(31, 12), 'a list made late after a stop')
+
+    def test_the_morning_is_always_before_the_hr_heads_hour(self):
+        from erpnext_drive_integrations.custom_hr import app_settings as a
+        morning, head = a.BY_KEY[r.FROM_HOUR], a.BY_KEY[r.HEAD_HOUR]
+        self.assertEqual((morning.default, morning.low, morning.high, morning.phone), (9, 5, 11, False))
+        self.assertEqual((head.default, head.low, head.high), (12, 12, 23))
+        self.assertLess(morning.high, head.low, 'no two values that may be saved contradict each other')
+        for value in ('9.5', '9:30'):
+            with self.assertRaises(a.SettingError):
+                a.check(morning, value)
 
 
 class Members(unittest.TestCase):
@@ -206,7 +231,7 @@ class Wired(unittest.TestCase):
         with self.assertRaises(a.SettingError) as refused:
             a.validate({'attendance_closing_on_phone': 'yes'}, owner=False)
         self.assertEqual(refused.exception.code, 'owner_only')
-        for key, low, high in (('attendance_closing_hours', 0, 12), ('attendance_closing_head_hour', 12, 23)):
+        for key, low, high in (('attendance_closing_hours', 0, 12), ('attendance_closing_from_hour', 5, 11), ('attendance_closing_head_hour', 12, 23)):
             for value in (low - 1, high + 1):
                 with self.assertRaises(a.SettingError):
                     a.validate({key: value}, owner=True)
@@ -215,6 +240,7 @@ class Wired(unittest.TestCase):
         body = self.body('attendance_closing.py', 'run')
         self.assertLess(body.index('_tell_heads(now)'), body.index('_add_later('))
         self.assertLess(body.index('if not daily or not known:'), body.index('set_default(LOOKED'))
+        self.assertIn('daily = now.hour >= from_hour and (', body, 'and nobody hears of an addition at night')
 
     def test_the_person_is_locked_before_the_row(self):
         body = self.body('attendance_closing.py', '_locked_row')

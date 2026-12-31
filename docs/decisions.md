@@ -73,6 +73,38 @@ discussion that led to a decision is not repeated here.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
 - **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.
 
+### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".
+- **What:** a room of version 12 is named by a hash alone, without the server's name. Sending a file there and making a task from a message answered "This is not a chat room." and "That
+  chat message cannot be found." Both kinds of names are accepted now. **Why:** version 12 is what the chat server gives new rooms on the test site.
+- **How strict:** without a server's name exactly the 43 characters of such a hash. Who may send or open a file, and who may make a task, is checked as before.
+  **Alternative:** accept anything after the "!"; then a wrong name is only found by asking the chat server.
+- **State:** built, not on the test site yet.
+- **Where:** `erpnext_drive_integrations/file_links/inside_rules.py`, `erpnext_drive_integrations/team_tasks/api.py`; guide `docs/guides/files-and-links.md`; tests `tests/test_chat_files.py`,
+  `tests/test_team_tasks.py`, and `integrations/chat/files-test/trial.py` in the real Element with rooms of version 10 and 12. AI-assisted by Claude Code.
+
+### The daily attendance closing: the list comes in the morning, and the day is closed by noon (owner, 30 December 2026, P416)
+
+- **Decided (owner, 30 December 2026):** "day need to be closed by noon of next day"; "its always in the morning. because we need to review the operations both in day and
+  night shifts of the previous day"; "a time set in admin panel". Built on the owner's word of 31 December 2026: "build the morning time and noon limit into the current build".
+- **The list of the day before is made at 9:00** (new setting `attendance_closing_from_hour`, 5 to 11, whole hours), day and night shift together. Where the last shift ended less than
+  `attendance_closing_hours` (2) before, it waits for those, so the phones have time to send.
+- **The HR Head is told at noon** what is still open: `attendance_closing_head_hour` has the default 12 instead of 20; its range stays 12 to 23.
+- **The two hours cannot contradict each other:** the morning ends at 11 and the HR Head's hour begins at 12. Alternative: a check between the two when they are saved; not needed
+  while the ranges do not meet.
+- **A list made at noon or later** (a night shift that ends after 9:45, as the job runs every 15 minutes; a server that was down) is told of at noon of the day after it was made. Alternative: at once; HR would have had no time.
+  One made shortly before noon is told of at noon all the same: HR's time is short then.
+- **The daily look at earlier days waits for the morning too.** It ran after midnight, and told HR at night of whoever it added.
+- **Noon closes nothing:** HR may still enter a day until payroll is done; from noon on the HR Head knows of it.
+- **Every day of the week:** Saturday is listed on Sunday morning, also where Sunday is a day off.
+- **A site that already runs:** the patch `closing_at_noon` turns a stored 20 into 12 once; any other hour stays. A 20 that somebody chose on purpose cannot be told from the old default and changes
+  too. Days that are listed already are not listed again and keep the hour they were given; a day whose list was still to come is listed in the morning.
+- **Replaces** the list two hours after the last shift and the HR Head at 20:00, both of 29 December 2026. The rest of that decision stands.
+- **Unchanged:** the calls, their answers and the mobile contract fingerprint.
+- **Where:** `custom_hr/closing_rules.py`, `custom_hr/attendance_closing.py`, `custom_hr/app_settings.py`, `operations/patches/closing_at_noon.py`; guide `docs/guides/field-attendance.md`; SOP
+  `docs/sop/daily-attendance-closing.md`; register HRMS-14; tests `tests/test_attendance_closing.py`, `tests/test_settings_defaults.py`, `tools/new_site/closing.py`. AI-assisted by Claude Code.
+
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** "build the heading repair into the current build" and "build the rename repair together with the heading repair".
@@ -19002,6 +19034,7 @@ AI-assisted by Claude Code.
 
 ### The daily attendance closing: every day without attendance is settled by HR (P416, 29 December 2026)
 
+- *(The hours were replaced on 30 December 2026: the list in the morning, the HR Head at noon; see the entry above.)*
 - **After a site's last shift the people without attendance are listed,** HR enters each one the next day with a reason, and the HR Head is told in the evening
   what is still open (owner, 29 December 2026: "build a daily attendance closure routine").
 - **The system marks nobody absent.** Alternative: absent by itself after a day; then a phone without signal costs somebody a day's pay and nobody looks.

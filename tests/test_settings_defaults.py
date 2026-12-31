@@ -383,6 +383,43 @@ class TheLateLimitAtTheRelease(unittest.TestCase):
                       text.split('[post_model_sync]', 1)[1].split())
 
 
+class TheClosingAtNoonAtTheRelease(unittest.TestCase):
+    """The HR Head is told at noon (owner, 30 December 2026): a stored 20, the old default, becomes 12; anything else stays."""
+
+    PAGE, FIELD = 'Phone App Settings', 'attendance_closing_head_hour'
+
+    @staticmethod
+    def run_it():
+        import contextlib
+        import io
+        from erpnext_drive_integrations.operations.patches import closing_at_noon
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            closing_at_noon.execute()
+        return said.getvalue().splitlines()
+
+    def test_twenty_becomes_twelve_with_one_line_and_again_changes_nothing(self):
+        with fake_site({self.PAGE: {self.FIELD: '20', 'attendance_closing_hours': '2'}}) as site:
+            lines = self.run_it()
+            self.assertEqual(site.values[self.PAGE], {self.FIELD: 12, 'attendance_closing_hours': '2'}, 'only this box')
+            self.assertEqual(len(lines), 1)
+            self.assertIn('attendance_closing_head_hour: 20 -> 12: set', lines[0])
+            self.run_it()
+            self.assertEqual((site.values[self.PAGE][self.FIELD], len(site.logged)), (12, 2), 'twice is once')
+
+    def test_another_hour_and_none_stay(self):
+        from erpnext_drive_integrations.custom_hr import app_settings
+        for stored in ({self.FIELD: '18'}, {self.FIELD: '12'}, {self.FIELD: ''}, {}):
+            with self.subTest(stored=stored), fake_site({self.PAGE: stored}) as site:
+                self.run_it()
+                self.assertEqual((site.values[self.PAGE], site.logged), (stored, []))
+        self.assertEqual(app_settings.resolve({})[self.FIELD], 12, 'nothing stored reads as the new default')
+
+    def test_it_runs_in_the_migrate(self):
+        text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
+        self.assertIn('erpnext_drive_integrations.operations.patches.closing_at_noon', text.split('[post_model_sync]', 1)[1].split())
+
+
 class TheDecidedValuesAtTheRelease(unittest.TestCase):
     """The five values of 23 December 2026: set by a one-time patch in the update's migrate, before the fill."""
 
