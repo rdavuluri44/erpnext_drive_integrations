@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Does a file open whichever of the editor's scripts come first (P61, register OFFICE-37)? Written with AI assistance (Claude). In Chrome, on an editor that runs on this computer (faults.py start).
 
-    start_trial.py [ROUNDS]     each of the four editors: every part others build on comes last once, then ROUNDS openings (12) with some of the scripts in
-                                the cache of the editor's own service worker, as people have it, and the others over the network. Ends with 1 when a file did not open.
+    start_trial.py [ROUNDS]     each of the four editors: every part others build on comes last once, then openings with some of the scripts in
+                                the cache of the editor's own service worker, as people have it, and the others over the network: three times all but one of those
+                                parts, and ROUNDS times (4) a chosen lot. Ends with 1 when a file did not open.
     start_trial.py kit FOLDER   a folder for `faults.py start ours --kit FOLDER`: our files of the start, with the image's own spreadsheet script
 
 It takes the example names on the runner itself, as versions_trial.py does, and needs what that one needs.
@@ -145,11 +146,13 @@ def main(rounds):
                 p.context.close()
             p = person(v, browser)
             cache = p.context.new_cdp_session(p.page)
-            for number in range(1, rounds + 1):
-                name = f'{editor}, mixed cache {number}'
+            for missing, number in [(part, n) for part in LATE for n in (1, 2, 3)] + [(None, n) for n in range(1, rounds + 1)]:
+                name = f'{editor}, ' + (f'all in the cache but {missing} {number}' if missing else f'mixed cache {number}')
                 try:
                     names = filled(p, ident, lambda said: judge(p, name + ', before it', said))
-                    kept = frame(p).evaluate(CACHED, chance.sample(names, chance.randint(11, 87)))
+                    kept = frame(p).evaluate(CACHED, [n for n in names if f'/{missing}.js' not in n] if missing else chance.sample(names, chance.randint(11, 87)))
+                    if missing and kept != len(names) - 1:
+                        raise RuntimeError(f'{len(names) - kept} scripts taken out, not one')
                     cache.send('Network.clearBrowserCache')
                 except Exception as problem:
                     lost.append(f'{name}: {str(problem)[:200]}')
@@ -170,4 +173,4 @@ if __name__ == '__main__':
     if sys.argv[1:2] == ['kit'] and len(sys.argv) == 3:
         kit(sys.argv[2])
     else:
-        sys.exit(main(int(sys.argv[1]) if sys.argv[1:] else 12))
+        sys.exit(main(int(sys.argv[1]) if sys.argv[1:] else 4))

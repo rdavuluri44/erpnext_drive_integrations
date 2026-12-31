@@ -36,7 +36,7 @@ jobs:
           curl -s --compressed -L http://localhost:8080/web-apps/apps/common/main/lib/component/TextareaField.js | head -1 | cut -c1-90
       - if: matrix.way == 'ours'
         run: docker exec editor python3 -I /opt/cloud/editor/use.py --check
-      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/start_trial.py 14'
+      - run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/start_trial.py 4'
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
