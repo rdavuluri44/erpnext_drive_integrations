@@ -167,7 +167,7 @@ saves and recovers stuck files.
   "Clear" works; nobody has to filter again. With two people in the file Ctrl+Z does not take a renaming back
   (ONLYOFFICE's own): rename the table back by hand.
 - **A filter always follows the records** (owner, 31 December 2026; P61, register OFFICE-22). After table rows are added, deleted, sorted or moved, everybody still sees the rows of their own filter, in
-  Default and in every view, whoever did it. A new row stays visible to everybody in that view until the filter is given again. A value typed into a row that no longer matches leaves the row
+  Default and in every view, whoever did it. A new row stays visible to everybody who is in that view until the filter is given again; who comes into the view later sees it only when it matches. A value typed into a row that no longer matches leaves the row
   there until then. "Reapply" (Data tab) hides what no longer matches and shows what matches again.
 - **Deleting table rows leaves hidden records alone** (owner, 31 December 2026; P61, register OFFICE-23): with rows chosen across a filter, only those that show are deleted, as with "Entire row".
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings

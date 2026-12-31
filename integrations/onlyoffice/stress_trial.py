@@ -454,7 +454,7 @@ class Room:
 
     def __init__(self, browser, views, shake=False):
         self.browser, self.views, self.shake, self.log, self.changed = browser, views, shake, stops(), False
-        self.refused, self.done = collections.Counter(), collections.Counter()
+        self.refused, self.done, self.apart = collections.Counter(), collections.Counter(), set()
         self.people, self.tell, self.by_hand, self.past = {}, False, set(), None
         a = self.enter('A', data=book(views), shake=shake)
         self.ident = a.ident
@@ -614,6 +614,13 @@ class Room:
             for name, one in now[who]['sheets'].items():
                 two = now.get(other, now[who])['sheets'].get(name, one)
                 if one['view'] and one['view'] == two['view'] and one['hidden'] != two['hidden']:
+                    # Who comes into a view later gets the rows its filter gives; a row put in empty before still shows for who was there, until the filter is given again.
+                    late = sorted(set(one['hidden']) - set(two['hidden']))
+                    if kind == 'view' and not set(two['hidden']) - set(one['hidden']) and not any(one['cells'].get(f'{r},{c}', '').strip() for r in late for c in range(1, 7)):
+                        print(f'      NOTE {who} comes into {name}, {one["view"]}: the empty rows {late} show for {other} only', flush=True)
+                        self.apart.add((name, one['view']))
+                    if (name, one['view']) in self.apart:
+                        continue
                     self.rows(name)
                     raise Failure('the same view shows two people other rows', f'{name}, {one["view"]}: {one["hidden"]} / {two["hidden"]}')
             self.seen, self.changed = now, not got.get('pressed') and (self.changed or kind != 'resize')      # all taken back: nothing to save

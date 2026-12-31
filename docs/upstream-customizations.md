@@ -3921,7 +3921,8 @@ on the pinned image 26 November 2026).
   2. a new sheet row starts without either mark (`_insertRowsBefore`); a colleague in the same view did not see it;
   3. "Reapply" shows the rows that match again, and not only hides the others; rows that a filter beside hides stay hidden;
   4. OFFICE-19 in the source, in place of `LEFT_CHANGES`.
-- **What stays as it is:** a value typed into a row that no longer matches leaves the row where it is until the filter is given again. A new row stays visible to everybody in that view until then.
+- **What stays as it is:** a value typed into a row that no longer matches leaves the row where it is until the filter is given again. A new row stays visible to everybody who is in that view until then;
+  who comes into the view later gets the rows its filter gives, so an empty new row or such a value is hidden for that person (ONLYOFFICE's own; no record says that a row is new).
 - **The change record:** same form, no new kind. One more "show row" record when a hidden record goes away in Default. **Server and browsers must run the same script:** each moves the marks itself; with
   an older script on one side the rows shown differ (and in Default the file keeps the server's), the cells do not.
 - **Limits:** undoing a deletion made in a view: a record that was hidden in Default only comes back visible there until that filter is given again. Two filtered tables side by side: a row both hide is
