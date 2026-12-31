@@ -1,0 +1,37 @@
+{
+  "docker_image": "onlyoffice/documentserver@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3",
+  "files": {
+    "common/main/lib/component/ColorPaletteExt.js": {
+      "image": "9d92f386284e2f226e9e24455eb70b7020edac0aec5c175a8d4e92633dc0145c",
+      "ours": "a38a429fc04e1a0f5471a3197458d87b44f62b6eacf3f37e42d01144a71d64d6"
+    },
+    "common/main/lib/component/HSBColorPicker.js": {
+      "image": "9025828cef1c1603073203d981e7b1a3883d990af11122d13d67b8d0d37dff2f",
+      "ours": "facee3a6773bc7cc220629b03e834889f683b59f4c5e3dc47f2f0b2b9b543870"
+    },
+    "common/main/lib/component/MaskedField.js": {
+      "image": "d1b8f3efa10efc1d82b5f89f134628eda89e80957addfbbfeca7e74ba370a9ed",
+      "ours": "20426af24d176042d31dccf24f21ced762475cada4243c602e8251c8e2ddc929"
+    },
+    "common/main/lib/component/TextareaField.js": {
+      "image": "25481253a99444a7dd82cb133edeb4f229fc10f251397a994a7a9ab5951bc5bd",
+      "ours": "3355e0461342c239fb8fa78cdfaf5ff995d513fff5ea8fa7aec9eedfacd39575"
+    },
+    "common/main/lib/component/DimensionPicker.js": {
+      "image": "b4e66c7879a580dc55620edf9e8d2a2551fa49cec955bf3310f086aee79cdc71",
+      "ours": "1cd955245974d85b582a1ba3e2ec26963515c0e5ce123fb5a3bd1683db5ce366"
+    },
+    "common/main/lib/component/ComboBoxFonts.js": {
+      "image": "d8c9760c2dfb94e9c9f7940728e1c638a28826cf8093b7284cb6eb4761f2dcc7",
+      "ours": "d598bd59574e92d5a75e1187de8e69dfe550481b2ce07ed3c719a8e14b58a23f"
+    },
+    "common/main/lib/view/ExtendedColorDialog.js": {
+      "image": "e9e1f2102e10a65858c929242261efbb0b778067c1b2ee1712ce400166213d29",
+      "ours": "5d87fb2c6741901225ad504c0090e70c99b8e5bf709e5fe13d697bc646f4959a"
+    },
+    "pdfeditor/main/app/view/FormSettings.js": {
+      "image": "7ed4f7b7a8790dfddd3cadbe1224de339ca0b086bd3169f5d7dc9052d2a07d0f",
+      "ours": "35f6e955210af3104349ee7a6fe5eb76f77c0617d572c9af742198cb03e84eeb"
+    }
+  }
+}

@@ -317,6 +317,15 @@ the patches; built without them, it is the image's own file, byte for byte. The 
 `editor/use.py` puts both built files, the browsers' packed copies and the server's compiled copy in place before the editor starts: all or nothing, and
 nothing on another image. `use.py --which` says which build runs. Only the spreadsheet editor is changed. How to upgrade: the register entry.
 
+## Every file opens, whichever script comes first (register OFFICE-37)
+
+Eight small files of the editors' start build on a part they do not name; when the browser gets them in another order, the file stays grey. `editor/start/` holds
+the image's own files with the missing names added, and `editor/use.py` puts all of them in place, or none.
+
+    python3 source/start_files.py make APPS      make them from the image's own web-apps/apps folder
+    python3 source/start_files.py proves         nothing in them but our two additions?
+    python3 start_trial.py [ROUNDS]              all four editors in Chrome, with some scripts from the cache and some not
+
 ## Date filters and sheet views (register OFFICE-8)
 
 In ONLYOFFICE Docs 10.0.0 build 169, a new sheet view on a sheet with an active date filter makes the save fail, and

@@ -70,9 +70,9 @@ def editor_kit(folder, image):
     """What is wrong with the editor's built spreadsheet script (P61, register OFFICE-25); None when it is whole and made for this image."""
     names = {name + '.xz': name for name in ('sdk-all-min.js', 'sdk-all.js')}
     there = {p.name for p in Path(folder).iterdir()} - {'__pycache__'}
-    if lacking := {'use.py', 'build.json', *names} - there:
+    if lacking := {'use.py', 'build.json', 'start', *names} - there:
         return 'not in this revision: ' + ', '.join(sorted(lacking))
-    if strange := there - {'use.py', 'build.json', *names}:
+    if strange := there - {'use.py', 'build.json', 'start', *names}:
         return 'files that do not belong there: ' + ', '.join(sorted(strange))
     try:
         record = json.loads((Path(folder)/'build.json').read_text(encoding='utf-8'))
@@ -83,7 +83,16 @@ def editor_kit(folder, image):
         for packed, name in names.items():
             if hashlib.sha256(lzma.decompress((Path(folder)/packed).read_bytes())).hexdigest() != record['ours'][name]:
                 return packed + ' does not have its checksum'
-    except (ValueError, KeyError, TypeError, EOFError, lzma.LZMAError) as problem:
+        start = Path(folder)/'start'                       # our copies of a few files of the editors' start (register OFFICE-37)
+        record = json.loads((start/'files.json').read_text(encoding='utf-8'))
+        if record['docker_image'] != image:
+            return 'the files of the start: made for another editor image than the one in the stack'
+        if {p.relative_to(start).as_posix() for p in start.rglob('*') if p.is_file()} != {'files.json', *record['files']}:
+            return 'the files of the start: more or less than their list says'
+        for name, sums in record['files'].items():
+            if hashlib.sha256((start/name).read_bytes()).hexdigest() != sums['ours']:
+                return 'the files of the start: ' + name + ' does not have its checksum'
+    except (ValueError, KeyError, TypeError, AttributeError, EOFError, OSError, lzma.LZMAError) as problem:
         return f'cannot be read ({type(problem).__name__})'
 
 
