@@ -268,7 +268,9 @@ class Rules(unittest.TestCase):
 
     def test_a_room_is_named_by_its_id_and_an_address_of_another_server_is_none(self):
         self.assertEqual(inside_rules.room_id(f' {ROOM_SITE} '), ROOM_SITE)
-        for wrong in (None, '', '#site-1:chat.example.com', '!room', '!a b:chat.example.com', '!a:chat/x', 7):
+        twelve = '!Ab_-' + 'x' * 39      # room version 12: a hash, without a server's name
+        self.assertEqual(inside_rules.room_id(twelve), twelve)
+        for wrong in (None, '', '#site-1:chat.example.com', '!room', twelve[:-1], twelve + 'x', twelve[:-1] + '/', '!..' + 'x' * 41, '!a b:chat.example.com', '!a:chat/x', 7):
             with self.assertRaises(rules.LinkError, msg=wrong) as caught:
                 inside_rules.room_id(wrong)
             self.assertEqual(caught.exception.code, 'room_invalid')

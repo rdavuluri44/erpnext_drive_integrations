@@ -158,6 +158,7 @@ ending one leaves the other, and `chat_link_days` counts for chat only. When the
 the version that was sent; the chat says that the file was changed.
 
 **Exceptions (built):**
+- Rooms of every version work: also those of version 12, whose name on the server is a hash without the server's name (31 December 2026).
 - A person who is not in the room (never joined, only invited, left, removed) neither sends into it nor opens its
   files, also not with the address. Someone who leaves a room loses its files from that moment.
 - A chat the bot is not in, and the app names nobody: files cannot be sent there (`room_unknown`).

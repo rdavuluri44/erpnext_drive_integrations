@@ -33,6 +33,9 @@ jobs:
           mkdir "$RUNNER_TEMP/pictures"
       - name: Files
         run: python integrations/chat/files-test/trial.py "$RUNNER_TEMP/element" "$RUNNER_TEMP/pictures"
+      - name: Files, in rooms of version 12 (an id without the server's name)
+        if: ${{ !cancelled() }}
+        run: mkdir "$RUNNER_TEMP/pictures/12" && python integrations/chat/files-test/trial.py "$RUNNER_TEMP/element" "$RUNNER_TEMP/pictures/12" 12
       - name: Tabs
         if: ${{ !cancelled() }}
         run: python integrations/chat/tabs-test/trial.py "$RUNNER_TEMP/element"
