@@ -67,6 +67,7 @@ def serve():
     subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', 'made-up.pem', '-out', 'made-up.crt', '-days', '2',
                     '-subj', '/CN=erp.example.com'], check=True, capture_output=True)
     server = http.server.ThreadingHTTPServer(('127.0.0.1', 8443), Pass)
+    server.handle_error = lambda *_: None      # a page that closes leaves its connection: no fault of the trial, and no lines in its answer
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain('made-up.crt', 'made-up.pem')
     server.socket = context.wrap_socket(server.socket, server_side=True)
