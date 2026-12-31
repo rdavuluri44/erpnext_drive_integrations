@@ -15,130 +15,195 @@ BLOCK = EDITOR[EDITOR.index('/* VERSIONS-BEGIN */'):EDITOR.index('/* VERSIONS-EN
 _AT = DRIVE.index('(()=>{if(window.__ufVersions)return;')
 HALF = DRIVE[_AT:DRIVE.index('\n})();', _AT) + 6]
 
-# An editor: `unsent` changes go to the server when asked (unless `stuck`), `newer` is what Drive does not have yet. The clock is ours.
+# The editor's server, one Drive, this person and "they", somebody else in the same file. As in the server's source: a change is confirmed first and noted a
+# moment later; each question gets one answer; the end of every write goes to everybody; a failed write is repeated at the next question and answered without a
+# time. Times are whole seconds. `said` holds what is seen: 'error' is the editor's own, 'sign' the one we ask it for. The clock is ours.
 STAND_IN = r"""
-let clock=1000,timers=[];const Date={now:()=>clock},setInterval=(f,ms)=>{const t={f,ms,at:clock+ms};timers.push(t);return t;},clearInterval=t=>{timers=timers.filter(x=>x!==t);};
+let clock=1000000,timers=[];const real=globalThis.Date;class Date extends real{static now(){return clock;}}
+const setInterval=(f,ms)=>{const t={f,ms,at:clock+ms};timers.push(t);return t;},clearInterval=t=>{timers=timers.filter(x=>x!==t);};
 const later=(f,ms)=>{const t={f:()=>{clearInterval(t);f();},ms,at:clock+ms};timers.push(t);return t;};
 const go=ms=>{const end=clock+ms;for(;;){const t=timers.filter(x=>x.at<=end).sort((a,b)=>a.at-b.at)[0];if(!t)break;clock=t.at;t.at+=t.ms;t.f();}clock=end;};
-const document={querySelector:()=>null},window={parent:{postMessage(){}}},win={setTimeout:later,clearTimeout:clearInterval};
-const asc={c_nMaxConversionTime:900000,c_oAscAsyncAction:{ForceSaveButton:16,ForceSaveTimeout:17,Save:1,Disconnect:21},c_oAscError:{ID:{ForceSaveButton:-331,ForceSaveTimeout:-332},Level:{NoCritical:0}}};
-const heard={},said=[],E={unsent:false,newer:false,stuck:false,view:false,takes:500,answer:'ok',saves:0,repeats:0,again:false,cell:'',closes:0};
-const tellAll=(n,...a)=>(heard[n]||[]).forEach(f=>f(...a));
-const type=()=>{E.unsent=true;tellAll('asc_onDocumentModifiedChanged');},sent=()=>{E.unsent=false;E.newer=true;tellAll('asc_onDocumentModifiedChanged');};
-const auto=ok=>{tellAll('asc_onStartAction',0,17);tellAll('asc_onEndAction',0,17);if(!ok)tellAll('asc_onError',-332,0);};
-const line=on=>tellAll(on?'asc_onEndAction':'asc_onStartAction',0,21);
+const document={querySelector:()=>null},window={parent:{postMessage(){}}};
+const asc={c_oAscAsyncAction:{ForceSaveButton:16,ForceSaveTimeout:17,Save:1,Disconnect:21},c_oAscError:{ID:{ForceSaveButton:-331,ForceSaveTimeout:-332},Level:{NoCritical:0}}};
+const heard={},said=[],E={unsent:false,stuck:false,view:false,slow:100,takes:500,gap:20,drive:true,mute:false,shut:false,refuse:false,saves:0,closes:0,cell:'',asked:0,writes:0};
+const tellAll=(n,...a)=>(heard[n]||[]).forEach(f=>f(...a)),now=()=>Math.floor(clock/1000)*1000;
+class Socket{constructor(){this.any=[];this.l={};this.up=true;}prependAny(f){this.any.unshift(f);}on(n,f){(this.l[n]=this.l[n]||[]).push(f);}
+ emit(n,d){if(d.type==='forceSaveStart')question();}onconnect(){}onevent(p){const a=p.data;for(const f of this.any)f(...a);editor(a[1]);}fire(n){(this.l[n]||[]).forEach(f=>f());}}
+let sock=new Socket(),rec=null,last=-2,newestSeen=-1,long=null;
+const send=(d,at=0)=>{const deliver=()=>{if(sock.up)sock.onevent({data:['message',JSON.parse(JSON.stringify(d))]});};at?later(deliver,at):deliver();};
+/* the server */
+const note=t=>{rec={time:t,started:false,ended:false,failed:false};};
+const write=(r,type)=>{r.started=true;E.writes++;said.push('write');later(()=>end(r,type),E.takes);};
+const end=(r,type)=>{const ok=E.drive;if(rec===r){r.ended=ok;r.started=ok;r.failed=!ok;}send({type:'forceSave',messages:{type,time:r.time,success:ok}});};
+const question=()=>{E.asked++;if(E.mute)return;const r=rec,at=E.slow;later(()=>{const say=m=>send({type:'forceSaveStart',messages:m}),r=rec;
+ if(E.refuse)return say({code:5,time:null});if(E.shut)return say({code:0,time:null});if(!r||r.ended||r.started)return say({code:4,time:null});
+ if(r.failed){E.writes++;said.push('repeat');later(()=>{end(r,1);say({code:0,time:null});},E.takes);return;}
+ say({code:0,time:r.time});write(r,1);},at);};
+const auto=()=>{if(!rec||rec.started||rec.ended)return;send({type:'forceSave',messages:{type:2,time:rec.time,start:true}});write(rec,2);};
+const they={type(){const t=now();send({type:'saveChanges',changes:[{time:t}]});note(t);},press(){if(rec&&!rec.started&&!rec.ended)write(rec,1);}};
+/* ONLYOFFICE's page */
+const editor=d=>{const m=d.messages;if(d.type==='forceSaveStart'){if(!m.code){last=m.time;clearInterval(long);long=later(()=>said.push('false error'),900000);}else if(m.code!==4)tellAll('asc_onError',-85,0);}
+ if(d.type==='forceSave'&&!m.start&&m.type===1&&last===m.time&&long){clearInterval(long);long=null;if(!m.success){said.push('error');tellAll('asc_onError',-331,0);}}
+ if(d.type==='forceSave'&&m.type===2&&m.success===false){said.push('error');tellAll('asc_onError',-332,0);}
+ for(const c of d.changes||[])newestSeen=Math.max(newestSeen,c.time);if(d.type==='unSaveLock')newestSeen=Math.max(newestSeen,d.time);};
+const type=()=>{E.unsent=true;};
 const api={asc_registerCallback:(n,f)=>{(heard[n]=heard[n]||[]).push(f);},isDocumentModified:()=>E.unsent,
  asc_getCellEditMode:()=>!!E.cell,asc_closeCellEditor:()=>{E.closes++;if(E.cell!=='wrong'){E.cell='';type();}},
- asc_Save:auto=>{E.saves++;if(!E.stuck&&E.unsent)later(()=>{if(E.unsent)sent();},300);},
- forceSave:()=>{if(E.view||!(E.newer||E.again))return false;E.newer=E.again=false;said.push('write');if(E.answer==='nothing newer')return true;
-  /* a failed write repeated from the server's cache: "begun" without a time, so it may be asked again; Drive has it after `repeats` more */
-  if(E.answer==='repeated'){if(E.repeats-->0)later(()=>{E.again=true;if(!E.long){tellAll('asc_onStartAction',0,16);E.long=win.setTimeout(()=>said.push('false error'),900000);}},100);return true;}
-  if(E.answer==='refused'){later(()=>tellAll('asc_onError',-85),100);return true;}
-  later(()=>{tellAll('asc_onStartAction',0,16);if(E.answer!=='never')later(()=>{tellAll('asc_onEndAction',0,16);if(E.answer==='failed')tellAll('asc_onError',-331,0);},E.takes);},E.slow||100);return true;}};
+ asc_Save:()=>{E.saves++;if(E.stuck||E.saving)return;E.saving=true;later(()=>{E.saving=false;if(!sock.up)return;E.unsent=false;const t=now();send({type:'unSaveLock',time:t});later(()=>note(t),E.gap);},300);},
+ forceSave:()=>{if(E.view||last>=newestSeen)return false;last=newestSeen;sock.emit('message',{type:'forceSaveStart'});return true;}};
+const saved=()=>{type();api.asc_Save();go(400);};
+const line=on=>{sock.up=on;tellAll(on?'asc_onEndAction':'asc_onStartAction',0,21);if(on)send({type:'auth'});else sock.fire('disconnect');};
 """
 
 
-def run(steps):
-    return node(STAND_IN + BLOCK + "const press=makeVersions(api,asc,()=>said.push('open'),()=>said.push('sign'),win,()=>said.push('saving sign goes'));" + steps
-                + "console.log(JSON.stringify({said,saves:E.saves,clock,left:timers.length,unsent:E.unsent,closes:E.closes}));")
+def run(steps, before='', late=False):
+    """`before`: what was changed before this person came. `late`: our page began to listen only after the connection was made."""
+    come = "sock.onconnect();if(rec)send({type:'authChanges',changes:[{time:rec.time}]});send({type:'auth'});"
+    listen = "const v=makeVersions();v.listen(Socket);"
+    return node(STAND_IN + BLOCK + before + (come + listen if late else listen + come)
+                + "const press=v.ready(api,asc,()=>said.push('open'),()=>said.push('sign'));" + steps
+                + "console.log(JSON.stringify({said,saves:E.saves,asked:E.asked,left:timers.length,unsent:E.unsent,closes:E.closes}));")
 
 
 @unittest.skipUnless(shutil.which('node'), 'needs node')
 class TheEditorSavesFirst(unittest.TestCase):
+    def said(self, steps, want, **how):
+        out = run(steps, **how)
+        self.assertEqual(out['said'], want, steps)
+        return out
+
     def test_unsaved_changes_are_saved_and_written_before_the_versions_open(self):
-        out = run("E.unsent=true;press();go(250);said.push('still here');go(5000);")
-        self.assertEqual(out['said'], ['still here', 'write', 'open'])
+        out = self.said("type();press();go(250);said.push('still here');go(5000);", ['still here', 'write', 'open'])
         self.assertFalse(out['unsent'])
         self.assertEqual(out['left'], 0, 'no timer stays behind')
 
-    def test_nothing_changed_or_only_looking_opens_at_once(self):
-        self.assertEqual(run("press();")['said'], ['open'])
-        self.assertEqual(run("E.view=true;E.newer=true;press();")['said'], ['open'])
-        self.assertEqual(run("press();")['saves'], 0)
+    def test_a_file_nobody_changed_opens_as_soon_as_the_server_says_so(self):
+        self.said("press();go(600);", ['open'])
+
+    def test_a_reader_is_never_asked_for(self):
+        out = self.said("E.view=true;press();", ['open'], before="note(now());")
+        self.assertEqual([out['asked'], out['saves']], [0, 0])
+        out = self.said("E.view=true;they.type();press();", ['open'])
+        self.assertEqual(out['asked'], 0, 'the server refuses such a question with an error')
 
     def test_saved_with_the_server_but_not_in_drive_is_written_first(self):
-        self.assertEqual(run("E.newer=true;press();go(3000);")['said'], ['write', 'open'])
+        self.said("saved();press();go(3000);", ['write', 'open'])
 
-    def test_drive_has_everything_already(self):
-        out = run("E.newer=true;E.answer='nothing newer';press();go(2500);said.push('waits');go(1500);")
-        self.assertEqual(out['said'], ['write', 'waits', 'open'])
+    def test_the_question_that_comes_before_the_server_has_noted_the_change(self):
+        # the old change is in Drive; the new one is confirmed, and noted only two seconds later
+        self.said("saved();auto();go(2000);E.gap=2000;type();press();go(9000);", ['write', 'write', 'open'])
+        self.said("saved();E.gap=2000;go(3000);type();press();go(12000);", ['write', 'write', 'open'])
+
+    def test_what_is_in_drive_already_is_asked_once_and_opens(self):
+        self.assertEqual(self.said("saved();auto();go(4000);press();go(600);", ['write', 'open'])['asked'], 1)
+
+    def test_a_second_press_asks_again_though_nothing_is_new(self):
+        out = self.said("saved();press();go(3000);press();go(600);", ['write', 'open', 'open'])
+        self.assertEqual(out['asked'], 2)
 
     def test_a_write_that_fails_keeps_the_person_in_the_file(self):
-        self.assertEqual(run("E.unsent=true;E.answer='failed';press();go(90000);")['said'], ['write'])
-        self.assertEqual(run("E.newer=true;E.answer='refused';press();go(90000);")['said'], ['write'])
+        self.said("type();E.drive=false;press();go(90000);", ['write', 'error'])
+        self.said("saved();E.refuse=true;press();go(90000);", [])     # the editor shows its own error for a refusal (asc_onError)
+        self.said("saved();they.press();E.drive=false;press();go(90000);", ['write', 'sign'])
 
-    def test_asked_again_after_a_failed_write_shows_the_editors_own_sign(self):
-        out = run("E.newer=true;E.answer='failed';press();go(5000);press();go(5000);")
-        self.assertEqual(out['said'], ['write', 'sign'])
-
-    def test_after_a_later_write_that_worked_the_versions_open_again(self):
-        out = run("E.newer=true;E.answer='failed';press();go(5000);tellAll('asc_onStartAction',0,17);tellAll('asc_onEndAction',0,17);press();")
-        self.assertEqual(out['said'], ['write', 'open'])
+    def test_a_newer_write_that_fails_says_nothing_about_ours(self):
+        self.said("saved();E.takes=4000;press();go(1500);they.type();send({type:'forceSave',messages:{type:2,time:now(),success:false}});go(500);said.push('waits');go(4000);",
+                  ['write', 'error', 'waits', 'open'])
 
     def test_changes_that_do_not_reach_the_server_open_nothing_ever(self):
-        out = run("E.unsent=E.stuck=true;press();go(300000);")
-        self.assertEqual(out['said'], [])
+        out = self.said("type();E.stuck=true;press();go(300000);", ['sign'])
         self.assertTrue(out['unsent'], 'the changes are still there')
         self.assertEqual(out['left'], 0, 'given up after a minute')
 
-    def test_an_answer_after_a_minute_does_not_pull_the_person_away(self):
-        self.assertEqual(run("E.newer=true;E.takes=70000;press();go(120000);")['said'], ['write'])
-        self.assertEqual(run("E.newer=true;E.answer='never';press();go(120000);")['said'], ['write'])
+    def test_a_long_write_opens_nothing_early_and_shows_no_false_error(self):
+        self.said("saved();E.takes=40000;press();go(39000);said.push('waits');go(3000);", ['write', 'waits', 'open'])
+        self.said("saved();E.takes=70000;press();go(120000);", ['write'])
+        self.said("saved();E.takes=70000;auto();press();go(120000);", ['write'])
 
-    def test_what_is_typed_during_the_write_is_saved_too(self):
-        out = run("E.newer=true;E.takes=2000;press();go(1000);E.unsent=true;go(5000);")
-        self.assertEqual(out['said'], ['write', 'open'])
-        self.assertFalse(out['unsent'])
+    def test_a_slow_write_while_a_colleague_types_all_the_time(self):
+        # never before the write has ended, no error, no second question
+        out = self.said("const more=setInterval(()=>they.type(),700);saved();E.takes=20000;press();go(19500);said.push('waits');go(2000);clearInterval(more);", ['write', 'waits', 'open'])
+        self.assertEqual(out['asked'], 1)
+        self.said("const more=setInterval(()=>they.type(),700);saved();E.takes=70000;press();go(80000);clearInterval(more);", ['write'])
 
-    def test_pressed_twice_opens_once(self):
-        self.assertEqual(run("E.unsent=true;press();press();go(100);press();go(9000);")['said'], ['write', 'open'])
+    def test_a_colleagues_write_that_has_our_change_is_waited_for(self):
+        self.said("saved();E.takes=25000;they.press();press();go(24000);said.push('waits');go(3000);", ['write', 'waits', 'open'])
+        self.said("saved();E.takes=25000;auto();press();go(24000);said.push('waits');go(3000);", ['write', 'waits', 'open'])
+        # its end is never heard: not certain, so nothing opens, however long this person has been here
+        self.said("go(100000);saved();rec.started=true;press();go(90000);", ['sign'])
 
-    def test_own_changes_not_known_to_be_in_drive_wait_longer_for_a_slow_server(self):
-        # saved with the server, no word of a write since: the answer comes after 8 seconds
-        out = run("type();sent();go(4000);E.slow=8000;press();go(7000);said.push('waits');go(3000);")
-        self.assertEqual(out['said'], ['write', 'waits', 'open'])
-        # a colleague's write is running and has them: the server says nothing, we wait and then go on
-        out = run("type();sent();go(4000);E.answer='nothing newer';press();go(14000);said.push('waits');go(2000);")
-        self.assertEqual(out['said'], ['write', 'waits', 'open'])
+    def test_no_answer_is_not_taken_for_a_yes(self):
+        self.said("saved();E.mute=true;press();go(120000);", ['sign'])
+        self.said("saved();E.slow=20000;press();go(19000);said.push('waits');go(4000);", ['waits', 'write', 'open'])
 
-    def test_own_changes_known_to_be_in_drive_do_not_wait_long(self):
-        out = run("type();sent();go(4000);auto(true);E.answer='nothing newer';press();go(2500);said.push('waits');go(1500);")
-        self.assertEqual(out['said'], ['write', 'waits', 'open'])
-        # typed just before that write, or while it ran: not known
-        for typed in ("type();sent();go(500);auto(true);", "type();sent();go(4000);tellAll('asc_onStartAction',0,17);type();sent();tellAll('asc_onEndAction',0,17);"):
-            self.assertEqual(run(typed + "E.answer='nothing newer';press();go(9000);")['said'], ['write'], typed)
-
-    def test_an_automatic_write_under_way_is_waited_for(self):
-        out = run("type();sent();go(4000);tellAll('asc_onStartAction',0,17);press();go(6000);said.push('waits');E.newer=false;tellAll('asc_onEndAction',0,17);go(500);")
-        self.assertEqual(out['said'], ['waits', 'open'])
-
-    def test_a_lost_line_keeps_the_person_in_the_file(self):
-        for steps in ("type();press();line(false);go(90000);", "E.newer=true;E.takes=5000;press();go(1000);line(false);go(90000);",
-                      "type();sent();line(false);press();go(90000);", "E.newer=true;E.answer='nothing newer';press();tellAll('asc_onCoAuthoringDisconnect',true);go(90000);"):
-            self.assertNotIn('open', run(steps)['said'], steps)
-        self.assertEqual(run("type();sent();line(false);press();go(500);line(true);press();go(5000);")['said'], ['write', 'open'])
-        self.assertEqual(run("line(false);E.view=true;press();")['said'], ['open'], 'nothing of theirs to save')
+    def test_an_answer_without_a_time_and_without_an_end_proves_nothing(self):
+        out = self.said("saved();E.shut=true;press();go(120000);", ['sign'])
+        self.assertEqual(out['left'], 0, "and the editor's timer of 15 minutes never starts")
+        self.said("saved();E.shut=true;press();go(5000);E.shut=false;go(5000);", ['write', 'open'])
 
     def test_a_failed_write_repeated_by_the_server_opens_once_it_is_written(self):
-        out = run("type();sent();go(4000);auto(false);E.answer='repeated';E.repeats=1;press();go(900001);")
-        self.assertEqual(out['said'], ['write', 'write', 'saving sign goes', 'open'], 'and no false error 15 minutes later')
+        out = self.said("saved();E.drive=false;auto();go(4000);E.drive=true;press();go(2000);said.push('later');go(900001);", ['write', 'error', 'repeat', 'open', 'later'])
         self.assertEqual(out['left'], 0)
-        out = run("type();sent();go(4000);auto(false);E.answer='repeated';E.repeats=1;press();go(16000);")
-        self.assertEqual(out['said'][-1], 'open', 'within 16 seconds')
 
-    def test_a_write_that_goes_on_failing_ends_with_the_editors_own_sign(self):
-        out = run("type();sent();go(4000);auto(false);E.answer='repeated';E.repeats=99;press();go(900001);")
-        self.assertEqual(out['said'][-2:], ['saving sign goes', 'sign'])
-        self.assertNotIn('open', out['said'])
-        self.assertNotIn('false error', out['said'])
+    def test_the_repeated_write_fails_again_then_drive_comes_back(self):
+        self.said("saved();E.drive=false;auto();go(4000);press();go(4000);press();go(4000);E.drive=true;press();go(4000);said.push('later');go(900001);",
+                  ['write', 'error', 'repeat', 'sign', 'repeat', 'sign', 'repeat', 'open', 'later'])
+        # the answer comes only after we have given up: the editor still shows no false "Saving"
+        self.said("saved();E.drive=false;auto();go(4000);E.takes=70000;press();go(90000);E.takes=500;E.drive=true;press();go(4000);said.push('later');go(900001);",
+                  ['write', 'error', 'repeat', 'sign', 'repeat', 'open', 'later'])
+
+    def test_a_change_from_before_this_person_came(self):
+        old = "note(now());rec.started=rec.ended=true;clock+=600000;"
+        # written long ago, the colleague is still there: at once for whoever has been in the file for half a minute, others wait for the rest of it
+        self.said("go(31000);press();go(600);", ['open'], before=old)
+        self.said("go(5000);press();go(24000);said.push('waits');go(3000);", ['waits', 'open'], before=old)
+        # not written yet: we ask for it
+        self.said("press();go(2000);", ['write', 'open'], before="note(now());clock+=60000;")
+        # a write that began before and ends while we wait: opened then; one that lasts longer is the one thing not known
+        running = "note(now());rec.started=true;const r=rec;clock+=5000;"
+        self.said("later(()=>end(r,1),12000);press();go(11000);said.push('waits');go(2000);", ['waits', 'open'], before=running)
+        self.said("later(()=>end(r,1),50000);press();go(29000);said.push('waits');go(3000);", ['waits', 'open'], before=running)
+
+    def test_our_page_listened_too_late_to_know_what_was_changed_before(self):
+        self.said("press();go(29000);said.push('waits');go(3000);", ['waits', 'open'], late=True)
+        self.said("saved();press();go(3000);", ['write', 'open'], late=True)
+
+    def test_what_is_typed_during_the_write_is_saved_too(self):
+        out = self.said("saved();E.takes=2000;press();go(1000);type();go(9000);", ['write', 'write', 'open'])
+        self.assertFalse(out['unsent'])
+
+    def test_a_change_in_the_second_of_the_write(self):
+        # saved by the editor itself while the write runs, with the same time as the write
+        mine = "const t=now();send({type:'unSaveLock',time:t});note(t);"
+        self.said("saved();E.takes=300;press();go(350);const w=rec.time;" + mine + "said.push(rec.time===w);go(9000);", ['write', True, 'write', 'open'])
+        self.said("saved();E.takes=5000;press();go(3000);" + mine + "go(9000);", ['write', 'write', 'open'])
+
+    def test_pressed_twice_opens_once(self):
+        self.said("type();press();press();go(100);press();go(9000);", ['write', 'open'])
+
+    def test_the_editors_own_question_is_answered_first(self):
+        # as if its Save wrote to Drive: that is off with us, but answers carry no number
+        out = self.said("saved();E.slow=2000;api.forceSave();press();go(1500);said.push(E.asked);go(9000);", [1, 'write', 'open'])
+        self.assertEqual(out['asked'], 2)
+        # a repeated write that the editor itself asked for keeps ONLYOFFICE's answer
+        out = run("saved();E.drive=false;auto();go(4000);E.drive=true;last=-2;api.forceSave();go(2000);")
+        self.assertEqual(out['left'], 1)
+
+    def test_a_lost_line_keeps_the_person_in_the_file(self):
+        for steps in ("type();press();line(false);go(90000);", "saved();E.takes=5000;press();go(1000);line(false);go(90000);", "saved();line(false);press();go(90000);",
+                      "saved();press();tellAll('asc_onCoAuthoringDisconnect',true);go(90000);"):
+            self.assertNotIn('open', run(steps)['said'], steps)
+        self.said("saved();line(false);press();go(500);line(true);press();go(5000);", ['write', 'open'])
+        self.said("line(false);E.view=true;press();", ['open'], before='E.view=true;')
+        # it was written while the line was away: not known, so it waits like somebody who has just come
+        self.said("saved();E.takes=1000;auto();go(200);line(false);go(3000);line(true);press();go(29000);said.push('waits');go(4000);", ['write', 'waits', 'open'])
 
     def test_an_open_cell_is_closed_once_and_a_wrong_formula_stays(self):
-        out = run("E.cell='text';press();go(9000);")
-        self.assertEqual([out['said'], out['closes']], [['write', 'open'], 1])
-        out = run("E.cell='wrong';press();go(90000);")
-        self.assertEqual([out['said'], out['closes'], out['left']], [[], 1, 0])
-        out = run("E.newer=true;E.takes=3000;press();go(1000);E.cell='text';go(90000);")
-        self.assertEqual([out['said'], out['closes']], [['write'], 0], 'somebody who types on is not taken away')
+        self.assertEqual(self.said("E.cell='text';press();go(9000);", ['write', 'open'])['closes'], 1)
+        out = self.said("E.cell='wrong';press();go(90000);", [])
+        self.assertEqual([out['closes'], out['left']], [1, 0])
+        out = self.said("saved();E.takes=3000;press();go(1000);E.cell='text';go(90000);", ['write'])
+        self.assertEqual(out['closes'], 0, 'somebody who types on is not taken away')
 
     def test_every_way_to_version_history_and_only_that(self):
         page = r"""
@@ -146,20 +211,22 @@ const did=[],timers=[];const setInterval=f=>{timers.push(f);return timers.length
 const api={forceSave:()=>false,isDocumentModified:()=>false,asc_registerCallback(){}};
 const file={hide:()=>did.push('menu hides'),fireEvent:function(n,a){did.push('file '+(a&&a[1]));}};
 const left={api,leftMenu:{getMenu:n=>n==='file'?file:null},clickMenuFileItem:(m,a)=>did.push('own '+a)},main={onError:()=>did.push('sign')};
-const w={DE:{getController:n=>({LeftMenu:left,Main:main})[n]},Asc:{c_oAscAsyncAction:{},c_oAscError:{ID:{},Level:{}}}};
+const hooked={prototype:{emit(){},onevent(){},onconnect(){}}},was=hooked.prototype.onevent;
+const w={require:n=>n==='socketio'&&{Socket:hooked},DE:{getController:n=>({LeftMenu:left,Main:main})[n]},Asc:{c_oAscAsyncAction:{},c_oAscError:{ID:{},Level:{}}}};
 const document={querySelector:()=>({contentWindow:w})},window={parent:{postMessage:m=>did.push(m)}};
 """ + BLOCK + r"""
-cloudVersions();timers[0]();
+cloudLine();timers[0]();cloudVersions();timers[1]();
 file.fireEvent('item:click',[file,'history',false]);left.clickMenuFileItem('header','history');left.clickMenuFileItem(null,'history');
 file.fireEvent('item:click',[file,'saveas',true]);left.clickMenuFileItem(null,'print');file.fireEvent('menu:hide',[file]);
-console.log(JSON.stringify(did));"""
+did.push(hooked.prototype.onevent!==was);console.log(JSON.stringify(did));"""
         tell = {'source': 'cloud-editor-ui', 'type': 'versions'}
-        self.assertEqual(node(page), ['menu hides', tell, tell, tell, 'file saveas', 'own print', 'file undefined'])
+        self.assertEqual(node(page), ['menu hides', tell, tell, tell, 'file saveas', 'own print', 'file undefined', True])
 
     def test_no_new_window_and_no_throwing_away_in_the_page(self):
         history = EDITOR[EDITOR.index('var onRequestHistory = '):EDITOR.index('var onRequestInsertImage')]
         self.assertNotIn('window.open', history + BLOCK)
         self.assertNotIn('undoAllChanges', EDITOR)
+        self.assertIn('new DocsAPI.DocEditor("iframeEditor", config);\n            cloudLine();', EDITOR)
         self.assertNotIn('FileVersionUrl', history, 'the page hands on no address')
         self.assertIn('cloudCellTyping();\n            cloudVersions();', EDITOR)
         self.assertIn('fileInfo.FileVersionUrl && !fileInfo.IsAnonymousUser ? onRequestHistory : undefined', EDITOR)
@@ -174,12 +241,12 @@ class DrivesHalf(unittest.TestCase):
         path, _, search = at.partition('?')
         return node(r"""
 const out=[];let hear=null;const inner={},frame={contentWindow:{}};inner.parent=frame.contentWindow;const other={};
-const localStorage={'oc_oAuth.user:x':'{"access_token":"t"}'},sessionStorage={},answers=%s,setTimeout=f=>{out.push('waits');f();};
-const fetch=async(url,o)=>{const s=answers.shift()||207;if(out.asked!==url){out.asked=url;}return{status:s===425?207:s,text:async()=>s===425?'<d:status>HTTP/1.1 425 TOO EARLY</d:status>':'<d:status>HTTP/1.1 200 OK</d:status>'};};
+const localStorage={'oc_oAuth.user:x':'{"access_token":"t"}'},sessionStorage={},answers=%s,setTimeout=f=>{out.push('waits');clock+=500;f();},AbortSignal={timeout:ms=>ms};let clock=0;const Date={now:()=>clock};
+const fetch=async(url,o)=>{const s=answers.shift()||207;if(s==='hangs'){clock+=o.signal;throw Object.assign(new Error(''),{name:'TimeoutError'});}if(s==='gone')throw new TypeError('');if(out.asked!==url){out.asked=url;}return{status:s===425?207:s,text:async()=>s===425?'<d:status>HTTP/1.1 425 TOO EARLY</d:status>':'<d:status>HTTP/1.1 200 OK</d:status>'};};
 const location={pathname:%s,search:%s,href:'at',assign:p=>out.push('here '+p)},document={querySelectorAll:()=>[frame]};
 const window={__ufOpenFile:%s};const addEventListener=(t,f)=>{hear=f;};
 """ % (json.dumps(list(answers)), json.dumps(path), json.dumps('?' + search if search else ''), 'p=>{out.push("desk "+p);return true;}' if desk else '()=>false')
-                    + HALF + ''.join('hear(%s);' % m for m in messages) + after + 'await0();function await0(){let n=0;const f=()=>{if(++n<300)Promise.resolve().then(f);else console.log(JSON.stringify(out));};f();}')
+                    + HALF + ''.join('hear(%s);' % m for m in messages) + after + 'await0();function await0(){let n=0;const f=()=>{if(++n<900)Promise.resolve().then(f);else console.log(JSON.stringify(out));};f();}')
 
     GOOD = "{origin:'https://office.example.com',source:frame.contentWindow,data:{source:'cloud-editor-ui',type:'versions'}}"
 
@@ -207,7 +274,19 @@ const window={__ufOpenFile:%s};const addEventListener=(t,f)=>{hear=f;};
         self.assertEqual(self.probe(self.GOOD, answers=[403]), ['desk /f/a%24b!1?details=versions'])
         self.assertEqual(self.probe(self.GOOD, answers=[425] * 99).count('waits'), 60, 'half a minute, then it goes on')
         self.assertEqual(self.probe(self.GOOD, answers=[425], after="location.href='elsewhere';"), ['waits'], 'the person went somewhere else')
+        self.assertEqual(self.probe(self.GOOD, answers=['hangs', 425]), ['waits', 'waits', 'desk /f/a%24b!1?details=versions'], 'one request that hangs holds nothing up')
+        self.assertEqual(self.probe(self.GOOD, answers=['hangs'] * 99), ['waits'] * 6 + ['desk /f/a%24b!1?details=versions'], 'half a minute for all of them together')
+        self.assertEqual(self.probe(self.GOOD, answers=['gone']), ['desk /f/a%24b!1?details=versions'])
         self.assertEqual(self.probe(self.GOOD, self.GOOD), ['desk /f/a%24b!1?details=versions'], 'told twice, shown once')
+
+    def test_somebody_who_types_on_during_the_wait_is_not_taken_away(self):
+        for what in ('typing', 'saving'):
+            on = self.GOOD.replace("type:'versions'", f"type:'{what}',value:true")
+            for desk in (True, False):
+                self.assertEqual(self.probe(self.GOOD, on, answers=[425], desk=desk), ['waits'], what)
+                self.assertEqual(self.probe(self.GOOD, on, self.GOOD, answers=[425, 425], desk=desk)[-1], ('desk' if desk else 'here') + ' /f/a%24b!1?details=versions', 'the next press works at once')
+            self.assertEqual(self.probe(self.GOOD, on.replace('value:true', 'value:false'), answers=[425]), ['waits', 'desk /f/a%24b!1?details=versions'])
+            self.assertEqual(self.probe(self.GOOD, on.replace('frame.contentWindow', 'other'), answers=[425]), ['waits', 'desk /f/a%24b!1?details=versions'])
 
     def test_no_window_is_opened(self):
         self.assertNotIn('window.open', HALF)
