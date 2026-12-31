@@ -799,7 +799,78 @@ def large(ask):
     ask('each step under 5 seconds', all(ms < 5000 for ms in took), True)
 
 
+BUSY = "()=>{window.BUSY=0;new PerformanceObserver(l=>l.getEntries().forEach(e=>{window.BUSY+=e.duration})).observe({entryTypes:['longtask']})}"
+
+
+def many(code, left):
+    """5,000 records, a filter by one word, 2,499 separate shown rows deleted in one step, two people. How long are A, B and the save at it?"""
+    def steps(ask):
+        book(rows=5000)
+        a, b = Person('A'), Person('B')
+        a.only('C1', 'y')
+        b.p.wait_for_timeout(3000)
+        ask('B sees the filter', b.seen(last=9), '1 3 5 7')
+        a.p.bring_to_front()
+        a.go('A4:A5001')
+        for x in (a, b):
+            x.js(BUSY, wait=200)
+        began = time.time()
+        a.f.evaluate(code)
+        for who, x in (('A', a), ('B', b)):
+            while x.f.evaluate("()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('A5001').GetValue()") != '' and time.time() < began + 900:
+                x.p.wait_for_timeout(300)
+            print(f'    {who} has it after {time.time() - began:.1f} s', flush=True)
+        for _ in range(40):                               # until neither is busy any more
+            was = [x.f.evaluate('()=>window.BUSY') for x in (a, b)]
+            a.p.wait_for_timeout(5000)
+            now = [x.f.evaluate('()=>window.BUSY') for x in (a, b)]
+            if was == now:
+                break
+        print('    busy, seconds: A %.1f, B %.1f' % tuple(n / 1000 for n in now), flush=True)
+        for who, x in (('A', a), ('B', b)):
+            ask(f'what shows in rows 2 to 2502: {who}', x.seen(last=2502), left)
+        version, began = FILE['version'], time.time()
+        a.close()
+        b.close()
+        while FILE['version'] == version and time.time() < began + 900:
+            time.sleep(0.2)
+        print(f'    saved {time.time() - began:.1f} s after both have gone', flush=True)
+        ask('saved', FILE['version'] != version, True)
+        s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
+        ask('in the file, rows that show', ' '.join(str(s.cell(r, 1).value or '-') for r in range(2, 2503) if not s.row_dimensions[r].hidden), left)
+        ask('in the file, the records', [s.cell(r, 1).value for r in range(2, 2503)] == [1, *range(2, 5001, 2)], True)
+    return steps
+
+
+def hand(ask):
+    """Rows hidden by hand, or in a closed group, inside a filter: what do Reapply and the filter given again do with them?"""
+    a, _ = two(None, None)
+    a.only('C1', 'y')
+    a.at('A4', '()=>{Asc.editor.asc_hideRows()}')
+    ask('row 4 hidden by hand', a.seen(), '1 5 7')
+    a.go('A1')
+    a.again()
+    ask('Reapply', a.seen(), '1 5 7')
+    a.only('C1', 'y')
+    ask('NOTE the same word given again', a.seen(), '')
+
+
+def group(ask):
+    a, _ = two(None, None)
+    a.only('C1', 'y')
+    a.at('A4:A5', '()=>{Asc.editor.asc_group(true)}')
+    a.at('A4:A5', '()=>{Asc.editor.asc_changeGroupDetails(false)}')
+    ask('rows 4 and 5 in a closed group', a.seen(), '1 5 7')
+    a.go('A1')
+    a.again()
+    ask('Reapply', a.seen(), '1 5 7')
+    a.only('C1', 'y')
+    ask('NOTE the same word given again', a.seen(), '')
+
+
 PARTS = {
+    'speed': {'Delete > Row': many(DELETE, '1'), 'Delete > Entire row': many(ENTIRE, '1')},
+    'hand': {'by hand': hand, 'closed group': group},
     'one': {'delete in Default': alone(False, DELETE, '1 5 7', 8), 'delete in a view': alone(True, DELETE, '1 5 7', 8),
             'add in Default': alone(False, ABOVE, '1 - 3 5 7', 10), 'add in a view': alone(True, ABOVE, '1 - 3 5 7', 10)},
     'two': {'same view': together('View1', 'View1', 'y', 'y'), 'Default and a view': together(None, 'View1', 'y', 'x'),
@@ -873,7 +944,7 @@ def main(part, ground, names=()):
     if in_log() != before:
         failed.append("the server's log has a changesError")
     print('RESULT', part, 'wrong: ' + '; '.join(failed) if failed else 'all right', flush=True)
-    if part == 'near':
+    if part in ('near', 'speed', 'hand'):
         return 0
     return int(bool(failed)) if ground == 'ours' else int(not failed)
 
