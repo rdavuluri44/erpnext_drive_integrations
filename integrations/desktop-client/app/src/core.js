@@ -661,6 +661,15 @@ const badArguments = args => args.filter(a => a !== '--autostart');
 // How update.exe ended, as the word of the page "too-old": only a cause that it knows (update/internal/wcu/texts.go has the same numbers).
 const CAUSES = { 10: 'disk', 11: 'network', 12: 'damaged', 13: 'open', 14: 'busy' };
 const updateWord = code => CAUSES[code] || 'failed';
+// The same sentences as on that page, for the box in front of the Desk.
+const UPDATE_TEXTS = {
+  failed: 'It did not work. Nothing was changed.',
+  disk: 'The disk is full. Nothing was changed.',
+  network: 'No connection. Nothing was changed.',
+  damaged: 'The file is damaged. Nothing was changed.',
+  open: 'The program is still open. Restart the PC.',
+  busy: 'An update is running. Try again in a minute.',
+};
 
 // -1, 0 or 1; "v" in front does not count.
 function compareVersions(a, b) {
@@ -778,4 +787,4 @@ const moveBoxes = (boxes, down) => boxes.map(([x, y, w, h]) => { const top = Mat
 
 module.exports = { hasCommand, isReceived, samePerson, keepsThings, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, isSignOut, isServiceSignOut, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
   keyOf, deskWord, route, KeyHold, Switching, EscapeTwice, COVERS, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, RIGHTS_START, RightsTime, parseDeskCall, nameText, NameCover, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
-  pageFileType, SupportQuestion, Notices, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, updateWord, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };
+  pageFileType, SupportQuestion, Notices, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, updateWord, UPDATE_TEXTS, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };

@@ -135,10 +135,9 @@ puts the window away. `rights` (the bar above the full rights, section 22) reads
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
 - `update.exe` ends with 0, or for a failure with its cause: 10 disk full, 11 no connection, 12 damaged, 13 still open, 14 another one runs; 1 and every other number: not known. **`apply`
   answers before the app ends:** the app sets `WC_UPDATE_ANSWER=1` for it; the line `{"result":"yes"}` on its output means that it switches now, and only then
-  the app ends itself. With a failure, or no answer within 60 seconds (the app then ends the updater, which has changed nothing yet), the app stays open and shows the cause. New app, older updater: no line comes; that updater
-  ends the app itself after 10 seconds and switches. Older app, new updater: the variable is missing, so no line is written; that app ends itself after 2 seconds, and
-  the updater starts it again if it fails later than that. `update.exe apply --quiet`: an update that the app installs by itself while paused; no box says that it did not come.
-- New log codes, also in `update-status.json`: `file_in_use`, `server_wrong`.
+  the app ends itself. With a failure, or no answer within 60 seconds (the app then ends the updater, which has changed nothing yet), the app stays open and shows the cause. With new unsaved work at the yes the app ends the updater, which
+  changes nothing for 10 seconds after its yes, and asks its question again. A yes that nobody reads changes nothing. App and updater always come from the same version's folder. Every case is in a table in `update/README.md`. `update.exe apply --quiet`: an update that the app installs by itself while paused; no box says that it did not come.
+- New log codes, also in `update-status.json`: `file_in_use`, `server_wrong`, `app_gone`.
 - Installed in `%LOCALAPPDATA%\Programs\<product>\`: versions in `versions\<version>\`, app and node data in `data\`,
   a small starter `wc.exe` (the one autostart and the Start menu use), `update-ready.json` and `too-old.json`
   (`{"version","after"}`) at the top. A waiting update is also finished at the next start.

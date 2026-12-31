@@ -122,7 +122,7 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 		return "", nil
 	}
 	var r ready
-	if s.readJSON(readyIn, &r) && r.Version == l.Version && s.from(l.Version, l.Package.SHA256) {
+	if s.readJSON(readyIn, &r) && r.Version == l.Version && s.state().Held.Version != l.Version && s.from(l.Version, l.Package.SHA256) {
 		if sum, err := s.offered(l.Version, r.Setup); err == nil && sum == l.Package.SHA256 {
 			return l.Version, nil
 		}
@@ -134,9 +134,19 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 		}
 		return nil
 	}
-	if err := s.verify(l.Version, l.Package.SHA256); Code(err) == "file_in_use" { // it may be whole: the next check looks again
-		return "", err
-	} else if err != nil {
+	err = s.verify(l.Version, l.Package.SHA256)
+	if Code(err) == "file_in_use" { // it may be whole: the next check looks again
+		unlock, busy := s.lock(lockIn, 30*time.Second)
+		if busy != nil {
+			return "", busy
+		}
+		long := s.stillHeld(l.Version, now)
+		unlock()
+		if !long {
+			return "", err
+		}
+	}
+	if err != nil {
 		if s.Host.Free(s.Root) < uint64(l.Package.Size)*4 {
 			return "", Error("disk_full")
 		}
@@ -159,6 +169,7 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 	if err != nil {
 		return "", err
 	}
+	s.notHeld()
 	if p, ok := s.pointer(); ok && Compare(l.Version, p.Current) > 0 { // a setup may have been faster
 		err = s.offer(ready{Version: l.Version}, data)
 	}
@@ -327,15 +338,20 @@ func (s *Store) tidy(keepPackage string) {
 
 // Apply ends the app, switches to the waiting version and starts it. Nothing is ended before the waiting version is
 // known to be whole.
-// yes tells the app that it has to end now. Until then it stays open, however long that takes. An app from before that
-// hears nothing (nil) ends itself.
-func (s *Store) Apply(grace time.Duration, yes func()) error {
+// yes tells the app that it has to end now. Until then it stays open, however long that takes. When yes cannot be said, the
+// app has ended by itself: then nothing is done, and the next start installs the update. Without yes (nil) the app hears
+// nothing and ends itself.
+func (s *Store) Apply(grace time.Duration, yes func() error) error {
 	begin, gone := time.Now(), false
-	err := s.apply(grace, func() {
-		if yes != nil {
-			gone = true
-			yes()
+	err := s.apply(grace, func() error {
+		if yes == nil {
+			return nil
 		}
+		if yes() != nil {
+			return Error("app_gone")
+		}
+		gone = true
+		return nil
 	})
 	if yes == nil {
 		gone = time.Since(begin) > slowAnswer
@@ -355,10 +371,10 @@ func (s *Store) Apply(grace time.Duration, yes func()) error {
 	return err
 }
 
-// slowAnswer: an app from before the yes ends itself when it has heard nothing for 2 seconds after it asked for the switch.
+// slowAnswer: an app that did not ask for the yes ends itself when it has heard nothing for 2 seconds after it asked for the switch.
 var slowAnswer = 1500 * time.Millisecond
 
-func (s *Store) apply(grace time.Duration, yes func()) error {
+func (s *Store) apply(grace time.Duration, yes func() error) error {
 	free, err := s.lock(lockIn, 30*time.Second)
 	if err != nil {
 		return err
@@ -368,7 +384,10 @@ func (s *Store) apply(grace time.Duration, yes func()) error {
 		free()
 		return err
 	}
-	yes()
+	if err := yes(); err != nil {
+		free()
+		return err
+	}
 	if !s.Host.Stop(s.path("versions"), grace) {
 		free()
 		return Error("still_running")
@@ -402,7 +421,9 @@ func (s *Store) waiting() (string, string, error) {
 		err = s.verify(r.Version, sum)
 	}
 	if err != nil {
-		if Code(err) != "file_in_use" { // the next check fetches it again
+		if Code(err) == "file_in_use" { // it waits on, and the next check looks at it
+			s.stillHeld(r.Version, time.Now())
+		} else { // the next check fetches it again
 			s.removeFile(readyIn)
 		}
 		return "", "", err

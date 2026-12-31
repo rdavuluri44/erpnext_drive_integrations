@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"time"
 
 	"golang.org/x/sys/windows"
 )
@@ -116,28 +117,52 @@ func disk(err error) error {
 	return Error("disk")
 }
 
-// heldOr: a file could not be opened, or a read of it broke off. Another program may hold it (a virus scanner, for which
-// Windows also says "access denied"), so nobody knows whether it is good. It is known only for one that is not there, a
-// folder in its place, and a bad place on the disk.
-func heldOr(err error, other Error) error {
-	var at *fs.PathError
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, windows.ERROR_CRC) {
-		return other
-	}
-	if errors.As(err, &at) {
-		if info, err := os.Stat(at.Path); err == nil && info.IsDir() {
-			return other
-		}
-	}
-	return Error("file_in_use")
+// isHeld: another program holds the file. For a virus scanner Windows also says "access denied".
+func isHeld(err error) bool {
+	return errors.Is(err, windows.ERROR_ACCESS_DENIED) || errors.Is(err, windows.ERROR_SHARING_VIOLATION) || errors.Is(err, windows.ERROR_LOCK_VIOLATION)
 }
 
-// read is for a file that a virus scanner may hold for a moment.
-func read(path string, other Error) (data []byte, err error) {
-	if err = retry(func() error { data, err = os.ReadFile(path); return err }); err != nil {
+// heldOr: a file could not be opened or read. When it is not held, it is what other says: damaged, or not there.
+func heldOr(err error, other Error) error {
+	if isHeld(err) {
+		return Error("file_in_use")
+	}
+	return other
+}
+
+// tries is how often a piece of work may still wait a tenth of a second for a held file, all its files together.
+type tries int
+
+const heldTries tries = 20
+
+// open waits for a held file only. What is damaged does not get better, so nothing is read a second time.
+func (n *tries) open(path string) (*os.File, error) {
+	for {
+		f, err := os.Open(path)
+		if err == nil || !isHeld(err) || *n <= 0 {
+			return f, err
+		}
+		*n--
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+func (n *tries) read(path string, other Error) ([]byte, error) {
+	f, err := n.open(path)
+	if err != nil {
+		return nil, heldOr(err, other)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
 		return nil, heldOr(err, other)
 	}
 	return data, nil
+}
+
+func read(path string, other Error) ([]byte, error) {
+	n := heldTries
+	return n.read(path, other)
 }
 
 // diskOr: a copy failed. Was it the disk, or what was read?

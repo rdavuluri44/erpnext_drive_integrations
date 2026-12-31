@@ -141,8 +141,13 @@ func (s *Store) from(version, sum string) bool {
 	return err == nil && s.usable(version) && sum != "" && c.Package == sum
 }
 
-func (s *Store) contents(version string) (c contents, err error) {
-	data, err := read(filepath.Join(s.version(version), manifest), "version_incomplete")
+func (s *Store) contents(version string) (contents, error) {
+	wait := heldTries
+	return s.contentsIn(version, &wait)
+}
+
+func (s *Store) contentsIn(version string, wait *tries) (c contents, err error) {
+	data, err := wait.read(filepath.Join(s.version(version), manifest), "version_incomplete")
 	if err == nil && (json.Unmarshal(data, &c) != nil || c.Version != version || len(c.Files) == 0) {
 		err = Error("version_incomplete")
 	}
@@ -154,7 +159,8 @@ func (s *Store) contents(version string) (c contents, err error) {
 // that runs as the same Windows user: that one can write the files and the manifest alike, and this program too.
 func (s *Store) verify(version, sum string) error {
 	dir := s.version(version)
-	c, err := s.contents(version)
+	wait := heldTries
+	c, err := s.contentsIn(version, &wait)
 	if err != nil {
 		return err
 	}
@@ -165,9 +171,8 @@ func (s *Store) verify(version, sum string) error {
 		if !safeName(name) {
 			return Error("version_damaged")
 		}
-		var sum string
-		var n int64
-		if err := retry(func() (err error) { n, sum, err = sumOf(filepath.Join(dir, filepath.FromSlash(name))); return }); err != nil {
+		n, sum, err := wait.sumOf(filepath.Join(dir, filepath.FromSlash(name)))
+		if err != nil {
 			return heldOr(err, "version_damaged")
 		}
 		if n != want.Size || sum != want.SHA256 {
@@ -177,13 +182,13 @@ func (s *Store) verify(version, sum string) error {
 	return nil
 }
 
-func sumOf(path string) (int64, string, error) {
-	f, err := os.Open(path)
+func (n *tries) sumOf(path string) (int64, string, error) {
+	f, err := n.open(path)
 	if err != nil {
 		return 0, "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	n, err := io.Copy(h, f)
-	return n, hex.EncodeToString(h.Sum(nil)), err
+	size, err := io.Copy(h, f)
+	return size, hex.EncodeToString(h.Sum(nil)), err
 }

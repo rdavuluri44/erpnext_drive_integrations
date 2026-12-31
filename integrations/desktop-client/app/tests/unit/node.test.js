@@ -28,6 +28,17 @@ test('the updater says yes or no, or nothing', async () => {
   assert.equal(await ask('process.stdout.write(JSON.stringify({ result: "failed", code: "file_in_use" }) + "\\n"); process.exitCode = 13'), 13);
   assert.equal(await ask('process.stdout.write(JSON.stringify({ result: "yes, but" }) + "\\n"); process.exitCode = 1'), 1);
   assert.equal(await ask('setTimeout(() => {}, 60000)', 1000), -1);
+  // The PC sleeps, or we stand still, past the limit: the yes that lies there counts.
+  const busy = ms => { for (const end = Date.now() + ms; Date.now() < end;); };
+  assert.equal(await new Promise(done => { win.askToSwitch(process.execPath, ['-e', `${yes} setTimeout(() => {}, 9000)`], 1000, () => done('yes'), done); setTimeout(() => busy(3000), 20); }), 'yes');
+  // Ended by us: it does not go on, and we hear nothing of it.
+  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wc-')), 'went-on');
+  let heard = '';
+  const stop = win.askToSwitch(process.execPath, ['-e', `setTimeout(() => { ${yes} require('fs').writeFileSync(process.argv[1], 'x') }, 2000)`, file], 20000, () => { heard = 'yes'; }, code => { heard = code; });
+  await new Promise(done => setTimeout(done, 300));
+  stop();
+  await new Promise(done => setTimeout(done, 4000));
+  assert.deepEqual([heard, fs.existsSync(file)], ['', false]);
   assert.equal(await new Promise(done => win.askToSwitch(path.join(__dirname, 'no-such-program'), [], 5000, () => done('yes'), done)), -1);
 });
 

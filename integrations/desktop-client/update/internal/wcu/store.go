@@ -66,6 +66,13 @@ type state struct {
 	Paused      bool   `json:"paused,omitempty"`       // every version
 	PausedBelow string `json:"paused_below,omitempty"` // every version older than this one
 	PauseSerial int64  `json:"pause_serial,omitempty"`
+	// Held is the waiting version of which a file could not be read, because another program held it.
+	Held heldFile `json:"held,omitzero"`
+}
+
+type heldFile struct {
+	Version string `json:"version"`
+	Since   string `json:"since"`
 }
 
 // pausedFor says whether this version may not go on. It depends on the version alone, so no way back to an old one escapes.
@@ -213,6 +220,27 @@ func (s *Store) state() state {
 	return st
 }
 
+// stillHeld notes that a file of the waiting version is held, and tells whether it has been so for a day. Then the version is
+// fetched again, and the next day begins: a file that stays held costs one download a day at most. It needs the lock.
+func (s *Store) stillHeld(v string, now time.Time) bool {
+	st := s.state()
+	since, err := time.Parse(time.RFC3339, st.Held.Since)
+	known := err == nil && st.Held.Version == v && !since.After(now)
+	if known && now.Sub(since) < 24*time.Hour {
+		return false
+	}
+	st.Held = heldFile{v, stamp(now)}
+	return s.writeJSON(stateIn, st) == nil && known
+}
+
+// notHeld needs the lock.
+func (s *Store) notHeld() {
+	if st := s.state(); st.Held != (heldFile{}) {
+		st.Held = heldFile{}
+		s.writeJSON(stateIn, st)
+	}
+}
+
 // cameUp is the version that is known to work here: not one that is still on trial.
 func (p pointer) cameUp() string {
 	if p.Trial && p.Previous != "" {
@@ -310,8 +338,7 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config, ours func(Config) erro
 	if err != nil {
 		return err
 	}
-	there := s.verify(l.Version, l.Package.SHA256)
-	if there == nil {
+	if s.verify(l.Version, l.Package.SHA256) == nil {
 		return nil // an earlier try had finished this part
 	}
 	if err := s.room(total); err != nil {
@@ -346,13 +373,10 @@ func (s *Store) stage(file io.ReaderAt, l List, c Config, ours func(Config) erro
 		s.step("move a damaged version away")
 		if err := move(dir, dir+trashMark+mark()); err != nil { // of a folder with an open file Windows says only "access denied"
 			os.RemoveAll(part)
-			switch {
-			case !ended:
+			if !ended {
 				return Error("still_running")
-			case Code(there) == "file_in_use":
-				return there
 			}
-			return disk(err)
+			return heldOr(err, "disk")
 		}
 	}
 	s.step("name the version")

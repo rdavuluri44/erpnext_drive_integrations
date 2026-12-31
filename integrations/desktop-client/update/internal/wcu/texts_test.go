@@ -3,10 +3,13 @@ package wcu
 import (
 	"context"
 	"crypto/tls"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -69,6 +72,9 @@ func TestTheTextsAreTheSameEverywhere(t *testing.T) {
 		"open": {exitStillOpen, TextStillOpen}, "busy": {exitUpdateRuns, TextUpdateRuns}} {
 		if !strings.Contains(page, fmt.Sprintf(`data-when="%s" hidden>%s</p>`, word, c.text)) {
 			t.Errorf("too-old.html: %s", word)
+		}
+		if !strings.Contains(core, fmt.Sprintf("%s: '%s'", word, c.text)) {
+			t.Errorf("core.js, the box: %s", word)
 		}
 		if c.exit != 0 && !strings.Contains(core, fmt.Sprintf("%d: '%s'", c.exit, word)) {
 			t.Errorf("core.js: %s", word)
@@ -157,17 +163,30 @@ func TestTheAppHearsYesOrNo(t *testing.T) {
 	defer func() { slowAnswer = old }()
 	slowAnswer = -1
 	said := 0
-	yes := func() {
+	yes := func() error {
 		said++
 		if !w.store.Host.(interface{ runs() bool }).runs() {
 			t.Error("ended before the yes")
 		}
+		return nil
 	}
 	free := held(t, w.store.program("1.1.0"))
 	code(t, "held", w.store.Apply(0, yes), "file_in_use")
 	free()
 	if said != 0 || w.starts() != "" || w.store.Left != nil || !w.has(readyIn) || w.store.Host.Running("") != 1 {
 		t.Errorf("a no: said %d, left %v", said, w.store.Left)
+	}
+	// The app has ended by itself meanwhile: the yes reaches nobody.
+	r, out, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	nobody := func() error { return json.NewEncoder(out).Encode("yes") }
+	code(t, "nobody hears the yes", w.store.Apply(0, nobody), "app_gone")
+	out.Close()
+	if w.starts() != "" || w.store.Left != nil || !w.has(readyIn) || w.current().Current != "1.0.0" || w.store.Host.Running("") != 1 {
+		t.Errorf("nobody hears the yes, and something was done: %v", w.store.Left)
 	}
 	real := w.store.Host.(standin)
 	w.store.Host = stubborn{real}
@@ -184,16 +203,40 @@ func TestTheAppHearsYesOrNo(t *testing.T) {
 }
 
 func TestHeldOrDamaged(t *testing.T) {
-	dir := t.TempDir()
-	for _, c := range []struct {
-		n    syscall.Errno
-		path string
-		want Error
-	}{{5, "x", "file_in_use"}, {32, "x", "file_in_use"}, {33, "x", "file_in_use"}, {2, "x", "version_damaged"}, {3, "x", "version_damaged"},
-		{23, "x", "version_damaged"}, {5, dir, "version_damaged"}} {
-		if got := heldOr(&fs.PathError{Op: "read", Path: c.path, Err: c.n}, "version_damaged"); got != c.want {
-			t.Errorf("%d %s: %v", c.n, c.path, got)
+	for n := syscall.Errno(1); n < 2000; n++ {
+		want := Error("version_damaged")
+		if n == 5 || n == 32 || n == 33 {
+			want = "file_in_use"
 		}
+		if got := heldOr(&fs.PathError{Op: "read", Path: "x", Err: n}, "version_damaged"); got != want {
+			t.Errorf("%d: %v", n, got)
+		}
+	}
+	if got := heldOr(io.ErrUnexpectedEOF, "version_damaged"); got != Error("version_damaged") {
+		t.Errorf("not from Windows: %v", got)
+	}
+	dir := t.TempDir()
+	if _, err := read(dir, "version_damaged"); err != Error("version_damaged") {
+		t.Errorf("a folder in the place of a file: %v", err)
+	}
+	// Held files one after the other: 2 seconds in all, not for each.
+	var names []string
+	wait := heldTries
+	for _, name := range []string{"a", "b", "c"} {
+		name = filepath.Join(dir, name)
+		if err := os.WriteFile(name, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		defer held(t, name)()
+		names = append(names, name)
+	}
+	for _, name := range names {
+		if _, _, err := wait.sumOf(name); !isHeld(err) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if wait != 0 {
+		t.Errorf("%d tries are left", wait)
 	}
 	// A read that breaks off: another program has locked the bytes, and the file can still be opened.
 	w := installed(t)
@@ -207,9 +250,76 @@ func TestHeldOrDamaged(t *testing.T) {
 	if err := windows.LockFileEx(windows.Handle(f.Fd()), windows.LOCKFILE_EXCLUSIVE_LOCK, 0, 1<<20, 0, &windows.Overlapped{}); err != nil {
 		t.Fatal(err)
 	}
+	wait = heldTries
+	if _, _, err := wait.sumOf(w.store.program("1.1.0")); !isHeld(err) || wait != heldTries {
+		t.Errorf("a read that broke off was tried again: %v, %d left", err, wait)
+	}
 	code(t, "locked", do(w.store, w.fetch, "apply"), "file_in_use")
 	if !w.has(readyIn) {
 		t.Error("the waiting update is gone")
+	}
+}
+
+// A file that Windows never gives: after a day of it the version is fetched again, and once a day at most.
+func TestAFileHeldForADay(t *testing.T) {
+	w := installed(t)
+	w.publish("1.1.0", "good")
+	w.must("check")
+	fetched := 0
+	w.store.Step = func(what string) {
+		if what == "download" {
+			fetched++
+		}
+	}
+	at := func(after time.Duration) error {
+		_, err := w.store.Check(context.Background(), w.fetch, day.Add(after))
+		return err
+	}
+	file := w.store.program("1.1.0")
+	free := held(t, file)
+	unlock, err := w.store.lock(lockIn, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.store.stillHeld("1.1.0", day) // as at a "Restart now"
+	unlock()
+	code(t, "4 hours", at(4*time.Hour), "file_in_use")
+	code(t, "20 hours", at(20*time.Hour), "file_in_use")
+	if fetched != 0 {
+		t.Fatal("fetched before the day was over")
+	}
+	code(t, "a day, and still held", at(25*time.Hour), "file_in_use")
+	code(t, "4 hours later", at(29*time.Hour), "file_in_use")
+	if fetched != 1 || !w.has(readyIn) {
+		t.Fatalf("fetched %d times", fetched)
+	}
+	free()
+	// Nobody has it open, but Windows does not let us read it: its folder can be moved away, and a new one comes.
+	if out, err := exec.Command("icacls", file, "/deny", "*S-1-1-0:(RD)").CombinedOutput(); err != nil {
+		t.Fatalf("%v %s", err, out)
+	}
+	defer exec.Command("icacls", w.store.path("versions"), "/reset", "/t", "/c").Run()
+	code(t, "not readable", at(30*time.Hour), "file_in_use")
+	if err := at(50 * time.Hour); err != nil || fetched != 2 || !w.whole("1.1.0") || w.store.state().Held != (heldFile{}) {
+		t.Fatalf("not repaired: %v, fetched %d times", err, fetched)
+	}
+	w.must("apply")
+	if w.current().Current != "1.1.0" {
+		t.Error("not installed")
+	}
+
+	w = installed(t) // held for a moment only: the next check finds it whole and forgets it
+	w.publish("1.1.0", "good")
+	w.must("check")
+	free = held(t, w.store.program("1.1.0"))
+	code(t, "held at the switch", do(w.store, w.fetch, "apply"), "file_in_use")
+	free()
+	if w.store.state().Held.Version != "1.1.0" {
+		t.Error("not noted")
+	}
+	w.must("check")
+	if w.store.state().Held != (heldFile{}) || !w.has(readyIn) {
+		t.Error("not forgotten")
 	}
 }
 

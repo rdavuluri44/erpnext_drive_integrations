@@ -29,7 +29,7 @@ import (
 // that an update did not come. It is no start argument, because an older starter would hand that one on to the app.
 const nobodyThere = "WC_UPDATE_QUIET"
 
-// wantsAnswer is set by an app that ends itself only when it has heard yes. An older app ends itself after 2 seconds.
+// wantsAnswer is set by an app that ends itself only when it has heard yes.
 const wantsAnswer = "WC_UPDATE_ANSWER"
 
 func main() {
@@ -118,10 +118,10 @@ func setup(p wcu.Payload, quiet bool) int {
 func update(root string, args []string) int {
 	s := &wcu.Store{Root: root, Host: wcu.Windows{}}
 	answer := map[string]string{"result": "none"}
-	var yes func()
+	var yes func() error
 	if os.Getenv(wantsAnswer) != "" {
 		os.Unsetenv(wantsAnswer) // not for the app that is started next
-		yes = func() { json.NewEncoder(os.Stdout).Encode(map[string]string{"result": "yes"}) }
+		yes = func() error { return json.NewEncoder(os.Stdout).Encode(map[string]string{"result": "yes"}) }
 	}
 	var err error
 	quiet := false

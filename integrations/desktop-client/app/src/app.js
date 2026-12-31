@@ -1228,7 +1228,11 @@ class App {
     // A second box would have no owner and could lie behind our window. Nothing is lost: the page stays.
     if (this.boxes.open) { this.log('box: a page wanted to leave behind an open box, it stays'); this.boxes.front(); return false; }
     const names = this.state.unsaved.join(', ') || this.config.name;
-    return this.faults.holds(() => dialog.showMessageBoxSync(this.window, { type: 'none', title: this.config.name, message: `You have unsaved work in ${names}. If you close now, it will be lost.`, buttons: ['Keep working', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true })) === 1;
+    // While this box is open we hear no yes, and the updater would end us 10 seconds after it.
+    const update = this.stopUpdater();
+    const leaves = this.faults.holds(() => dialog.showMessageBoxSync(this.window, { type: 'none', title: this.config.name, message: `You have unsaved work in ${names}. If you close now, it will be lost.`, buttons: ['Keep working', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true })) === 1;
+    if (update && leaves) setImmediate(() => this.quit(false, true));
+    return leaves;
   }
 
   started() { this.block.clear(); this.copies(); this.state.unsaved = []; this.state.chatsGo = false; this.chats.clear(); this.requests.newPage(); if (this.outside) { this.outside.hide(); this.rights.show(false); } this.closeFind(); }
@@ -1708,6 +1712,8 @@ class App {
     if (tooOld === s.tooOld && paused === s.paused) return this.applyWhilePaused();
     if (tooOld !== s.tooOld) this.log(tooOld ? 'update: this version is too old' : 'update: this version may go on');
     if (paused !== s.paused) this.log(paused ? 'update: paused' : 'update: no longer paused');
+    // Nobody asked for a restart, and the person can work again.
+    if (!paused && this.updaterRun && this.updaterRun.alone && this.stopUpdater()) this.forgetAway();
     const stopped = this.stopped;
     s.tooOld = tooOld;
     s.paused = paused;
@@ -1726,15 +1732,53 @@ class App {
     if (tried && tried.good === good) return;
     if (!win.writeWhole(this.pauseFile, core.pauseTry.write({ good, until: this.away ? String(Math.floor(Date.now() / 1000) + core.STARTS_AWAY_SECONDS) : '' }))) { this.log('update: the try could not be kept, so there is none'); return; }
     this.log('update: installs while paused');
-    this.apply(() => { this.log('update: did not work'); this.faults.update(s.ready); this.forgetAway(); }, true);
+    this.apply(true);
   }
   // We end only when the updater has said yes. With a no (nothing ready, a damaged file, one that is held) or without an answer we stay open.
-  // alone: nobody asked for it, so the updater shows no box either.
-  apply(failed, alone) {
-    if (this.asked) { this.asked.push(failed); return; }      // the same question is on its way
-    const asked = this.asked = [failed];
-    win.askToSwitch(this.updater, alone ? ['apply', '--quiet'] : ['apply'], UPDATE_ANSWER, () => this.end(),
-      code => { this.asked = null; if (!this.state.ending) for (const f of asked) f(code); });
+  // alone: nobody asked for it, so nobody is told either. README.md of ../update has every case in a table.
+  apply(alone) {
+    if (this.updaterRun) { this.updaterRun.alone = this.updaterRun.alone && alone; return; }      // the same question is on its way
+    const it = this.updaterRun = { alone, yes: false, stop: () => {} };
+    const stop = win.askToSwitch(this.updater, alone ? ['apply', '--quiet'] : ['apply'], UPDATE_ANSWER, () => this.mayEnd(it), code => {
+      this.updaterRun = null;
+      if (this.state.ending) return;
+      if (it.alone) { this.log('update: did not work'); this.faults.update(this.state.ready); this.forgetAway(); } else this.updateFailed(code);
+    });
+    it.stop = stop;
+  }
+  // The updater said yes, up to a minute after the press. The Desk could be used in that time: what is not saved now is asked about again.
+  mayEnd(it) {
+    const s = this.state;
+    if (s.unsaved.length) {
+      this.log('update: there is unsaved work again');
+      this.stopUpdater();
+      if (!s.asking || s.forPause) this.quit(true, true);
+      return;
+    }
+    it.yes = true;
+    this.end();
+  }
+  // Ends the updater before it changes anything. The update still waits.
+  stopUpdater() {
+    const it = this.updaterRun;
+    if (!it || it.yes) return false;
+    this.updaterRun = null;
+    it.stop();
+    this.log('update: stopped');
+    if (this.state.updateState === 'working') this.state.updateState = '';
+    return true;
+  }
+  // Somebody asked for the update. The page "too-old" says the cause itself; in front of the Desk it is a box.
+  updateFailed(code) {
+    const s = this.state, word = core.updateWord(code);
+    this.log('update: did not work');
+    this.faults.update(s.ready);
+    s.updateState = s.tooOld ? word : '';
+    this.refresh();
+    if (s.tooOld || this.telling) return;
+    this.telling = true;
+    this.bring();
+    dialog.showMessageBox(this.window, { type: 'error', title: this.config.name, message: core.UPDATE_TEXTS[word], buttons: ['OK'], noLink: true }).catch(() => {}).then(() => { this.telling = false; });
   }
   // The next start is a person's own, or the window came to the front.
   forgetAway() { const t = core.pauseTry.read(win.readWhole(this.pauseFile, 4096) || ''); if (t && t.until) win.writeWhole(this.pauseFile, core.pauseTry.write({ good: t.good, until: '' })); }
@@ -1755,9 +1799,8 @@ class App {
     if (s.updateState === 'working' && !ready) return;
     s.updateState = 'working';
     this.refresh();
-    const failed = code => { this.log('update: did not work'); this.faults.update(s.ready); s.updateState = core.updateWord(code); this.refresh(); };
-    if (ready) return this.apply(failed);
-    win.runQuietly(this.updater, ['check'], code => { this.readUpdateFiles(); if (s.ready) this.update(true); else failed(code); });
+    if (ready) return this.apply(false);
+    win.runQuietly(this.updater, ['check'], code => { this.readUpdateFiles(); if (s.ending) return; if (s.ready) this.update(true); else this.updateFailed(code); });
   }
 
   quit(ask, update) {
@@ -1773,6 +1816,7 @@ class App {
   async end(now) {
     const s = this.state;
     if (s.ending) return;
+    this.stopUpdater();      // the person closes the program while the updater still looks: the next start installs the update
     // Full rights end at the server first. The Desk has a moment for it; else the ERP ends them when it hears nothing more from here.
     if (!now && this.rights && this.rights.view && !this.saidBye) { this.saidBye = true; this.rights.end(BYE, () => this.end()); return; }
     this.pageGone();
