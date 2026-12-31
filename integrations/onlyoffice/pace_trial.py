@@ -154,6 +154,7 @@ def back(kind, command, blocks, two, maps=None):
     a.go(f'A4:A{2 * blocks + 2}')
     for x in people:
         x.js(t.BUSY, wait=200)
+    a.js("()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMessage',(title,text)=>{text&&NOTICE.push([Math.round(performance.now()),text])})}", wait=200)
     was, last = [0] * len(people), f"()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('A{5002 - blocks}').GetValue()"
     for what, code, empty in (('the step', {'row': t.DELETE, 'entire': t.ENTIRE}[command], True), ('Undo', '()=>{Asc.editor.asc_Undo()}', False),
                               ('Redo', '()=>{Asc.editor.asc_Redo()}', True))[:2 if two else 3]:
@@ -162,10 +163,11 @@ def back(kind, command, blocks, two, maps=None):
             tool.send('Profiler.enable')
             tool.send('Profiler.setSamplingInterval', {'interval': 1000})
             tool.send('Profiler.start')
+        a.f.evaluate('()=>{window.NOTICE.length=0;window.BEGAN=performance.now()}')
         began, has = time.time(), []
         a.f.evaluate(code)
         for x in people:
-            while (x.f.evaluate(last) == '') != empty and time.time() < began + 300:
+            while (x.f.evaluate(last) == '') != empty and time.time() < began + 300 and not a.refused:
                 x.p.wait_for_timeout(200)
             has.append(time.time() - began)
         while True:
@@ -178,6 +180,9 @@ def back(kind, command, blocks, two, maps=None):
         was = now
         if maps:
             spent(tool.send('Profiler.stop')['profile'], maps, 'A, ' + what)
+        if a.refused:
+            print('    REFUSED: %s; shown to A: %s' % (a.refused, a.f.evaluate("()=>NOTICE.map(n=>'%s after %s s'.replace('%s',n[1]).replace('%s',((n[0]-BEGAN)/1000).toFixed(1)))")), flush=True)
+            break
     for c in t.browser.contexts:
         c.close()
 

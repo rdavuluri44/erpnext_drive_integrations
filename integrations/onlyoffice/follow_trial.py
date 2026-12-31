@@ -107,6 +107,7 @@ class Person:
         self.p = p = browser.new_page(viewport={'width': 1500, 'height': 900})
         self.deaf, self.late = False, []                  # deaf: what the others change waits
         self.slow, self.held = False, []                  # slow: this page's own wish to save waits on its way to the server
+        self.refused = []                                 # what the page told the server about an own Undo that was not made
         p.route_web_socket(re.compile('.*'), self.line)
         p.goto('http://localhost:9000/' + who)
         p.wait_for_function('window.ready', timeout=90000)
@@ -124,6 +125,8 @@ class Person:
         server.on_message(heard)
 
         def said(message):
+            if isinstance(message, str) and 'undoOwnStep' in message:
+                self.refused.append(message[message.index('undoOwnStep'):][:200])
             if self.slow and isinstance(message, str) and '"isSaveLock"' in message:
                 self.held.append(lambda: server.send(message))
             else:

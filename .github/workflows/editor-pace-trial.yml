@@ -57,8 +57,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {way: ours, part: named/row/1000/alone/profile inside/row/1000/alone}
-          - {way: ours, part: own/row/1000/undo named/row/1000/undo named/row/100/undo inside/row/1000/undo}
+          - {way: ours, part: own/row/100/undo own/row/1000/undo/profile own/row/2499/undo}
+          - {way: ours, part: named/row/100/undo named/row/1000/undo/profile inside/row/2499/undo}
     env:
       WAY: ${{ matrix.way }}
       PART: ${{ matrix.part }}
