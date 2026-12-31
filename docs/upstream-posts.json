@@ -608,6 +608,29 @@
       ]
     },
     {
+      "id": "onlyoffice-coloured-rule-keeps-old-cell",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4057",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "A rule of conditional formatting keeps the old cell in its formula when cells move, also in the saved file (OFFICE-28, not repaired by us yet)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-28"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T10:18:39Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; seen on 10.0.0"
+        }
+      ]
+    },
+    {
       "id": "onlyoffice-two-sheet-views-one-name",
       "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4058",
       "kind": "bug report",

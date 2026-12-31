@@ -175,6 +175,8 @@ saves and recovers stuck files.
 - **A saved workbook opens in Excel, also after OK with everything ticked in a view** (P61, register OFFICE-27, 31 December 2026). A file saved before this repair can make Excel offer a repair that loses formats and
   pivot tables: don't take it; open the file here, type into a cell, wait until it is saved and download it again.
   Two views of a sheet never have one name, for the same reason (31 December 2026): a name that is taken, also in other capitals, gets a number behind it, "View1 (2)", as a copy does, and a name over 127 characters is cut. No message says so.
+- **Not repaired yet: a coloured rule that looks at another cell** (P61, register OFFICE-28). After rows, columns or cells were put in, deleted or moved, the rule can look at the old cell once the file is opened again.
+  Look at the rule once (Conditional formatting, Manage rules) and correct the cell in it.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
 - **Undo takes back one's own step, also with colleagues in the file** (owner, 31 December 2026: "build the editor patch"; P61, register OFFICE-24). It finds the place again after the

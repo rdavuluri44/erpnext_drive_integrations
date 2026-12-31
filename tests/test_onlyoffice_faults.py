@@ -74,6 +74,21 @@ class VerdictTests(unittest.TestCase):
             founds[0]['side'] = 'image'
             self.assertNotIn('asked before', self.in_table(founds)[1])      # the untouched image may be wrong
 
+    def test_a_known_fault_without_a_repair_is_listed_and_turns_nothing_red(self):
+        code, text = self.in_table(self.all_right())
+        self.assertEqual(code, 0)
+        for entry, fault in faults.NOT_REPAIRED.items():
+            self.assertIn(f'| {entry} | {fault} | x | known, not tried here | not repaired | yes |', text)
+            self.assertNotIn(entry, faults.FAULTS)
+
+    def test_the_repair_of_coloured_rules_joins_whole_or_not_at_all(self):
+        """It is a step of its own (OFFICE-28): patch, table, count and the round's parts come together."""
+        workflow = (ROOT / '.github/workflows/editor-source-trial.yml').read_text(encoding='utf-8')
+        joined = {'the patch': (ROOT / 'integrations/onlyoffice/source/45-rules-follow.patch').is_file(), 'the table': 'OFFICE-28' in faults.FAULTS,
+                  'the count': (faults.UNDO, 'rule') in faults.CASES, 'the parts': all(f' {part}' in workflow for part in ('undo-rule', 'rule-speed')),
+                  'no longer unrepaired': 'OFFICE-28' not in faults.NOT_REPAIRED}
+        self.assertEqual(len(set(joined.values())), 1, joined)
+
     def test_a_trials_last_word(self):
         self.assertEqual(faults.closing(['ok    one\n', 'RESULT clean all right\n'], 'clean', 0), 'all right')
         self.assertEqual(faults.closing(['RESULT clean wrong: one\n'], 'clean', 1), 'wrong: one')
