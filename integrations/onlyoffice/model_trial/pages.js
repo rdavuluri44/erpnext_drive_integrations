@@ -1,7 +1,7 @@
 // Pages of people in one file, who exchange the changes as the editor sends them (P61)
-module.exports = tree => {
+module.exports = (tree, sheets) => {
 const make = () => {
-	const S = require('./workbook.js')(tree), {C, wb, A} = S, co = C.CollaborativeEditing, p = {S, out: [], log: []};
+	const S = require('./workbook.js')(tree, sheets), {C, wb, A} = S, co = C.CollaborativeEditing, p = {S, out: [], log: []};
 	co.GetEditorApi = () => A.editor;
 	co.m_oLogicDocument = A.editor;
 	A.editor.wbModel = wb;
