@@ -141,7 +141,7 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | A browser on the PC, for a person whose block is on ([sign-in](sign-in.md)) | "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it." | |
 | A helper asks to see the window | "<name> wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time." (owner, 26 December 2026) | "Allow", "Decline" |
 | A helper sees the window | "<name> is seeing this window." On a page the helper may not see: "<name> can't see this page." | "End now" |
-| Quit, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
+| Quit, with unsaved work. It names what is still unsaved, and goes by itself when nothing is | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
 | Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Someone is seeking help." "Sign in again to keep getting notifications." | click it |
 | Somebody calls in Chat, or a call starts in a room, window put away | "Ravi is calling." "Call started in Accounts." | click it: the window opens with the call's message |
 
@@ -162,7 +162,7 @@ unless a line says otherwise.
 | Full screen, ~~only a Close button. Close puts the window away~~ no window button: Esc twice puts it away (replaced 28 December 2026: the row took room of the screen), ~~and Alt+F4~~ (Alt+F4 does nothing since 25 December 2026); it stays on the taskbar and in Alt+Tab | Owner: "it starts on full screen with only close button, no minimize", "its always available on alt+tab". A window that is only beside the clock would leave Alt+Tab, so it is minimised too |
 | Installs and starts with Windows without asking | Owner. Pinning to the taskbar cannot be done without Windows asking the person, so starting with Windows takes its place |
 | Notifications on by default, only while the window is put away, no names and no amounts, but for a call (next line) | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
-| The notification of a call names the caller or the room (owner, 31 December 2026). **While the PC is locked, a call shows nothing there.** If it still rings when the PC is unlocked, the notification comes then; one that is shown goes when the PC is locked. When the program can't read whether the PC is locked, it counts as locked | A person must know who calls; Windows can show a notification on its lock screen, to anybody |
+| The notification of a call names the caller or the room (owner, 31 December 2026). **While the PC is locked, a call shows nothing there.** If it still rings when the PC is unlocked, the notification comes then; one that is shown goes when the PC is locked. When the program can't read whether the PC is locked, it counts as locked. It also goes when the Desk's page goes: a pause, a version that is too old, a page that crashes or does not load, a sign-out | A person must know who calls; Windows can show a notification on its lock screen, to anybody |
 | Sign-in by phone only | As on thin clients; no secret on the PC |
 | Electron, with Chromium's sandbox on for every page and no Node.js in any page (owner, 26 December 2026, after a trial; sections 5 and 6) | The sandbox keeps a page that exploits a flaw away from the person's files |
 | Only our own sites load in the Desk. Another address the person clicks goes to the Desk, one per click: a listed website opens inside the window, for any other the person can ask. An address may be typed in a new tab (owner, 27 December 2026). Nothing opens in the PC's own browser (owner, 26 December 2026) | One rule for thin clients and Windows clients |
@@ -253,7 +253,7 @@ unless a line says otherwise.
 for that moment either. What an input method (Chinese, Japanese) composes is not held.
 
 **A box of Windows is open** (a page's own message, a file or print window; 29 December 2026): it is in front of our window, over a website too, and has the keyboard. A click on the window behind it, a second start, the icon's Open and a
-clicked notification bring that box; the keys of the Desk do nothing until it is closed. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
+clicked notification bring that box; the keys of the Desk do nothing until it is closed. When it closes, our window has the front, unless the person works in another program by then. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
 ends by itself,** the page in front gets the keyboard back, so both pairs of keys work without a click.
 
 The tab shown last stays when applications are switched. The print window closes with Esc and its own Cancel. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and

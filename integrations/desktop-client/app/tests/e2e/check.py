@@ -1463,6 +1463,21 @@ def away_and_back(wc):
         check(f"{name}: the call's notice is taken away all the same", logged("notice: call, taken away", now))
         desk("desktopClient.call(null); 0")
         main.run("(() => { it.sayLocked = false })() && 0")
+    # The Desk's page goes while it rings: nobody says any more when the call is over.
+    ready = lambda load: until(lambda: sites.loads.get("desk") != load and main.run("it.state.deskReady && it.state.deskLoaded") is True, 60)
+    for name, what, back in (("the program is paused", "it.state.paused = true; it.stop(); it.refresh()", "it.state.paused = false; it.state.retryAt = 0; it.refresh()"),
+                             ("this version is too old", "it.state.tooOld = true; it.stop(); it.refresh()", "it.state.tooOld = false; it.state.retryAt = 0; it.refresh()"),
+                             ("the Desk's page crashes", "it.desk.webContents.forcefullyCrashRenderer()", ""),
+                             ("the Desk does not load", "it.desk.webContents.emit('did-fail-load', {}, -106, '', it.config.deskOrigin + '/', true)", "")):
+        now, load = len(log()), sites.loads.get("desk")
+        ringing("Ravi")
+        check(f"{name}: first the call's notice", logged("notice: call", now))
+        main.run(f"(() => {{ {what} }})() && 0")
+        check(f"{name}: the call's notice is taken away", logged("notice: call, taken away", now, 5), log()[now:])
+        time.sleep(2)
+        check(f"{name}: and it does not come again", log()[now:].count("notice: call") == 2, log()[now:])
+        main.run(f"(() => {{ {back} }})() && 0")
+        check(f"{name}: the Desk comes back", ready(load), log()[now:])
     now = len(log())
     ringing("Ravi")
     logged("notice: call", now)
@@ -2652,6 +2667,20 @@ def real_desk(wc):
         desk_again()
 
 
+def in_order(wc):
+    """What the part before left behind: another program's window in front, or our question over the Desk. It is said once and put away, so the next part
+    checks its own things. False: the program has ended, and nothing more can be checked."""
+    if wc.process.poll() is not None:
+        return check("the program still runs", False, log()[-300:])
+    front = win.user32.GetForegroundWindow()
+    asks = main.run("it.state.asking") is True
+    if front != wc.window or asks:
+        print("left behind:", win.class_of(front), win.text_of(front), "| our question is open:", asks, "| our window takes the mouse:", main.run("it.window.isEnabled()"), flush=True)
+        main.run("(() => { it.act('keep_working'); it.bring() })()")
+        time.sleep(1)
+    return True
+
+
 def boxes(wc):
     """An open box of Windows (a page's own message, a file window) is in front of our window, over a website too, whatever else asks for the front."""
     desk_again()
@@ -2728,6 +2757,37 @@ def boxes(wc):
 
     desk("desktopClient.web.hide(); 0")
     desk("document.body.insertAdjacentHTML('beforeend', '<input id=box type=file style=\"position:fixed;left:600px;top:20px;width:200px;height:40px\">'); 0")
+    # A box closes with the other program right behind our window. Ours had the front: our window has it then. The other one had it: it keeps it.
+    print("measured: for how long after a key or click Windows keeps the front for a program, in ms:", win.front_lock())
+    def file_window():
+        win.click(640, top + 40)
+        return until(open_, 20) and in_front() and time.sleep(1) is None      # until it takes keys
+    def message():
+        sites.run("desk", "setTimeout(() => { window.said = confirm('Really?') }, 100); window.said = 'open'; 0")
+        return until(open_, 20) and in_front()
+    for name, opens in (("a file window", file_window), ("a message", message)):
+        got = []
+        for _ in range(4):
+            elsewhere_()
+            win.click(700, top + 400)
+            until(lambda: front() == wc.window, 5)
+            if not opens():
+                got.append("did not open")
+                break
+            win.press("escape")
+            got.append(bool(until(lambda: not open_() and front() == wc.window, 5)) or seen())
+        check(f"{name} is closed, four times, and ours had the front: our window has it", got == [True] * 4, got)
+        shut()
+        win.click(700, top + 400)
+        if check(f"{name} is open once more", opens(), seen()):
+            there = elsewhere_()
+            for h in open_():
+                win.user32.PostMessageW(h, 0x10, 0, 0)
+            until(lambda: not open_(), 10)
+            time.sleep(1)
+            check(f"{name} closes while the person is in another program: that one keeps the front", there and not open_() and front() == pad, seen())
+        shut()
+        win.click(700, top + 400)
     win.click(640, top + 40)
     if check("a file window opens", until(open_, 20), seen()):
         time.sleep(2)
@@ -2738,9 +2798,13 @@ def boxes(wc):
         main.run("(() => { it.quit(true, false) })()")
         check("a file window: a question of our own page behind it: still the file window", in_front(), seen())
         win.press("escape")
-        check("a file window: Esc closes it, and the window has the keyboard", until(lambda: not open_() and front() == wc.window, 8), seen())
+        # Seen on 29 December 2026 and 1 January 2027, not at every run: Windows gave the front to the other program (boxes.js, closed). Should it come again, this says what is needed.
+        check("a file window: Esc closes it, and the window has the keyboard", until(lambda: not open_() and front() == wc.window, 8),
+              lambda: (seen(), "takes the mouse:", main.run("it.window.isEnabled()"), "at our button:", win.class_of(win.root_at(400, 412)), "left open:", [(win.class_of(h), win.text_of(h)) for h in win.windows(wc.process.pid)]))
+        win.user32.PostMessageW(pad, 0x10, 0, 0)      # the other program has done its part: it is not in the way of what follows
+        until(lambda: pad not in win.windows(), 5)
         check("then our question is there", until(lambda: win.named(wc.window, "Keep working"), 10), win.names(wc.window))
-        wc.press_button("Keep working")
+        check("Keep working: the question goes", wc.press_button("Keep working") and until(lambda: main.run("it.state.asking") is False, 5), lambda: (seen(), main.run("it.window.isEnabled()")))
         desk("desktopClient.unsaved([]); 0")
     shut()
     other.terminate()
@@ -2986,6 +3050,15 @@ def quit_it(wc):
     check("Quit asks about unsaved work", logged("page: unsaved", at))
     check("and names the app", until(lambda: win.named(wc.window, "You have unsaved work in Mail. If you close now, it will be lost.") or win.named(wc.window, "Mail"), 15))
     picture("11-unsaved")
+    desk("desktopClient.unsaved(['Mail', 'Drive']); 0")
+    check("more unsaved work while it asks: it names both", until(lambda: "You have unsaved work in Mail, Drive." in main.run("it.slots.page.view.webContents.executeJavaScript('document.body.innerText')"), 5))
+    desk("desktopClient.unsaved(['Drive']); 0")
+    check("one of them is saved: it names the other", until(lambda: "You have unsaved work in Drive." in main.run("it.slots.page.view.webContents.executeJavaScript('document.body.innerText')"), 5))
+    desk("desktopClient.unsaved([]); 0")
+    check("all is saved: the question goes by itself, and the Desk is there", until(lambda: main.run("[it.state.asking, it.deskInFront()]") == [False, True], 5) and wc.ended(2) is None and desk("1 + 1") == 2)
+    desk("desktopClient.unsaved(['Mail']); 0")
+    wc.quit_from_tray()
+    until(lambda: win.named(wc.window, "Keep working"), 15)
     check("Keep working goes on", wc.press_button("Keep working") and wc.ended(3) is None and desk("1 + 1") == 2)
     wc.quit_from_tray()
     time.sleep(1.5)
@@ -4144,6 +4217,8 @@ try:
             raise SystemExit("without the Desk nothing else can be checked")
         for part in PARTS[name]:
             print("--", part.__name__, flush=True)
+            if name == "boxes" and not in_order(running):
+                break
             try:
                 part(running)
             except Exception as e:      # the other parts still say what they find

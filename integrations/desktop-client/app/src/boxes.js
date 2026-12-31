@@ -1,10 +1,11 @@
 // Boxes of Windows over our window: a page's own message (alert, confirm), our question about unsaved work, a file or print window. While one is open our
 // window takes no click and no key, so whoever brings the window to the front must get the box. Written with AI assistance (Claude).
 'use strict';
-const { BaseWindow, dialog } = require('electron');
+const { BaseWindow, dialog, powerMonitor } = require('electron');
 
 class Boxes {
   static LOOK = 200;      // ms between two looks whether the box before has gone
+  static JUST = 20;       // seconds since the last key or click at this PC, for a box that a person has closed
   static NO_MORE = 'Prevent this app from creating additional dialogs';      // the engine's own words
   #line = Promise.resolve(); #passing = false;
   // window(), log(text)
@@ -60,6 +61,19 @@ class Boxes {
       passing.show();
       passing.destroy();
     } catch { /* the window ended meanwhile */ }
+  }
+
+  // The last box has closed: Windows says it (WM_ENABLE), mostly while that box still has the front. Seen twice: Windows then gave the front to another program
+  // that lay behind. So our window asks for it, now and once more when the box has gone. Only a program that has the front, or had the last key or click, gets it
+  // from Windows: a person who works in another program keeps that one. That holds for 200 seconds after a key or click, so a box that ends by itself later asks for nothing.
+  closed() {
+    const w = this.app.window(), asks = () => {
+      if (!w || w.isDestroyed() || !w.isEnabled() || !w.isVisible() || w.isMinimized() || powerMonitor.getSystemIdleTime() > Boxes.JUST) return;
+      w.focus();
+      w.flashFrame(false);      // with a no Windows lets our button in the taskbar flash
+    };
+    asks();
+    setImmediate(asks);
   }
 }
 
