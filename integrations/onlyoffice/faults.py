@@ -91,13 +91,13 @@ def start(side, image, kit):
 
 
 def read(lines):
-    """What each case said, from a trial's lines: ok, WRONG or 'broke' (it could not be tried)."""
+    """What each case said, from a trial's lines: ok, WRONG or 'broke' (it could not be tried). An error out of the editor's own script is a wrong answer."""
     said, last = {}, None
     for line in lines:
         if found := LINE.match(line.rstrip()):
             last = found[2].strip()
             said[last] = 'ok' if found[1].startswith('ok') else 'WRONG'
-        elif last and said[last] == 'WRONG' and 'the trial broke' in line:
+        elif last and said[last] == 'WRONG' and 'the trial broke' in line and '/sdkjs/cell/sdk-all' not in line:
             said[last] = 'broke'
     return said
 

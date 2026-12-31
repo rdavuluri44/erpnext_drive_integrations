@@ -31,6 +31,9 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(faults.read(['ok    one\n', '      {"a": 1}\n', 'WRONG two: x\n', '      {}\n', 'WRONG three\n', '      {"the trial broke": "..."}\n', '  WRONG not a case\n']),
                          {'one': 'ok', 'two: x': 'WRONG', 'three': 'broke'})
 
+    def test_the_editors_own_error_is_the_fault_and_not_a_broken_trial(self):
+        self.assertEqual(faults.read(['WRONG one\n', '      {"the trial broke": "TypeError: x at y (http://localhost:8080/1/sdkjs/cell/sdk-all.js:1:2)"}\n']), {'one': 'WRONG'})
+
     def test_every_named_case_exists_in_its_trial(self):
         for entry, (_, (script, *parts), cases) in faults.FAULTS.items():
             path = ROOT / 'integrations/onlyoffice' / script
