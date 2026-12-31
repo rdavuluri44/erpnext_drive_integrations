@@ -125,7 +125,8 @@ jobs:
           case "$PART" in
             stress) $FAULTS start "$WAY"; $PY $IN/stress_trial.py fixed ;;
             random*) $FAULTS start "$WAY"; $PY $IN/stress_trial.py random "$((GITHUB_RUN_NUMBER * 10 + ${PART#random}))" 40 ;;
-            shift) $FAULTS start "$WAY"; $PY $IN/stress_trial.py shift || [ "$WAY" = image ] ;;
+            shift) if [ "$WAY" = image ]; then $FAULTS start plain; GROUND=untouched $PY $IN/stress_trial.py shift || true      # without our rules about private views
+              else $FAULTS start ours; $PY $IN/stress_trial.py shift; fi ;;
             seed*) $FAULTS start "$WAY"; $PY $IN/stress_trial.py random "${PART#seed}" 40 ;;
             page) $FAULTS start "$WAY"; $PY $IN/page_trial.py ordinary ;;
             speed) $FAULTS start "$WAY"; $PY $IN/source_trial.py speed ;;
