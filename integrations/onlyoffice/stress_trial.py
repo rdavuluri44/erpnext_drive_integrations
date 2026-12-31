@@ -455,7 +455,7 @@ class Room:
     def __init__(self, browser, views, shake=False):
         self.browser, self.views, self.shake, self.log, self.changed = browser, views, shake, stops(), False
         self.refused, self.done, self.apart = collections.Counter(), collections.Counter(), set()
-        self.people, self.tell, self.by_hand, self.past = {}, False, set(), None
+        self.people, self.tell, self.by_hand, self.past, self.show = {}, False, set(), None, False
         a = self.enter('A', data=book(views), shake=shake)
         self.ident = a.ident
         if 'alone' not in views:
@@ -528,6 +528,8 @@ class Room:
                 return seen
             if time.time() > end:
                 self.stopped()
+                if self.show:
+                    self.rows(wrong.split(':')[0])
                 raise Failure('the two screens differ', wrong)
             self.told()
             for v, wait_ in zip(self.people.values(), (.4, .1)):
@@ -723,7 +725,7 @@ def play(browser, spec):
     made, room = 0, None
     try:
         room = Room(browser, spec['views'], spec.get('shake', False))
-        room.tell = spec.get('tell', False)
+        room.tell, room.show = spec.get('tell', False), spec.get('show', False)
         for step in spec['steps'] + [['A', 'reopen']]:
             made += 1
             try:
@@ -997,6 +999,27 @@ def shift(browser):
     return 1 if failed else 0
 
 
+ROWS_IN = ['B', 'insrow', 'Work', 'A17:B18']
+TABLE_ROW = ['A', 'tablerow', *PLACE]
+CROSSED = {                                                                 # an undo asks for no lock, a deletion does
+    'two rows put in by B; A adds a table row above them while B presses Undo': [ROWS_IN, ['both', TABLE_ROW, ['B', 'undo']]],
+    'the same as the random round found it': [['both', ['A', 'insrow', 'List', 'A43:B43'], ROWS_IN], ['both', TABLE_ROW, ['B', 'undo']]],
+    'to compare: B deletes the two rows instead': [ROWS_IN, ['both', TABLE_ROW, ['B', 'delrow', 'Work', 'A17:B18']]],
+}
+
+
+def crossed(browser, times=3):
+    wrong = collections.Counter()
+    for name, steps in CROSSED.items():
+        for turn in range(1, times + 1):
+            failure, made, room = play(browser, {'views': ['range', 'none', 'sort', 'spelled'], 'show': True, 'steps': steps})
+            wrong[name] += bool(failure)
+            print(('WRONG ' if failure else 'ok    ') + f'{name}, time {turn}' + (f'\n      step {made} of {len(steps)}: {failure.kind}\n      {failure.more[:900]}' if failure else '')
+                  + f'\n      done {dict(room.done) if room else None}, the editor said {dict(room.refused) if room else None}', flush=True)
+    print('RESULT crossed', '; '.join(f'{name}: {wrong[name]} of {times} wrong' for name in CROSSED))
+    return 1 if +wrong else 0
+
+
 def main(which, *more):
     from playwright.sync_api import sync_playwright
     OUT.mkdir(exist_ok=True)
@@ -1007,6 +1030,8 @@ def main(which, *more):
             return fixed(browser)
         if which == 'shift':
             return shift(browser)
+        if which == 'crossed':
+            return crossed(browser)
         if which == 'random':
             return at_random(browser, more[0], float(more[1]))
         given, failed = json.loads(more[0]), 0

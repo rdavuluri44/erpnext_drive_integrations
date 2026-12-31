@@ -1,0 +1,59 @@
+# One case, with our build and on the untouched image (P61): a row put into a table while the colleague's Undo takes whole rows out.
+# Made-up workbook, no server of ours.
+name: Editor crossed undo trial
+on:
+  workflow_dispatch:
+  push:
+    branches: ['p61/editor-patch-stress1']
+    paths: ['.github/workflows/editor-crossed-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/stress_trial.py']
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  crossed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [ours, plain]
+    env:
+      WAY: ${{ matrix.way }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Our build, from the source and the compiler as pinned
+        if: matrix.way == 'ours'
+        run: |
+          LOCK=integrations/onlyoffice/source/lock.json; BUILD=integrations/onlyoffice/source/build_cell.py
+          git clone -q --depth 1 --branch "$(jq -r .source.tag $LOCK)" "https://github.com/$(jq -r .source.github $LOCK).git" "$RUNNER_TEMP/sdkjs"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/compiler.tgz" "$(jq -r .compiler.url $LOCK)"
+          echo "$(jq -r .compiler.sha256 $LOCK)  $RUNNER_TEMP/compiler.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/compiler.tgz" -C "$RUNNER_TEMP" package/compiler.jar
+          export COMPILER_JAR="$RUNNER_TEMP/package/compiler.jar"
+          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
+          docker pull -q "$IMAGE"; docker create --name own "$IMAGE" > /dev/null
+          mkdir "$RUNNER_TEMP/own"
+          for f in sdk-all-min.js sdk-all.js; do docker cp -q "own:/var/www/onlyoffice/documentserver/sdkjs/cell/$f" "$RUNNER_TEMP/own/"; done
+          python3 $BUILD build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" integrations/onlyoffice/source/*.patch
+          cp -r integrations/onlyoffice/editor "$RUNNER_TEMP/kit"
+          python3 $BUILD pack "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kit" integrations/onlyoffice/source/*.patch
+      - name: A browser, and a library that writes the made-up workbook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - name: Two people at the same moment
+        run: |
+          PY="$RUNNER_TEMP/page/bin/python -u"
+          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kit" start "$WAY"
+          [ "$WAY" = ours ] || export GROUND=untouched
+          $PY integrations/onlyoffice/stress_trial.py crossed
+      - name: What the server noted
+        if: always()
+        run: |
+          docker exec editor grep -A3 -E 'changesError|undoOwnStep|ERROR' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true
