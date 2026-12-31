@@ -999,10 +999,10 @@ index ba268ee..04b48d1 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..c418259
+index 0000000..354b0a3
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,2698 @@
+@@ -0,0 +1,2737 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -2943,9 +2943,12 @@ index 0000000..c418259
 +		let note = function (data, seq, s, isText) {
 +			let state = states.get(data.id), place = 2 * seq + (isText ? 1 : 0);	// a note stands behind the change that was sent before it
 +			if (!state) {
-+				state = {s: s, from: place, to: place, before: data.before, after: data.after, isDeleted: false};
++				state = {s: s, from: place, to: place, before: data.before, after: data.after, all: new Map(), isDeleted: false};
 +				states.set(data.id, state);
 +			}
++			[data.before, data.after].forEach(function (validation) {
++				validation && state.all.set(getState(validation), validation);
++			});
 +			if (place < state.from) {
 +				state.from = place;
 +				state.before = data.before;
@@ -2988,21 +2991,39 @@ index 0000000..c418259
 +			})[0];
 +			if (other)
 +				return refuse(other.change);
-+			let reach = state.before.getReach(ws).concat(live ? state.after.getReach(ws) : []);
-+			let touched = theirs.filter(function (step) {
-+				return isReached(reach, step.zones, step.line);
-+			})[0];
-+			if (touched)
-+				return refuse(touched.change);
++			if (theirs.length > 0) {
++				// in between it can have stood elsewhere: rows put in and others deleted in one step
++				let reach = [];
++				state.all.forEach(function (validation) {
++					reach = t.CheckTime() ? reach : reach.concat(validation.getReach(ws));
++				});
++				let touched = theirs.filter(function (step) {
++					return isReached(reach, step.zones, step.line);
++				})[0];
++				if (touched)
++					return refuse(touched.change);
++			}
++			let renamed = !live && this.GetRenamed(state.before);
++			if (renamed)
++				return refuse(renamed);
++			// cells of a list that was cleared or made smaller: has somebody put another one there since?
++			if (ws.dataValidations && ws.dataValidations.elems.some(function (other) {
++				return !states.has(other.Id) && !added.has(other.Id) && other.ranges && other.ranges.some(function (range) {
++					return state.before.ranges.some(function (own) {
++						return range.isIntersect(own);
++					});
++				});
++			}))
++				return refuse();
 +			res.push(new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoWorksheet,
 +				live ? CH.historyitem_Worksheet_DataValidationChange : CH.historyitem_Worksheet_DataValidationAdd, state.s, null,
 +				new AscCommonExcel.UndoRedoData_DataValidation(id, null, state.before.clone()), false));
 +		}
 +		// one without a note that the opposite changes would move: somebody has put it in since
 +		let opposite = this.Steps.filter(function (step) {
-+			return step.seq >= t.Count;
++			return step.seq >= t.Count && !step.zones.places;
 +		}).map(function (step) {
-+			return {zones: getZones(step), line: t.GetLineChange(step.change)};
++			return {zones: step.zones, line: t.GetLineChange(step.change)};
 +		});
 +		if (opposite.length > 0 && wb.aWorksheets.some(function (ws) {
 +			return ws.dataValidations && ws.dataValidations.elems.some(function (live) {
@@ -3016,14 +3037,36 @@ index 0000000..c418259
 +		return this.CheckTime() ? null : res;
 +	};
 +	/**
++	 * Has a sheet or a name in the formulas of a deleted validation got another name since, or gone away? One that still stands shows it itself
++	 * @returns {?{}} the change
++	 */
++	CUndoTrace.prototype.GetRenamed = function (validation) {
++		let text = [validation.formula1, validation.formula2].map(function (formula) {
++			return formula && null != formula.text ? String(formula.text).toUpperCase() : "";
++		}).join(" "), t = this;
++		return this.Later.map(function (later) {
++			let change = later.change, data = change.oData;
++			if (later.seq < t.End || later.seq >= t.Count || change.IsReverted())
++				return null;
++			if ((isWorksheet(change) && CH.historyitem_Worksheet_Rename === change.nActionType) ||
++				(AscCommonExcel.g_oUndoRedoWorkbook === change.oClass && CH.historyitem_Workbook_SheetRemove === change.nActionType))
++				return -1 !== text.indexOf("!") ? change : null;
++			if (AscCommonExcel.g_oUndoRedoWorkbook === change.oClass && CH.historyitem_Workbook_DefinedNamesChange === change.nActionType)
++				return data.from && (!data.to || data.to.name !== data.from.name) && -1 !== text.indexOf(String(data.from.name).toUpperCase()) ? change : null;
++			return null;
++		}).filter(function (change) {
++			return !!change;
++		})[0] || null;
++	};
++	/**
 +	 * Where others have moved cells since the step. Own later steps are taken back already, but were still there for some of these changes:
 +	 * so far their places can be off, and the zones are made larger by it
 +	 */
 +	CUndoTrace.prototype.GetZonesSince = function () {
 +		let own = [], res = [], t = this;
 +		this.Steps.forEach(function (step) {
-+			if (step.seq < t.End || step.seq >= t.Count)
-+				return;
++			if (step.seq < t.End || step.seq >= t.Count || step.zones.places)
++				return;			// a sort moves what the cells hold: no list and no reference goes along
 +			let line = t.GetLineChange(step.change);
 +			if (step.change.IsReverted()) {
 +				let index = own.findIndex(function (item) {
@@ -3035,7 +3078,7 @@ index 0000000..c418259
 +					line && own.push({change: step.change, line: line});
 +				return;
 +			}
-+			let zones = getZones(step).map(function (zone) {
++			let zones = step.zones.map(function (zone) {
 +				let box = {s: zone.s, r1: zone.r1, c1: zone.c1, r2: zone.r2, c2: zone.c2};
 +				own.forEach(function (item) {
 +					if (item.line.s !== box.s)
@@ -3347,10 +3390,6 @@ index 0000000..c418259
 +		}).sort().concat([validation.formula1, validation.formula2].map(function (formula) {
 +			return formula && null != formula.text ? String(formula.text) : "";
 +		})).join("|");
-+	}
-+	function getZones(step) {
-+		let zones = step.zones, box = zones.bbox;
-+		return zones.places ? [{s: zones.s, r1: box.r1, c1: box.c1, r2: box.r2, c2: box.c2}] : zones;
 +	}
 +	/**
 +	 * @param {[]} reach - see CDataValidation.getReach

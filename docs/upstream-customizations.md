@@ -4096,7 +4096,8 @@ on the pinned image 26 November 2026).
 - **One person's undo and redo** put back the exact text, also after `#REF!`.
 - **An own undo with two people puts back what was noted; nothing is worked out.** Every step notes the whole state (cells and both texts) of each list whose cells or sources it reaches, also when
   the text stays as it is: with F10:F14 `$C10` and three of the five source cells deleted, the text still says `$C10`, but the rows coming back would have moved it to `$C13`. The undo writes exactly that state back when nobody has
-  touched the list, its cells or what it looks at since. In every other case it is refused, also where a colleague only put in a row above, or added a list that the undo would have to move. The person's own later steps are taken back first and count as gone.
+  touched the list, its cells or what it looks at since. In every other case it is refused, also where a colleague only put in a row above, or added a list that the undo would have to move, put another list on cells that the undo would give theirs back, or renamed or deleted the sheet or name a deleted list looks at.
+  A sort moves what the cells hold, not the cells: with a list or its source in the sorted block it can be undone with two people, which was refused before. The person's own later steps are taken back first and count as gone.
   The notes stay on the page that made the step. The undo itself sends a record for each list the step reached, so it holds more records than before; their form is ONLYOFFICE's own.
 - **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
 - **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew.
