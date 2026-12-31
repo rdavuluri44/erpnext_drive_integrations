@@ -934,6 +934,37 @@ class LockerTest(unittest.TestCase):
         outputs[1]['focused'], outputs[0]['focused'] = False, True
         self.assertEqual(lockd.cover_sway(outputs, workspaces), ([], ''))      # nothing to cover: nothing sent
 
+    def test_a_lock_workspace_with_a_foreign_window_does_not_count_as_covered(self):
+        # live, 31 December 2026 (run A): Guest's pop-up on the lock's workspace beside the lock window; the cover
+        # counted the monitor covered because it showed a lock workspace
+        outputs = [{'name': 'Virtual-1', 'active': True, 'current_workspace': 'thinclient-lock-Virtual-1'},
+                   {'name': 'Virtual-2', 'active': True, 'current_workspace': 'thinclient-lock', 'focused': True}]
+        workspaces = [{'name': 'thinclient-lock-Virtual-1', 'output': 'Virtual-1'},
+                      {'name': 'thinclient-lock', 'output': 'Virtual-2'}]
+        views = [{'id': 9, 'pid': 4242, 'uid': 1000, 'workspace': 'thinclient-lock'},
+                 {'id': 40, 'pid': 77, 'uid': 2001, 'workspace': 'thinclient-lock'}]
+        self.assertEqual(lockd.cover_sway(outputs, workspaces, views, own_pid=4242, personal_uid=2001),
+                         (['Virtual-2'], '[con_id=40] move container to workspace personal; workspace "thinclient-lock"'))
+        # only the lock's own window there: covered
+        self.assertEqual(lockd.cover_sway(outputs, workspaces, views[:1], own_pid=4242, personal_uid=2001), ([], ''))
+        # a foreign window on the empty cover workspace of the other monitor: that monitor is not covered either
+        other = [{'id': 41, 'pid': 78, 'uid': 1000, 'workspace': 'thinclient-lock-Virtual-1'}]
+        self.assertEqual(lockd.cover_sway(outputs, workspaces, views[:1] + other, own_pid=4242, personal_uid=2001)[0],
+                         ['Virtual-1'])
+
+    def test_the_cover_round_moves_a_foreign_window_off_the_lock_workspace(self):
+        self.locked_with_window()
+        self.system.personal_uid = 2001
+        self.system.model = SwayModel({'A': 'thinclient-lock', 'B': 'thinclient-lock-B'}, 'A')
+        self.system.sway_cmds.clear()
+        self.system.views_ = [{'id': 9, 'pid': 4242, 'uid': 1000, 'workspace': 'thinclient-lock'},
+                              {'id': 40, 'pid': 77, 'uid': 2001, 'workspace': 'thinclient-lock'}]
+        said = []
+        with mock.patch.object(tclock, 'log', said.append):
+            self.locker.cover_round()
+        self.assertIn('[con_id=40] move container to workspace personal', self.system.sway_cmds[0])
+        self.assertTrue(any('covered again' in x for x in said), said)
+
     def test_a_monitor_that_stays_uncovered_is_switched_off_until_the_unlock(self):
         now = self.now
         sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')

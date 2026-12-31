@@ -177,14 +177,20 @@ def stray_sway(views, own_pid=None, personal_uid=None):
     return stray, '; '.join(parts)
 
 
-def cover_sway(outputs, workspaces=()):
+def cover_sway(outputs, workspaces=(), views=(), own_pid=None, personal_uid=None):
     """While locked: the monitors that show something other than the lock's own workspaces (one that came back, sway
-    having put its workspaces back on it; one the lock command did not reach), and the command that covers them
-    again. ([], '') when every monitor is covered."""
+    having put its workspaces back on it; one the lock command did not reach), or one of them with a window on it that
+    is not the lock's own (a monitor counts as covered only when nothing but the lock's own window is on it), and the
+    command that covers them again: such windows moved away (stray_sway), the others switched to a lock workspace.
+    ([], '') when every monitor is covered."""
+    stray, away = stray_sway(views, own_pid, personal_uid)
+    held = {v.get('workspace') for v in stray}
     left = [o['name'] for o in _active(outputs) if not lock_own(o.get('current_workspace'))]
+    shared = [o['name'] for o in _active(outputs) if lock_own(o.get('current_workspace')) and
+              o.get('current_workspace') in held]
     window_on = next((w.get('output') for w in workspaces or [] if isinstance(w, dict) and
                       w.get('name') == tclock.WORKSPACE), None)
-    parts = []
+    parts = [away] if away else []
     for name in left:               # the lock window's own workspace where it is on that monitor, else an empty one
         cover = tclock.WORKSPACE if window_on == name else _cover_name(name, workspaces)
         parts += [f'focus output {_quoted(name)}', f'workspace {_quoted(cover)}']
@@ -193,7 +199,7 @@ def cover_sway(outputs, workspaces=()):
         # the keyboard back to the lock window (its workspace): after a cover, and after a click on another covered
         # monitor, also while a round waits
         parts.append(f'workspace {_quoted(tclock.WORKSPACE)}')
-    return left, '; '.join(parts)
+    return left + shared, '; '.join(parts)
 
 
 def unlock_sway(profile, powered_off=()):
@@ -617,8 +623,12 @@ class Locker:
                 self.cover_done = self.clock()
                 return
             workspaces = self.system.workspaces()
+            views = self.system.views()
+            proc = self.proc
+            mine = dict(own_pid=proc.pid if proc is not None else None,
+                        personal_uid=getattr(self.system, 'personal_uid', None))
             now = self.clock()
-            left, _command = cover_sway(outputs, workspaces)
+            left, _command = cover_sway(outputs, workspaces, views, **mine)
             self.uncovered = {name: self.uncovered.get(name, now) for name in left}
             self.logged &= set(left)
             self.tried = {n: t for n, t in self.tried.items() if n in left}
@@ -626,7 +636,7 @@ class Locker:
                    o.get('power', o.get('dpms', o['name'] not in self.powered_off)) is not False}
             skip = {n for n in left if n not in lit or (n in self.tried and now - self.tried[n] < COVER_SECONDS)}
             send, command = cover_sway([o for o in outputs if not isinstance(o, dict) or o.get('name') not in skip],
-                                       workspaces)
+                                       workspaces, views, **mine)
             if command:
                 taken = self.system.sway(command)
                 for n in send:
