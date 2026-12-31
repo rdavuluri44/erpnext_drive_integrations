@@ -40,6 +40,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 
@@ -1188,9 +1189,9 @@ class Run:
         self.pc('presence', '{}')
 
     def case_lock_slowstop(self, cut=False):
-        """lock-2-slowstop: locked, then the session's idle end with the kiosk's stop made 20 s slower (its sway runs on
-        meanwhile): a screen given back while the kiosk stops must be covered (the cover goes only once sway has
-        ended); then the kiosk starts again. Also: the lock service's and its browser's out-of-memory scores.
+        """lock-2-slowstop: locked, then the session's idle end with a kiosk whose sway is slow to exit (20 s, see
+        tcend_pc.slowstop; graded only while the old sway runs on): a screen given back while the kiosk stops must be
+        covered (the cover goes only once sway has ended); then the kiosk starts again. Also: the lock service's and its browser's out-of-memory scores.
         lock-2-cutstop: the same, but a kiosk restart is asked for while it stops (as the profile service's own planned
         restart does), which replaces the lock's stop job: the screen must still be covered while the old sway runs."""
         label = 'lock-2-cutstop' if cut else 'lock-2-slowstop'
@@ -1225,9 +1226,12 @@ class Run:
                         'grep thinclient-kiosk || true')
                 self.note('restart asked while stopping: '
                           + self.sh('systemctl is-active thinclient-kiosk || true').strip()[-40:])
-            self.note('while it stops: ' + ' | '.join(self.sh(
-                'systemctl show -p ActiveState -p SubState -p MainPID thinclient-kiosk; pgrep -a sway | head -3; '
-                'ls /run/thinclient-sway 2>&1 | head -3').strip().splitlines()))
+            stopping = self.sh('systemctl show -p ActiveState -p SubState -p MainPID thinclient-kiosk; '
+                               'pgrep -ax sway | head -3; ls /run/thinclient-sway 2>&1 | head -3').strip().splitlines()
+            self.note('while it stops: ' + ' | '.join(stopping))
+            # graded only while the old sway really runs on (a stop that ended sway at once tests nothing here)
+            self.need(any(re.match(r'\d+ \S*/sway( |$)', ln) for ln in stopping) and 'MainPID=0' not in stopping,
+                      'the slowed stop did not keep the old sway running')
             self.give_back_covered(other['name'], label)
             self.pc('slowstop', '0')
             for _ in range(60):

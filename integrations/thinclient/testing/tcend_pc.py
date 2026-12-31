@@ -704,10 +704,12 @@ KIOSK_SLOW_DROPIN = '/run/systemd/system/thinclient-kiosk.service.d/tc-test-slow
 
 
 def slowstop(seconds):
-    """TEST ONLY: the kiosk's stop made to take `seconds` longer (its sway still running meanwhile), or back to
-    normal with 0."""
+    """TEST ONLY: a kiosk whose sway is slow to exit: on stop, systemd's signal is one sway and the browser ignore
+    (SIGCONT), so sway and its browser run on until the stop's time limit, `seconds`, and are then killed. Back to
+    normal with 0. Not an ExecStop= command: it runs with the unit's terminal settings (TTYVHangup=yes on tty1), which
+    end sway at once (seen 31 December 2026: MainPID 0 while the stop command ran)."""
     if float(seconds) > 0:
-        dropin(KIOSK_SLOW_DROPIN, f'ExecStop=/bin/sleep {float(seconds):g}\n')
+        dropin(KIOSK_SLOW_DROPIN, f'KillSignal=SIGCONT\nTimeoutStopSec={float(seconds):g}\n')
     else:
         try:
             os.unlink(KIOSK_SLOW_DROPIN)
