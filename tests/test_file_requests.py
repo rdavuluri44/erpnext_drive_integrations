@@ -633,6 +633,36 @@ class Files(unittest.TestCase):
                 ('a.odt', zipped('mimetype', 'Scripts/python/sums.py')), ('a.zip', zipped('a.pdf', 'b.xlsm')), ('a.zip', deep(3))):
             self.assertIsNone(self.program(content, name), name)
 
+    def test_names_that_only_look_like_a_program_s(self):
+        for name in ('Site list www.example.com', 'bill from www.firm.pl', 'Notes 12.run', 'www.example.com'):
+            self.assertIsNone(self.program(b'words', name), name)
+            self.assertIsNone(self.program(self.zipped(name), 'a.zip'), name)
+            self.assertEqual(self.program(b'MZ\x90\0', name), 'content', name)
+        for name, kind in (('setup.com', 'com'), ('tool.pl', 'pl'), ('install.run', 'run'), ('my setup.exe', 'exe'), ('www.exe', 'exe')):
+            self.assertEqual(self.program(b'words', name), kind, name)
+
+    def test_every_name_counts(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'x')
+            Path(path).write_bytes(b'words')
+            self.assertEqual(incoming.program(path, 'a.pdf', 'a.js'), 'js')
+            self.assertIsNone(incoming.program(path, 'a.pdf', 'b.pdf'))
+            self.assertEqual(incoming.program(path, *(f'{n}.pdf' for n in range(51))), 'names')
+
+    def test_a_shortcut_to_a_program_however_it_is_written(self):
+        to = lambda where: f'[InternetShortcut]\r\nURL={where}\r\n'  # noqa: E731
+        for data in (to('file://x/a.exe').encode('utf-16'), to('file://x/a.exe').encode('utf-16-le'), b'\xef\xbb\xbfURL=file://x/a.exe',
+                     b'; ' + b'x' * 9000 + b'\r\n' + to('file://x/a.exe').encode(), b'[InternetShortcut]\rURL=file://x/a.exe', b'x' * (1 << 20)):
+            self.assertEqual(self.program(data, 'a.url'), 'url', data[:20])
+            self.assertEqual(self.program(self.zipped('a.url', content=data), 'a.zip'), 'url', data[:20])
+        for data in (to('https://example.com/').encode('utf-16'), b'; ' + b'x' * 9000 + b'\r\n' + to('https://example.com/').encode()):
+            self.assertIsNone(self.program(data, 'a.url'))
+
+    def test_a_zip_with_much_after_its_end(self):
+        for more in (b'x' * 70000, b'PK\5\6' * 20 + b'x' * 70000):
+            self.assertEqual(self.program(self.zipped('a.pdf', 'setup.exe') + more, 'a.zip'), 'exe')
+            self.assertIsNone(self.program(self.zipped('a.pdf') + more, 'a.zip'))
+
     def test_a_program_in_a_zip_that_says_less_than_it_holds(self):
         lying = self.deflated(a=b'MZ\x90\0' + bytes(500)).replace((504).to_bytes(4, 'little'), (3).to_bytes(4, 'little'))
         self.assertIsNone(self.program(lying, 'a.zip'), 'nobody can unpack it either')

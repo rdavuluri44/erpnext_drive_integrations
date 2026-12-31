@@ -5,7 +5,8 @@ filter (`integrations/mail/filter/`), signed (`mail_calls.py`).
   a sender uploads (`incoming.check`): a clean one is kept (`kept_files.keep`) and answered with its address; a program,
   a file with macros or a locked archive is not taken and stays in the mail, as before. A virus refuses the mail, and so does a
   program (`incoming.program`) while `mail_refuse_programs` is on. While the scanner does not answer the sender's server tries again.
-  Files that stay in their mail whatever they are, as in a signed mail, come with `look`: only for this question, and are not kept.
+  Files that stay in their mail whatever they are, as in a signed mail or with `mail_take_files` off, come with `look`: only for this
+  question, and are not kept.
 * The mail's record is a File Request in the state `Arrived`: sender, Message-ID and all recipients, no subject and no
   text. Nobody was asked for anything, and none of the steps of a request finds it.
 * `beat`: every half minute the filter says that it is there and gets the switches (File Link Settings). It also tells
@@ -56,7 +57,6 @@ def switches():
     found = {name: bool(values[key]) for name, key in SWITCHES.items()}
     if not _domains():      # without our own domains nobody can tell who is outside
         found.update(refuse_files=False, check_inside_links=False, refuse_files_inside=False)
-    found['refuse_programs'] = found['refuse_programs'] and found['take_files']     # by itself it is no reason to look at mails
     found['inside_mail'] = inside_mail.on(values)
     return found
 
@@ -218,7 +218,7 @@ def _keep(question, files, paths):
         path, name = paths[row['number']], incoming.clean_name(row.get('name'))
         if incoming.fingerprint(path) != (row.get('sha256'), row.get('size')):
             raise ValueError('file')
-        kind = incoming.program(path, name) if refuse else None
+        kind = incoming.program(path, name, *(str(one) for one in row.get('names') or ())) if refuse else None
         if kind:
             programs.append((kind, path, row['size']))
         if kind or row.get('look'):

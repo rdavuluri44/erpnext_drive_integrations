@@ -221,12 +221,12 @@ class Arrivals(Case):
     def test_the_switches_come_from_the_settings_each_alone_and_off_at_first(self):
         self.settings.pop('mail_take_files')
         self.filter.beat()
-        self.assertEqual(self.filter.settings['switches'], dict.fromkeys(mail_filter.SWITCHES, False), 'refuse_programs alone is no switch')
+        self.assertEqual(self.filter.settings['switches'], {name: name == 'refuse_programs' for name in mail_filter.SWITCHES})
         for name, key in mail_arrivals.SWITCHES.items():
-            self.settings.update({'mail_refuse_programs': 0, 'mail_take_files': int(name == 'refuse_programs'), key: 1})
+            self.settings.update({'mail_refuse_programs': 0, key: 1})
             self.filter.beat()
-            self.assertEqual([n for n, on in self.filter.settings['switches'].items() if on], ['take_files'] * (name == 'refuse_programs') + [name])
-            self.settings.update({key: 0, 'mail_take_files': 0})
+            self.assertEqual([n for n, on in self.filter.settings['switches'].items() if on], [name])
+            self.settings[key] = 0
         self.settings.update(mail_refuse_files=1, company_mail_domains='')
         self.filter.beat()
         self.assertFalse(self.filter.settings['switches']['refuse_files'], 'nobody could tell who is outside')
@@ -327,12 +327,19 @@ class Arrivals(Case):
         with mock.patch.object(requests, 'raw_mail', lambda **_: signed('plan.pdf')):
             self.assertEqual((self.arrive()[0][0], self.kept()), (b'c', []))
 
-    def test_without_taking_files_the_switch_gives_the_filter_no_work(self):
-        self.settings['mail_take_files'] = 0
+    def test_it_works_by_itself_and_then_no_file_leaves_its_mail(self):
+        self.settings.update(mail_take_files=0)
+        self.settings.pop('mail_refuse_programs', None)
         self.assertTrue(self.filter.beat())
-        self.assertFalse(self.filter.settings['switches']['refuse_programs'])
-        self.assertTrue(self.filter.idle())
-        self.assertEqual(self.arrive((('tool.exe', b'MZ..'),))[0][0], b'c')
+        self.assertEqual(self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))[0][1], self.NO)
+        (code, _), links = self.arrive((('Plan.pdf', PDF), ('a.docm', b'x')))
+        self.assertEqual((code, links, self.kept()), (b'c', [], []))
+
+    def test_a_second_name_counts(self):
+        mail = (f'From: {VENDOR}\r\nTo: {RAVI}\r\nMessage-ID: <n@supplier.example>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=q\r\n\r\n--q\r\n'
+                'Content-Type: application/x-y; name=a.js\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nABC\r\n--q--\r\n').encode()
+        with mock.patch.object(requests, 'raw_mail', lambda **_: mail):
+            self.assertEqual(self.arrive()[0][1], self.NO)
 
 
 class Queued(Case):
@@ -441,7 +448,7 @@ class Written(unittest.TestCase):
             self.assertEqual(fields[key]['default'], str(rules.SETTING[key]['default']))
             self.assertIn(f'`{key}`', guide)
         for key in mail_arrivals.SWITCHES.values():
-            self.assertEqual(rules.SETTING[key]['default'], int(key == 'mail_refuse_programs'), 'off until switched on; that one waits for mail_take_files')
+            self.assertEqual(rules.SETTING[key]['default'], int(key == 'mail_refuse_programs'), 'off until switched on, but that one')
         # Every fixed word the filter or the script can answer an app with stands in the guide.
         source = (ROOT / 'integrations/mail/filter/mail_filter.py').read_text(encoding='utf-8')
         for code in {*re.findall(r"Refused\('([a-z-]+)'\)", source), 'later', 'infected', 'program', 'links-missing', 'attached-files', 'attached-inside'}:

@@ -457,7 +457,7 @@ admin sets it in the private profile. Drive reads it at its start.
 | `mail_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `mails_with_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_refuse_files_inside`, `mail_check_inside_links` | off | on / off | admin; see [files in mails](files-in-mail.md) |
-| `mail_refuse_programs` | on, without effect while `mail_take_files` is off | on / off | admin; as above |
+| `mail_refuse_programs` | on, once the mail server's filter is set up | on / off | admin; as above |
 | `mail_picture_max_kb` | 300 | 20 to 2000 | admin; as above |
 | `link_after_delete` | off, until the owner decides | on / off | admin |
 | `sent_folder_hour` | 2 | 0 to 23 | admin |

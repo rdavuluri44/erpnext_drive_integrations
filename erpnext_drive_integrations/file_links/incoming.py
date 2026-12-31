@@ -283,6 +283,9 @@ _INSTALLER = bytes.fromhex('84100c0000000000c000000000000046')       # the class
 _LEADS_TO = re.compile(rb'(?im)^[ \t]*url[ \t]*=[ \t]*(\S*)')
 _BROKEN = (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, ValueError, OSError, EOFError, struct.error, _Refused)
 HEAD = 4096
+URL_MAX = 1 << 20
+NAMES_OF_ONE = 50           # a name can be read in a few ways; nobody gives one file more
+_WORDS_TOO = ('com', 'pl', 'run')         # also the end of a web address or a sentence: "Site list www.example.com"
 
 
 def _program_bytes(head):
@@ -303,19 +306,47 @@ def _installer(stream):
 def _program_name(name):
     _, dot, end = clean_name(name).rpartition('.')
     end = end.strip().lower()
-    return end if dot and end in PROGRAM_KINDS else None
+    if not dot or end not in PROGRAM_KINDS or (end in _WORDS_TOO and (' ' in clean_name(name) or 'www.' in name.lower())):
+        return None
+    return end
 
 
-def _starter(name, head):
-    """A `.url` that leads to anything but a web page: it can start a program."""
-    return clean_name(name).lower().endswith('.url') and any(
-        not to.lower().startswith((b'http://', b'https://')) for to in _LEADS_TO.findall(head))
+def _is_url(name):
+    return clean_name(name).lower().endswith('.url')
+
+
+def _starter(data):
+    """Whether a `.url` leads to anything but a web page: it can start a program. An ordinary one has a few lines, in one or two bytes a letter."""
+    lines = data.replace(b'\0', b'').replace(b'\r', b'\n').lstrip(b'\xef\xbb\xbf\xff\xfe')
+    return len(data) >= URL_MAX or any(not to.lower().startswith((b'http://', b'https://')) for to in _LEADS_TO.findall(lines))
+
+
+def _zip_end(source):
+    """(the zip, what its end says) also when so much was added after it that Python looks for the end in vain; (source, None) for no zip."""
+    end = zipfile._EndRecData(source)
+    if end:
+        return source, end
+    source.seek(0)
+    data = source.read(ENTRY_MAX + 1)
+    at = len(data)
+    for _ in range(50 if data.startswith(b'PK\x03\x04') else 0):
+        at = data.rfind(b'PK\x05\x06', 0, at)
+        if at < 0:
+            break
+        try:
+            cut = io.BytesIO(data[:at + 22 + struct.unpack('<H', data[at + 20:at + 22])[0]])
+            end = zipfile._EndRecData(cut)
+            if end and zipfile.ZipFile(cut).infolist():
+                return cut, end
+        except _BROKEN:
+            pass
+    return source, None
 
 
 def _program_in_zip(source, room, depth=1):
     """All names come first, also the ones of locked files: neither a password nor another problem before it hides a program. Of
     each file only the beginning is unpacked, and of a zip or an older Office file all of it, within the limits of `check`."""
-    end = zipfile._EndRecData(source)
+    source, end = _zip_end(source)
     if not end or depth > ZIP_DEPTH or end[zipfile._ECD_ENTRIES_TOTAL] > room.names or end[zipfile._ECD_SIZE] > ZIP_LIST_MAX:
         return None
     with zipfile.ZipFile(source) as archive:
@@ -338,19 +369,20 @@ def _program_in_zip(source, room, depth=1):
 
 
 def _program_entry(source, archive, entry, room, depth):
-    data = bytearray()
+    data, url = bytearray(), _is_url(entry.filename)
     try:
         for block in _unpacked(source, archive, entry):
             data += block
             room.bytes -= len(block)
-            if room.bytes < 0 or len(data) > ENTRY_MAX or (len(data) >= HEAD and not data.startswith((OLE, b'PK\x03\x04'))):
+            if room.bytes < 0 or len(data) > ENTRY_MAX or (
+                    len(data) >= (URL_MAX if url else HEAD) and not data.startswith((OLE, b'PK\x03\x04'))):
                 break
     except _BROKEN:
         pass            # what was read of it counts, and the next file may be readable
     head = bytes(data[:HEAD])
     if _program_bytes(head):
         return 'content'
-    if _starter(entry.filename, head):
+    if url and _starter(bytes(data)):
         return 'url'
     if head.startswith(OLE):
         return 'msi' if _installer(io.BytesIO(data)) else None
@@ -360,21 +392,24 @@ def _program_entry(source, archive, entry, room, depth):
         return None
 
 
-def program(path, name):
-    """What makes this file a program or a zip with one: an ending of `PROGRAM_KINDS`, `url`, or `content` for the first bytes; None
-    for every other file, also one `check` refuses for macros, a password or its size."""
-    if _program_name(name):
-        return _program_name(name)
+def program(path, *names):
+    """What makes this file a program or a zip with one: an ending of `PROGRAM_KINDS`, `url`, `names` for too many of them, or `content` for the first bytes; None
+    for every other file, also one `check` refuses for macros, a password or its size. `names`: every name the file goes by."""
+    if len(names) > NAMES_OF_ONE:
+        return 'names'
+    for name in names:
+        if _program_name(name):
+            return _program_name(name)
     with open(path, 'rb') as stream:
         head = stream.read(HEAD)
         if _program_bytes(head):
             return 'content'
-        if _starter(name, head):
+        if any(map(_is_url, names)) and _starter(head + stream.read(URL_MAX)):
             return 'url'
         try:
             if head.startswith(OLE):
                 return 'msi' if _installer(stream) else None
-            return _program_in_zip(stream, _Room(0)) if zipfile.is_zipfile(path) else None
+            return _program_in_zip(stream, _Room(0)) if head.startswith(b'PK\x03\x04') or zipfile.is_zipfile(path) else None
         except _BROKEN:
             return None
 

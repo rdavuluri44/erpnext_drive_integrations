@@ -218,10 +218,14 @@ class Arriving(Case):
         self.assertEqual(self.looked(many)[2], [f'{n}.dat' for n in range(70)])
         self.assertEqual([len(q['files']) for q in self.erp.calls('mail_arrivals.finish')], [60, 10])
 
-    def test_what_a_delivery_report_brings_back_is_not_looked_at(self):
-        back = ('--q\r\nContent-Type: message/rfc822\r\n\r\nSubject: s\r\nContent-Type: application/x-y; name=mine.exe\r\n\r\nABC\r\n'
+    def test_only_our_own_mail_comes_back_in_a_delivery_report_without_a_look(self):
+        back = ('--q\r\nContent-Type: message/rfc822\r\n\r\nSubject: s\r\nMessage-ID: <ours@example.com>\r\nContent-Type: application/x-y; name=mine.exe\r\n\r\nABC\r\n'
                 '--q\r\nContent-Type: application/x-y; name=beside.exe\r\n\r\nABC\r\n--q--\r\n')
         report = written('multipart/report; report-type=delivery-status; boundary=q', back)
+        self.assertEqual(self.looked(report, sender='')[2], ['mine.exe', 'beside.exe'], 'nobody here sent that mail')
+        own = mail(to=OUTSIDER)
+        own.replace_header('Message-ID', '<ours@example.com>')
+        self.ask(raw(own), user=OURS, to=(OUTSIDER,), sender=OURS)
         self.assertEqual(self.looked(report, sender='')[2], ['beside.exe'])
         self.assertEqual(self.looked(report)[2], ['mine.exe', 'beside.exe'], 'a report has no sender')
 
@@ -291,10 +295,66 @@ class Arriving(Case):
         self.assertEqual((self.ask(sent)[0], self.filter.counts['left_unknown']), ('pass', 1), 'before the first word of the ERP')
 
     def test_switched_off_nothing_is_taken(self):
-        self.erp.switches['take_files'] = False
+        self.erp.switches.update(take_files=False, refuse_programs=False)
         self.filter.beat()
         self.assertEqual(self.ask(raw(mail([('plan.pdf', PDF, 'application/pdf')])))[2], {})
         self.assertEqual(self.erp.files, {})
+
+    def test_programs_are_refused_also_when_no_file_is_taken(self):
+        self.erp.switches['take_files'] = False
+        self.filter.beat()
+        self.assertFalse(self.filter.idle())
+        sent = raw(mail([('plan.pdf', PDF, 'application/pdf'), ('tool.exe', b'MZ', 'application/octet-stream')]))
+        self.assertEqual(self.looked(sent), ('pass', {}, ['plan.pdf', 'tool.exe'], []))
+        self.assertEqual(self.looked(raw(mail())), ('pass', {}, [], []), 'a mail without a file asks nobody')
+        self.erp.fail = {'mail_arrivals.finish': mail_filter.Program('exe')}
+        self.assertTrue(self.ask(sent)[0].startswith('554'))
+
+    def names(self, head, body='ABC'):
+        """Every name the ERP hears of for the first file of a mail with this one part, and that file's bytes."""
+        self.looked(written('multipart/mixed; boundary=q', f'--q\r\n{head}\r\n\r\n{body}\r\n--q--\r\n'))
+        asked = self.erp.calls('mail_arrivals.finish')
+        if not asked:
+            return [], b''
+        row = asked[0]['files'][0]
+        return row['names'], bytes(self.erp.files[asked[0]['upload'], row['number']])
+
+    def test_every_name_a_file_has_is_told(self):
+        kind = 'Content-Type: application/x-y'
+        for head in (f'{kind}\r\nContent-Disposition: attachment; filename="a.pdf"; filename*=UTF-8\'\'a.js',
+                     f'{kind}\r\nContent-Disposition: attachment; filename="a.pdf"; filename="a.js"',
+                     f'{kind}; name=a.js\r\nContent-Disposition: attachment; filename=a.pdf',
+                     f'{kind}; name=a.pdf\r\nContent-Disposition: attachment; filename=a.js',
+                     f'{kind}\r\nContent-Disposition: attachment; filename=a.pdf\r\nContent-Disposition: attachment; filename=a.js',
+                     f'{kind}; name="=?x-nobody?B?YS5qcw==?="', f'{kind}; name="=?utf-8?Q?a=2Ejs?="', f"{kind}; name*=x-nobody''a%2Ejs",
+                     f'{kind}; name*0="a."; name*1="js"', f'{kind}; name="=?utf-8?B?YS4=?= =?utf-8?B?anM=?="', f"{kind}; name*=\x00''a.js",
+                     f'{kind}; name = "a\\.js"', f'{kind}; name=a.js (a plan)', f'{kind}; name="a%2Ejs"', f'{kind};\r\n name=\r\n a.js'):
+            self.assertIn('a.js', self.names(head)[0], head)
+        self.assertEqual(self.names(f'{kind}; name="=?utf-8?B?4KSo?= =?utf-8?B?4KSVLnBkZg==?="')[0][0], 'नक.pdf')
+
+    def test_a_file_that_does_not_decode_is_looked_at_as_a_lenient_program_reads_it(self):
+        page = ('--q\r\nContent-Type: text/html\r\n\r\n<img src="cid:l1">\r\n--q\r\nContent-Type: image/png; name=a.js\r\nContent-ID: <l1>\r\n'
+                'Content-Transfer-Encoding: base64\r\n\r\nTVq*QAAM=\r\n--q--\r\n')
+        self.assertEqual(self.looked(written('multipart/mixed; boundary=q', page))[2], ['a.js'])
+        self.assertTrue(next(iter(self.erp.files.values())).startswith(b'MZ'))
+        names, data = self.names('Content-Type: application/x-y; name=a.pdf\r\nContent-Transfer-Encoding: base64', 'TVq*QAAM=')
+        self.assertEqual((names[0], data[:2]), ('a.pdf', b'MZ'))
+
+    def test_one_unreadable_part_hides_none_of_the_others(self):
+        parts = "--q\r\nContent-Type: application/x-y; name*=\x00''x\r\n\r\nABC\r\n--q\r\nContent-Type: application/x-y; name=b.exe\r\n\r\nMZ\r\n--q--\r\n"
+        for above in ('multipart/signed; protocol="x"', 'multipart/mixed'):
+            self.assertIn('b.exe', self.looked(written(above + '; boundary=q', parts))[2] + self.looked(written(above + '; boundary=q', parts))[3], above)
+
+    def test_a_part_that_only_says_it_is_a_mail_is_a_file(self):
+        coded = 'Content-Transfer-Encoding: base64'
+        self.assertEqual(self.names(f'Content-Type: message/rfc822; name="a.js"\r\n{coded}', 'dmFyIGE7')[0], ['a.js'])
+        self.assertEqual(self.names(f'Content-Type: message/rfc822\r\n{coded}', 'TVqQAAM=')[1][:3], b'MZ\x90')
+        self.assertEqual(self.names('Content-Type: message/rfc822', 'MZ\0\0')[1][:2], b'MZ')
+        self.assertEqual(self.names('Content-Type: message/partial; id=x; number=1; name=a.js', 'ABC')[0], ['a.js'])
+        self.assertEqual(self.names('Content-Type: message/external-body; name=a.js', 'Subject: s\r\n\r\nABC')[0], ['a.js'])
+        inner = base64.b64encode(raw(mail([('in.exe', b'MZ', 'application/x-y')]))).decode()
+        self.assertEqual(self.looked(written('multipart/mixed; boundary=q', f'--q\r\nContent-Type: message/rfc822\r\n{coded}\r\n\r\n{inner}\r\n--q--\r\n'))[2][-1],
+                         'in.exe', 'a mail in a mail, encoded')
 
     def test_a_link_that_travels_on_is_told_to_the_erp_until_it_took_it(self):
         self.ask(raw(mail(text='see ' + INSIDE)))

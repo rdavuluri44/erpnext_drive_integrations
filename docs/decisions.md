@@ -8,12 +8,18 @@ discussion that led to a decision is not repeated here.
 
 - **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.
 - **What:** an arriving mail with a program or script, also inside a zip, is refused at the door; the recipient does not get it. Office files with macros, RAR and 7z archives, archives with a
-  password and encrypted mails stay in the mail. **It replaces** "programs stay in the mail" and the default 0 of `mail_refuse_programs`; it works while `mail_take_files` is on.
+  password and encrypted mails stay in the mail. **It replaces** "programs stay in the mail" and the default 0 of `mail_refuse_programs`.
+- **It works by itself,** also while `mail_take_files` is off (its default); then no file leaves its mail. It needs the mail server's filter to be set up. Alternative: only together with taking
+  files; then it would do nothing where that is off. **What it costs:** a mail with a file waits at the sender's server while the ERP or its scanner does not answer.
 - **Why at the door:** the sender's own server tells the sender. Alternative: a mail from us; with a forged sender it would go to somebody who sent nothing.
 - **A list of its own** (`PROGRAM_KINDS`), a part of the kinds an upload by link refuses. Alternative: that whole list; it has macros, archives, disk images and web pages too, which are to stay.
 - **Chosen with the build:** scripts such as `.py`, `.js` and `.sh` count by their ending, never by a first line `#!`; the names in a locked zip count; a `.url` counts only when it
   leads to something else than a web page; disk images (`.dmg`, `.iso`) and `.bin` do not count. A signed mail, one with an invitation and one with another mail attached are looked at too.
   Alternative: leave those out; then any mail with an invitation beside the program would pass.
+- **Every name of a file counts,** because mail programs choose differently between two names. Alternative: the usual one only. `.com`, `.pl` and `.run` do not count in a name with a space or `www.`:
+  they are also the end of web addresses.
+- **A delivery report about our own mail passes** with what it brings back; ours is what the filter saw leave. Alternative: every report passes, or none; then a program would pass, or
+  a colleague would not learn that their mail did not arrive.
 - **A virus has its own answer and goes first.** When the scanner or the ERP does not answer, the sender's server tries again.
 - **What it does not see** stands in the guide under "Known limits".
 - **State:** built, not on the test site yet; tried with the filter's own tests, not on a real mail server.

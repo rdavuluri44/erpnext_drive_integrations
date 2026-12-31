@@ -13,8 +13,10 @@ import email.errors
 import email.header
 import email.message
 import email.policy
+import hashlib
 import quopri
 import re
+import urllib.parse
 from collections import namedtuple
 
 PARTS_MAX = 60         # the mail server's script looks at so many parts (retention.PARTS)
@@ -290,51 +292,172 @@ def _plain(value):
 
 
 LOOK_MAX = 300          # a mail of more files than this is looked at so far
+NAMES_MAX = 51          # the ERP refuses a file of more than 50 names: they are there to deceive
 _PICTURE = (b'\x89PNG\r\n', b'\xff\xd8\xff', b'GIF8')
+_NAME = re.compile(r'(?is)((?:file)?name)[ \t]*(\*[ \t]*\d+)?[ \t]*(\*)?\s*=\s*("(?:\\.|[^"\\])*"?|[^;]*)')
+_WORD = re.compile(r'=\?([^?]*)\?([bq])\?([^?]*)\?=', re.I)
+# A file that is only looked at: its number or None, every name it has, its type, its bytes, and in a returned mail that mail's id
+Look = namedtuple('Look', 'number names kind data returned')
 
 
-def _a_picture(name, data):
+def _loose_base64(data):
+    """What the lenient mail programs read: every character that is no base64 is passed over."""
+    out = b''
+    for piece in re.split(rb'=+', re.sub(rb'[^A-Za-z0-9+/=]+', b'', data)):
+        piece = piece[:-1] if len(piece) % 4 == 1 else piece
+        out += base64.b64decode(piece + b'=' * (-len(piece) % 4))
+    return out
+
+
+def _spelled(data, charset):
+    """Bytes of a name as text: in the character set it says, when there is one, and in any case so that its ending can be read."""
+    out = []
+    for one in (charset, 'utf-8', 'latin-1'):
+        try:
+            out.append(data.decode(one))
+        except (LookupError, UnicodeError, ValueError):
+            pass
+    return out
+
+
+def _word(hit):
+    data = hit[3].encode('latin-1', 'replace')
+    data = _loose_base64(data) if hit[2] in 'bB' else quopri.decodestring(data.replace(b'_', b' '))
+    return _spelled(data, hit[1].partition('*')[0].strip())
+
+
+def _readings(text):
+    yield text
+    joined = re.sub(r'\?=\s+=\?', '?==?', text)
+    if _WORD.search(joined):
+        yield _WORD.sub(lambda hit: _word(hit)[0], joined)
+        yield _WORD.sub(lambda hit: _word(hit)[-1], joined)
+    charset, _, rest = text.partition("'")
+    rest = rest.partition("'")[2] if "'" in rest else text
+    if '%' in rest or rest != text:
+        yield from _spelled(urllib.parse.unquote_to_bytes(rest.encode('latin-1', 'replace')), charset.strip() if rest != text else 'utf-8')
+
+
+def every_name(values):
+    """Every name these Content-Type and Content-Disposition lines can be read to give the file, as written and decoded. Mail programs
+    choose differently between two names, and a name one of them cannot read another one can."""
+    found = []
+    for value in values:
+        value = re.sub(r'[\r\n]+', '', value)
+        whole = {}
+        for hit in _NAME.finditer(value):
+            text, quoted = hit[4].strip(), hit[4].startswith('"')
+            if quoted:
+                text = text[1:-1] if text.endswith('"') and len(text) > 1 else text[1:]
+            found += [text, re.sub(r'\\(.)', r'\1', text)] + ([] if quoted or not text else text.split()[:1])
+            if hit[2]:
+                whole.setdefault(hit[1].lower(), {}).setdefault(int(hit[2].strip('* \t')), text)
+        found += [''.join(text for _, text in sorted(pieces.items())) for pieces in whole.values()]
+    read = (_short(name) for text in dict.fromkeys(found) for name in _readings(text))
+    return list(dict.fromkeys(name for name in read if name))[:NAMES_MAX]
+
+
+def part_names(part):
+    """The same for a part of `parts`, the usual name first."""
+    first = name(part)
+    return list(dict.fromkeys(([first] if first else []) + every_name(
+        part.headers.get(header, '') for header in ('content-disposition', 'content-type'))))
+
+
+def _names(message):
+    values = [str(value).encode('utf-8', 'surrogateescape').decode('latin-1') for key, value in message.raw_items()
+              if key.lower() in ('content-disposition', 'content-type')]
+    try:
+        first = _plain(message.get_filename())
+    except Exception:  # noqa: BLE001 - a name made to be unreadable; the other readings remain
+        first = ''
+    return list(dict.fromkeys(([first] if first else []) + every_name(values)))
+
+
+def _a_picture(names, data):
     """What it is and says it is: most mails have such ones in their text, and nobody need look at them."""
-    return data.startswith(_PICTURE) and (not name or name.lower().endswith(('.png', '.jpg', '.jpeg', '.gif')))
+    return data.startswith(_PICTURE) and all(one.lower().endswith(('.png', '.jpg', '.jpeg', '.gif')) for one in names)
 
 
 def staying(raw, found, taken):
-    """(number, name, kind, bytes) of the parts that stay in this mail and are neither its text nor a plain picture."""
+    """The parts that stay in this mail and are neither its text nor a plain picture, as `Look`."""
     out, numbers = [], {part.number for part in taken}
     for part in found:
-        if part.kind.startswith('multipart/') or part.number in numbers or (part.kind in ('text/plain', 'text/html') and not is_file(part)):
+        if part.kind.startswith('multipart/') or part.number in numbers:
+            continue
+        names = part_names(part)
+        if not names and _disposition(part) != 'attachment' and part.kind in ('text/plain', 'text/html'):
             continue
         try:
             data = content(raw, part)
         except Odd:
-            continue
-        if data and not _a_picture(name(part), data):
-            out.append((part.number, name(part), part.kind, data))
+            data = raw[part.body:part.end]
+            data = _loose_base64(data) or data
+        if data and not _a_picture(names, data):
+            out.append(Look(part.number, names, part.kind, data, None))
     return out
 
 
+def _bytes(message):
+    """A part's bytes as a lenient mail program reads them."""
+    payload = message.get_payload()
+    how = str(message.get('Content-Transfer-Encoding') or '').lower()
+    if 'base64' in how and isinstance(payload, str):
+        return _loose_base64(payload.encode('ascii', 'ignore')) or payload.encode('utf-8', 'replace')
+    try:
+        return message.get_payload(decode=True) or b''
+    except Exception:  # noqa: BLE001 - whatever its encoding is: then as it stands there
+        return str(payload).encode('utf-8', 'replace')
+
+
+def _attached_mail(message):
+    """(bytes to look at, the mail read again when it was encoded) of a message/* part. What is labelled as a mail may be any file."""
+    inner = message.get_payload()[0]
+    how = str(message.get('Content-Transfer-Encoding') or '').lower()
+    encoded = 'base64' in how or 'quoted' in how
+    if inner.keys() and not encoded:
+        return b'a mail', None      # its files are looked at one by one
+    data = b''.join(one.as_bytes() for one in message.get_payload()).lstrip(b'\r\n')
+    if encoded:
+        data = (_loose_base64(data) if 'base64' in how else quopri.decodestring(data)) or data
+        return data, email.message_from_bytes(data, policy=email.policy.compat32)
+    return data, None
+
+
+def _mail_id(message):
+    return hashlib.sha256(str(message.get('Message-ID') or '').strip().strip('<> ')[:900].encode('utf-8', 'replace')).hexdigest()
+
+
 def every_file(raw, report):
-    """The same without a number for a mail that stays whole, signed or odd or with another mail in it, whose files count too. `report`: the
-    mail has no sender, as delivery reports have; what such a report brings back is not looked at, or a colleague would never
-    learn that their mail did not arrive."""
+    """The same for a mail that stays whole, signed or odd or with another mail in it, whose files count too. Each part by itself: one that is
+    made to be unreadable hides none of the others. `report`: the mail has no sender, as delivery reports have; `returned` then says which
+    mail such a report brings back, so that a colleague still learns that their mail did not arrive."""
     out = []
     try:
-        todo = [(email.message_from_bytes(raw, policy=email.policy.compat32), '')]
-        while todo and len(out) < LOOK_MAX:
-            part, above = todo.pop()
-            kind = part.get_content_type().lower()
+        todo = [(email.message_from_bytes(raw, policy=email.policy.compat32), '', None)]
+    except Exception:  # noqa: BLE001 - nested so deep that nobody reads it
+        return out
+    while todo and len(out) < LOOK_MAX:
+        part, above, returned = todo.pop()
+        kind = part.get_content_type().lower()
+        names, data = _names(part), b''
+        try:
             if part.is_multipart():
-                if not (report and above == 'multipart/report' and kind.startswith('message/')):
-                    todo += [(inner, kind) for inner in reversed(part.get_payload())]
-                continue
-            called = _plain(part.get_filename())
-            if not called and part.get_content_disposition() != 'attachment' and kind in ('text/plain', 'text/html'):
-                continue
-            data = part.get_payload(decode=True) or b''
-            if data and not _a_picture(called, data):
-                out.append((None, called, kind, data))
-    except (UnicodeError, LookupError, ValueError, TypeError, RecursionError):
-        pass
+                inner = list(part.get_payload())
+                if kind.startswith('message/'):
+                    if report and above == 'multipart/report' and returned is None:
+                        returned = _mail_id(inner[0])
+                    data, again = _attached_mail(part)
+                    inner = [again] if again else inner
+                    if not names and inner[0].keys():
+                        data = b''      # an attached mail without a name of its own: only its files matter
+                todo += [(one, kind, returned) for one in reversed(inner)]
+            elif names or part.get_content_disposition() == 'attachment' or kind not in ('text/plain', 'text/html'):
+                data = _bytes(part)
+        except Exception:  # noqa: BLE001 - its name still counts
+            data = b'unreadable'
+        if data and not _a_picture(names, data):
+            out.append(Look(None, names, kind, data, returned))
     return out
 
 

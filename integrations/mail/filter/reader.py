@@ -71,8 +71,9 @@ class Out:
 
 def looked_at(found, out):
     """The files that stay in the mail and are only looked at for a program."""
-    return [{'number': n % mime.PARTS_MAX if number is None else number, 'kind': kind, 'name': name, 'size': len(data),
-             'sha256': hashlib.sha256(data).hexdigest(), 'at': out.put(data)} for n, (number, name, kind, data) in enumerate(found)]
+    return [{'number': n % mime.PARTS_MAX if one.number is None else one.number, 'kind': one.kind, 'name': (one.names or [''])[0], 'names': one.names,
+             'returned': one.returned, 'size': len(one.data), 'sha256': hashlib.sha256(one.data).hexdigest(), 'at': out.put(one.data)}
+            for n, one in enumerate(found)]
 
 
 def arrived(raw, question, out):
@@ -87,6 +88,8 @@ def arrived(raw, question, out):
         return whole(digests([raw.decode('latin-1')]), 'odd')
     if not question['files']:
         return {'links': links, 'left': None, 'files': []}
+    if not question['take']:
+        return dict(whole(links, None), parts=len(found), files=[])
     if mime.whole(found) or mime.sealed_text(raw):
         return whole(links, 'whole')
     files = []
@@ -98,7 +101,7 @@ def arrived(raw, question, out):
     look = mime.staying(raw, found, [part for part, _ in wanted]) if question.get('look') else []
     for part, size in wanted:
         data = mime.content(raw, part)
-        files.append({'number': part.number, 'kind': part.kind, 'name': mime.name(part), 'counted': size, 'size': len(data),
+        files.append({'number': part.number, 'kind': part.kind, 'name': mime.name(part), 'names': mime.part_names(part), 'counted': size, 'size': len(data),
                       'sha256': hashlib.sha256(data).hexdigest(), 'at': out.put(data)})
     return {'links': links, 'left': None, 'parts': len(found), 'files': files, 'look': looked_at(look, out)}
 

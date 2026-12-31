@@ -389,7 +389,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `mail_refuse_files` | 0 | 0 to 1 | a tick box: a mail to outsiders with attached files is refused; as above |
 | `mail_refuse_files_inside` | 0 | 0 to 1 | a tick box: a mail to colleagues with attached files is refused; as above |
 | `mail_may_attach` | empty | at most 50 mail logins | services that may still attach files for colleagues; see [files in mails](../../docs/guides/files-in-mail.md) |
-| `mail_refuse_programs` | 1 | 0 to 1 | a tick box: an arriving mail with a program or script attached, also in a zip, is refused; only while `mail_take_files` is on |
+| `mail_refuse_programs` | 1 | 0 to 1 | a tick box: an arriving mail with a program or script attached, also in a zip, is refused; it needs the mail server's filter, not `mail_take_files` |
 | `inside_mail_on` | 0 | 0 to 1 | a tick box: mail between colleagues follows `inside_mail`; see [mail between colleagues](../../docs/guides/mail-between-colleagues.md) |
 | `inside_mail` | Restrict | Allow; Allow with a warning; Restrict; Restrict, except some people | what happens to a new mail that goes only to colleagues |
 | `inside_mail_designations` | empty | at most 100 designations | who may still write, for the last choice |
