@@ -336,6 +336,9 @@ it stops when a correction no longer fits. It needs Docker, so run it there:
 `table_trial.py` belongs to the same run: a table whose file spells out its heading row (register OFFICE-20) is read like one that leaves it out, so a sort keeps
 the headings on top; and a renamed table keeps the filters of every sheet view (register OFFICE-21). Its two `-fault` parts take both corrections out again and must show the faults.
 
+`source/` holds our changes to ONLYOFFICE's own source (AGPL v3; every changed place says so, with the date): `10-filter-follows.patch` (register OFFICE-22, with OFFICE-19) and
+`15-hidden-rows-stay.patch` (register OFFICE-23). `follow_trial.py` tries them, and shows the faults on the untouched editor (`editor-follow-trial.yml`).
+
 `stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
 
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)

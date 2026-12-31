@@ -518,7 +518,9 @@ def main(part, ground, names=()):
         for c in browser.contexts:
             c.close()
         CLOSED.clear()
-    print('\n' + json.dumps(wrong), flush=True)
+    print()
+    for name, count in wrong.items():                     # one line for each case, for the table over all trials
+        print(('WRONG ' if count else 'ok    ') + f'{part}: {name}', flush=True)
     if part == 'near':
         return 0
     return int(any(wrong.values())) if ground == 'ours' else int(not any(wrong.values()))

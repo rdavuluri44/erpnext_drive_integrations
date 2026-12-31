@@ -3908,6 +3908,35 @@ on the pinned image 26 November 2026).
   **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4051#issuecomment-8235728278. The fault no longer happens in ONLYOFFICE's test build 10.1.0.7; it still does in 10.0.5.68.
   **Workaround to retire:** yes, when a release holds the fix.
 
+### OFFICE-22 The hidden rows of a filter follow their records (31 December 2026; re-apply)
+
+- **What and why:** a filter shows records 1, 3, 5 and 7. Record 3 deleted with the table's Delete > Row: the screen showed 1, 4, 6 and 8, without a message. Adding a table row, cells
+  deleted or inserted with a shift, a macro, a colleague's sort and cutting a record to another row of the table did the same, also for a colleague who had done nothing. "Reapply" hid still more.
+  No cell was lost by this; the danger was editing or deleting a record that was not meant.
+- **Cause:** a hidden mark belongs to the row of the sheet (one mark for Default, one for the view a person is in), and the cells of a table move without their rows.
+- **How:** in ONLYOFFICE's source, `integrations/onlyoffice/source/10-filter-follows.patch`, against sdkjs `v10.0.0.169`:
+  1. one function, `Worksheet._moveFilterMarks`, moves both marks with the records. It is called at the four places where cells of a row move and the row stays (`_shiftCellsUp`,
+     `_shiftCellsBottom`, `_sortByArray`, `_moveRange`), so menus, macros, undo, redo, a colleague's change and the server's save all come through it. Only filters whose whole width moves are
+     concerned; a filter beside keeps its rows. A hidden record that goes away gets a normal "show row" change first, so that undo hides it again;
+  2. a new sheet row starts without either mark (`_insertRowsBefore`); a colleague in the same view did not see it;
+  3. "Reapply" shows the rows that match again, and not only hides the others; rows that a filter beside hides stay hidden;
+  4. OFFICE-19 in the source, in place of `LEFT_CHANGES`.
+- **What stays as it is:** a value typed into a row that no longer matches leaves the row where it is until the filter is given again. A new row stays visible to everybody in that view until then.
+- **The change record:** same form, no new kind. One more "show row" record when a hidden record goes away in Default. **Server and browsers must run the same script:** each moves the marks itself; with
+  an older script on one side the rows shown differ (and in Default the file keeps the server's), the cells do not.
+- **Limits:** undoing a deletion made in a view: a record that was hidden in Default only comes back visible there until that filter is given again. Two filtered tables side by side: a row both hide is
+  given to one or the other by its values. Putting a filter on a table beside another filtered one still shows rows the other hides (ONLYOFFICE's own); "Reapply" on the other puts it right.
+- **Upgrade:** **re-apply** (the patch must fit the new tag; then the trial). **Tests:** `follow_trial.py` (`editor-follow-trial.yml`): on the untouched editor the faults must show, on ours all must be right.
+  **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4055 and https://github.com/ONLYOFFICE/DocumentServer/issues/4054. **To retire:** yes, when a release holds the fix.
+
+### OFFICE-23 Rows that a filter hides stay when table rows are deleted (31 December 2026; re-apply)
+
+- **What and why:** rows 3 to 5 chosen under a filter that hides record 4, then the table's Delete > Row: record 4 was deleted as well, unseen. Delete > Entire row leaves hidden rows alone.
+- **How:** `integrations/onlyoffice/source/15-hidden-rows-stay.patch`: `WorksheetView.af_deleteCellsInTable` asks the same question as the sheet's command (`bIsExcludeHiddenRows`) and deletes only the
+  rows that show, in one step. As there, a row hidden by hand or in a closed group also stays, but only while a filter is on. A macro that names cells gets exactly these cells, as before.
+- **The change record:** same form; one record for each block of rows.
+- **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
+
 ## Stalwart mail
 
 Made against: 1.1.1; re-checked on 1.2.2 and moved to 1.2.3 (P163); moved to 1.2.4 and re-checked on the test site (P254, 14 December 2026); moved to 1.3.1 and re-checked on the test

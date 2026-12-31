@@ -4,6 +4,18 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A filter follows its records, and deleting table rows leaves hidden records alone (owner, 31 December 2026, P61)
+
+- **Decided (owner, 31 December 2026):** "build the editor patch": one patch for each release of the editor, made at the cause in ONLYOFFICE's source, not one workaround for each menu item.
+- **What:** the hidden marks of a filter move with the records at the four places where cells move; "Reapply" also shows; a new row is seen by everybody in the view; the table's Delete > Row
+  deletes only the rows that show.
+- **Why there:** every way to move a record (menu, macro, undo, a colleague, the server) goes through these four places. **Alternative:** give the filter again after each command: it would
+  also hide a row just added or a value just typed, for a colleague too, and needs a change at every command.
+- **Unchanged:** a typed value that no longer matches leaves its row until the filter is given again.
+- **On a site:** server and browsers change together, with no file open, every tab loaded again. **Way back:** the script of before, in the same way.
+- **State:** built and tried in the real editor on GitHub with made-up files; not on the test site.
+- **Where:** `integrations/onlyoffice/source/`, `follow_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-22 and OFFICE-23.
+
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** "build the heading repair into the current build" and "build the rename repair together with the heading repair".
