@@ -105,7 +105,8 @@ def book(kind='table', rows=8):
 class Person:
     def __init__(self, who):
         self.p = p = browser.new_page(viewport={'width': 1500, 'height': 900})
-        self.deaf, self.late, self.sent = False, [], 0    # deaf: what the others change waits; sent: how often this page sent its own changes
+        self.deaf, self.late = False, []                  # deaf: what the others change waits
+        self.slow, self.held = False, []                  # slow: this page's own wish to save waits on its way to the server
         p.route_web_socket(re.compile('.*'), self.line)
         p.goto('http://localhost:9000/' + who)
         p.wait_for_function('window.ready', timeout=90000)
@@ -123,9 +124,20 @@ class Person:
         server.on_message(heard)
 
         def said(message):
-            self.sent += isinstance(message, str) and '"saveChanges"' in message
-            server.send(message)
+            if self.slow and isinstance(message, str) and '"isSaveLock"' in message:
+                self.held.append(lambda: server.send(message))
+            else:
+                server.send(message)
         page.on_message(said)
+
+    def arrive(self):
+        self.slow = False
+        for say in self.held:
+            say()
+        count = len(self.held)
+        self.held = []
+        self.p.wait_for_timeout(8000)
+        return count
 
     def hear(self):
         self.deaf = False
@@ -812,37 +824,53 @@ def large(ask):
 BUSY = "()=>{window.BUSY=0;new PerformanceObserver(l=>l.getEntries().forEach(e=>{window.BUSY+=e.duration})).observe({entryTypes:['longtask']})}"
 
 
-def crossed(ask):
-    """B has put in two sheet rows and takes them back with Undo; A adds a table row above them before that has reached A. An undo asks for
-    no lock, so nothing refuses it. Both pages must end with the same rows, and no record may be gone."""
-    a, b = two(None, None)
-    CLOSED.extend((a, b))
-    b.at('A6:B7', ROW)
-    b.p.wait_for_timeout(4000)
-    ask('two rows put in by B: A', a.seen(last=11), '1 2 3 4 - - 5 6 7 8')
-    a.p.bring_to_front()
-    a.go('A4')
-    a.deaf, sent = True, a.sent
-    b.f.evaluate('()=>{Asc.editor.asc_Undo()}')
-    for _ in range(100):                                  # B's undo is made and waits before A
-        if a.late:
-            break
-        a.p.wait_for_timeout(100)
-    ask('B has taken the rows back', b.seen(last=11), '1 2 3 4 5 6 7 8 - -')
-    a.f.evaluate(ABOVE)
-    for _ in range(50):
-        if a.seen(last=4) == '1 2 -':
-            break
-        a.p.wait_for_timeout(50)
-    ask('A has added a table row', a.seen(last=12), '1 2 - 3 4 - - 5 6 7 8')
-    ask('A had not sent it yet', a.sent - sent, 0)
-    ask("B's undo waited", a.hear() > 0, True)
-    a.p.wait_for_timeout(8000)
-    for who, x in (('A', a), ('B', b)):
-        ask(f'both are done: {who}', x.seen(last=12), '1 2 - 3 4 5 6 7 8 - -')
-    saved()
-    s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
-    ask('in the file', ' '.join(str(s.cell(r, 1).value or '-') for r in range(2, 13)), '1 2 - 3 4 5 6 7 8 - -')
+def crossed(first):
+    """B has put in two sheet rows and takes them back with Undo; A adds a table row above them at the same moment. An undo asks for no lock,
+    so nothing refuses it. Both pages must end with the same rows, and no record may be gone.
+    'A': A's row is on A's page, its way to the server is slow, B's undo comes in between: an order that a slow line gives by itself.
+    'B': B's undo is made and has not reached A when A adds the row."""
+    def steps(ask):
+        a, b = two(None, None)
+        CLOSED.extend((a, b))
+        b.at('A6:B7', ROW)
+        b.p.wait_for_timeout(4000)
+        ask('two rows put in by B: A', a.seen(last=11), '1 2 3 4 - - 5 6 7 8')
+        a.p.bring_to_front()
+        a.go('A4')
+
+        def undo():
+            b.f.evaluate('()=>{Asc.editor.asc_Undo()}')
+            for _ in range(100):
+                if b.seen(last=11) == '1 2 3 4 5 6 7 8 - -':
+                    break
+                b.p.wait_for_timeout(100)
+            ask('B has taken the rows back', b.seen(last=11), '1 2 3 4 5 6 7 8 - -')
+
+        def add():
+            a.f.evaluate(ABOVE)
+            for _ in range(50):
+                if a.seen(last=4) == '1 2 -':
+                    break
+                a.p.wait_for_timeout(50)
+            ask('A has added a table row', a.seen(last=12), '1 2 - 3 4 - - 5 6 7 8')
+        if first == 'A':
+            a.slow = True
+            add()
+            undo()
+            a.p.wait_for_timeout(3000)
+            ask("A's row waited on its way", a.arrive() > 0, True)
+        else:
+            a.deaf = True
+            undo()
+            add()
+            ask("B's undo waited on its way", a.hear() > 0, True)
+        a.p.wait_for_timeout(8000)
+        for who, x in (('A', a), ('B', b)):
+            ask(f'both are done: {who}', x.seen(last=12), '1 2 - 3 4 5 6 7 8 - -')
+        saved()
+        s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
+        ask('in the file', ' '.join(str(s.cell(r, 1).value or '-') for r in range(2, 13)), '1 2 - 3 4 5 6 7 8 - -')
+    return steps
 
 
 def held(code, kind):
@@ -969,7 +997,7 @@ PARTS = {
     'speed': {'Delete > Row': many(DELETE, '1'), 'Delete > Entire row': many(ENTIRE, '1')},
     'formulas': {f'Delete > {name}, a formula from {which}': many(code, '1', kind) for kind, which in (('own', 'the record itself'), ('next', 'the record under it'))
                  for name, code in (('Row', DELETE), ('Entire row', ENTIRE))},
-    'crossed': {f"a table row put in while a colleague's Undo is on its way, time {n}": crossed for n in (1, 2, 3)},
+    'crossed': {f"a table row and a colleague's Undo cross, {who}'s step first, time {n}": crossed(who) for who in 'AB' for n in (1, 2, 3)},
     'again': {'hidden by hand': hand, 'closed group': group, 'button row of a closed group': button, 'outside the filter': outside},
     'one': {'delete in Default': alone(False, DELETE, '1 5 7', 8), 'delete in a view': alone(True, DELETE, '1 5 7', 8),
             'add in Default': alone(False, ABOVE, '1 - 3 5 7', 10), 'add in a view': alone(True, ABOVE, '1 - 3 5 7', 10)},
