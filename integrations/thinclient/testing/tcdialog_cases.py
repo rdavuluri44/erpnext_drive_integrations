@@ -1345,17 +1345,22 @@ class Run:
         self.check('service -900' in oom, f'the lock service is not at -900: {oom.strip()}')
         self.check('browser' in oom and 'browser -900' not in oom, f'the lock browser has the service\'s score: {oom}')
         self.pc('slowstop', '20')
-        self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 99999}))
-        stopping = False
-        for _ in range(15):                 # the end has reached the kiosk's stop (its sway still there)
-            time.sleep(1)
-            state = self.sh('systemctl is-active thinclient-kiosk || true').strip().splitlines()[-1:]
-            if state == ['deactivating']:
-                stopping = True
-                break
-        self.need(stopping, 'the kiosk did not go into its (slow) stop')
-        self.give_back_covered(other['name'], 'lock-2-slowstop')
-        self.pc('slowstop', '0')
+        try:
+            self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 99999}))
+            stopping = False
+            for _ in range(15):                 # the end has reached the kiosk's stop (its sway still there)
+                time.sleep(1)
+                state = self.sh('systemctl is-active thinclient-kiosk || true').strip().splitlines()[-1:]
+                if state == ['deactivating']:
+                    stopping = True
+                    break
+            self.need(stopping, 'the kiosk did not go into its (slow) stop')
+            self.give_back_covered(other['name'], 'lock-2-slowstop')
+        finally:                                # also when the case breaks off half way (review of the join)
+            try:
+                self.pc('slowstop', '0')
+            except Exception as exc:            # noqa: BLE001 - the PC may be gone; the case's own verdict stands
+                self.note(f'the slow-stop drop-in could not be removed: {type(exc).__name__}')
         for _ in range(60):
             time.sleep(1)
             try:
