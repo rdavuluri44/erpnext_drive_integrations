@@ -13,25 +13,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [all, again]
+        part: [today, without, before]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - run: |
           python3 -m venv "$RUNNER_TEMP/page"
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           command -v nginx || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }
-      - run: python3 -u integrations/onlyoffice/faults.py start image
-      - if: matrix.part == 'all'
-        run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/versions_trial.py'
-      - if: matrix.part == 'again'
+      - if: matrix.part == 'before'
+        run: git show 4735266d491838c0930a7146f5e152006158920a:integrations/onlyoffice/editor-wopi.ejs > integrations/onlyoffice/editor-wopi.ejs
+      - if: matrix.part == 'without'
         run: |
-          sed -i 's/^CASES = {$/CASES = {f"opened from the list, round {i}": (clicked, lambda s: fine(s) and s["second"] > 0) for i in range(6)}\nUNUSED = {/' integrations/onlyoffice/versions_trial.py
-          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/versions_trial.py
+          grep -c '^            cloudLine();$' integrations/onlyoffice/editor-wopi.ejs
+          sed -i 's/^            cloudLine();$/            versions = makeVersions();/' integrations/onlyoffice/editor-wopi.ejs
+      - run: python3 -u integrations/onlyoffice/faults.py start image
+      - run: '"$RUNNER_TEMP/page/bin/python" -u two_files.py'
       - if: always()
         run: docker exec editor sh -c 'cat /var/log/onlyoffice/documentserver/docservice/out.log' | grep -E "ERROR|WARN" | cut -c1-500 | tail -30 || true
       - if: always()
