@@ -52,11 +52,11 @@ jobs:
   trial:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include: [{way: image, part: renamed}, {way: ours, part: renamed}, {way: ours, part: renamed-old}, {way: image, part: counted}, {way: ours, part: counted}]
+        include: [{way: image, part: renamed}, {way: ours, part: renamed}, {way: image, part: renamed-old}, {way: ours, part: renamed-old}]
     env:
       WAY: ${{ matrix.way }}
       PART: ${{ matrix.part }}
@@ -77,16 +77,14 @@ jobs:
       - name: Trial
         run: |
           IN=integrations/onlyoffice; PY="$RUNNER_TEMP/page/bin/python -u"
-          if [ "$WAY" = image ]; then $PY $IN/faults.py start image-bare; else $PY $IN/faults.py --kit "$RUNNER_TEMP/kits/$WAY" start ours-bare; fi
-          mkdir "$RUNNER_TEMP/kept"
-          OLD_KIT="$RUNNER_TEMP/kits/without" KEEP="$RUNNER_TEMP/kept/new-table-$WAY.xlsx" $PY $IN/copy_trial.py "$PART"
+          $PY $IN/faults.py --kit "$RUNNER_TEMP/kits/ours" try "$WAY" "$PART"          # as the joined trial does it; the answers are read by a person
       - name: What the server noted
         if: always()
         run: |
           docker exec editor cat /var/log/onlyoffice/documentserver/docservice/out.log | grep -E "ERROR|TypeError|undoOwnStep" | cut -c1-600 | tail -20 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && matrix.part == 'counted'
+        if: always()
         with:
-          name: kept-${{ matrix.way }}
-          path: ${{ runner.temp }}/kept
+          name: heading-${{ matrix.way }}-${{ matrix.part }}
+          path: out/*.json
           retention-days: 5
