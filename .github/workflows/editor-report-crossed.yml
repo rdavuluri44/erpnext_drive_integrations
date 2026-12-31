@@ -1,0 +1,28 @@
+# A script for a report to ONLYOFFICE, tried on their unmodified images (P61). Not for joining.
+name: Editor report trial
+on:
+  push:
+    branches: ['p61/editor-report-crossed']
+permissions:
+  contents: read
+jobs:
+  trial:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['onlyoffice/documentserver:10.0.0.1', 'onlyoffice/4testing-documentserver:10.0.5.68', 'onlyoffice/4testing-documentserver:10.1.0.7']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+          docker run -d -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true ${{ matrix.image }}
+          for i in $(seq 90); do [ "$(curl -s http://localhost:8080/healthcheck)" = true ] && break; sleep 4; done
+          sleep 75
+          "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/report_crossed.py
