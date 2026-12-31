@@ -191,13 +191,14 @@ saves and recovers stuck files.
   Look at the rule once (Conditional formatting, Manage rules) and correct the cell in it.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
-- **A drop-down list goes on offering the cells it was made for** when rows or columns are deleted (P61, register OFFICE-30; ONLYOFFICE's own fault). A list that already offers the wrong cells
+- **A drop-down list goes on offering the cells it was made for** when rows or columns are deleted, or cells are cut (P61, register OFFICE-30; ONLYOFFICE's own fault). A list whose cells each look at another cell (`$C10`) keeps
+  what is right for most of them. A list that already offers the wrong cells
   in a saved file stays wrong: set its source anew.
 - **Undo takes back one's own step, also with colleagues in the file** (owner, 31 December 2026: "build the editor patch"; P61, register OFFICE-24). It finds the place again after the
   colleagues' changes and leaves these alone. When that is not certain, nothing changes, and beside the cell stands for a few seconds "Can't undo this. Someone changed it since." or "Can't undo
   this."; the next Ctrl+Z takes the step before. Rows, columns or cells one has put in stay when a
   colleague has put anything there since: a word, a comment, a link, a colour, a picture; also when a colleague's formula, name or
-  rule elsewhere points into them, and new columns stay once a colleague has filtered on that sheet since. A comment that a colleague has answered stays too. **While a colleague is changing the same cells or rows,** the undo is refused with "Can't undo this."; press Ctrl+Z again a moment later. **When two people change the same cells at the same moment,** the one who came second is refused, with an ordinary step as with an undo. **A very big undo that takes too long is given up:** the editor stops looking, nothing changes, and it says "Can't undo
+  rule elsewhere points into them, and new columns stay once a colleague has filtered on that sheet since. A comment that a colleague has answered stays too. A deleted column or last record of a table does not come back with colleagues in the file. **While a colleague is changing the same cells or rows,** the undo is refused with "Can't undo this."; press Ctrl+Z again a moment later. **When two people change the same cells at the same moment,** the one who came second is refused, with an ordinary step as with an undo. **A very big undo that takes too long is given up:** the editor stops looking, nothing changes, and it says "Can't undo
   this."; put it right by hand. ~~An undo with two people in the file could write over the colleague's cells or do nothing~~ (ONLYOFFICE's own fault).
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
   ONLYOFFICE's error window opens, the document can only be read, and the server's log has a `changesError` line. Open the file again to go on.

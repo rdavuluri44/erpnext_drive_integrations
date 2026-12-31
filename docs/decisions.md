@@ -65,8 +65,10 @@ discussion that led to a decision is not repeated here.
 - **The second of two requests steps back in the browser,** also for ordinary steps. **Alternative, not taken:** compare places on the server; the server's program is not changed by this patch.
 - **The source of a drop-down list is repaired in a patch of its own** (`42-lists-follow.patch`, register OFFICE-30), and the two are released together only. **Why:** it is ONLYOFFICE's fault without any undo, and it can
   be dropped alone when they repair it; without it an undo of lists would sometimes end with a wrong source.
-- **A list whose source is not fixed with `$` keeps the text that is right for most of its cells** (register OFFICE-30): it is written for the first cell, so when that one is deleted it is written for the next one, and
-  when only the cell that the first one looks at goes away it stays. **Why:** following the reference alone turned the whole list into `#REF!`. An undo that can't be certain about such a source is refused.
+- **Each reference in the text of a list or condition is judged alone and written the way most of its cells need it** (register OFFICE-30, with the table of cases). **Why:** one decision for the whole text left `F10<$A$5` on the old
+  cell when row 5 was deleted, because `F10` is not fixed; and following the reference of the first cell alone turned the whole list into `#REF!`. **Alternatives, not taken:** a list for each different text (it would tear lists
+  apart), and the way of ONLYOFFICE's coming release (`#REF!` for all cells as soon as the first one loses its source). An undo that can't be certain about such a source is refused.
+- **Looking for the places of an undo may take 3 seconds** (register OFFICE-24; 1.5 before). **Why:** a right undo after a few seconds is better for people than a refusal. The search itself was made faster too.
 - **An undo that would have to write too many formulas anew is refused before it starts** (register OFFICE-24): more than 20,000, each counted once for each deleted block. **Why:** the page stood still for minutes and
   then refused all the same. The number can go up when deleting many blocks writes fewer notes.
 - **On a site:** server and browsers change together, with no file open, every tab loaded anew. **Way back:** the script of before, in the same way.
