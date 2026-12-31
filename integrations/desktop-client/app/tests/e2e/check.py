@@ -2714,11 +2714,13 @@ def boxes(wc):
 
     def ways(name):
         """Everything that brings the window to the front brings the box."""
+        # A second start and the icon's Open come here from the checks and not from a person's click, so Windows would not let them take the front from another program:
+        # they are tried with the box in front. With another program in front they are for a real PC (docs/guides/desktop-client.md).
         if not check(f"{name}: the box has the keyboard", in_front(), seen()):
             picture("24-box-" + name.replace(" ", "-"))
         left, _, right, bottom = win.rect(wc.window)
         for what, does in {"a click on the window behind it": lambda: win.click(right - 60, bottom - 60), "the same after another program was in front": lambda: (elsewhere_(), win.click(right - 60, bottom - 60)),
-                           "a second start": lambda: (elsewhere_(), subprocess.run([program / "wc.exe"], timeout=30)), "the icon's Open": lambda: main.run("(() => { it.bring() })()"),
+                           "a second start": lambda: subprocess.run([program / "wc.exe"], timeout=30), "the icon's Open": lambda: main.run("(() => { it.bring() })()"),
                            "a notification that is clicked, with the window put away": lambda: (main.run("(() => { it.putAway() })()"), until(wc.away, 5), until(wc.tray, 5), main.run("(() => { it.notice('inbox') })()"), wc.balloon())}.items():
             does()
             check(f"{name}: {what} brings it", in_front(), seen())
