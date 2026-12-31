@@ -258,10 +258,10 @@ def headed(pushed):
     return steps
 
 
-def listed(spelled=None, beside=False, apart=False, style=None, words=('No', 'Name', 'Town'), over=None):
+def listed(spelled=None, beside=False, apart=False, style=None, words=('No', 'Name', 'Town'), over=None, form=None):
     """A table with a free column and free rows before it, and a total row. spelled: what the file says about its heading row; nothing, as Excel does it.
     beside: a second table, `Other`, begins in the very next column. apart: the formula stands on a sheet of its own, `Sums`.
-    style: the table's own; None: the file names none at all, as other programs write it. words: the columns' names. over: cells that hold something else in the file already."""
+    style: the table's own; None: the file names none at all, as other programs write it. words: the columns' names. over: cells that hold something else in the file already. form: the number format of the last heading."""
     book = openpyxl.Workbook()
     s = book.active
     s.title = 'Sheet'
@@ -276,6 +276,8 @@ def listed(spelled=None, beside=False, apart=False, style=None, words=('No', 'Na
     s.add_table(table)
     for cell, value in (over or {}).items():
         s[cell] = value
+    if form:
+        s['D4'].number_format = form
     if apart:
         book.create_sheet('Sums')['A1'] = '=COUNTA(Data[Town])'
     else:
@@ -601,9 +603,10 @@ def shown_at(a):
     return a.f.evaluate("()=>{const x=Asc.editor.getJsApi().GetActiveSheet(),o={};for(const r of ['3','4','5'])for(const c of 'BCDEF')o[c+r]=String(x.GetRange(c+r).GetValue());return o}")
 
 
-def headings(name, do, columns, blank=False, book=listed, **kind):
+def headings(name, do, columns, blank=False, book=listed, names_right=None, **kind):
     """One person. After it: does every heading of the table have a word, on the page and in the saved file, the one its column has in the table? The file is
-    kept, so that Excel itself can be asked. book: writes the made-up workbook; blank: a heading is empty from the beginning, and stays so on the page."""
+    kept, so that Excel itself can be asked. book: writes the made-up workbook; blank: the page may show something else, as an empty heading that
+    was so from the beginning. names_right: what the columns must be called in the file."""
     def steps(ask):
         book(**kind)
         a = Person('A')
@@ -621,12 +624,19 @@ def headings(name, do, columns, blank=False, book=listed, **kind):
         names, cells = [c.name.replace('_x000a_', '\n') for c in data.tableColumns], s[data.ref][0]
         ask('NOTE the table in the file, its columns', (data.ref, names), None)
         ask('so many columns', len(names), columns)
+        if names_right:
+            ask('saved: the columns are called what the headings say', names, names_right)
         ask('saved: the headings in the cells', [c.value for c in cells], names)
         ask(('NOTE ' if blank else '') + 'the headings on the page', [page.get(c.coordinate) for c in cells], names)
         total = [one for row in s.iter_rows() for one in row if str(one.value).startswith('=COUNTA(')]
         ask('saved: the formula beside the table', [one.value for one in total], [f'=COUNTA(Data[{names[-2 if name.endswith("right of the last") else -1]}])' for _ in total])
         values = openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=True)['Sheet']
         ask('saved: what it shows', [str(values[one.coordinate].value) for one in total], ['8' for _ in total])
+        with zipfile.ZipFile(io.BytesIO(t.FILE['data'])) as z:
+            looked = [re.search(r'sourceName="([^"]*)"', z.read(part).decode())[1] for part in z.namelist() if re.fullmatch(r'xl/slicerCaches/[^/]+\.xml', part)]
+        ask('saved: the slicers look at columns that are there', [x for x in looked if x not in names], [])
+        if 'slicers' in name:
+            ask('saved: the slicers', sorted(looked), sorted(names[1:]))
         ask('saved: Excel can open it', refused_by_excel(t.FILE['data']), '')
     return steps
 
@@ -700,6 +710,45 @@ def numbers_pasted(a):
         a.p.wait_for_timeout(2500)
 
 
+def by_macro(second, third):
+    """The table's own list does not hear of a macro. Each heading gets the word the other one has, or had."""
+    return lambda a: a.js(t.MACRO % f"s.GetRange('C4').SetValue('{second}');s.GetRange('D4').SetValue('{third}')")
+
+
+WRITTEN = '()=>Asc.editor.asc_nativeGetFile()'
+
+
+def slicers_in_a_chain(a):
+    """The page itself writes the file twice: the same bytes say that the first time has left everything as it was, slicers and formulas too."""
+    a.at('B5', "()=>{Asc.editor.asc_insertSlicer(['Name','Town'])}")
+    a.p.wait_for_timeout(2000)
+    by_macro('Town', 'Village')(a)
+    first, second = a.f.evaluate(WRITTEN), a.f.evaluate(WRITTEN)
+    return [('the page writes a file', len(first) > 1000, True), ('and once more, byte for byte the same', first == second, True),
+            ('its headings', [shown_at(a)[c] for c in ('B4', 'C4', 'D4')], ['No', 'Town', 'Village']), ('its formula', a.read('Sheet', ['H20'], 'GetFormula'), ['=COUNTA(Data[Town])'])]
+
+
+def write_breaks(ask):
+    """A's page stops halfway in writing a file. Is the page as it was, and does A's next change still reach B?"""
+    listed(style=MEDIUM)
+    a, b = Person('A'), Person('B')
+    t.CLOSED.extend((a, b))
+    a.js(t.MACRO % "s.GetRange('D4').SetValue(2024)")
+    a.p.wait_for_timeout(3000)
+    broke = a.f.evaluate("()=>{const some=Array.prototype.some;let n=0;Array.prototype.some=function(){n++;throw new Error('stopped by the trial')};"
+                         "try{Asc.editor.asc_nativeGetFile();return 'written'}catch(e){return e.message}finally{Array.prototype.some=some}}")
+    ask('the writing was stopped', broke, 'stopped by the trial')
+    ask("A's heading", a.read('Sheet', ['D4']), ['2024'])
+    ask("A's formula", (a.read('Sheet', ['H20'], 'GetFormula'), a.read('Sheet', ['H20'])), (['=COUNTA(Data[Town])'], ['8']))
+    a.type('H2', 'after it')
+    a.p.wait_for_timeout(5000)
+    ask("B gets A's next word", b.read('Sheet', ['H2', 'D4']), ['after it', '2024'])
+    t.saved()
+    s = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))['Sheet']
+    ask('saved: the word, the heading, the column', (s['H2'].value, s['D4'].value, s.tables['Data'].tableColumns[2].name), ('after it', '2024', '2024'))
+    ask('saved: Excel can open it', refused_by_excel(t.FILE['data']), '')
+
+
 def table_for_two(ask):
     """A makes a list headed by a year, a month and an amount a table; what does B see, and what is there after A's Undo and Redo?"""
     range_of_dates()
@@ -757,11 +806,16 @@ TEXTS = {name: headings(name, do, 3, **{'style': MEDIUM, **more}) for name, do, 
     ('a macro writes a number into a heading', lambda a: a.js(t.MACRO % "s.GetRange('D4').SetValue(2024)"), {}),
     ('a macro writes a word into a heading', lambda a: a.js(t.MACRO % "s.GetRange('D4').SetValue('City')"), {}),
     ('a file whose heading is a number, a word typed elsewhere', lambda a: a.type('H2', 'x'), {'words': ('No', '2024', 'Town'), 'over': {'C4': 2024}}),
-    ('a file whose heading has another word than its column, a word typed elsewhere', lambda a: a.type('H2', 'x'), {'words': ('No', 'Person', 'Town'), 'over': {'C4': 'Name'}})]}
+    ('a file whose heading has another word than its column, a word typed elsewhere', lambda a: a.type('H2', 'x'), {'words': ('No', 'Person', 'Town'), 'over': {'C4': 'Name'}}),
+    ('a heading with a text format of its own, a word typed elsewhere', lambda a: a.type('H2', 'x'),
+     {'words': ('No', 'Name', 'City'), 'form': '"Town: "@', 'blank': True, 'names_right': ['No', 'Name', 'City']}),
+    ('two headings changed places by a macro', by_macro('Town', 'Name'), {'names_right': ['No', 'Town', 'Name']}),
+    ('two slicers, a macro gives the headings other words in a chain', slicers_in_a_chain, {'names_right': ['No', 'Town', 'Village']})]}
 TEXTS.update({name: headings(name, do, 3, book=range_of_dates) for name, do in (
     ('a list headed by a year, a month and an amount made a table', made_table),
     ('the same, then a row put in', then_a_row(made_table)))})
 TEXTS['a month typed over a heading, a colleague puts a row in'] = month_for_two
+TEXTS['the writing of a file stops halfway, then a word typed'] = write_breaks
 TEXTS['a list headed by a year, a month and an amount made a table, two people, Undo, Redo'] = table_for_two
 
 

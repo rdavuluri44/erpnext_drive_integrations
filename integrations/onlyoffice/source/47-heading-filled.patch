@@ -1,26 +1,30 @@
 diff --git a/cell/model/Serialize.js b/cell/model/Serialize.js
-index 07aaa66..f04ff0c 100644
+index 07aaa66..1776350 100644
 --- a/cell/model/Serialize.js
 +++ b/cell/model/Serialize.js
-@@ -7852,7 +7852,16 @@
+@@ -7852,7 +7852,19 @@
  				this.Memory.WriteXmlString(this.WriteFileHeader(0, Asc.c_nVersionNoBase64));
  			}
  			AscCommonExcel.executeInR1C1Mode(false, function () {
+-				t.WriteMainTable();
 +				// Changed by Unformat, 2026-12-31: Excel does not open a file in which a table's heading cell is not a text with its column's name
 +				let putBack = [];
-+				!t.isCopyPaste && t.wb.forEach(function (ws) {
-+					let back = ws.autoFilters.headingsForFile();
-+					back && putBack.push(back);
-+				});
- 				t.WriteMainTable();
-+				putBack.forEach(function (back) {
-+					back();
-+				});
++				try {
++					!t.isCopyPaste && t.wb.forEach(function (ws) {
++						let back = ws.autoFilters.headingsForFile();
++						back && putBack.push(back);
++					});
++					t.WriteMainTable();
++				} finally {
++					while (putBack.length) {
++						putBack.pop()();
++					}
++				}
  			});
              pptx_content_writer._End();
  			if (noBase64) {
 diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
-index b92b5b0..81c3209 100644
+index b92b5b0..04ba9b8 100644
 --- a/cell/model/autofilters.js
 +++ b/cell/model/autofilters.js
 @@ -958,6 +958,17 @@
@@ -33,7 +37,7 @@ index b92b5b0..81c3209 100644
 +						for (let col = filterRange.c1; styleName && !addNameColumn && !tablePart && !isTurnOffHistory && col <= filterRange.c2; col++) {
 +							let cell = worksheet.getCell3(filterRange.r1, col);
 +							let shown = cell.getValueWithFormat();
-+							if (shown !== "" && shown !== cell.getValueWithoutFormat()) {
++							if (shown !== "" && !t._isCellText(cell) && shown !== cell.getValueWithoutFormat()) {
 +								shownHeadings.push({cell: cell, shown: shown});
 +							}
 +						}
@@ -72,14 +76,17 @@ index b92b5b0..81c3209 100644
  									}
  									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
  									newVal = generateName;
-@@ -5735,6 +5748,86 @@
+@@ -5735,6 +5748,143 @@
  				return res;
  			},
  
 +			// Added by Unformat, 2026-12-31: a heading is the text itself. Read as if it were typed, "Jan-26" becomes the number of a day and "5%" becomes 0.05:
 +			// another word than the column's name, and Excel does not open the file
++			_isCellText: function (cell) {
++				return !cell.isFormula() && cell.getType() === CellValueType.String;
++			},
 +			_setCellText: function (cell, text) {
-+				if (!cell.isFormula() && cell.getType() === CellValueType.String && cell.getValueWithFormat() === text) {
++				if (this._isCellText(cell) && cell.getValueWithoutFormat() === text) {
 +					return;
 +				}
 +				if (text === "") {
@@ -92,74 +99,128 @@ index b92b5b0..81c3209 100644
 +				cell.setValueData(new AscCommonExcel.UndoRedoData_CellValueData(null, value));
 +			},
 +
-+			// Added by Unformat, 2026-12-31: for the time a file is written, every heading cell is a text and its column has that name: the text the cell
-+			// shows, or the column's name where the cell is empty or another column has that text. The function given back puts everything as it was
++			// Added by Unformat, 2026-12-31: which names the columns of a table must have in a file, or null when they and the heading cells are right already.
++			// A column is called what its heading says: a text as it is (without what a format adds), a number, a date or a formula as it shows. An empty
++			// heading, or one that says the same as another, gets the column's name, or that with a number
++			_getNamesForFile: function (table) {
++				let names = [], says = [], used = {}, isRight = true;
++				let columns = table.TableColumns;
++				if (!columns || !table.isHeaderRow()) {
++					return null;
++				}
++				let take = function (index, name) {
++					if (names[index] === undefined && name && name.length < AscCommon.c_oAscMaxTableColumnTextLength && !used[" " + name.toLowerCase()]) {
++						names[index] = name;
++						used[" " + name.toLowerCase()] = true;
++					}
++				};
++				for (let i = 0; i < columns.length; i++) {
++					let cell = this.worksheet.getCell3(table.Ref.r1, table.Ref.c1 + i);
++					let name = columns[i].getTableColumnName() || "";
++					let isText = this._isCellText(cell);
++					says[i] = isText ? cell.getValueWithoutFormat() : cell.getValueWithFormat();
++					if (isText && says[i] !== "" && (says[i] === name || says[i] === name.replace(/_x000d_/gi, "\r"))) {
++						take(i, name);
++					}
++					isRight = isRight && names[i] !== undefined;
++				}
++				if (isRight) {
++					return null;
++				}
++				for (let i = 0; i < columns.length; i++) {
++					take(i, says[i]);
++				}
++				for (let i = 0; i < columns.length; i++) {
++					let name = columns[i].getTableColumnName() || says[i] || this._getColumnName();
++					take(i, name);
++					name = name.substring(0, 200);
++					for (let k = 2; names[i] === undefined; k++) {
++						take(i, name + k);
++					}
++				}
++				return names;
++			},
++
++			// Added by Unformat, 2026-12-31: for the time a file is written, every heading cell is a text and its column has that name. Formulas and slicers that
++			// name the column go along. The function given back puts everything as it was
 +			headingsForFile: function () {
-+				let t = this, ws = this.worksheet, cells = [], tables = [];
-+				let plain = function (name) {
-+					return name.replace(/_x000d_/gi, "\r");
++				let t = this, ws = this.worksheet, cells = [], columns = [], slicers = [], tables = [];
++				let quietly = function (work) {
++					History.TurnOff();
++					try {
++						work();
++					} finally {
++						History.TurnOn();
++					}
++				};
++				let tell = function () {
++					tables.forEach(function (name) {
++						ws.handlers.trigger("changeColumnTablePart", name);
++					});
++				};
++				let putBack = function () {
++					quietly(function () {
++						columns.forEach(function (one) {
++							one.column.setTableColumnName(one.from);
++						});
++						tell();
++						slicers.forEach(function (one) {
++							one.slicer.setTableColName(one.to, one.from);
++							one.slicer.setCaption(one.caption);
++						});
++						cells.forEach(function (one) {
++							one.before ? one.cell.setValueData(one.before) : one.cell.setValue("");
++						});
++					});
 +				};
 +				this.forEachTables(function (table) {
-+					let columns = table.TableColumns, renamed = [];
-+					for (let i = 0; table.isHeaderRow() && columns && i < columns.length; i++) {
++					let names = t._getNamesForFile(table);
++					for (let i = 0; names && i < names.length; i++) {
++						let column = table.TableColumns[i], from = column.getTableColumnName(), to = names[i];
 +						let cell = ws.getCell3(table.Ref.r1, table.Ref.c1 + i);
-+						let name = columns[i].getTableColumnName() || "";
-+						let shown = cell.getValueWithFormat();
-+						let isText = !cell.isFormula() && cell.getType() === CellValueType.String;
-+						if (isText && (shown === name || shown === plain(name))) {
++						cells.push({cell: cell, text: to.replace(/_x000d_/gi, "\r"), before: cell.getValueData()});
++						if (from === to) {
 +							continue;
 +						}
-+						if (shown !== name && shown !== "" && shown.length < AscCommon.c_oAscMaxTableColumnTextLength && !columns.some(function (column, j) {
-+							return j !== i && column.getTableColumnName(true) === shown.toLowerCase();
-+						})) {
-+							renamed.push({column: columns[i], from: name, to: shown});
-+							columns[i].setTableColumnName(shown);
-+							name = shown;
++						columns.push({column: column, from: from, to: to});
++						ws.workbook.forEach(function (sheet) {
++							(sheet.getSlicersByTableColName(table.DisplayName, from) || []).forEach(function (slicer) {
++								slicers.push({slicer: slicer, caption: slicer.caption, from: from, to: to});
++							});
++						});
++						if (tables.indexOf(table.DisplayName) < 0) {
++							tables.push(table.DisplayName);
 +						}
-+						if (name !== "") {
-+							cells.push({cell: cell, text: name, before: cell.getValueData()});
-+						}
-+					}
-+					if (renamed.length) {
-+						tables.push({name: table.DisplayName, renamed: renamed});
 +					}
 +				});
 +				if (!cells.length) {
 +					return null;
 +				}
-+				let tell = function (table, back) {
-+					ws.handlers.trigger("changeColumnTablePart", table.name);
-+					table.renamed.forEach(function (one) {
-+						ws.changeTableColName(table.name, back ? one.to : one.from, back ? one.from : one.to);
-+					});
-+				};
-+				History.TurnOff();
-+				tables.forEach(function (table) {
-+					tell(table, false);
-+				});
-+				cells.forEach(function (one) {
-+					t._setCellText(one.cell, plain(one.text));
-+				});
-+				History.TurnOn();
-+				return function () {
-+					History.TurnOff();
-+					tables.forEach(function (table) {
-+						table.renamed.forEach(function (one) {
-+							one.column.setTableColumnName(one.from);
++				try {
++					quietly(function () {
++						columns.forEach(function (one) {
++							one.column.setTableColumnName(one.to);
 +						});
-+						tell(table, true);
++						tell();
++						slicers.forEach(function (one) {
++							one.slicer.setTableColName(one.from, one.to);
++						});
++						cells.forEach(function (one) {
++							t._setCellText(one.cell, one.text);
++						});
 +					});
-+					cells.forEach(function (one) {
-+						one.before ? one.cell.setValueData(one.before) : one.cell.setValue("");
-+					});
-+					History.TurnOn();
-+				};
++				} catch (e) {
++					// the file is written all the same, as it would have been
++					putBack();
++					return null;
++				}
++				return putBack;
 +			},
 +
  			//TODO remove strikethrough
  			_setColorStyleTable: function (range, options, isOpenFilter, isSetVal, isSetTotalRowType) {
  				var worksheet = this.worksheet;
-@@ -5754,7 +5847,9 @@
+@@ -5754,7 +5904,9 @@
  					totalsRowCount = options.TotalsRowCount;
  				}
  
@@ -170,7 +231,7 @@ index b92b5b0..81c3209 100644
  					//fill column names
  					if (true !== isOpenFilter && isSetVal && !bRedoChanges) {
  						if ((headerRowCount > 0 || totalsRowCount > 0) && options.TableColumns) {
-@@ -5763,16 +5858,14 @@
+@@ -5763,16 +5915,14 @@
  								var num = ncol - bbox.c1;
  								var tableColumn = options.TableColumns[num];
  								if (null != tableColumn && null != tableColumn.getTableColumnName() && headerRowCount > 0) {
@@ -189,7 +250,7 @@ index b92b5b0..81c3209 100644
  									}
  
  									var formula = tableColumn.getTotalRowFormula(options);
-@@ -5790,6 +5883,9 @@
+@@ -5790,6 +5940,9 @@
  						}
  					}
  
