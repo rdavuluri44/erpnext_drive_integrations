@@ -69,11 +69,16 @@ def ask(method, path, body=None, token=None):
     """(status, answer) of the chat server."""
     request = urllib.request.Request(SYNAPSE + path, None if body is None else json.dumps(body).encode(), method=method,
                                      headers={'Content-Type': 'application/json', **({'Authorization': 'Bearer ' + token} if token else {})})
-    try:
-        with urllib.request.urlopen(request, timeout=30) as answer:
-            return answer.status, json.loads(answer.read() or b'{}')
-    except urllib.error.HTTPError as error:
-        return error.code, json.loads(error.read() or b'{}')
+    for _ in range(5):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as answer:
+                return answer.status, json.loads(answer.read() or b'{}')
+        except urllib.error.HTTPError as error:
+            said = error.code, json.loads(error.read() or b'{}')
+        if said[0] != 429:      # asked too fast: it says how long to wait
+            break
+        time.sleep(said[1].get('retry_after_ms', 1000) / 1000 + 0.2)
+    return said
 
 
 def until(test, seconds, step=0.5):
