@@ -84,7 +84,7 @@ def book(kind='address', table=False):
         b.defined_names['Fifth'] = DefinedName('Fifth', attr_text="'%s'!$A$5" % SHEETS[0])
         b.active['H3'] = '=Fifth*10'
         for r in range(2, rows + 2):
-            b.active['G%d' % r] = '=A%d*2' % r
+            b.active['G%d' % r] = '=A%d*2' % (r + 1)        # each points to the next record
     else:
         for s in b:
             for r in range(28):
@@ -106,6 +106,7 @@ class Person:
     def __init__(self, who):
         self.who, self.errors = who, []
         self.p = browser.new_context(viewport={'width': 1500, 'height': 1400}, permissions=['clipboard-read', 'clipboard-write']).new_page()
+        self.p.add_init_script('Object.defineProperty(navigator,"clipboard",{get:()=>undefined})')   # so the editor uses the events, see clip
         self.p.on('pageerror', lambda e: self.errors.append(str(e)[:200]))
         self.said = []                                                       # what the editor notes when it refuses an undo
         self.p.on('websocket', lambda s: s.on('framesent', self.note))
@@ -150,6 +151,14 @@ class Person:
         self.js("""(what)=>{Asc.editor.asc_enableKeyEvents(true);if(what!=='paste')window.held=new DataTransfer();
             document.dispatchEvent(new ClipboardEvent(what,{clipboardData:window.held,bubbles:true,cancelable:true}))}""", what)
         self.p.wait_for_timeout(700)
+        self.agree()
+
+    def agree(self):
+        """The editor asks before it writes over cells that hold something."""
+        button = self.f.locator('.asc-window.alert button.primary')
+        if button.count() and button.first.is_visible():
+            button.first.click()
+            self.p.wait_for_timeout(300)
 
     def drag(self, where, to, sheet=0, copy=True):
         """The selection pulled by its upper border to another place: moved, or with Ctrl copied."""
@@ -173,7 +182,8 @@ class Person:
         self.p.mouse.up()
         if copy:
             self.p.keyboard.up('Control')
-        self.p.wait_for_timeout(300)
+        self.p.wait_for_timeout(400)
+        self.agree()
 
     def undo(self):
         self.js('()=>{Asc.editor.asc_Undo()}')
@@ -278,7 +288,7 @@ def cases(part):
                 (' | errors %s' % a.errors[:2] if a.errors else '') + (' | the editor noted %s' % a.said if a.said else '')), flush=True)
         except Exception as e:
             bad += 1
-            print('WRONG %s, %d in the file\n      could not go on: %s' % (title, people, str(e)[:300]), flush=True)
+            print('WRONG %s, %d in the file\n      could not go on: %s; saved: %r' % (title, people, str(e)[:300], (FILE['saved'] or b'')[:80]), flush=True)
         if not FILE['saved']:
             a.close()
             if b:
@@ -429,6 +439,15 @@ def cases(part):
         print('      5,000 rows, two people, ms until the undo was there (sort, 12,000 cells emptied, one row):', took, flush=True)
         return took
     if part == 'attached':
+        def crossed(a, b, wait):
+            a.call('12:12', delete('delrow'))
+            wait()
+            b.call('F8', delete('up'))
+            wait()
+            middle = a.read()
+            a.undo()
+            return middle
+
         def kept(first, second=None):
             def steps(a, b, wait):
                 before = a.attached()
@@ -450,6 +469,7 @@ def cases(part):
 
         def fits(s, e, m):
             return m and s[0][:24] == e[0][:24]
+        case('row 12 deleted, B takes F8 out of its column, undo', 2, crossed, lambda s, e, m: e == m)      # no place is right for all columns: refused
         for people in (2, 1):
             case('two rows above deleted, undo', people, kept(lambda a: a.call('5:6', delete('delrow'))), fits, kind='attached')
             case('two rows above put in, undo', people, kept(lambda a: a.call('5:6', insert('insrow'))), fits, kind='attached')
@@ -475,6 +495,12 @@ def cases(part):
              lambda s, e, m: e[0][0][7] == '36' and e[0][1][7] == '300', 'A1:C10', kind='towns')
         case('typed over a formula, B deletes another sheet row, undo', 2, in_table(lambda a: a.type('H2', 'x'), lambda b: b.call('7:7', delete('delrow')), False),
              lambda s, e, m: e[0][0][7] == '30' and e[0][1][7] == '300', 'A1:C8', kind='towns')
+        case('two sheet rows deleted, B deletes another, undo', 2, in_table(lambda a: a.call('4:5', delete('delrow')), lambda b: b.call('6:6', delete('delrow')), view=False),
+             lambda s, e, m: records(e) == '1 2 3 4 5 6 8' and [e[0][r][6] for r in range(1, 8)] == ['4', '6', '8', '10', '12', '#REF!', '0']
+             and [e[0][r][7] for r in range(3)] == ['29', '300', '40'], 'A1:C8', kind='towns')
+        case('two sheet rows deleted, B puts in a row above, undo', 2, in_table(lambda a: a.call('4:5', delete('delrow')), lambda b: b.call('2:2', insert('insrow')), view=False),
+             lambda s, e, m: records(e) == '- 1 2 3 4 5 6 7 8' and [e[0][r][6] for r in range(2, 10)] == ['4', '6', '8', '10', '12', '14', '16', '0']
+             and [e[0][0][7], e[0][2][7], e[0][3][7]] == ['36', '300', '40'], 'A1:C10', kind='towns')
         case('5,000 rows', 2, large, lambda s, e, m: max(m) < 20000, kind='large')
         print('%d wrong' % bad)
         return bad

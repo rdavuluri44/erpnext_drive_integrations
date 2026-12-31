@@ -15,11 +15,17 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        way: [built, joined]                       # this repair alone; and together with the others, as it will be used
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: The spreadsheet script from the source at the tag, with the repairs
+        env:
+          WAY: ${{ matrix.way }}
         run: |
           git clone -q --depth 1 --branch v10.0.0.169 https://github.com/ONLYOFFICE/sdkjs.git "$RUNNER_TEMP/sdkjs"
           [[ "$(git -C "$RUNNER_TEMP/sdkjs" rev-parse HEAD)" == 3679e0375a* ]]
@@ -27,11 +33,18 @@ jobs:
           npm install --silent --ignore-scripts google-closure-compiler-java@20240317.0.0
           export COMPILER_JAR="$PWD/node_modules/google-closure-compiler-java/compiler.jar"
           cd "$GITHUB_WORKSPACE"
-          time python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" integrations/onlyoffice/source/*.patch
+          mkdir "$RUNNER_TEMP/patches"; cp integrations/onlyoffice/source/40-undo-own-step.patch "$RUNNER_TEMP/patches"
+          if [ "$WAY" = joined ]; then
+            for side in a:20-filters-kept a:30-headings-stay a:50-own-rules b:10-filter-follows b:15-hidden-rows-stay; do
+              git fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "p61/editor-patch-${side%%:*}"; echo "${side#*:} at $(git rev-parse FETCH_HEAD)"
+              git show "FETCH_HEAD:integrations/onlyoffice/source/${side#*:}.patch" > "$RUNNER_TEMP/patches/${side#*:}.patch"
+            done
+          fi
+          time python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" "$RUNNER_TEMP"/patches/*.patch
           ls -l "$RUNNER_TEMP/built"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: cell-built
+          name: cell-${{ matrix.way }}
           path: ${{ runner.temp }}/built
           retention-days: 5
   trial:
@@ -42,9 +55,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [built]
-        part: [cases, tables, attached, '1', '2']
+        way: [joined]
+        part: [cases, tables, attached, '1', '2', '3', '4']
         include:
+          - way: built
+            part: cases
+          - way: built
+            part: tables
           - way: image
             part: cases
           - way: image
@@ -54,10 +71,11 @@ jobs:
         with:
           persist-credentials: false
       - name: The built files
-        if: matrix.way == 'built'
+        if: matrix.way != 'image'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n cell-built -D "$RUNNER_TEMP/built"
+          WAY: ${{ matrix.way }}
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "cell-$WAY" -D "$RUNNER_TEMP/built"
       - name: A browser, and a library that writes the made-up workbook
         run: |
           python3 -m venv "$RUNNER_TEMP/page"
@@ -70,7 +88,7 @@ jobs:
         run: |
           IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
           mkdir -p "$RUNNER_TEMP/built"
-          START="python3 /opt/cloud/build_cell.py put /opt/built || exit 9"; [ "$WAY" = built ] || START=true
+          START="python3 /opt/cloud/build_cell.py put /opt/built || exit 9"; [ "$WAY" != image ] || START=true
           docker run -d --name editor -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true --entrypoint /bin/sh \
             -v "$PWD/integrations/onlyoffice/source/build_cell.py:/opt/cloud/build_cell.py:ro" -v "$RUNNER_TEMP/built:/opt/built:ro" \
             "$IMAGE" -c "$START; exec /app/ds/run-document-server.sh"
