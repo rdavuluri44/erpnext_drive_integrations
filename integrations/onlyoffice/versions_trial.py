@@ -48,7 +48,8 @@ http {
  ssl_certificate %(w)s/cert.pem; ssl_certificate_key %(w)s/key.pem;
  proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $up;
  proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Host $host;
- server { listen 443 ssl; server_name drive.example.com; location = %(at)s { alias %(w)s/workspace.js; } location / { proxy_pass http://127.0.0.1:9200; } }
+ server { listen 443 ssl; server_name erp.example.com; root %(w)s/desk; }
+ server { listen 443 ssl; server_name drive.example.com; proxy_hide_header X-Frame-Options; location = %(at)s { alias %(w)s/workspace.js; } location / { proxy_pass http://127.0.0.1:9200; } }
  server { listen 443 ssl; server_name office.example.com; location / { proxy_pass http://127.0.0.1:8080; } }
 }
 """
@@ -73,10 +74,17 @@ class Site:
         self.ocis.chmod(0o755)
         run('sudo', 'tee', '-a', '/etc/hosts', input='127.0.0.1 erp.example.com drive.example.com office.example.com\n')
         run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=example.com', '-addext',
-            'subjectAltName=DNS:drive.example.com,DNS:office.example.com', '-keyout', str(WORK / 'key.pem'), '-out', str(WORK / 'cert.pem'))
+            'subjectAltName=DNS:erp.example.com,DNS:drive.example.com,DNS:office.example.com', '-keyout', str(WORK / 'key.pem'), '-out', str(WORK / 'cert.pem'))
         (WORK / 'nginx.conf').write_text(NGINX % {'w': WORK, 'at': SCRIPT_AT})
         (WORK / 'workspace.js').write_bytes((ROOT / 'integrations/drive/workspace.js').read_bytes())
-        run('chmod', '755', str(WORK))
+        # The Desk's page comes from this computer too: Chrome lets no page without an address of its own show one from here in a frame
+        from tests import test_desk_windows_client as wc
+        (WORK / 'desk').mkdir()
+        for name in PEOPLE:
+            page = wc.render(wc.APPS)
+            assert '"drive": ["asha"]' in page
+            (WORK / f'desk/{name}.html').write_text(page.replace('"drive": ["asha"]', f'"drive": ["{name}"]'), encoding='utf-8')
+        run('chmod', '-R', 'a+rX', str(WORK))
         run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'))
         config = ROOT / 'integrations/drive/config'
         web = json.loads((config / 'web-with-picker.json').read_text())
@@ -167,7 +175,8 @@ class Person:
         self.page = self.context.new_page()
         self.context.on('page', lambda p: self.windows.append(p.url or 'a window'))
         self.page.on('response', lambda r: self.copies.append(r.status) if r.request.method == 'COPY' else None)
-        steps, html = [], wc.render(wc.APPS).replace('"drive": ["asha"]', '"drive": ["%s"]' % name)
+        steps, self.failed = [], []
+        self.page.on('requestfailed', lambda r: self.failed.append(f'{r.url[:90]}: {r.failure}') if r.is_navigation_request() else None)
 
         def desk_answers(route):
             url = route.request.url
@@ -178,7 +187,7 @@ class Person:
                     steps.pop().abort()
                 return route.fulfill(status=200, content_type='text/html; charset=utf-8', body=wc.ANSWER_PAGE)
             if '/place_holder' in url:
-                return route.fulfill(status=200, content_type='text/html; charset=utf-8', body=html)
+                return route.continue_(url=f'{DESK}/{name}.html')
             if '/api/' in url:
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps({'message': wc.HOME if 'inbox.home' in url else {'items': []}}))
             return route.fulfill(status=404, body='')
@@ -203,7 +212,7 @@ class Person:
             except Exception:
                 pass
             if time.time() > end:
-                raise RuntimeError(f'{what}; frames: ' + str([f.url[:140] for f in self.page.frames]))
+                raise RuntimeError(f'{what}; frames: ' + str([f.url[:140] for f in self.page.frames]) + '; refused: ' + str(self.failed[-4:]))
             self.rest(.3)
 
     def open(self, ident):
