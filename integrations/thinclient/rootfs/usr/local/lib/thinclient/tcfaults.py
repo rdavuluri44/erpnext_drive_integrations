@@ -29,6 +29,7 @@ Written with AI assistance (Claude).
 """
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -50,6 +51,8 @@ PARTS = ('screen', 'desk', 'editor', 'drive', 'mail', 'chat', 'documents', 'brow
          'update', 'network', 'node', 'graphics', 'program', 'unknown')
 MODES = ('work', 'personal', 'none')
 HANGS = ('screen_frozen', 'page_hung')          # all that Personal may send
+# start_failed means "did not start": no kiosk within START_WAIT is one way this thin client notices it, a refused start
+# (REFUSED_CODES, at the next good start) another.
 SERIOUS = ('screen_frozen', 'program_crashed', 'start_failed', 'sign_in_failed', 'update_failed')
 ALLOWED = {'serious': (6, 30), 'other': (6, 30), 'website': (2, 6)}     # reports an hour and a day, as the ERP counts
 ORDER = ('serious', 'other', 'website')         # sent first, dropped last
@@ -81,10 +84,15 @@ EVENTS = frozenset((
     'other', 'program_started', 'program_ended', 'signed_in', 'signed_out', 'sign_in_failed', 'page_answers',
     'page_crashed', 'network_lost', 'network_back', 'node_ended', 'helper_crashed', 'graphics_crashed',
     'graphics_hang', 'memory_low', 'memory_killed', 'disk_error', 'usb_plugged', 'usb_unplugged', 'display_changed',
-    'slept', 'woke', 'update_failed',
+    'slept', 'woke', 'update_failed', 'refused_start_line', 'refused_check',
 ))
-# What the kiosk's helper may say (thinclient-consent-host, from the consent extension's watch of its own pages).
-FROM_KIOSK = ('beat', 'hung', 'back', 'crashed', 'box', 'sign_in', 'personal')   # 'personal': root only
+# A refused start (owner, 31 December 2026): the start-up image's note begins with one of these words; thinclient-stick's
+# good mark, at the next good start, asks for one report with it (start_failed, part start, the code in `log` at s 0).
+# Nothing else of the note comes here: it is written on a partition anybody can write.
+REFUSED_CODES = ('refused_start_line', 'refused_check')
+# What the kiosk's helper may say (thinclient-consent-host, from the consent extension's watch of its own pages);
+# 'personal' and 'refused' are taken from root only.
+FROM_KIOSK = ('beat', 'hung', 'back', 'crashed', 'box', 'sign_in', 'personal', 'refused')
 KIOSK_PARTS = ('desk', 'editor', 'sign_in', 'start')
 
 
@@ -135,7 +143,21 @@ def from_kiosk(msg):
         out['n'] = msg['n']
     if what == 'beat' and type(msg.get('pid')) is int and 0 < msg['pid'] <= NUMBER_MOST:
         out['pid'] = msg['pid']
+    if what == 'refused':       # thinclient-stick good (root): a refused start before this one, its code and time
+        if msg.get('code') not in REFUSED_CODES:
+            return None
+        out['code'] = msg['code']
+        if type(msg.get('at')) in (int, float) and math.isfinite(msg['at']):
+            out['at'] = float(msg['at'])
     return out
+
+
+def refused_at(at, now):
+    """The time of a refused start's report: the note's own time when it is plausible (not ahead of `now`, not older than
+    7 days: the ERP refuses an older report, too_old), else `now`, the good start's."""
+    if type(at) in (int, float) and math.isfinite(at) and now - WEEK <= at <= now:
+        return float(at)
+    return float(now)
 
 
 
@@ -530,7 +552,8 @@ class Faults:
     this start."""
 
     def __init__(self, store, version, origin, name, mode=None, memory=None, sign=None, ticket=None, post_fn=None,
-                 clock=time.time, mono=time.monotonic, uptime=None, write=None, read=None, synced=None):
+                 clock=time.time, mono=time.monotonic, uptime=None, write=None, read=None, synced=None,
+                 write_synced=None):
         self.store, self.version = store, version if isinstance(version, str) and VERSION.match(version) else 'unknown'
         self.origin, self.name = origin, name
         self.mode = mode or (lambda: 'none')
@@ -541,6 +564,7 @@ class Faults:
         self.clock, self.mono = clock, mono
         self.uptime = uptime or (lambda: 0)
         self.write = write or _write
+        self.write_synced = write_synced or (lambda path, text: _write(path, text, sync=True))
         self.read = read or _read
         self.lock = threading.RLock()
         self.events = deque()      # (mono, code, n)
@@ -651,28 +675,50 @@ class Faults:
                 if memory:
                     report['mem'] = memory
             self.last[key] = {'mono': now_mono, 'id': report['id'], 'again': 0}
-            self.queue.append(report)
-            same = [r for r in self.queue if r['kind'] == kind and r['part'] == part]
-            if len(same) > SAME_KEPT:      # one fault over days: its oldest goes, the other kinds keep their places
-                self.queue.remove(same[0])
-            if len(self.queue) > KEPT:     # too many wait: the oldest of the least serious class goes
-                least = next(c for c in reversed(ORDER) if any(kind_class(r['kind'], r['part']) == c for r in self.queue))
-                self.queue.remove(next(r for r in self.queue if kind_class(r['kind'], r['part']) == least))
+            self._add(report)
             self._keep()
         self.soon()
         return report['id']
 
-    def _keep(self, soon=True):
-        """The queue to the stick. A repeat (soon=False) is written at most once in SAVE_EVERY (save_late)."""
+    def _add(self, report):
+        self.queue.append(report)
+        kind, part = report['kind'], report['part']
+        same = [r for r in self.queue if r['kind'] == kind and r['part'] == part]
+        if len(same) > SAME_KEPT:      # one fault over days: its oldest goes, the other kinds keep their places
+            self.queue.remove(same[0])
+        if len(self.queue) > KEPT:     # too many wait: the oldest of the least serious class goes
+            least = next(c for c in reversed(ORDER) if any(kind_class(r['kind'], r['part']) == c for r in self.queue))
+            self.queue.remove(next(r for r in self.queue if kind_class(r['kind'], r['part']) == least))
+
+    def refused(self, code, at=None):
+        """One report of a refused start before this one (owner, 31 December 2026): start_failed, part start, mode none,
+        up_s 0, and only `code` (one of REFUSED_CODES) in its log, at s 0. `at`: the note's own time (refused_at).
+        True only once the queue holding it is written and synced (write_synced), so the note may go."""
+        if code not in REFUSED_CODES:
+            return False
+        with self.lock:
+            report = {'v': 1, 'id': secrets.token_hex(16), 'client': CLIENT, 'version': self.version,
+                      'at': refused_at(at, self.clock()), 'kind': 'start_failed', 'part': 'start', 'mode': 'none',
+                      'again': 0, 'up_s': 0, 'log': [{'s': 0, 'e': code}]}
+            self._add(report)
+            kept = self._keep(sync=True)
+        self.soon()
+        return kept and any(r['id'] == report['id'] for r in self.queue)
+
+    def _keep(self, soon=True, sync=False):
+        """The queue to the stick. A repeat (soon=False) is written at most once in SAVE_EVERY (save_late). sync: written
+        and synced (write_synced). True when it was written."""
         now = self.mono()
         if not soon and self.saved_at is not None and now - self.saved_at < SAVE_EVERY:
             self.unsaved = True
-            return
+            return False
         self.saved_at, self.unsaved = now, False
         try:
-            self.write(self.store, json.dumps({'queue': self.queue, 'sent': self.sent}, separators=(',', ':')))
+            (self.write_synced if sync else self.write)(
+                self.store, json.dumps({'queue': self.queue, 'sent': self.sent}, separators=(',', ':')))
         except OSError:
-            pass      # a full or missing disk: it is sent all the same, or lost
+            return False      # a full or missing disk: it is sent all the same, or lost
+        return True
 
     def save_late(self):
         """What a repeat changed, once SAVE_EVERY has passed since the last write."""
@@ -864,12 +910,22 @@ def _read(path):
         return ''
 
 
-def _write(path, text):
+def _write(path, text, sync=False):
+    """Written whole, then moved in place. sync: the file and its folder are synced too (a power cut after it keeps it)."""
     os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
     fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, 'w', encoding='utf-8') as handle:
         handle.write(text)
+        if sync:
+            handle.flush()
+            os.fsync(handle.fileno())
     os.replace(path + '.new', path)
+    if sync:
+        folder = os.open(os.path.dirname(path), os.O_RDONLY)
+        try:
+            os.fsync(folder)
+        finally:
+            os.close(folder)
 
 
 # ---------- the PC ----------

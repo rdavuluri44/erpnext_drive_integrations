@@ -16492,9 +16492,22 @@ check themselves in keep their existing workflows.
 - **Security:** anybody can write the stick's boot partition, so the note is foreign text: only `thinclient-stick
   good` reads it, it is never run or shown on the screen, and a note that is not one printable line of at most 512
   characters is not read and is deleted.
-- **Not covered:** no note when TC_EFI cannot be mounted; a start that hangs, or a stick whose start part is not found.
-  Not built yet: a fault report to the ERP for it (the fault report's form has no place for a line of text).
-- **Where:** guide `docs/guides/thin-clients.md` ("A refused start"); code
-  `integrations/thinclient/rootfs/usr/lib/live/boot/0031-thinclient-verify` (`Tc_stop`, `Tc_note`, `Tc_efi_mount`),
-  `integrations/thinclient/rootfs/usr/local/sbin/thinclient-stick` (`refused_note`, `refused_read`, called from
-  `good`); tests `tests/test_thinclient_verify.py`, `tests/test_thinclient_stick.py`. AI-assisted by Claude Code.
+- **The fault report** (agreed with the ERP's side on 31 December 2026, which adds the two codes to its events): the
+  note begins with a fixed code, `refused_start_line` (an unsafe start option) or `refused_check` (neither version
+  passed). At the next good start the good mark gives only that code (an exact match of the first word) and the note's
+  time to `thinclient-faults` (root only), which queues one report `start_failed`, part `start`, with the code alone in
+  its log, and answers once that queue on TC_DATA is written and synced; only then is the note deleted. One a start.
+  The time is the note's own when it is not ahead and not older than 7 days (the ERP refuses older ones), else now.
+  It goes like every report: with the start's session key when the ERP counts it, so with nobody signed in; else it
+  waits for a ticket; on not_known it stays queued. **Alternative:** a text field in the report (set aside: whatever
+  stands on a stick would reach the administrators' page). `start_failed` now means "did not start", no kiosk within
+  3 minutes being one way to notice it.
+- **Not covered:** no note when TC_EFI cannot be mounted; a start that hangs, or a stick whose start part is not found;
+  a PC without TC_DATA keeps the note (its reports are in memory only).
+- **Where:** guide `docs/guides/thin-clients.md` ("A refused start", and the kinds table), `docs/guides/fault-logs.md`
+  (section 4, section 6); code `integrations/thinclient/rootfs/usr/lib/live/boot/0031-thinclient-verify` (`Tc_stop`,
+  `Tc_note`, `Tc_efi_mount`), `integrations/thinclient/rootfs/usr/local/sbin/thinclient-stick` (`refused_note`,
+  `refused_read`, `refused_code`, `faults_tell`, called from `good`), `rootfs/usr/local/lib/thinclient/tcfaults.py`
+  (`REFUSED_CODES`, `refused_at`, `Faults.refused`), `rootfs/usr/local/sbin/thinclient-faults` (`Service.refused`);
+  tests `tests/test_thinclient_verify.py`, `tests/test_thinclient_stick.py`, `tests/test_thinclient_faults.py`, the
+  copy `tests/fixtures/fault_logs_events.json`. AI-assisted by Claude Code.

@@ -112,8 +112,10 @@ Tc_efi_mount ()
 
 # The refusal's technical reason, for the administrator (owner, 31 December 2026): one line beside the boot state, the
 # stick's EFI/debian/start-refused.txt (an office desktop: TC_DATA/start-refused.txt), overwritten each time, at most
-# 512 printable ASCII characters. Only "thinclient-stick good" reads it, at the next good start (it logs it and deletes
-# it); nothing in the start reads it. A stick whose TC_EFI cannot be mounted gets no note.
+# 512 printable ASCII characters. Its first word is a fixed code when the refusal has one (refused_start_line,
+# refused_check), then the reason. Only "thinclient-stick good" reads it, at the next good start: it logs the line, sends
+# a fault report with the code alone, and deletes it; nothing in the start reads it. A stick whose TC_EFI cannot be
+# mounted gets no note.
 Tc_note ()
 {
 	_TC_LINE=$(printf '%s' "${1}" | tr '\t\n\r' '   ' | tr -cd '\040-\176' | head -c 512)
@@ -129,13 +131,14 @@ Tc_note ()
 	sync
 }
 
-# A refused start (owner, 31 December 2026): the screen shows only the one text below; the reason goes to the log and
-# the note; the PC switches itself off after two minutes.
+# A refused start (owner, 31 December 2026): the screen shows only the one text below; the code word ($1, may be empty)
+# and the reason ($2) go to the log and the note; the PC switches itself off after two minutes.
 Tc_stop ()
 {
 	Tc_screen_free
-	Tc_log "Start refused: ${1}"
-	Tc_note "${1}"
+	_TC_WHY="${1:+${1} }${2}"
+	Tc_log "Start refused: ${_TC_WHY}"
+	Tc_note "${_TC_WHY}"
 	printf '\033[2J\033[H' > /dev/console
 	echo "This PC did not start and will switch off. Turn it on again. If it happens again, ask your administrator." > /dev/console
 	sleep 120
@@ -208,7 +211,7 @@ Verify_checksums ()
 		_TC_DIR="${_TC_MEDIUM}"
 		_TC_IMAGE="${_TC_MEDIUM}/live/filesystem.squashfs"
 	fi
-	_TC_UNSAFE=$(Tc_unsafe_options) && Tc_stop "The start line asks for a system from elsewhere (${_TC_UNSAFE})."
+	_TC_UNSAFE=$(Tc_unsafe_options) && Tc_stop refused_start_line "The start line asks for a system from elsewhere (${_TC_UNSAFE})."
 	_TC_RELEASE=''
 	Tc_release && _TC_RELEASE=release
 	mkdir -p /tmp/tc-verify-gpg
@@ -235,7 +238,7 @@ Verify_checksums ()
 		_TC_OTHER_IMAGE="${_TC_OTHER_DIR}/filesystem.squashfs"
 	else
 		mkdir -p /run/tc-other
-		Tc_efi_mount || Tc_stop "The stick's boot partition was not found."
+		Tc_efi_mount || Tc_stop "" "The stick's boot partition was not found."
 		_TC_ENV=/run/tc-efi/EFI/debian/grubenv
 		_TC_OTHER=B; [ "${_TC_SLOT}" = B ] && _TC_OTHER=A
 		mount -o ro "$(Tc_own_or_label "TC_${_TC_OTHER}")" /run/tc-other 2>/dev/null
@@ -256,7 +259,7 @@ Verify_checksums ()
 		echo "Starting the other version on this stick ($(cut -d ' ' -f 2 /run/thinclient-verify-other))." > /dev/console
 	else
 		sync
-		Tc_stop "Neither version on this stick passed its check. Slot ${_TC_SLOT}: ${_TC_OUT}. Slot ${_TC_OTHER}: $(head -c 200 /run/thinclient-verify-other 2>/dev/null)."
+		Tc_stop refused_check "Neither version on this stick passed its check. Slot ${_TC_SLOT}: ${_TC_OUT}. Slot ${_TC_OTHER}: $(head -c 200 /run/thinclient-verify-other 2>/dev/null)."
 	fi
 	sync
 	umount /run/tc-efi /run/tc-other 2>/dev/null

@@ -1177,5 +1177,139 @@ class Helpers(unittest.TestCase):
         self.assertLess(text.index('faults_tell(False)'), text.index('self.window.end_personal()'))
 
 
+class RefusedStart(Base):
+    """A refused start before this one (owner, 31 December 2026): thinclient-stick's good mark gives the note's code
+    word and time, and one report start_failed, part start, goes with the code alone in its log."""
+
+    def test_the_word_from_root_carries_a_known_code_and_a_time_only(self):
+        self.assertEqual(tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_check', 'at': 5, 'text': PRIVATE[0]}),
+                         {'what': 'refused', 'code': 'refused_check', 'at': 5.0})
+        self.assertEqual(tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_start_line'}),
+                         {'what': 'refused', 'code': 'refused_start_line'})
+        for bad in ({'what': 'refused'}, {'what': 'refused', 'code': 'other'}, {'what': 'refused', 'code': PRIVATE[0]},
+                    {'what': 'refused', 'code': 'refused_check '}, {'what': 'refused', 'code': ['refused_check']}):
+            self.assertIsNone(tcfaults.from_kiosk(bad), bad)
+        for at in ('5', None, float('nan'), float('inf'), True):
+            self.assertNotIn('at', tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_check', 'at': at}), at)
+        self.assertEqual(tcfaults.REFUSED_CODES, ('refused_start_line', 'refused_check'))
+        self.assertLessEqual(set(tcfaults.REFUSED_CODES), set(tcfaults.EVENTS))
+        text = (LIB / 'tcfaults.py').read_text(encoding='utf-8')
+        self.assertIn('start_failed means "did not start"', text)
+
+    def test_one_report_with_the_code_alone_written_and_synced(self):
+        synced = []
+        f = self.faults(write_synced=lambda path, text: synced.append((path, json.loads(text))))
+        at = self.wall.now - 3600
+        self.assertTrue(f.refused('refused_check', at))
+        self.assertEqual(len(synced), 1, 'the queue is written and synced before the answer')
+        (report,) = synced[0][1]['queue']
+        self.assertEqual({k: v for k, v in report.items() if k != 'id'},
+                         {'v': 1, 'client': 'thin', 'version': '20261229-abc1234', 'at': at, 'kind': 'start_failed',
+                          'part': 'start', 'mode': 'none', 'again': 0, 'up_s': 0,
+                          'log': [{'s': 0, 'e': 'refused_check'}]})
+        self.assertFalse(f.refused('not_a_code', at))
+        self.assertEqual(f.waiting, 1)
+
+    def test_the_reports_time_is_the_notes_when_plausible_else_now(self):
+        now = self.wall.now
+        for at, want in ((now - 60, now - 60), (now - 7 * 86400, now - 7 * 86400), (now + 60, now),
+                         (now - 7 * 86400 - 1, now), (None, now), (float('nan'), now), ('x', now)):
+            with self.subTest(at=at):
+                self.assertEqual(tcfaults.refused_at(at, now), want)
+        f = self.faults(write_synced=lambda path, text: None)
+        f.refused('refused_start_line', now + 3600)
+        self.assertEqual(f.queue[-1]['at'], now)
+
+    def test_a_queue_that_is_not_written_says_no(self):
+        def broken(path, text):
+            raise OSError('disk full')
+        f = self.faults(write_synced=broken)
+        self.assertFalse(f.refused('refused_check', self.wall.now))
+
+    def test_the_real_writer_syncs_and_the_report_is_read_back(self):
+        store = self.dir / 'faults' / 'reports.json'
+        with mock.patch.object(tcfaults.os, 'fsync', wraps=os.fsync) as fsync:
+            self.assertTrue(self.faults(store=store).refused('refused_start_line', self.wall.now - 10))
+        self.assertEqual(fsync.call_count, 2, 'the file and its folder')
+        again = self.faults(store=store)
+        self.assertEqual(again.queue[0]['log'], [{'s': 0, 'e': 'refused_start_line'}])
+        self.assertEqual(again.queue[0]['kind'], 'start_failed')
+
+    def test_it_goes_signed_with_the_pcs_own_key_without_a_ticket(self):
+        ticket = mock.Mock(return_value=None)
+        f = self.faults(ticket=ticket, write_synced=lambda path, text: None)
+        f.refused('refused_check', self.wall.now - 5)
+        self.drain(f)
+        (origin, body), = self.net.bodies
+        self.assertEqual(set(body), {'report', 'key', 'signature'})
+        ticket.assert_not_called()
+        sent = json.loads(body['report'])
+        self.assertEqual((sent['kind'], sent['part'], sent['log']), ('start_failed', 'start',
+                                                                     [{'s': 0, 'e': 'refused_check'}]))
+        self.assertEqual(f.waiting, 0)
+
+    def test_it_stays_queued_on_not_known_and_without_a_key_that_counts(self):
+        f = self.faults(write_synced=lambda path, text: None)
+        self.net.answers = [(403, 'not_known')]
+        f.refused('refused_check', self.wall.now - 5)
+        self.assertEqual(f.send_one(), tcfaults.HOUR)
+        self.assertEqual(f.waiting, 1)
+        nobody = self.faults(sign=False, store=self.dir / 'other.json', write_synced=lambda path, text: None)
+        nobody.refused('refused_check', self.wall.now - 5)
+        self.assertGreater(nobody.send_one(), 0)       # no key that counts and nobody signed in: it waits
+        self.assertEqual(nobody.waiting, 1)
+
+
+class RefusedStartService(unittest.TestCase):
+    def setUp(self):
+        self.script = load('thinclient_faults_refused', RFS / 'usr/local/sbin/thinclient-faults')
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def service(self, on_disk=True, taken=True):
+        svc = self.script.Service.__new__(self.script.Service)
+        svc.version, svc.mark_path, svc.mark, svc.later = '20261229-abc1234', str(self.dir / 'start.json'), {}, []
+        svc.mode, svc.lock, svc.word_at, svc.on_disk = 'none', threading.Lock(), None, on_disk
+        svc.box, svc.stalls = tcfaults.Box(), tcfaults.Stalls()
+        svc.faults = mock.Mock()
+        svc.faults.refused.return_value = taken
+        return svc
+
+    def test_only_root_asks_and_one_report_a_start(self):
+        svc = self.service()
+        self.assertFalse(svc.kiosk({'what': 'refused', 'code': 'refused_check', 'at': 1.0}, 9, uid=1000))
+        svc.faults.refused.assert_not_called()
+        self.assertTrue(svc.kiosk({'what': 'refused', 'code': 'refused_check', 'at': 1.0}, 9, uid=0))
+        svc.faults.refused.assert_called_once_with('refused_check', 1.0)
+        self.assertTrue(json.loads((self.dir / 'start.json').read_text())['refused'])
+        self.assertTrue(svc.kiosk({'what': 'refused', 'code': 'refused_start_line'}, 9, uid=0))   # already: the note may go
+        svc.faults.refused.assert_called_once()
+
+    def test_no_yes_while_the_queue_is_in_memory_or_not_written(self):
+        svc = self.service(on_disk=False)
+        self.assertFalse(svc.kiosk({'what': 'refused', 'code': 'refused_check'}, 9, uid=0))
+        svc.faults.refused.assert_not_called()
+        svc = self.service(taken=False)
+        self.assertFalse(svc.kiosk({'what': 'refused', 'code': 'refused_check'}, 9, uid=0))
+        self.assertNotIn('refused', svc.mark)
+
+    def test_the_mark_keeps_it_through_a_restart_of_the_service_in_the_same_start(self):
+        (self.dir / 'start.json').write_text(json.dumps({'boot': 'B1', 'refused': True, 'up': True}))
+        with mock.patch.object(self.script, 'boot_id', return_value='B1'):
+            svc = self.service()
+            svc.begin()
+        self.assertTrue(svc.mark['refused'])
+        with mock.patch.object(self.script, 'boot_id', return_value='B2'):
+            svc = self.service()
+            svc.begin()
+        self.assertFalse(svc.mark.get('refused'))
+
+    def test_the_socket_answers_only_when_taken(self):
+        text = (RFS / 'usr/local/sbin/thinclient-faults').read_text(encoding='utf-8')
+        self.assertIn("if uid not in (0, kiosk_uid):", text)
+        self.assertIn("elif what == 'refused' and uid == 0:", text)
+        self.assertIn("conn.sendall(b'1')", text)
+
+
 if __name__ == '__main__':
     unittest.main()

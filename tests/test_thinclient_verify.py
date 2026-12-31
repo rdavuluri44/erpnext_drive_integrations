@@ -297,21 +297,21 @@ class StartUpImage(unittest.TestCase):
         self.assertIn(CLEAR, self.last_console)
         self.assertEqual(self.screen_after_clear(), STOP_TEXT + '\n')
         # the reason goes to the log (and a serial console, where the test rounds wait for it)
-        self.assertTrue(any(o.startswith('<5>thinclient-verify: Start refused: Neither version on this stick passed '
-                                         'its check.') for o in out), out)
+        self.assertTrue(any(o.startswith('<5>thinclient-verify: Start refused: refused_check Neither version on this '
+                                         'stick passed its check.') for o in out), out)
 
     @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
     def test_the_reason_of_a_refused_start_goes_into_a_note_beside_the_boot_state(self):
         line = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B tc_slot=A'
         self.run_check(line, bad=('live', 'live-b'))
         note = (self.last_medium / 'start-refused.txt').read_bytes()
-        self.assertEqual(note, b'Neither version on this stick passed its check. Slot A: refused file. Slot B: '
-                               b'refused file.')
+        self.assertEqual(note, b'refused_check Neither version on this stick passed its check. Slot A: refused '
+                               b'file. Slot B: refused file.')
         self.assertNotIn('refused file', self.screen_after_clear())
         # an unsafe start option is refused at once: its reason goes into the note, not onto the screen
         self.run_check(line, env={'MODULE': 'evil'})
         note = (self.last_medium / 'start-refused.txt').read_text(encoding='ascii')
-        self.assertEqual(note, 'The start line asks for a system from elsewhere (module=evil).')
+        self.assertEqual(note, 'refused_start_line The start line asks for a system from elsewhere (module=evil).')
         self.assertEqual(self.screen_after_clear(), STOP_TEXT + '\n')
         self.assertNotIn('module=evil', self.screen_after_clear())
 
@@ -324,6 +324,29 @@ class StartUpImage(unittest.TestCase):
         script = 'mount () { return 1; }; sync () { :; }; . "$1"; _TC_ROUTE=desktop; _TC_MEDIUM="$2"; Tc_note "$3"'
         subprocess.run([SH, '-c', script, 'sh', str(LIVE_STEP), str(root), reason], check=True, capture_output=True)
         return (root / 'start-refused.txt').read_bytes()
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_the_note_begins_with_the_refusals_code_word_when_it_has_one(self):
+        # owner, 31 December 2026: refused_start_line or refused_check, then the reason; a refusal without a code
+        # (the boot partition not found, when a second mount of it works) writes the reason alone
+        text = LIVE_STEP.read_text(encoding='utf-8')
+        self.assertIn('Tc_stop refused_start_line "The start line asks', text)
+        self.assertIn('Tc_stop refused_check "Neither version', text)
+        self.assertIn('Tc_stop "" "The stick\'s boot partition was not found."', text)
+        for code, reason, want in (('refused_check', 'why', b'refused_check why'), ('', 'why', b'why')):
+            with self.subTest(code=code):
+                root = Path(tempfile.mkdtemp())
+                self.addCleanup(shutil.rmtree, root)
+                script = ('mount () { return 1; }; sync () { :; }; sleep () { :; }; poweroff () { exit 0; }; '
+                          '. "$1"; _TC_ROUTE=desktop; _TC_MEDIUM="$2"; Tc_stop "$3" "$4"')
+                step = root / 'step'
+                (root / 'cmdline').write_text('boot=live\n', encoding='utf-8')
+                step.write_text(LIVE_STEP.read_text(encoding='utf-8').replace('> /dev/console', f'>> {root}/console')
+                                .replace('$(cat /proc/cmdline)', f'$(command cat {root}/cmdline)')
+                                .replace('> /dev/kmsg', f'>> {root}/kmsg'), encoding='utf-8', newline='\n')
+                subprocess.run([SH, '-c', script, 'sh', str(step), str(root), code, reason], check=True,
+                               capture_output=True)
+                self.assertEqual((root / 'start-refused.txt').read_bytes(), want)
 
     @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
     def test_the_note_is_one_cleaned_line_of_at_most_512_printable_characters_overwritten_each_time(self):
@@ -399,12 +422,12 @@ class StartUpImage(unittest.TestCase):
     def test_a_stick_keeps_the_note_on_its_efi_part_and_none_when_that_cannot_be_mounted(self):
         out, note = self.run_stick(efi_mounts=True)
         self.assertIn('POWEROFF', out)
-        self.assertEqual(note, b'Neither version on this stick passed its check. Slot A: refused file. Slot B: '
-                               b'refused file.')
+        self.assertEqual(note, b'refused_check Neither version on this stick passed its check. Slot A: refused '
+                               b'file. Slot B: refused file.')
         self.assertEqual(self.screen_after_clear(), STOP_TEXT + '\n')
         out, note = self.run_stick(efi_mounts=True, env={'MODULE': 'evil'})
         self.assertIn('POWEROFF', out)
-        self.assertEqual(note, b'The start line asks for a system from elsewhere (module=evil).')
+        self.assertEqual(note, b'refused_start_line The start line asks for a system from elsewhere (module=evil).')
         # the known gap (owner, 31 December 2026): TC_EFI cannot be mounted, so no note; the screen is the same
         out, note = self.run_stick(efi_mounts=False)
         self.assertIn('POWEROFF', out)

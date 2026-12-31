@@ -867,18 +867,30 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   - **The reason** goes to the kernel log (and a serial console named on the start line) and into a note for the
     administrator: one line beside the boot state, `EFI/debian/start-refused.txt` on the stick's TC_EFI (an office
     desktop: `TC_DATA/start-refused.txt`), overwritten each time. The start-up image cleans the line itself: tabs and
-    line ends become spaces, anything that is not printable ASCII is dropped, and it is cut at 512 characters.
-  - **At the next good start** `thinclient-stick good` logs the line ("a start before this one was refused: ...") and
-    deletes the note. An administrator can also read it with the stick plugged into another PC.
+    line ends become spaces, anything that is not printable ASCII is dropped, and it is cut at 512 characters. Its
+    first word is a fixed code: `refused_start_line` (an unsafe start option) or `refused_check` (neither version
+    passed its check); a refusal without one (the boot partition not found, when a second try mounts it after all)
+    writes the reason alone.
+  - **At the next good start** `thinclient-stick good` logs the line ("a start before this one was refused: ...") and,
+    when its first word is exactly one of the two codes, asks `thinclient-faults` (root only, on its socket) for one
+    fault report to the ERP: `start_failed`, part `start`, mode `none`, and the code alone in its log (at 0 seconds).
+    Its time is the note's own (the file's time) when that is not ahead of the PC's clock and not older than 7 days
+    (the ERP refuses an older report), else the time of this good start. The service answers only once the report is
+    in its queue on TC_DATA, written and synced; only then is the note deleted, so a power cut in between loses
+    nothing. A report that is not taken (the service not running, or its queue in memory only on a PC without
+    TC_DATA) leaves the note for the next good start. One such report a start, however many good marks run. The
+    report goes by itself like every fault report: signed with this start's session key when the ERP counts it (a TPM
+    proof, or an approval), so with nobody signed in; without such a key it waits for a Work session's ticket; on
+    `403 not_known` it stays queued. A note without a code, or one that is not read, is logged (or not) and deleted,
+    and nothing is sent. An administrator can also read the note with the stick plugged into another PC.
   - **The note is foreign text:** anybody with the stick can write its boot partition. So only `thinclient-stick
     good` reads it, nothing in the start does; a note that is not one line of 1 to 512 printable ASCII characters, or
     is a link or not a plain file, is not read (a line in the log says so) and is deleted all the same; it is never run
-    and never shown on the screen.
+    and never shown on the screen. No word, number or length of it reaches the report or the service: only one of the
+    two fixed codes, found by an exact match of its first word. Somebody who writes a note can so make one report "did
+    not start" with one of those two codes, at most once a start, under the PC's own name.
   - **Not covered:** a stick whose TC_EFI cannot be mounted gets no note (the screen is the same); a start that hangs
     completely, or a stick whose start part is not found, never reaches the check.
-  - **Not built yet:** a fault report to the ERP (P198) for a refused start. The fault report's form carries fixed
-    codes only, with no place for a line of text, so how the note goes there waits for a decision; until then the log
-    line is the record.
   - The fall-back screens before a restart into the other slot ("Going back to the version before.", "Starting the
     other version on this stick (...)") are not changed.
 - **Only the listed system starts, and a release stick needs its list** (P221, owner, 12 December 2026: "go 1", after
@@ -7189,7 +7201,7 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 | `graphics_crashed` | Chromium's GPU process exited or hung (its own line), the kernel's GPU hang or reset lines, sway's renderer lost | `graphics` |
 | `helper_crashed` | Chromium's network service crashed or a child process did not start; one of our services that run all the time failed, unasked (`tcfaults.HELPERS`) | `program`; `node` for the private network's |
 | `out_of_memory` | the kernel's out-of-memory killer took a process of the Desk's or the Web app's unit (its line names the unit) | `desk`; `browser`; `program` for another unit |
-| `start_failed` | the start before never showed the kiosk (no beat; not a PC that only hosts desks) within 3 minutes | `start` |
+| `start_failed` | "did not start": the start before never showed the kiosk (no beat; not a PC that only hosts desks) within 3 minutes; or a start before this one was refused by the image check (31 December 2026; see "A refused start"): one report at this start's good mark, its log only the code `refused_start_line` or `refused_check` | `start` |
 | `sign_in_failed` | a sign-in came back to the sign-in gateway's empty 400 more than three times in a minute in one tab, so the restart of P252 gave up | `sign_in` |
 | `update_failed` | the start before had written a new version for this start, and this start runs another one; once for each version | `update` |
 | `network_drops` | the default route went 5 times within 30 minutes | `network` |

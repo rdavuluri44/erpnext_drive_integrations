@@ -5,8 +5,11 @@ import importlib.util
 import io
 import json
 import os
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -150,6 +153,94 @@ class Stick(unittest.TestCase):
         self.assertIn('is not read', err.getvalue())
         self.assertFalse(os.path.lexists(note))
         self.assertTrue(target.exists(), 'only the link is deleted')
+
+    def told(self, data, answer=True, mtime=None):
+        """good() with a note and a stand-in for the faults service: (its calls, stdout, stderr, note still there)."""
+        note = self.parts['TC_EFI'] / 'EFI/debian/start-refused.txt'
+        note.write_bytes(data)
+        if mtime is not None:
+            os.utime(note, (mtime, mtime))
+        calls = []
+
+        def tell(code, at, path=None):
+            calls.append((code, at))
+            return answer
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(self.mod, 'faults_tell', tell), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            self.mod.good()
+        return calls, out.getvalue(), err.getvalue(), note.exists()
+
+    def test_a_notes_code_word_goes_to_one_fault_report_and_then_the_note_is_deleted(self):
+        # owner, 31 December 2026: the report holds the code alone; the reason goes to the log only
+        when = time.time() - 600
+        calls, out, _, there = self.told(b'refused_check Neither version on this stick passed its check. Slot A: '
+                                         b'refused file. Slot B: refused file.', mtime=when)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], 'refused_check')
+        self.assertAlmostEqual(calls[0][1], when, delta=2)    # the note's own time
+        self.assertIn('Neither version on this stick passed its check', out)
+        self.assertIn('the fault report of the refused start is queued (refused_check)', out)
+        self.assertFalse(there)
+        calls, _, _, there = self.told(b'refused_start_line The start line asks for a system from elsewhere '
+                                       b'(module=evil).')
+        self.assertEqual([c for c, _ in calls], ['refused_start_line'])
+        self.assertFalse(there)
+
+    def test_a_note_whose_report_was_not_taken_stays_for_the_next_good_start(self):
+        calls, _, err, there = self.told(b'refused_check why', answer=False)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('the note stays for the next good start', err)
+        self.assertTrue(there)
+        self.assertEqual(self.mod.read_state(str(self.state))['slot'], 'A', 'the good mark as always')
+
+    def test_only_an_exact_first_word_counts_as_a_code(self):
+        for data in (b'refused_checkX why', b'Refused_check why', b' refused_check why', b'why refused_check',
+                     b'refused_check\twhy', b'refused_start_lines why', b'other why', b'x' * 600, b'refused_check'
+                     b'\x00'):
+            with self.subTest(data=data[:24]):
+                calls, _, _, there = self.told(data)
+                self.assertEqual(calls, [], 'nothing is sent')
+                self.assertFalse(there)
+        calls, _, _, _ = self.told(b'refused_check')     # the code alone is a note too
+        self.assertEqual([c for c, _ in calls], ['refused_check'])
+
+    def test_the_reports_time_is_the_good_starts_when_the_notes_is_not_plausible(self):
+        for mtime in (time.time() + 86400, time.time() - 8 * 86400):
+            with self.subTest(mtime=mtime):
+                before = time.time()
+                calls, _, _, _ = self.told(b'refused_check why', mtime=mtime)
+                self.assertGreaterEqual(calls[0][1], before - 1)
+                self.assertLessEqual(calls[0][1], time.time() + 1)
+
+    @unittest.skipIf(os.name == 'nt', 'a Unix socket')
+    def test_the_socket_message_holds_the_code_and_the_time_only(self):
+        sock_path = self.root / 'f.sock'
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(sock_path))
+        server.listen(1)
+        self.addCleanup(server.close)
+        got = []
+
+        def serve():
+            conn, _ = server.accept()
+            with conn:
+                data = b''
+                while not data.endswith(b'\n'):
+                    data += conn.recv(4096)
+                got.append(json.loads(data))
+                conn.sendall(b'1')
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        self.assertTrue(self.mod.faults_tell('refused_check', 1234.5, path=str(sock_path)))
+        worker.join(5)
+        self.assertEqual(got, [{'what': 'refused', 'code': 'refused_check', 'at': 1234.5}])
+        self.assertFalse(self.mod.faults_tell('refused_check', 1.0, path=str(self.root / 'none.sock')))
+        # and the note's words never reach it: good() gives only refused_code's word and refused_at's time
+        text = HELPER.read_text(encoding='utf-8')
+        note = text[text.index('\ndef refused_note('):text.index('\ndef gave_way_line(')]
+        self.assertIn('faults_tell(code, tcfaults.refused_at(mtime,', note)
+        self.assertEqual(note.count('faults_tell('), 1)
 
     def test_only_the_good_mark_reads_the_note(self):
         text = HELPER.read_text(encoding='utf-8')

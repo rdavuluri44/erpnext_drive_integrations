@@ -107,7 +107,11 @@ of the reporting itself is never reported. 120 calls a minute for each address.
   `tech.py` carried unchanged as `tctech.py`. It reads the journal of each start (the kernel, systemd and the browsers' own lines), asks
   sway and the Desk's beat, and keeps the reports on the stick's data partition; the consent extension asks the page in front every 5
   seconds whether it answers. Signed with the start's session key, or with the Work session's ticket. Its kinds and parts, and what it
-  does not cover: [thin clients](thin-clients.md), "Fault reports to the ERP, the thin client's part".
+  does not cover: [thin clients](thin-clients.md), "Fault reports to the ERP, the thin client's part". A start the image check refused
+  (31 December 2026) is sent at the next good start: `thinclient-stick good` reads the note the start-up image left on the stick and gives
+  only its code word (`refused_start_line` or `refused_check`, an exact match) and its time to `thinclient-faults` (root only, on its
+  socket), which queues one `start_failed`, part `start`, with that code in its log, writes and syncs the queue, and only then lets the
+  note be deleted; one such report a start ([thin clients](thin-clients.md), "A refused start").
 
 | Setting (Phone App Settings) | Default | Range |
 |:--|:--|:--|
@@ -138,6 +142,8 @@ The switch is `cloud_features.fault_logs` in the site configuration (on unless i
 - **Two boxes right after each other** count as one, so the five minutes run on from the first.
 - **A technical line that is not on the list** does not come. A new driver or browser version may word a sentence anew; then it is missing until it is added to `tech.py`, on both sides.
 - **While 20 new serious problems a day** have been opened by several PCs together, a new one waits. "Too many reports" tells it.
+- **A note on a thin client's stick** can be written by anybody who has the stick. At most it makes one report "did not start" a start, with
+  one of the two fixed codes, under that PC's name; no word of the note is sent.
 - **A PC that was never approved** cannot tell that it does not start. It asks for its approval, and that is seen.
 - **A Windows client whose own program hangs for good** tells it at its next start, as "closed by itself". One that a person ends in the task manager looks the same.
 - **A Windows client that never starts** cannot send: its key is in the node, which the program starts.

@@ -32,7 +32,11 @@ What it watches (each a code or a number, never a line of our own log, a text, a
 - a box: open for 5 minutes, then a click (only the pointer's buttons, of devices without letter keys, only while such
   a box is open; looked at again 2 seconds later, so the click that answered it does not count): box_waits;
 - the start before this one (its mark on TC_DATA): it never showed the kiosk in 3 minutes (start_failed), or it had
-  written a new version for this start and this start runs another (update_failed, once for each version).
+  written a new version for this start and this start runs another (update_failed, once for each version);
+- a refused start before this one (owner, 31 December 2026): thinclient-stick's good mark (root, on the same socket)
+  gives the code word of the start-up image's note and its time, never a word of the note: one report start_failed,
+  part start, the code in its log. Its one-byte answer comes only once the report is in the queue on TC_DATA, written
+  and synced, so the good mark deletes the note only then; one such report a start (the mark keeps it).
 
 Personal (Guest): only that it hung; nothing is noted while it runs, and what was noted is forgotten at its end
 (tcfaults.Faults.personal). thinclient-profile-ctl tells this service (root, on the same socket) before Personal's
@@ -221,6 +225,7 @@ def boottime():
 class Service:
     def __init__(self):
         self.folder = folder()
+        self.on_disk = os.path.ismount(DATA)   # the queue on TC_DATA (a refused start's note may go once it is there)
         self.version = tcfaults.running_version()
         self.faults = tcfaults.Faults(os.path.join(self.folder, QUEUE), self.version, origin, tcproof.node_device,
                                       mode=self._mode, memory=tcfaults.memory, sign=sign, ticket=ticket,
@@ -256,7 +261,8 @@ class Service:
                          'began': before['began'] if type(before.get('began')) in (int, float) else now,
                          'seen': before['seen'] if type(before.get('seen')) in (int, float) else now,
                          'up': before.get('up') is True,
-                         'offered': before['offered'] if isinstance(before.get('offered'), str) else ''}
+                         'offered': before['offered'] if isinstance(before.get('offered'), str) else '',
+                         'refused': before.get('refused') is True}
             log('the service started again within this start: nothing of the start before is reported again')
         else:
             for kind, part, version, at in tcfaults.after_start(before, self.version, told):
@@ -435,7 +441,27 @@ class Service:
         elif what == 'personal' and uid == 0:    # thinclient-profile-ctl (root): before Personal opens, and its end
             self.set_mode('personal' if msg['on'] else 'none', now)
             return True
+        elif what == 'refused' and uid == 0:     # thinclient-stick good (root): a refused start before this one
+            return self.refused(msg['code'], msg.get('at'))
         return False
+
+    def refused(self, code, at=None):
+        """One report of a refused start in this start. True (the note may go) once it is in the queue on TC_DATA,
+        written and synced, or when this start has made it already; False while the queue is in memory only."""
+        with self.lock:
+            if self.mark.get('refused'):
+                log('a refused start was reported already in this start')
+                return True
+            if not self.on_disk:
+                log('a refused start is not reported: the reports are kept in memory only (no TC_DATA)')
+                return False
+            if not self.faults.refused(code, at):
+                log('a refused start is not reported: its report was not written')
+                return False
+            self.mark['refused'] = True
+            self.keep_mark()
+            log(f'the start before was refused: {code}')
+            return True
 
     def web(self, msg):
         """A word of the Web window's extension: its page in front hangs, answers again, or is gone. While Personal
