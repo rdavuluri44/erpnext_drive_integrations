@@ -175,6 +175,9 @@ saves and recovers stuck files.
 - **A saved workbook opens in Excel, also after OK with everything ticked in a view** (P61, register OFFICE-27, 31 December 2026). A file saved before this repair can make Excel offer a repair that loses formats and
   pivot tables: don't take it; open the file here, type into a cell, wait until it is saved and download it again.
   Two views of a sheet never have one name, for the same reason (31 December 2026): a name that is taken, also in other capitals, gets a number behind it, "View1 (2)", as a copy does, and a name over 127 characters is cut. No message says so.
+- **A coloured rule goes along with the cell it looks at** (P61, register OFFICE-28, 31 December 2026): rows, columns or cells put in or deleted, cells cut and pasted, a sheet renamed. When a row is put in or deleted in the middle of a rule that compares
+  each row with another one (`=A2=A3`), the few rows at that spot can look at the wrong row: Excel cuts the rule in two there, we don't. Before, the colour could be
+  wrong after the file was opened again. **A file already saved with a wrong rule can't be mended by us:** look at the rule once (Conditional formatting, Manage rules) and correct the cell in it.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
 - **A drop-down list goes on offering the cells it was made for** when rows or columns are deleted, or cells are cut (P61, register OFFICE-30; ONLYOFFICE's own fault). A list whose cells each look at another cell (`$C10`) keeps
@@ -257,7 +260,7 @@ saves and recovers stuck files.
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
 | The source of a drop-down list | `integrations/onlyoffice/source/42-lists-follow.patch`; tried by `integrations/onlyoffice/lock_trial.py sources` |
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py` and `lock_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
-| Upstream register | OFFICE-1 to OFFICE-29 |
+| Upstream register | OFFICE-1 to OFFICE-34 |
 
 **Settings:**
 

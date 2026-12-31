@@ -3982,7 +3982,7 @@ on the pinned image 26 November 2026).
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
 - **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27),
-  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `44-sign-stays` (OFFICE-34), `45-rules-follow` (OFFICE-28), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
   a revision without them, built without that patch, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
@@ -4061,6 +4061,33 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name); the report about the column without a filter is ready, not posted yet.
   **To retire:** yes, when a release passes the part `excel` by itself.
 
+### OFFICE-28 A coloured rule's formula goes along when cells move (31 December 2026; re-apply)
+
+- **What and why:** a rule of conditional formatting that looks at a cell (`$C$5`) kept that text when cells moved. On the screen the colour went along, but the rule's own window, the saved file and the
+  file opened again still had the old cell: the colour was gone or wrong for the next person who opened it. No undo and no second person is needed.
+- **Cause (ONLYOFFICE's own):** the parsed formula of a rule is told when cells move, its text is not (`CConditionalFormattingFormulaParent.onFormulaEvent` leaves out `ChangeFormula`; a validation
+  does take it). A rule that was never evaluated (no colour, a sheet nobody has open) was not told at all, and nor was the value of a scale, a bar or a set of icons in the file.
+- **How:** `integrations/onlyoffice/source/45-rules-follow.patch`. The formulas of a rule listen from the moment the rule is on a sheet until it is taken off, and what they become is kept as their
+  text: formula rules, "between", scales, bars and icons with a formula. Top, bottom and average rules hold none.
+- **The cell it looks at is deleted:** `#REF!`, as in a validation; undo brings the formula back.
+- **A relative formula** (`A2=A3` for A2 to A100) keeps one text for the whole rule. When cells move under a part of it only, the text is written for the way of looking that more than half of the cells have afterwards. Without such
+  a majority the rule follows for its first cell, exactly as the untouched editor does on the screen. Compared over 140,000 random moves: in those without a majority that text is right for more cells than one
+  left unchanged (about 59 against 50 in 100), and ours was never right for fewer cells than the untouched editor's.
+  **Known limit:** Excel cuts the rule in two there; ours is wrong for the few cells at the edge: with a row put in at 3, A2 and A3; two rows at 50, A49 to A51. Compared with what Excel LTSC 2021 saves, nine cases.
+  Cells cut and pasted over a side of what a few rows look at cut that side off for these rows only, as in a cell's formula; the rule keeps what most rows look at.
+- **A rule with several places** loses the one whose cells are deleted; ONLYOFFICE left it, over the cells that came there.
+- **Also put right on the way:** a copied sheet shared its rules with the first one, so a row put in on one moved the rules of both. Each has its own now.
+- **The change record keeps its bytes;** each person's editor shifts the formula by itself. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
+- **Undo (OFFICE-24):** a deleted rule, or a rule's old formula, is no longer brought back when cells have moved since: it would point to the wrong cell. The undo is refused.
+- **Limits:** a file already saved with the wrong cell cannot be mended by us: it does not say which cell was meant. A rule made by one person at the very moment another one moves cells is not covered, as with a validation.
+  Where no way of looking has a majority (few rows, or every row cut to another length), the rule is right for a part of its cells only: look at it then. The same at the very edge of the sheet, where an area
+  goes round to the other end and no text can say it. When two people move cells at the same instant, their pages can choose differently until the file is opened again.
+  A page that still runs the older script keeps a place of the rule whose cells are deleted until it opens the file again.
+  When a part of a rule's cells is pasted over, ONLYOFFICE makes the rule smaller and leaves a relative formula as it was (not changed here).
+- **Tests:** `undo_trial.py rule` in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image. `source/rule_oracle.js` (in the build, without a
+  browser): 20,000 random rules and moves; ONLYOFFICE's own function moves the formula of each cell by itself, and the rule must say what more than half of them say, else what the untouched editor says.
+- **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** a text is ready, not posted yet. **To retire:** yes, when a release passes that part by itself.
+
 ### OFFICE-30 A drop-down list looks at the wrong cells after rows or columns were deleted (31 December 2026; re-apply)
 
 - **What and why:** a drop-down list whose choices stand in cells (`$C$5:$C$8`). Rows or columns above or left of it are deleted: the list moves with its cells, but its source keeps the old place, so it offers
@@ -4122,6 +4149,16 @@ on the pinned image 26 November 2026).
 - **The change record:** the same bytes, one record for each view.
 - **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file. **Upstream:** to
   be reported. **To retire:** yes, when a release passes the part `several` by itself.
+
+### OFFICE-34 A copied formula with one fixed end gets its `$` on the wrong end (31 December 2026; re-apply)
+
+- **What and why:** `=SUM(A$5:A7)` copied four rows up must become `=SUM(A3:A$5)`; the editor makes `=SUM(A$3:A5)`. Copied back it is `=SUM(A$3:A9)`: it adds up other cells, and nothing says so. Seen in a browser on the untouched
+  10.0.0.1, 10.0.5.68 and 10.1.0.7. `=SUM(A5:A$7)` comes out right. Columns have the same fault by the code.
+- **Cause (ONLYOFFICE's own):** when the two ends of an area have passed each other, `Range.setOffsetWithAbs` changes them round, but the `$` with them only when the second end was the fixed one.
+- **How:** `integrations/onlyoffice/source/44-sign-stays.patch` (`cell/utils/utils.js`, two lines). Coloured rules and lists without `$` on both ends (OFFICE-28, OFFICE-30) are moved by the same function in some places.
+- **The change record:** no new kind; such a copied formula is recorded with its right text. A formula that is already wrong in a file stays so.
+- **Tests:** compared with plain counting for 47,040 small areas and moves: 7,000 wrong before, none after. A case in the browser with our build is still to be made.
+- **Upgrade:** **re-apply**. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release gives the right text.
 
 ### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
 

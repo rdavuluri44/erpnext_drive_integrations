@@ -1,0 +1,31 @@
+diff --git a/cell/utils/utils.js b/cell/utils/utils.js
+index 069ffdb..a6cb72a 100644
+--- a/cell/utils/utils.js
++++ b/cell/utils/utils.js
+@@ -31,6 +31,8 @@
+  * Public License v3.
+  *
+  * SPDX-License-Identifier: AGPL-3.0-only
++ *
++ * Modified by Unformat on 2026-12-31: the $ of an area stays with its own corner. Same licence.
+  */
+ 
+ "use strict";
+@@ -913,7 +915,7 @@
+ 				temp = this.r1;
+ 				this.r1 = this.r2;
+ 				this.r2 = temp;
+-				if (!isAbsRow1 && isAbsRow2) {
++				if (isAbsRow1 !== isAbsRow2) { // Changed by Unformat, 2026-12-31: also when the fixed corner was the first one
+ 					isAbsRow1 = !isAbsRow1;
+ 					isAbsRow2 = !isAbsRow2;
+ 					this.setAbs(isAbsRow1, isAbsCol1, isAbsRow2, isAbsCol2);
+@@ -923,7 +925,7 @@
+ 				temp = this.c1;
+ 				this.c1 = this.c2;
+ 				this.c2 = temp;
+-				if (!isAbsCol1 && isAbsCol2) {
++				if (isAbsCol1 !== isAbsCol2) { // Changed by Unformat, 2026-12-31: as above
+ 					isAbsCol1 = !isAbsCol1;
+ 					isAbsCol2 = !isAbsCol2;
+ 					this.setAbs(isAbsRow1, isAbsCol1, isAbsRow2, isAbsCol2);

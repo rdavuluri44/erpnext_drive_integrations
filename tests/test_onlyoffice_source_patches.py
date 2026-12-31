@@ -33,6 +33,8 @@ BRACKETS = {
     },
     '42-lists-follow.patch': {'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
                               'lists, by a counted place': ['all[index - 1]', 'formulas[index]', 'starts[index + 1]']},
+    '45-rules-follow.patch': {'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']"], 'lists, by a counted place': ['before[index]', 'all[index]', 'all[index - 1]', 'starts[index + 1]', 'Points[History.Index]'],
+                              'maps by an id': ['ruleIds[key]', 'listeners[parsed.getListenerId()]', 'listeners[listenerId]', 'listenerId in listeners']},
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
 }
 PLACE = re.compile(r'\d+|[ijkz]|[ijkz] [-+] 1|[\w.]+\.length - 1')

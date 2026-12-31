@@ -62,6 +62,17 @@ discussion that led to a decision is not repeated here.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
 - **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.
 
+### A coloured rule's formula goes along when cells move (31 December 2026, P61)
+
+- **Decided (owner, 31 December 2026):** every fault we find goes into the one patch until ONLYOFFICE's next release. This one was found while trying the undo.
+- **What:** the text of a rule's formula moves with its cells, for every kind of rule that holds one, also on a sheet that is not open. When its cell is deleted, it says `#REF!`, as a validation does.
+- **Why at the cause:** the text is what the window shows and the file keeps. **Alternative, not taken:** write the text anew only when saving; the window would still show the old cell, and the server saves without a browser.
+- **One rule stays one:** where cells move under a part of it, its formula is right for all cells but the few at the edge. **Alternative, not taken now:** cut the rule in two there, as Excel does; much more to change and to try.
+- **Only by a majority:** a relative formula is written for what more than half of the rule's cells look at; without a majority it does what the untouched editor does. **Alternative, not taken:** leave the text unchanged there; right for fewer cells in the random test.
+- **Not repaired:** files already saved with a wrong rule; nothing in them says which cell was meant.
+- **On a site:** with the rest of the script: no file open, every tab loaded anew. **Way back:** the script of before.
+- **Where:** `integrations/onlyoffice/source/45-rules-follow.patch`, `undo_trial.py rule`; guide `docs/guides/office-editor.md`; register OFFICE-28.
+
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** "build the heading repair into the current build" and "build the rename repair together with the heading repair".
