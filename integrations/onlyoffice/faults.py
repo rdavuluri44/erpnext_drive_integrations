@@ -65,6 +65,7 @@ BARE = (FOLLOW, UNDO, LOCK, COPY)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
 SERVER = "the server's log has a changesError"
 EXCEL = 'Excel refuses a saved file'          # every workbook a trial gets back is looked at (filter_trial.look_at), whatever the part is about
+UNTIDY = 'a saved file is not as it should be'      # Excel opens it
 WORSE = ('ok', 'refused', 'broke', 'WRONG')     # refused: the editor said that it cannot, and nothing has changed
 
 
@@ -217,7 +218,7 @@ def unnamed(founds):
     for found in founds:
         for trial, one in found['said'].items() if found['side'] == 'ours' else ():
             named = [cases for _, trials, cases in FAULTS.values() if tuple(trial.split(' ', 1)) in trials]
-            bad += [f'- {trial}: {EXCEL}'] if EXCEL in (one['end'] or '') else []
+            bad += [f'- {trial}: {kind}' for kind in (EXCEL, UNTIDY) if kind in (one['end'] or '')]
             bad += [f'- {trial}: {case}: {x}' for case, x in one['cases'].items() if x not in ('ok', 'refused') and not any(not cases or case in cases for cases in named)]
     return bad
 

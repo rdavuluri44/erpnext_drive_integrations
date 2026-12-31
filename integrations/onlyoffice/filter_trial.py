@@ -27,7 +27,8 @@ from pathlib import Path
 HOST, EDITOR, OUT = 'http://office-collaboration:9000', 'http://localhost:8080', Path('out')
 FILES, SAVES, OWN, LAST = {}, {}, 'Private - Tester', 1850
 EXCEL = 'Excel refuses a saved file'
-REFUSED = []                                     # what Excel refuses in the workbooks saved so far
+UNTIDY = 'a saved file is not as it should be'      # Excel opens it, but the editor should not write it so
+FOUND = set()                                    # which of the two was seen in the workbooks saved so far
 # Views made by hand: the way to try a stored fault. Our page holds every filter outside one's own view, however many there are (since 30 December 2026), so
 # the cases that work in one of these go past it (`past_our_page`), as a slicer or a macro still does.
 TEAM = ['Team %d' % n for n in range(1, 21)]
@@ -124,52 +125,57 @@ def book(kind='table', views=None):
     return out.getvalue()
 
 
-def refused_by_excel(data):
-    """What in a saved workbook's sheet views Excel does not take (register OFFICE-27), or an empty text. Tried with Excel LTSC 2021 itself on 31 December 2026:
-    a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals, and a view with a name over 127 characters; a column twice in one filter opens and is watched for tidiness.
-    A table twice in one view (OFFICE-32) opens in Excel too: its own cases count the entries.
-    Watched as well, not tried in Excel: a view's column whose two numbers differ, and a column twice in the filter of a sheet or a table (OFFICE-35)."""
-    wrong = []
+def faults_in(data):
+    """Two texts about a saved workbook, each empty when there is nothing: what Excel refuses, and what it opens but the editor should not write.
+    Tried with Excel LTSC 2021 itself on 31 December 2026. Refused (register OFFICE-27): a column without a filter in a view; two views of one name on a sheet, also when the names differ only in
+    capitals; a view with a name over 127 characters. Opened (OFFICE-35): a column twice in one filter, of a view, a sheet or a table; a view's column whose two numbers differ.
+    A table twice in one view (OFFICE-32) opens too: its own cases count the entries."""
+    refused, untidy = [], []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for part in z.namelist():
             if re.fullmatch(r'xl/(?:worksheets|tables)/[^/]+\.xml', part):
                 for one in re.findall(r'<(?:\w+:)?autoFilter\b[^>]*[^/]>.*?</(?:\w+:)?autoFilter>', z.read(part).decode('utf-8'), re.S):
                     columns = re.findall(r'<(?:\w+:)?filterColumn\b[^>]*?colId="(\d+)"', one)
-                    wrong += [f'{part}: column {c} twice in the filter' for c in sorted({c for c in columns if columns.count(c) > 1})]
+                    untidy += [f'{part}: column {c} twice in the filter' for c in sorted({c for c in columns if columns.count(c) > 1})]
             if not re.fullmatch(r'xl/namedSheetViews/[^/]+\.xml', part):
                 continue
             tree = ElementTree.fromstring(z.read(part))
             for elem in tree.iter():
                 elem.tag = elem.tag.split('}')[-1]
             names = [str(view.get('name')).lower() for view in tree.iter('namedSheetView')]
-            wrong += [f'{part}: a name of {len(name.encode("utf-16-le")) // 2} characters' for name in names if len(name.encode('utf-16-le')) > 254]
-            wrong += [f'{part}: two views named {name}' for name in sorted({n for n in names if names.count(n) > 1})]
+            refused += [f'{part}: a name of {len(name.encode("utf-16-le")) // 2} characters' for name in names if len(name.encode('utf-16-le')) > 254]
+            refused += [f'{part}: two views named {name}' for name in sorted({n for n in names if names.count(n) > 1})]
             for view in tree.iter('namedSheetView'):
                 for one in view.iter('nsvFilter'):
                     columns = [column.get('colId') for column in one.iter('columnFilter')]
-                    wrong += [f'{part}, {view.get("name")}: column {c} twice in one filter' for c in sorted({c for c in columns if columns.count(c) > 1})]
+                    untidy += [f'{part}, {view.get("name")}: column {c} twice in one filter' for c in sorted({c for c in columns if columns.count(c) > 1})]
                     for column in one.iter('columnFilter'):
                         held = column.find('filter')
                         if held is None or not len(held) and set(held.keys()) <= {'colId'}:
-                            wrong.append(f'{part}, {view.get("name")}: column {column.get("colId")} without a filter')
+                            refused.append(f'{part}, {view.get("name")}: column {column.get("colId")} without a filter')
                         elif held.get('colId') != column.get('colId'):
-                            wrong.append(f'{part}, {view.get("name")}: column {column.get("colId")} holds the filter of column {held.get("colId")}')
-    return '; '.join(wrong)
+                            untidy.append(f'{part}, {view.get("name")}: column {column.get("colId")} holds the filter of column {held.get("colId")}')
+    return '; '.join(refused), '; '.join(untidy)
+
+
+def refused_by_excel(data):
+    return faults_in(data)[0]
 
 
 def look_at(data):
     """Every workbook a trial gets back from the server comes by here; `refused_so_far` is asked at the end."""
     try:
-        why = refused_by_excel(data)
+        refused, untidy = faults_in(data)
     except Exception as error:
-        why = f'cannot be read: {error!r}'[:300]
-    if why:
-        REFUSED.append(why)
-        print('  EXCEL REFUSES THE SAVED FILE:', why[:900], flush=True)
+        refused, untidy = '', f'cannot be read: {error!r}'[:300]
+    for why, kind, said in ((refused, EXCEL, 'EXCEL REFUSES THE SAVED FILE:'), (untidy, UNTIDY, 'THE SAVED FILE IS NOT AS IT SHOULD BE (not a refusal by Excel):')):
+        if why:
+            FOUND.add(kind)
+            print(' ', said, why[:900], flush=True)
 
 
 def refused_so_far():
-    return [EXCEL] if REFUSED else []
+    return [kind for kind in (EXCEL, UNTIDY) if kind in FOUND]
 
 
 def stored(data):
@@ -637,7 +643,7 @@ def seen_and_saved(v, seen, name, others=()):
     saved = SAVES[v.ident][-1] if seen['file']['saved'] else None
     if saved:
         (OUT / (name + '.xlsx')).write_bytes(saved)      # to be opened in Excel by hand; made-up words only
-    seen['in the file'], seen['Excel'] = tables_in(saved) if saved else None, refused_by_excel(saved) if saved else 'nothing saved'
+    seen['in the file'], (seen['Excel'], seen['untidy']) = tables_in(saved) if saved else None, faults_in(saved) if saved else ('nothing saved', '')
     return seen
 
 
@@ -1180,7 +1186,7 @@ OURS = {
         'a sheet copied with its view': (sheet_copied, lambda s: s['sheet'] == 'Copy of Sheet1' and s['the copy'] == [['Team 1', 1]] and s['in the file'] == [['Team 1', 1]] * 2 and s['rows'] == KH
                                          and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors']),
         'two people, one deletes a view and presses Undo': (back_with_two, right_with_two),
-        'a filter asked for twice, a merged heading, a column put in': (asked_twice, lambda s: s['rows'] == s['asked again'] == s['a column put in'] == s['filtered again'] == KH and s['Excel'] == ''
+        'a filter asked for twice, a merged heading, a column put in': (asked_twice, lambda s: s['rows'] == s['asked again'] == s['a column put in'] == s['filtered again'] == KH and s['Excel'] == '' == s['untidy']
                                                                         and sorted(s['columns']['Team 1']) == ['4', '5'] and len(s['columns']['Team 2']) == len(set(s['columns']['Team 2']))
                                                                         and s['file']['I5'] == 'before' and not s['window'] and not s['errors']),
     },

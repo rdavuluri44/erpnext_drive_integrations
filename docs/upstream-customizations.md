@@ -4066,7 +4066,7 @@ on the pinned image 26 November 2026).
 - **A page that still runs the older script** finds views by their name: with two of one name a filter or a deletion can hit the first of the two. So everybody opens the file again after a release that changes
   the script; our release steps close every file before it.
 - **Files saved before the repair** stay refused by Excel until then: open the file here, type into a cell, let it be saved, download it again.
-- **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name (capitals make no difference), none with a name over 127 characters. A column twice in one filter opens in Excel (tried 31 December 2026): that check is only for tidiness. A column with only its button hidden opens too.
+- **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name (capitals make no difference), none with a name over 127 characters. A column twice in one filter opens in Excel (tried 31 December 2026): the trials say so in a line of its own, not as a refusal. A column with only its button hidden opens too.
 - **The change record:** the same bytes; a view that waits for its name is recorded with the name it was given. An older script would show two equal names (see above).
 - **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name) and
   https://github.com/ONLYOFFICE/DocumentServer/issues/4060 (the column without a filter).
@@ -4186,7 +4186,8 @@ on the pinned image 26 November 2026).
      are hidden under a merged heading were added to it once more, and every view got them twice. With our OFFICE-15 (one entry for each range) the second time also replaced each view's own filter, so a view could lose it.
   2. A column in a view is written with two numbers. When a column was put in or deleted before it, only one of them moved, so the file said, for example, column 2 outside and column 3 inside; a filter then set on
      the new column 2 gave two entries with one number outside.
-- **In Excel:** a view with a column twice opens (LTSC 2021, tried 31 December 2026). Not tried: two different numbers, and a column twice in the sheet's own filter.
+- **In Excel:** all of them open without a repair note (LTSC 2021, tried 31 December 2026 with made-up files): a column twice in a view or in the sheet's own filter, and two different numbers. Which column Excel then filters by
+  is not known. So no file breaks; what counts is that a view could lose its filter.
 - **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: a sheet's filter that is there already is not added again (`autofilters.js`); the filter's own number is written (`CT_ColumnFilter.toStream`); each column
   is written once, in a view (`CT_NsvFilter.toStream`) and in the filter of a sheet or a table (`WriteFilterColumns`, `Serialize.js`): the first entry, by which the editor filters. So a file saved before is put right by its next save.
 - **The change record:** the second request writes no record any more. The bytes of all other records are the same.
