@@ -405,7 +405,10 @@ def gone_view(clearing):
         ask('something was held back', a.hear() > 0, True)
         ask('Default for B', b.seen(), rows)
         ask('Default for A, whose view is gone', a.seen(), rows)
-        ask('both may still write', [x.f.evaluate('()=>Asc.editor.canEdit()') for x in (a, b)], [True, True])
+        a.type('F2', 'one')
+        b.type('F4', 'two')
+        a.p.wait_for_timeout(4000)
+        ask('both can still write, and each sees it', [x.f.evaluate("()=>['F2','F4'].map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetValue()).join(' ')") for x in (a, b)], ['one two'] * 2)
         ask('saved by the server', saved(), rows)
     return steps
 
