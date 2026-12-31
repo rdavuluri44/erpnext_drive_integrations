@@ -93,7 +93,9 @@ def main(rounds):
     files = {'spreadsheet': ('xlsx', v.t.book()), 'text': ('docx', v.new_file('docx')), 'presentation': ('pptx', v.new_file('pptx')), 'pdf': ('pdf', PDF)}
     chance, broke, tried, lost = random.Random(SEED), [], 0, []
     with sync_playwright() as play:
-        browser = play.chromium.launch(channel='chrome')
+        # Chrome keeps nothing in its cache from a site whose certificate it does not trust; here it trusts this one key
+        key = subprocess.run('openssl pkey -in key.pem -pubout -outform der | openssl dgst -sha256 -binary | openssl base64', shell=True, cwd=v.WORK, check=True, capture_output=True, text=True).stdout.strip()
+        browser = play.chromium.launch(channel='chrome', args=['--ignore-certificate-errors-spki-list=' + key])
         print('Chrome', browser.version, flush=True)
         for editor, (kind, data) in files.items():
             ident = v.SITE.put(f'start.{kind}', data)

@@ -4,12 +4,12 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
-### Eight files of the editors' start name the parts they build on (31 December 2026, P61)
+### Ten files of the editors' start name the parts they build on (31 December 2026, P61)
 
-- **What:** the patch for this ONLYOFFICE release also carries our copies of eight small files of the editors' start page. A file no longer stays grey when the browser gets the scripts in an unlucky order.
+- **What:** the patch for this ONLYOFFICE release also carries our copies of ten files of the editors' start page. A file no longer stays grey when the browser gets the scripts in an unlucky order.
 - **Why in the files and not around them:** the fault is a missing name in ONLYOFFICE's lists, so the name is added there, as in their own open pull request 3228. Loading the page again by a script of ours would have hidden it and
   could have lost what somebody typed.
-- **How:** the image's own files with two additions each, checked against the image; all eight or none; the image stays as published.
+- **How:** the image's own files with two additions each, checked against the image; all ten or none; the image stays as published.
 - **Goes** when a release of ONLYOFFICE has the names. **Where:** register OFFICE-37.
 
 ### Version history shows in Drive's own tab, after saving (owner, 31 December 2026, P61)

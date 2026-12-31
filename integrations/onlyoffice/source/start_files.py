@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 KIT = HERE.parent / 'editor/start'
 IMAGE = json.loads((HERE.parent / 'filter-view-check.json').read_text(encoding='utf-8'))['image']      # the editor image we pin
 BASE, WINDOW, UTILS, DESKTOP = (f'common/main/lib/{part}' for part in ('component/BaseView', 'component/Window', 'util/utils', 'controller/Desktop'))
-# the list as it stands in their file, and what is added to it
+# the list as it stands in their file, or its end, and what is added to it
 EMPTY = 'define([], function'
 FILES = {
     'common/main/lib/component/ColorPaletteExt.js': (EMPTY, [BASE]),
@@ -28,15 +28,17 @@ FILES = {
     'common/main/lib/view/ExtendedColorDialog.js': ("define([\n    'text!common/main/lib/template/ExtendedColorDialog.template',\n    'common/main/lib/component/HSBColorPicker',\n"
                                                     "    'common/main/lib/component/MaskedField'\n], function", [WINDOW]),
     'pdfeditor/main/app/view/FormSettings.js': ("define([\n    'text!pdfeditor/main/app/template/FormSettings.template'\n], function", [BASE]),
+    'documenteditor/main/app/controller/Main.js': ("    'common/main/lib/component/RadioBox',\n], function", [UTILS]),
+    'presentationeditor/main/app/controller/Main.js': ("    'common/main/lib/view/UserNameDialog',\n], function", [UTILS]),
 }
 SAID = '/* Changed on 31 December 2026: names every part it builds on. The change: integrations/onlyoffice/source/start_files.py, github.com/rdavuluri44/erpnext_drive_integrations */\n'
 
 
 def longer(theirs, more):
     """Their list with ours at its end: the first ones are handed to the function in their order."""
-    head, tail = theirs.split('[', 1)[0] + '[', '], function'
-    inside = theirs[len(head):-len(tail)].strip('\n')
-    return head + '\n' + ''.join([inside + ',\n'] if inside else []) + ',\n'.join(f"    '{name}'" for name in more) + '\n' + tail
+    tail = '], function'
+    inside = theirs[:-len(tail)].rstrip('\n').rstrip(',')
+    return inside + ('' if inside.endswith('[') else ',') + '\n' + ',\n'.join(f"    '{name}'" for name in more) + '\n' + tail
 
 
 def changed(name, text):
