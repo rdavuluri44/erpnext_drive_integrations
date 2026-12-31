@@ -54,6 +54,23 @@ class VerdictTests(unittest.TestCase):
         said = {' '.join(trial): {'cases': dict.fromkeys(cases, 'ok'), 'end': 'all right'} for trial, cases in said.items()}
         return [{'side': 'ours', 'version': 'x', 'said': said}]
 
+    def test_a_red_case_makes_the_job_red(self):
+        def judged(side, trial, change=(), end='all right'):
+            cases = {f'case {n}': 'ok' for n in range(faults.CASES[tuple(trial.split(' '))])}
+            for case, x in dict(change).items():
+                cases.pop(next(iter(cases)))
+                cases[case] = x
+            return faults.judged({'side': side, 'said': {trial: {'cases': cases, 'end': end}}})
+        self.assertEqual(judged('ours', 'lock_trial.py sources', {'a': 'refused'}), ({}, []))
+        self.assertEqual(judged('ours', 'lock_trial.py sources', {'a': 'WRONG'}, 'wrong: a'), ({}, ['lock_trial.py sources: a (WRONG)']))
+        self.assertEqual(judged('image', 'lock_trial.py sources', {'a': 'WRONG'}, 'wrong: a'), ({'OFFICE-30': ['sources: a (WRONG)']}, []))
+        self.assertEqual(judged('image', 'filter_trial.py clean', {WORDS: 'WRONG'}, 'wrong: x'), ({'OFFICE-17': [f'clean: {WORDS} (WRONG)']}, []))
+        self.assertEqual(judged('image', 'filter_trial.py clean', {'a': 'WRONG'}, 'wrong: a')[1], ['filter_trial.py clean: a (WRONG)'])     # no entry names it
+        for side in ('image', 'ours'):
+            self.assertEqual(judged(side, 'lock_trial.py sources', end=None)[1], ['lock_trial.py sources: the trial did not come to its end'])
+        self.assertEqual(judged('ours', 'lock_trial.py sources', end='wrong: ' + faults.SERVER)[1], ['lock_trial.py sources: ' + faults.SERVER])
+        self.assertEqual(len(faults.judged({'side': 'image', 'said': {'lock_trial.py sources': {'cases': {'a': 'ok'}, 'end': 'all right'}}})[1]), 1)
+
     def in_table(self, founds):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(faults, 'Path', lambda *a: Path(folder, *a)), mock.patch('builtins.print') as said:
             code = faults.table(founds)
