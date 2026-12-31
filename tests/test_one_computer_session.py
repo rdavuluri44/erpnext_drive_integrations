@@ -304,7 +304,7 @@ class OnlyTheKeyProvesAPhone(Rule):
 
 
 class TheEndedComputer(Rule):
-    def request(self, path, raw='', method='GET', cookies=None, user='pm@x', headers=None, form=None, sid='a'):
+    def request(self, path, raw='', method='GET', cookies=None, user='pm@x', headers=None, form=None, sid='a', logout=None):
         jar = Cookies(cookies or {})
         if raw:
             jar[sso.BROWSER_COOKIE] = raw
@@ -312,7 +312,7 @@ class TheEndedComputer(Rule):
         fake.local.request = types.SimpleNamespace(path=path, method=method, headers=headers or {}, cookies=jar)
         fake.request = fake.local.request
         fake.form_dict = gates.Bag(form or {})
-        fake.local.login_manager = types.SimpleNamespace(logout=lambda: setattr(fake, 'session', gates.Bag(user='Guest')))
+        fake.local.login_manager = types.SimpleNamespace(logout=logout or (lambda: setattr(fake, 'session', gates.Bag(user='Guest'))))
         with mock.patch.object(sso, 'redirect', side_effect=lambda url: (_ for _ in ()).throw(Redirected(url))):
             sso.before_request()
 
@@ -354,6 +354,33 @@ class TheEndedComputer(Rule):
         with self.assertRaises(Redirected) as caught:   # a restarted thin client: no browser id, only the mark
             self.request('/signed-out', user='Guest', cookies={sso.ELSEWHERE_COOKIE: '1'})
         self.assertEqual(caught.exception.url, '/login?redirect-to=%2Fplace_holder')
+
+    def crowded(self, refusals):
+        """The database refuses this call's own sign-out that many times: another call of the same page was at the row first."""
+        tried = []
+
+        def logout():
+            tried.append(fake.session.user)
+            if len(tried) <= refusals:
+                raise fake.QueryDeadlockError('Record has changed since last read')
+            fake.session = gates.Bag(user='Guest')
+        return tried, logout
+
+    def test_two_calls_of_the_ended_computer_at_once(self):
+        a = self.signed_out_a()
+        with mock.patch.object(fake, 'QueryDeadlockError', type('Deadlock', (Exception,), {}), create=True):
+            for path, end in (('/desk/home', Redirected), ('/api/method/x.y', fake.AuthenticationError)):
+                before = fake.db.rollbacks
+                tried, logout = self.crowded(2)
+                self.set_cookies.clear()
+                with self.assertRaises(end):
+                    self.request(path, raw=a, logout=logout)
+                self.assertEqual((tried, fake.session.user, fake.db.rollbacks - before), (['pm@x'] * 3, 'Guest', 2), path)
+                self.assertIn((sso.ELSEWHERE_COOKIE, '1', sso.ELSEWHERE_MAX_AGE), self.set_cookies)
+            tried, logout = self.crowded(9)
+            with self.assertRaises(fake.QueryDeadlockError):     # never goes on as if it were signed out
+                self.request('/desk/home', raw=a, logout=logout)
+            self.assertEqual(len(tried), 3)
 
     def test_any_other_sign_out_still_ends_on_the_website(self):
         with self.assertRaises(Redirected) as caught:
