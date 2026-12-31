@@ -35,6 +35,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4058](https://github.com/ONLYOFFICE/DocumentServer/issues/4058) | Two sheet views of one sheet can get the same name, by a rename or by two people at once, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0. A duplicated view with a name of 127 characters is in it by the code only |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4059](https://github.com/ONLYOFFICE/DocumentServer/issues/4059) | An undo of inserted rows that crosses another user's Shift cells down leaves that user's screen without a record; the saved file is right (our correction OFFICE-24, the locks in patch 40) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7, without a table |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4044](https://github.com/ONLYOFFICE/DocumentServer/issues/4044#issuecomment-8235728868) | Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours) | P61 | waiting | 2026-12-31: commented; the issue had no reply from the maintainers yet |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4060](https://github.com/ONLYOFFICE/DocumentServer/issues/4060) | OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, other versions not tried |
 
 ## Log
 
@@ -207,3 +208,9 @@ Register: OFFICE-24.
 ### ONLYOFFICE/DocumentServer#4044: Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours)
 
 - 2026-12-31: commented; the issue had no reply from the maintainers yet
+
+### ONLYOFFICE/DocumentServer#4060: OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27)
+
+Register: OFFICE-27.
+
+- 2026-12-31: posted; seen on 10.0.0, other versions not tried

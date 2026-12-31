@@ -677,6 +677,29 @@
       ]
     },
     {
+      "id": "onlyoffice-view-column-without-filter",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4060",
+      "kind": "bug report",
+      "posted": "2026-12-31",
+      "summary": "OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-27"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T11:42:36Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; seen on 10.0.0, other versions not tried"
+        }
+      ]
+    },
+    {
       "id": "onlyoffice-undo-table-sort",
       "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4044#issuecomment-8235728868",
       "kind": "comment",

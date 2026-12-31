@@ -4054,7 +4054,8 @@ on the pinned image 26 November 2026).
 - **Files saved before the repair** stay refused by Excel until then: open the file here, type into a cell, let it be saved, download it again.
 - **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name (capitals make no difference), none with a name over 127 characters. A column twice in one filter opens in Excel (tried 31 December 2026): that check is only for tidiness. A column with only its button hidden opens too.
 - **The change record:** the same bytes; a view that waits for its name is recorded with the name it was given. An older script would show two equal names (see above).
-- **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name); the report about the column without a filter is ready, not posted yet.
+- **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name) and
+  https://github.com/ONLYOFFICE/DocumentServer/issues/4060 (the column without a filter).
   **To retire:** yes, when a release passes the part `excel` by itself.
 
 ### OFFICE-28 A coloured rule's formula keeps the old cell when cells move: known, NOT repaired (31 December 2026; re-check)
@@ -4074,8 +4075,10 @@ on the pinned image 26 November 2026).
 - **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: a view is found by its number, at its place at that moment; one that is gone already is passed over (it stopped the editor before).
   So a view that our own rule sets aside (OFFICE-16) needs no line of its own there.
 - **The change record:** the same bytes, one record for each view.
-- **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file. **Upstream:** to
-  be reported. **To retire:** yes, when a release passes the part `several` by itself.
+- **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file.
+- **Open: seen once, cause not proven** (31 December 2026). In one run with our build the second person's new view was never made, and the word they typed after the deletion was missing on the page and in the
+  file. In the next run both words were there. It may be that ONLYOFFICE refused the new view with its own window and that window took the word; the trial now records the window and reads the cell on both pages.
+- **Upstream:** to be reported. **To retire:** yes, when a release passes the part `several` by itself.
 
 ## Stalwart mail
 
