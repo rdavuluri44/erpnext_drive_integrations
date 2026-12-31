@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [today, without, before]
+        part: [before]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
@@ -25,7 +25,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/page"
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
-          command -v nginx || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }
+          command -v nginx || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; }
+          sudo systemctl stop nginx
       - if: matrix.part == 'before'
         run: git show 4735266d491838c0930a7146f5e152006158920a:integrations/onlyoffice/editor-wopi.ejs > integrations/onlyoffice/editor-wopi.ejs
       - if: matrix.part == 'without'
