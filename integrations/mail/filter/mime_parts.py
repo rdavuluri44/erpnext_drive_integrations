@@ -14,6 +14,7 @@ import email.header
 import email.message
 import email.policy
 import hashlib
+import os
 import quopri
 import re
 import urllib.parse
@@ -211,13 +212,14 @@ def texts(found):
 
 def content(raw, part):
     """The part's decoded bytes. Raises Odd for an encoding that does not decode cleanly."""
-    body, how = raw[part.body:part.end], part.headers.get('content-transfer-encoding', '7bit').strip().lower()
+    how = part.headers.get('content-transfer-encoding', '7bit').strip().lower()
     if how == 'base64':
-        packed = re.sub(rb'[ \t\r\n]+', b'', body)
+        packed = raw[part.body:part.end].translate(None, b' \t\r\n')
         try:
             return base64.b64decode(packed, validate=True)
         except (binascii.Error, ValueError):
             raise Odd('base64') from None
+    body = raw[part.body:part.end]
     if how == 'quoted-printable':
         return quopri.decodestring(body)
     if how in ('7bit', '8bit', 'binary', ''):
@@ -322,13 +324,50 @@ def too_long(raw):
     return False
 
 
+_BASE64 = b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/='
+_NO_BASE64 = bytes(one for one in range(256) if one not in _BASE64)
+
+
 def _loose_base64(data):
     """What the lenient mail programs read: every character that is no base64 is passed over."""
-    out = b''
-    for piece in re.split(rb'=+', re.sub(rb'[^A-Za-z0-9+/=]+', b'', data)):
-        piece = piece[:-1] if len(piece) % 4 == 1 else piece
-        out += base64.b64decode(piece + b'=' * (-len(piece) % 4))
-    return out
+    data, out = data.translate(None, _NO_BASE64), bytearray()
+    for hit in re.finditer(rb'[^=]+', data):
+        begin, end = hit.span()
+        end -= (end - begin) % 4 == 1
+        full = end - (end - begin) % 4
+        first = binascii.a2b_base64(memoryview(data)[begin:full])
+        if full == end and not out and data.find(b'=', full) < 0:
+            return first        # one long piece, as nearly always: held once
+        out += first
+        if full < end:
+            out += binascii.a2b_base64(data[full:end] + b'=' * (4 - end + full))
+    return bytes(out)
+
+
+class Runs:
+    """Python's `email` holds each line of a mail by itself, several times the mail. So long stretches of a body are taken out before it reads the
+    mail, and a line nobody can guess stands for each; `back` puts them in again. A stretch begins with a line that is neither a header nor a folded
+    one, so no head goes on there, and ends before any line that could be a boundary."""
+    LINES = re.compile(rb'(?m)^(?!From )[^\s:-][^:\r\n]*+\r?+\n(?:(?!--)[^\r\n]*+\r?+\n)*+')
+
+    def __init__(self):
+        self.mark, self.kept = os.urandom(16).hex().encode(), []
+        self.line = re.compile(self.mark + rb'(\d{8})')
+
+    def read(self, raw):
+        out, at = [], 0
+        for hit in self.LINES.finditer(raw):
+            begin, end = hit.span()
+            if end - begin > LEAN:
+                end -= 2 if raw[end - 2:end - 1] == b'\r' else 1
+                out += [raw[at:begin], self.mark, b'%08d' % len(self.kept)]
+                self.kept.append(memoryview(raw)[begin:end])
+                at = end
+        return email.message_from_bytes(b''.join(out) + raw[at:] if out else raw, policy=email.policy.compat32)
+
+    def back(self, data):
+        pieces = self.line.split(data)
+        return data if len(pieces) == 1 else b''.join(self.kept[int(one)] if at % 2 else one for at, one in enumerate(pieces))
 
 
 def _spelled(data, charset):
@@ -424,29 +463,36 @@ def staying(raw, found, taken):
             yield Look(part.number, names, part.kind, data, None, False)
 
 
-def _bytes(message):
+def _bytes(message, runs):
     """A part's bytes as a lenient mail program reads them."""
     payload = message.get_payload()
     how = str(message.get('Content-Transfer-Encoding') or '').lower()
     if 'base64' in how and isinstance(payload, str):
-        return _loose_base64(payload.encode('ascii', 'ignore')) or payload.encode('utf-8', 'replace')
+        return _loose_base64(runs.back(payload.encode('ascii', 'ignore'))) or payload.encode('utf-8', 'replace')
     try:
+        if runs.kept:       # its bytes as they stand there, and only then decoded
+            del message['Content-Transfer-Encoding']
+            whole = runs.back(message.get_payload(decode=True) or b'')
+            if how.strip() in ('', '7bit', '8bit', 'binary'):
+                return whole
+            message['Content-Transfer-Encoding'] = how
+            message.set_payload(whole.decode('ascii', 'surrogateescape'))
         return message.get_payload(decode=True) or b''
     except Exception:  # noqa: BLE001 - whatever its encoding is: then as it stands there
         return str(payload).encode('utf-8', 'replace')
 
 
-def _attached_mail(message):
+def _attached_mail(message, runs):
     """(bytes to look at, the mail read again when it was encoded) of a message/* part. What is labelled as a mail may be any file."""
     inner = message.get_payload()[0]
     how = str(message.get('Content-Transfer-Encoding') or '').lower()
     encoded = 'base64' in how or 'quoted' in how
     if inner.keys() and not encoded:
         return b'a mail', None      # its files are looked at one by one
-    data = b''.join(one.as_bytes() for one in message.get_payload()).lstrip(b'\r\n')
+    data = runs.back(b''.join(one.as_bytes() for one in message.get_payload())).lstrip(b'\r\n')
     if encoded:
         data = (_loose_base64(data) if 'base64' in how else quopri.decodestring(data)) or data
-        return data, email.message_from_bytes(data, policy=email.policy.compat32)
+        return data, runs.read(data)
     return data, None
 
 
@@ -458,8 +504,9 @@ def every_file(raw, report):
     """The same for a mail that stays whole, signed or odd or with another mail in it, whose files count too. Each part by itself: one that is
     made to be unreadable hides none of the others. `report`: the mail has no sender, as delivery reports have; `returned` then says which
     mail such a report brings back, so that a colleague still learns that their mail did not arrive."""
+    runs = Runs()
     try:
-        todo = [(email.message_from_bytes(raw, policy=email.policy.compat32), '', None)]
+        todo = [(runs.read(raw), '', None)]
     except RecursionError:      # hundreds of parts, one in the other
         yield ODD
         return
@@ -476,7 +523,7 @@ def every_file(raw, report):
                 if report and above == 'multipart/report' and returned is None:
                     returned = _mail_id(inner[0])
                 try:
-                    data, again = _attached_mail(part)
+                    data, again = _attached_mail(part, runs)
                     inner = [again] if again else inner
                 except Exception:  # noqa: BLE001 - its name still counts, and so do its files
                     data = b'unreadable'
@@ -484,7 +531,7 @@ def every_file(raw, report):
                     data = b''      # an attached mail without a name of its own: only its files matter
             todo += [(one, kind, returned) for one in reversed(inner)]
         elif names or part.get_content_disposition() == 'attachment' or kind not in ('text/plain', 'text/html'):
-            data = _bytes(part)
+            data = _bytes(part, runs)
         if data and not _a_picture(names, data):
             yield Look(None, names, kind, data, returned, False)
 

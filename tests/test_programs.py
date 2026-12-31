@@ -3,13 +3,16 @@
 These checks fail if the two copies differ; if a program is missed or an ordinary file counts as one; or if a text made by a stranger
 holds up the reading.
 """
+import base64
 import io
 import random
 import sys
 import time
+import tracemalloc
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent), str(ROOT / 'integrations/mail/filter')]
@@ -138,6 +141,57 @@ class Time(unittest.TestCase):
                     begin = time.perf_counter()
                     reader.arrived(sent.encode() + b'\r\n\r\nABC', dict(question, take=take), Sink())
                     self.assertLess(time.perf_counter() - begin, 2 * ALL_IN, (text[:12], sent[:12]))
+
+
+class Memory(unittest.TestCase):
+    """The reader may use five times the mail and 48 MB, and a mail whose reader has no more goes on unread."""
+
+    def test_a_large_zip_in_a_zip_needs_no_more_than_three_times_the_mail(self):
+        def packed(**files):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
+                for name, data in files.items():
+                    archive.writestr(name, data)
+            return out.getvalue()
+        file = packed(a=packed(plan=random.Random(1).randbytes(8 << 20), setup=b'MZ\0\0'))
+        for above in ('mixed', 'signed'):
+            for line, end in ((57, b'\r\n'), (57, b' \r\n'), (3, b'\r\n')):
+                coded = base64.b64encode(file)
+                length = line // 3 * 4
+                coded = b''.join(coded[at:at + length] + end for at in range(0, len(coded), length))
+                sent = (f'From: a@supplier.example\r\nContent-Type: multipart/{above}; boundary=q\r\n\r\n--q\r\nContent-Type: application/zip; name=a.zip\r\n'
+                        'Content-Transfer-Encoding: base64\r\n\r\n').encode() + coded + b'--q--\r\n'
+                del coded
+                tracemalloc.start()
+                try:
+                    found = reader.arrived(sent, {'files': True, 'look': True}, Sink())
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertEqual([row['program'] for row in found.get('files', []) + found['programs']], ['content'], (above, line, end))
+                self.assertLess(peak, 3 * len(sent) + (8 << 20), (above, line, end))
+
+    def test_a_mail_is_read_the_same_with_its_long_stretches_taken_out(self):
+        dice = random.Random(18)
+        heads = ['Content-Type: text/plain', 'Content-Type: application/zip; name=a.zip', 'Content-Type: message/rfc822',
+                 'Content-Type: multipart/mixed; boundary=q', 'Content-Type: multipart/report; boundary=z', 'Content-Transfer-Encoding: base64',
+                 'Content-Transfer-Encoding: quoted-printable', 'Content-Transfer-Encoding: x-uuencode', 'Content-Disposition: attachment; filename=b.txt']
+        lines = ['', '', '--q', '--z', '--q--', '--z--', ' folded', 'From here', '- x', 'TVqQAAMAAAAEAAAA//8AALgAAAA', 'TVqQ=', 'TVqQ AAMA ', 'begin 644 x',
+                 'some text', 'a: b', '\xe4\xf6', 'x\ry', '=4D=5A=']
+        same = lambda found: [(one.names, one.kind, b''.join(one.data.split()) if one.kind.startswith('message/') else one.data, one.returned, one.odd)  # noqa: E731
+                              for one in found]
+        taken = 0
+        for _ in range(3000):
+            sent = ''.join(''.join(one + dice.choice(('\r\n', '\n')) for one in dice.sample(heads, dice.randrange(4))) + '\r\n' * dice.randrange(2)
+                           + ''.join(dice.choice(lines) + dice.choice(('\r\n', '\n')) for _ in range(dice.randrange(12)))
+                           for _ in range(dice.randrange(1, 6))).encode('latin-1')
+            whole = same(mime.every_file(sent, True))
+            with mock.patch.object(mime, 'LEAN', 20):
+                runs = mime.Runs()
+                runs.read(sent)
+                taken += bool(runs.kept)
+                self.assertEqual(same(mime.every_file(sent, True)), whole, sent)
+        self.assertGreater(taken, 1000)
 
 
 class Sink:

@@ -145,22 +145,22 @@ def _in_zip(source, room, depth=1):
 
 
 def _begins(source, entry, most):
-    """A file in a zip, unpacked up to so many bytes; what its own list says of its size is not believed."""
+    """A file in a zip as an open file, unpacked up to so many bytes and held once; what its own list says of its size is not believed."""
     source.seek(entry.header_offset + 26)
     source.seek(sum(struct.unpack('<HH', source.read(4))), 1)
-    left, out = entry.compress_size, bytearray()
+    left, out = entry.compress_size, io.BytesIO()
     if entry.compress_type == zipfile.ZIP_STORED:
-        return source.read(min(left, most))
+        return io.BytesIO(source.read(min(left, most)))
     if entry.compress_type != zipfile.ZIP_DEFLATED:
-        return b''
+        return out
     unzip = zlib.decompressobj(-15)
     try:
-        while left > 0 and len(out) < most and not unzip.eof:
+        while left > 0 and out.tell() < most and not unzip.eof:
             packed = unzip.unconsumed_tail or source.read(min(left, HEAD))
             if not packed:
                 break
             left -= 0 if unzip.unconsumed_tail else len(packed)
-            out += unzip.decompress(packed, most - len(out))
+            out.write(unzip.decompress(packed, most - out.tell()))
     except zlib.error:
         pass            # what was read of it counts
     return out
@@ -168,18 +168,19 @@ def _begins(source, entry, most):
 
 def _entry(source, entry, room, depth):
     url = _end_of(entry.filename)[0] == 'url'
-    data = _begins(source, entry, HEAD)
-    if by_bytes(data):
+    file = _begins(source, entry, HEAD)
+    head = file.getvalue()
+    if by_bytes(head):
         return 'content'
-    whole = data.startswith((OLE, ZIP))
-    if (whole or url) and len(data) == HEAD:
-        data = _begins(source, entry, min(room.one, max(HEAD, room.bytes)) if whole else URL_MAX)
-    room.bytes -= len(data)
-    if url and _starter(data):
+    whole = head.startswith((OLE, ZIP))
+    if (whole or url) and len(head) == HEAD:
+        file = _begins(source, entry, min(room.one, max(HEAD, room.bytes)) if whole else URL_MAX)
+    room.bytes -= file.seek(0, io.SEEK_END)
+    if url and _starter(file.getvalue()):
         return 'url'
-    if data.startswith(OLE):
-        return 'msi' if _installer(io.BytesIO(data)) else None
-    return _in_zip(io.BytesIO(data), room, depth + 1) if whole else None
+    if head.startswith(OLE):
+        return 'msi' if _installer(file) else None
+    return _in_zip(file, room, depth + 1) if whole else None
 
 
 def program(source, names, room=None):

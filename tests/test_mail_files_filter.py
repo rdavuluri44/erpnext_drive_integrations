@@ -634,7 +634,9 @@ class Heavy(Case):
         for name, sent in hostile().items():
             began = time.monotonic()
             said, after, added = self.ask(sent)
-            self.assertEqual((said, bool(added)), ('pass', name == 'many parameters'), name)     # that one is only slow, and read
+            # A line of 45 KB that names a file is written by no mail program.
+            wanted = "554 5.7.1 Programs can't be sent to us by email." if name == 'many parameters' else 'pass'
+            self.assertEqual((said, bool(added)), (wanted, False), name)
             self.assertLess(time.monotonic() - began, 15, name)
             self.assertTrue(self.ask(sent, user=OURS, to=['c@outside.example'])[0][:3] in ('554', '451'), name + ', leaving')
         waited, threads = [], [threading.Thread(target=self.ask, args=(sent,)) for sent in list(hostile().values()) * 3]
@@ -665,7 +667,10 @@ class Heavy(Case):
             self.assertLess(time.monotonic() - begin, 5)
         large = random.Random(1).randbytes(20 << 20)
         sent = raw(mail([('Delivery.zip', packed(a=packed(plan=large, setup=b'MZ\0\0')), 'application/zip')]))
-        self.assertEqual(self.ask(sent)[0], "554 5.7.1 Programs can't be sent to us by email.", 'a zip of 20 MB in a zip')
+        signed = sent.replace(b'multipart/mixed', b'multipart/signed', 1)
+        self.assertNotEqual(signed, sent)
+        for one in (sent, signed):
+            self.assertEqual(self.ask(one)[0], "554 5.7.1 Programs can't be sent to us by email.", 'a zip of 20 MB in a zip')
 
     def test_what_is_not_read_in_time_or_ends_badly(self):
         self.slow()

@@ -276,7 +276,7 @@ When a mail is missing in the archive, follow [its steps](../sop/mail-missing-in
   image; in `winmail.dat` or an S/MIME mail that is one sealed piece; in a mail attached as an ordinary `.eml` file; more than three zips deep, in a
   zip of more than 5000 names, or after the first 20,000 names of all zips of a mail; under a harmless name in a zip in a zip that unpacks to much more than the mail itself; in a zip with
   many false end marks after its end; a script called `x.com`, `x.pl` or `x.run` with a space in its name; a script under a harmless ending. The same holds for every mail
-  that passes without a look: over 110 MB, too slow to read (such a mail passes at once), no free place to read it for 20 seconds, or while `pass-whole` is on.
+  that passes without a look: over 110 MB, too slow to read or made so that reading it needs more memory than five times its size and 48 MB (such a mail passes at once), no free place to read it for 20 seconds, or while `pass-whole` is on.
 - A zip of a website or of source code holds scripts, so its mail is refused.
 - When the ERP's answer is lost, the sender's server sends the mail again and the file is kept a second time under a
   new link. The first copy goes at the end of its time.
