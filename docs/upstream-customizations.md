@@ -3947,8 +3947,10 @@ on the pinned image 26 November 2026).
 ### OFFICE-26 A colleague's text stays beside its record when rows are deleted across a filter (31 December 2026; re-apply)
 
 - **What and why:** two people in a file. One chooses a row that a filter hides on his screen, then Delete > Entire row: nothing is deleted, as it should be. The next word a colleague types stands one row
-  too high on the screen of the first, beside another record. Met by the random rounds of the stress trial (seed 82).
-- **Cause (ONLYOFFICE's own):** each person keeps a note of the rows he has deleted and not sent yet, and moves what arrives from others by it. `WorksheetView._isLockedCells` noted the whole range
+  too high on the screen of the first, beside another record, and can go into the saved file that way (seen on ONLYOFFICE's own images, 31 December 2026: both screens on 10.0.0 and 10.1.0.7,
+  the saved file on 10.1.0.7). Met by the random rounds of the stress trial (seed 82).
+- **Cause (ONLYOFFICE's own):** each person keeps a note of the rows he has deleted and not sent yet, and moves what arrives from others by it. The note also goes to the others, whose editors move
+  their own next change by it before they send it. `WorksheetView._isLockedCells` noted the whole range
   that was chosen; `Worksheet.removeRows` leaves the rows a filter hides. The note was too long, or stood for nothing, and stayed until the person's next change was sent. By the code, several separate
   blocks chosen with Ctrl were noted wrongly too (only one of them), and all rows of a table chosen (one stays).
 - **How:** `integrations/onlyoffice/source/17-only-removed-rows.patch`: `removeRows` tells each block it really removes, and `changeWorksheet` notes that block, in that order. Nothing is noted when the
