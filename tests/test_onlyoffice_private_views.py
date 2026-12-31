@@ -651,7 +651,7 @@ function sheet() {
 }
 function person(s, o) {
   var api = { applied: [], asc_getNamedSheetViews: function () { return s.views.slice(); }, asc_isProtectedSheet: function () { return false; },
-    asc_addNamedSheetView: function () { if (o.none) return; s.pick(null); s.views.push(s.mk('View1', true, o.unnamed)); },
+    asc_addNamedSheetView: function () { if (o.none) return; s.pick(null); s.views.push(s.mk(o.made || 'View1', true, o.unnamed)); },
     asc_setActiveNamedSheetView: s.pick, asc_registerCallback: function () {},
     asc_deleteNamedSheetViews: function (list) { if (o.undeleted && !o.undeleted()) return;
       list.forEach(function (d) { s.deleted.push(d.name); for (var i = 0; i < s.views.length; i++) if (s.views[i].name === d.name) { s.views.splice(i, 1); break; } }); },
@@ -709,13 +709,24 @@ setTimeout(function () { asha1.asc_applyAutoFilter(); asha2.asc_applyAutoFilter(
 setTimeout(function () { out.at_once = [at_once.views.map(function (v) { return v.name; }), asha1.applied.slice(), asha2.applied.slice()];
   asha1.asc_setActiveNamedSheetView(''); asha1.asc_deleteNamedSheetViews([asha1.asc_getNamedSheetViews()[0]]); asha2.asc_applyAutoFilter(); asha1.asc_applyAutoFilter(); }, 10000);
 setTimeout(function () { out.at_once_later = [at_once.views.map(function (v) { return v.name; }), asha1.applied.slice(2), asha2.applied.slice(2)]; }, 14000);
+/* the first one has filtered; the second one of that name comes and looks before the list of people is there (null), and it comes 4 seconds later; or never */
+var joined = function (comes) {
+  var s = sheet(), first = person(s, { mark: function () { return ''; } }), r = { sheet: s, first: first }; first.asc_applyAutoFilter();
+  setTimeout(function () { s.pick(null); var there = false; setTimeout(function () { there = comes; }, 4000);
+    r.second = person(s, { mark: function () { return there ? ' (2abc)' : null; }, made: 'View2' }); r.starts = s.views.filter(function (v) { return v.active; }).length;
+    r.second.asc_applyAutoFilter(); setTimeout(function () { r.waits = [s.names(), r.second.applied.slice()]; }, 3000); }, 2000);
+  return r; };
+var late = joined(true), never = joined(false);
+/* three at once: the number behind the new view's name goes down before it has its own */
+var third = sheet(), seven = person(third, { unnamed: 1500, made: 'View1 (3)' }); seven.asc_applyAutoFilter();
+setTimeout(function () { third.views[0].name = 'View1 (2)'; }, 1000);
 /* a very long name: never over 127 characters is asked for */
 var wide = sheet(), six = person(wide, { plain: 'Private - ' + 'N'.repeat(140) }); six.asc_applyAutoFilter();
 /* two people of one name in a file, the second comes later; the same person in two windows */
 var people = [], asPerson = function (id) { return makeNameMark({ SSE: { getCollection: function () { return people; } } }, { id: id, fullname: 'Asha' }); };
 var enters = function (id, name) { people.push({ get: function (k) { return k === 'username' ? name : id; } }); };
 var twins = sheet(), first, second, again;
-enters('u-1', 'Asha'); enters('u-3', 'Ravi');
+out.not_there = [asPerson('u-1')()]; enters('u-1', 'Asha'); enters('u-3', 'Ravi'); out.not_there.push(asPerson('u-1')());
 first = person(twins, { mark: asPerson('u-1') }); first.asc_applyAutoFilter();
 setTimeout(function () { enters('u-2', 'Asha'); twins.pick(null); second = person(twins, { mark: asPerson('u-2') });
   out.second_starts_in = twins.views.filter(function (v) { return v.active; }).length; second.asc_applyAutoFilter(); }, 3000);
@@ -724,7 +735,8 @@ setTimeout(function () { out.marks = [asPerson('u-1')(), asPerson('u-2')(), asPe
   out.back = twins.views.filter(function (v) { return v.active; })[0].name;
   people = []; enters('u-1', 'Asha'); enters('u-1', 'Asha'); out.alone = asPerson('u-1')(); }, 11000);
 setTimeout(function () { out.theirs = [theirs.names(), his.asked || '', theirs.deleted, one.applied]; out.same = [same.names(), same.deleted, two.applied]; out.pair = [pair.names().sort(), asha.applied, ravi.applied];
-  out.wide = [wide.names().map(function (n) { return n.length; }), six.applied.length]; out.numbered = [numbered.names(), numbered.deleted, five.applied]; out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
+  out.late = [late.starts, late.waits, late.sheet.names(), late.second.applied]; out.never = [never.starts, never.sheet.names().length, never.second.applied.length];
+  out.third = [third.names(), third.deleted, seven.applied]; out.wide = [wide.names().map(function (n) { return n.length; }), six.applied.length]; out.numbered = [numbered.names(), numbered.deleted, five.applied]; out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
 </script>"""
 
 
@@ -759,6 +771,17 @@ class NeverTheWrongView(unittest.TestCase):
         names, first, second = self.result["at_once_later"]
         self.assertEqual((names[0], second), ("Private - Asha", ["0 Private - Asha"]), "its name came back, and it is still theirs")
         self.assertEqual((names[1], first), ("Private - Asha (1abc)", ["1 Private - Asha (1abc)"]))
+
+    def test_who_joins_never_goes_into_the_view_of_a_person_of_the_same_name(self):
+        waiting = [["Private - Asha"], []]
+        self.assertEqual(self.result["late"], [0, waiting, ["Private - Asha", "Private - Asha (2abc)"], ["Private - Asha (2abc)"]])
+        self.assertEqual(self.result["never"], [0, 2, 1], "without the list a view of one's own, never the other one's")
+
+    def test_the_mark_is_not_known_while_ones_own_entry_is_missing(self):
+        self.assertEqual(self.result["not_there"], [None, ""])
+
+    def test_a_number_that_goes_down_is_not_a_name_the_person_gave(self):
+        self.assertEqual(self.result["third"], [["Private - Asha"], [], ["Private - Asha"]])
 
     def test_a_long_name_is_never_over_what_excel_opens(self):
         self.assertEqual(self.result["wide"], [[127], 1])

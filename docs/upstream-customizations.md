@@ -4035,7 +4035,8 @@ on the pinned image 26 November 2026).
 - **A view's name over 127 characters** is refused by Excel too (tried with Excel LTSC 2021 itself, 31 December 2026, plain letters: 127 opens, 128 does not). ONLYOFFICE's window takes no more, but the number behind a
   copy, or "Private - " before a long full name, went over it. The name is now cut, then the number put behind it; a longer one in a file is cut when the file is opened, and saved so.
 - **Our page** (`editor-wopi.ejs`) knows the view it made by itself, not by its name. Two people with the same full name who filter before the editor's list of people is complete ask for one name; the second
-  went into the first one's view, and the filter ran there. A number behind the name (`carries`) is not a name a person gave.
+  went into the first one's view, and the filter ran there. A number behind the name (`carries`, `stillAsMade`) is not a name a person gave. While the person's own entry is missing in that list, the list is not
+  there yet: no view is taken by its name, a filter waits for the list, and after 10 seconds it gets a view of its own.
 - **A page that still runs the older script** finds views by their name: with two of one name a filter or a deletion can hit the first of the two. So everybody opens the file again after a release that changes
   the script; our release steps close every file before it.
 - **Files saved before the repair** stay refused by Excel until then: open the file here, type into a cell, let it be saved, download it again.

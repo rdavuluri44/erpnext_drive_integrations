@@ -235,6 +235,45 @@ def same_name_at_once(browser, name):
     return said
 
 
+# The editor's list of people, kept empty from the first moment on until `window.PEOPLE` says otherwise
+NO_LIST = """const hide=setInterval(()=>{let u;try{u=SSE.getCollection('Common.Collections.Users')}catch(e){}if(!u)return;clearInterval(hide);
+const real=u.filter;window.HID=0;u.filter=function(){if(window.PEOPLE)return real.apply(this,arguments);HID++;return []}},1)"""
+
+
+class Without:
+    """The browser with one more script in every page it opens."""
+    def __init__(self, browser, script):
+        self.browser, self.contexts, self.script = browser, browser.contexts, script
+
+    def new_page(self, **k):
+        page = self.browser.new_page(**k)
+        page.add_init_script(self.script)
+        return page
+
+
+def late_list(browser, name):
+    """The first person has filtered. A second one with the same full name joins and filters at once, and the page looks before the editor's list of people is there; it comes 4 seconds later."""
+    v = t.Visit(browser, t.book())
+    v.filter()
+    b = t.Visit(Without(browser, NO_LIST), None, v.ident, who='Tester~2')
+    active = lambda x: [n for n in x.views() if n.endswith(' *')]
+    said = {'looked while the list was not there': b.js('()=>HID>0'), 'the second starts with': t.rows(b), 'the second starts in': active(b)}
+    b.filter(cell='F2', word='n0', wait=4)
+    said['while it waits'] = [t.rows(v), active(b), len(b.views())]
+    b.js('()=>{window.PEOPLE=true}')
+    waited = 0
+    while t.rows(b) == t.ALL and waited < 30:
+        b.rest(2)
+        waited += 2
+    b.rest(3)
+    v.filter(word='khan')
+    said.update(seen(b), waited=waited, first=t.rows(v), second=t.rows(b), views=b.views(), windows=v.window() + b.window(), **{"the first one's page": seen(v)['errors'], 'the first one is in': active(v)})
+    b.picture(name)
+    b.page.close()
+    v.page.close()
+    return said
+
+
 def sheets(browser, name):
     """A filter on one sheet; then sheets are put in, moved, copied and deleted, and every one is looked at."""
     v = t.Visit(browser, t.book())
@@ -516,6 +555,11 @@ CASES = {
     'two people with the same name filter at the same moment': (same_name_at_once, lambda s: not s['errors'] and not s["the second one's page"] and s['rows'] == [[4, 6, 10, 12], [2, 6, 10, 14]]
                                                                 and s['rows, next filter'] == [[6, 12, 18, 24], [4, 8, 12, 16]] and s['in'] == s['in, next filter'] and len(s['views']) == 2
                                                                 and len(s['in'][0]) == len(s['in'][1]) == 1 and s['in'][0] != s['in'][1]),
+    'a person of the same name joins, the list of people comes late': (late_list, lambda s: not s['errors'] and not s["the first one's page"] and not s['windows'] and not s['bar']
+                                                                       and s['looked while the list was not there'] and s['the second starts with'] == t.ALL and s['the second starts in'] == []
+                                                                       and s['while it waits'] == [[4, 6, 10, 12], [], 1] and s['first'] == [6, 12, 18, 24] and s['second'] == [2, 6, 10, 14]
+                                                                       and s['the first one is in'] == [t.OWN + ' *'] and len(s['views']) == 2
+                                                                       and re.fullmatch(re.escape(t.OWN) + r' \([0-9a-z]{4}\) \*', s['views'][1])),
     'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),
     '25 views on the sheet': (many_views, lambda s: quiet(s) and s['stored'] == 25 - STARTS_CLEAN and s['rows'] == [4, 6, 10, 12] and s['theirs'] == [1, 2, 3, 4] and s['active'] == [t.OWN + ' *']
                               and s['views'] == s['stored'] + 1 and s['filter for everybody'] == [] and s['own in the file'] == ['khaki', 'khan']
