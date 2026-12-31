@@ -378,6 +378,31 @@ def by_hand(ask):
     ask(PUTS_BACK + 'and in the file', saved(), '2 4 6')
 
 
+def unsent(ask):
+    """A chooses a row that A's own filter hides: nothing goes. B's next word must stand in the same row for both."""
+    a, b = two('View1', None)
+    CLOSED.extend((a, b))
+
+    def rows(word):
+        return [x.f.evaluate("(w)=>{const s=Asc.editor.getJsApi().GetActiveSheet();return [...Array(14).keys()].map(r=>r+1).filter(r=>s.GetRange('F'+r).GetValue()===w).join(' ')}", word) for x in (a, b)]
+    a.only('C1', 'y')
+    a.at('A5', ENTIRE)
+    ask('row 5, which is hidden, chosen, Delete > Entire row: A', a.seen(), '1 3 5 7')
+    ask('B', b.seen(), '1 2 3 4 5 6 7 8')
+    b.type('F9', 'one')
+    ask('B types in F9: its row for A and for B', rows('one'), ['9', '9'])
+    a.type('F2', 'mine')
+    b.type('F10', 'two')
+    ask('A has typed too, B types in F10', rows('two'), ['10', '10'])
+    a.at('A4:A6', ENTIRE)
+    ask('rows 4 to 6 chosen, two of them show: A', a.seen(last=7), '1 7')
+    b.type('F12', 'three')
+    ask('B types in F12', rows('three'), ['12', '12'])
+    saved()
+    s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
+    ask('in the file', [r for w in ('one', 'two', 'three') for r in range(1, 15) if s.cell(r, 6).value == w], [7, 8, 12])
+
+
 def total(ask):
     book('total')
     a = Person('A')
@@ -652,6 +677,7 @@ PARTS = {
              'named': named},
     'left': {'buttons off and on': buttons, 'a filter for a view that is gone': gone_view(False), 'a filter cleared in a view that is gone': gone_view(True),
              'a range over the table, keys': over('keys'), 'a range over the table, mouse': over('mouse')},
+    'unsent': {'a hidden row chosen': unsent},
     'near': {'Delete key': near('B4:B6 chosen, Delete key', keys(('B4:B6', 'Delete'))),
              'cut': near('A4:C6 cut, pasted at E12', keys(('A4:C6', 'Control+x'), ('E12', 'Control+v'))),
              'paste over': near('B2:B4 copied (two rows show), pasted over from B6', keys(('B2:B4', 'Control+c'), ('B6', 'Control+v'))),
