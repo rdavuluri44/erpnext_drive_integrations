@@ -22,8 +22,9 @@ NEW = {'L20': '=ROWS(Data)+200', 'L21': '=SUM(Data[No])+200'}
 # what the cells of FORMULAS, TYPED and NEW show, the name's range, the table in the file
 WHOLE = ('36 8 8 36', '136 108 108', '208 236', 'Sheet!$A$2:$C$9', 'A1:C9')
 LEFT = {'row': ('32 7 7 32', '132 107 107', '207 232', 'Sheet!$A$2:$C$8', 'A1:C8'),
+        'last': ('28 7 7 28', '128 107 107', '207 228', 'Sheet!$A$2:$C$8', 'A1:C8'),
         'column': ('36 #REF! 8 36', '136 #REF! 108', '208 236', 'Sheet!$A$2:$B$9', 'A1:B9')}
-DELETE = {'row': ('A5', t.DELETE), 'column': ('C5', t.table('asc_delete', 'DeleteOptions.DeleteColumns'))}
+DELETE = {'row': ('A5', t.DELETE), 'last': ('A9', t.DELETE), 'column': ('C5', t.table('asc_delete', 'DeleteOptions.DeleteColumns'))}
 NAME = "()=>{const n=Asc.editor.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.All).find(n=>n.asc_getName()==='Data');return n?n.asc_getRef():'no name'}"
 NOTICE = "()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMessage',(title,text)=>{text&&NOTICE.push(text)})}"
 
@@ -130,8 +131,8 @@ def undone(what, spoilt):
         a.p.wait_for_timeout(5000)
         refused = a.f.evaluate('()=>NOTICE')
         ask('NOTE the notice', refused, None)
-        if what == 'row':
-            ask('the Undo is refused', bool(refused), spoilt)
+        # a table that got smaller at its end would come back without its last record or column
+        ask('the Undo is refused', bool(refused), spoilt or what != 'row')
         look(ask, a, b, LEFT[what] if refused else WHOLE)
     return steps
 
@@ -140,7 +141,8 @@ t.PARTS.update({
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),
                'a table column deleted while the other types, the typing first': at_once('column', 'B')},
-    'copies-undo': {'a table row deleted, undo': undone('row', False), 'a table row deleted, undo refused': undone('row', True), 'a table column deleted, undo': undone('column', False)},
+    'copies-undo': {'a table row deleted, undo': undone('row', False), 'a table row deleted, undo refused': undone('row', True), 'a table column deleted, undo refused': undone('column', False),
+                    "a table's last row deleted, undo refused": undone('last', False)},
 })
 
 if __name__ == '__main__':

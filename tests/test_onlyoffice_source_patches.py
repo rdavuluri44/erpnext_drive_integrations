@@ -20,7 +20,7 @@ BRACKETS = {
         'maps by a number of a kind of change': ['res[type]', 'INERT_WORKSHEET[type]', 'INERT_AUTOFILTER[type]', 'NOTHING_WORKSHEET[type]', 'NOTHING_WORKBOOK[type]', 'PUT_IN[change.nActionType]', 'FREE_WORKSHEET[type]', 'PROPS_WORKSHEET[type]'],
         'maps by the id of a sheet or cell': ['WithFormulas[sheet]', 'sheets[change.nSheetId]', 'sheets[change.oData.sheetIdTo]', 'sheets[step.change.nSheetId]', 'sheets[step.change.oData.sheetIdTo]',
                                               "removed[change.nSheetId + '|' + change.oData.nRow + '|' + change.oData.nCol]", "removed[item.SheetId + '|' + data.nRow + '|' + data.nCol]", 'places[key]', '[key]'],
-        'maps by the id of a validation': ['first[data.id]', 'first[ids[i]]', 'first[item.id]', 'first[live.Id]', 'isDeleted[item.id]', 'own[change.oData.id]', 'own[this.Changes[i].oData.id]'],
+        'maps by the id of a validation': ['texts[data.id]', 'texts[item.id]', 'first[data.id]', 'first[ids[i]]', 'first[item.id]', 'first[live.Id]', 'isDeleted[item.id]', 'own[change.oData.id]', 'own[this.Changes[i].oData.id]'],
         'a map by the name of a lock': ['objects[sheet + "|" + id]'],
         'characters in a regular expression, not an access': ['$[0-9]', '$[A-Z]'],
         'lists, by a counted place': ['step[index]', 'Steps[steps]', 'Steps[mid]', 'Segments[lo]', 'ownChanges[index]', 'ownChanges[start]', 'reverseChanges[reverseIndex]', 'aResSerializable[firstChange]',

@@ -3939,7 +3939,7 @@ on the pinned image 26 November 2026).
   move along and no longer say where they were.
 - **Columns, and cells put in sideways,** also stay when a colleague has set any filter on that sheet since.
 - **A table that lost a column, or its last row,** is not made whole by an undo with others in the file: the undo is refused. Cells that come back widen a table only between its other rows; before this, the cells came back and the
-  table stayed one row or column short, or its column came back as "Column1". A row from the middle and rows above it come back. (Seen in the browser for a column, in node for all of them.)
+  table stayed one row or column short, or its column came back as "Column1". A row from the middle and rows above it come back. **Tests:** `copy_trial.py copies-undo` demands the refusal for a column and for the last row.
 - **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
 - **Time:** looking for the places of one step stops after 3 seconds and refuses with "Can't undo this."; the clock is looked at inside the formulas and lists that have to be written anew too. A step in which cells
   moving rewrote more than 20,000 formulas (each counted once for each block that rewrote it) is refused before any work. 50 blocks beside 100 formulas (about 1,200) and 100 blocks
@@ -4093,14 +4093,17 @@ on the pinned image 26 November 2026).
   page on the old script would show such a list wrong, so: no file open while this goes in, and every tab loaded anew, as for OFFICE-24.
 - **One person's undo and redo** put back the exact text, also after `#REF!`. **An own undo with two people** gives the exact text or is refused, for example when a colleague has deleted the list's first cell since, or when
   part of a list was cut, or a source was cut and a colleague has put rows in since. For a source without `$` it is also refused when the cells of the list did not all go the same way since: a colleague cut some of the cells they
-  look at, or put in or deleted a row between the cells and what they look at. The first and the last cell alone don't show that. Cuts and rows elsewhere don't refuse it.
+  look at, or put in or deleted a row between the cells and what they look at. The first and the last cell alone don't show that. Cuts and rows elsewhere don't refuse it. The undo starts from the text as it was before the
+  step: the noted one, or, when the step left the text alone, the one the list has. It is not worked back from the first cell, because the text follows most of the cells (F10:F28 `$C23`, a row put in at 15, undone: `$C22`).
+  What an undo writes counts as one's own, so the step before it can be undone too.
 - **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
 - **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew.
-- **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, saved and opened again, on the untouched image and with ours.
+- **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, two undos in a row, saved and opened again, on the untouched image and with ours.
 - **Upgrade:** **re-apply**; first run `sources` on the untouched new version. **To retire:** probably soon: on 31 December 2026 ONLYOFFICE's test images 10.0.5.68 and 10.1.0.7 offered the right cells to one
   person after rows and after a column were deleted, on the screen and in the saved file, also for a fixed cell inside a condition and for sheets called like a cell; 10.0.0 did not (`report_lists.py`, branch
   `p61/editor-report-lists`). **They still go wrong where a source is not fixed with `$`:** C10:C14 `C10>C9` with row 9 deleted and F10:F14 `$C3` with row 3 deleted both become `#REF!` for the whole list there, and a list
-  of which the first cells were cut keeps the old text. So the patch can't simply go at the next release. Their undo and two people were not tried there. Not reported to them. **It is dropped at the next release only after our own cases (`lock_trial.py sources` and `asked`) pass there without it.**
+  of which the first cells were cut keeps the old text. So the patch can't simply go at the next release. Their undo and two people were not tried there. **Upstream:** the `#REF!`
+  for the whole list is https://github.com/ONLYOFFICE/DocumentServer/issues/4062. Excel 2021, tried with the same steps, shows `#REF!` only for the first cell; the others stay right. **It is dropped at the next release only after our own cases (`lock_trial.py sources` and `asked`) pass there without it.**
 
 ### OFFICE-33 A copy of the workbook changes the real one's name of a table (31 December 2026; re-apply)
 

@@ -21,7 +21,7 @@ index c4cf71d..871f776 100644
          if (lockType === c_oAscLockTypeElem.Object) {
            drawing = g_oTableId.Get_ById(lockElem.Element["rangeOrObjectId"]);
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..b86da0e 100644
+index 06af40c..f7bbc16 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -31,6 +31,8 @@
@@ -253,7 +253,7 @@ index 06af40c..b86da0e 100644
  		}
  
  		AscCommon.CCollaborativeHistory.prototype.CommuteRelated = function(oClass, oChange, nStartPosition)
-@@ -1073,6 +1235,114 @@
+@@ -1073,6 +1235,119 @@
  			return true;
  		};
  
@@ -347,7 +347,12 @@ index 06af40c..b86da0e 100644
 +			let validations = trace.GetReverseValidations(position, step[0] && step[0].Attached, param && param.snapshot);
 +			if (!validations)
 +				return null;
-+			result = result.concat(validations);
++			validations.forEach(function(item) {
++				// so that the own step before it can be taken back too
++				item.ReverseOf = step[0];
++				item.SetReverted(true);
++				result.push(item);
++			});
 +			if (trace.IsAllGone(result))
 +				return null;
 +			let attached = step[0] && step[0].Attached && trace.GetReverseAttached(step[0].Attached, position, count, param && param.snapshot);
@@ -368,7 +373,7 @@ index 06af40c..b86da0e 100644
  		AscCommon.CCollaborativeHistory.prototype.saveChanges = function(changesToSend)
  		{
  			this.CoEditing.sendChanges(false, true, changesToSend);
-@@ -1089,6 +1359,7 @@
+@@ -1089,6 +1364,7 @@
  			this.Type = c_oAscLockTypes.kLockTypeNone;
  			this.UserId = null;
  			this.Element = element;
@@ -484,7 +489,7 @@ index 6bb0944..aed3d40 100644
  	prot['asc_getError'] = prot.getError;
  	prot['asc_getErrorStyle'] = prot.getErrorStyle;
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index ba268ee..4102645 100644
+index ba268ee..04b48d1 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
 @@ -31,6 +31,8 @@
@@ -631,26 +636,22 @@ index ba268ee..4102645 100644
  		}
  	};
  	UndoRedoData_BBox.prototype.applyCollaborative = function (nSheetId, collaborativeEditing) {
-@@ -2695,7 +2706,18 @@ function (window, undefined) {
+@@ -2695,7 +2706,14 @@ function (window, undefined) {
  		this.id = id;
  		this.from = from;
  		this.to = to;
 +		// Changed by Unformat, 2026-12-31: not sent, for an own undo with others in the file, see CUndoTrace.GetReverseValidations
 +		this.before = null;
 +		this.after = null;
-+		this.isListening1 = false;	// its formulas had gone along with the cells already
-+		this.isListening2 = false;
 +		this.isText = false;		// only its formula has gone along: a local note
  	}
 +	UndoRedoData_DataValidation.prototype.setBefore = function (validation) {
 +		this.before = validation.clone();
-+		this.isListening1 = !!(validation.formula1 && validation.formula1._formula);
-+		this.isListening2 = !!(validation.formula2 && validation.formula2._formula);
 +	};
  	UndoRedoData_DataValidation.prototype.CreateReverseChangeSpreadsheet = function () {
  		return new UndoRedoData_DataValidation(this.id, this.to, this.from);
  	}
-@@ -2733,9 +2755,11 @@ function (window, undefined) {
+@@ -2733,9 +2751,11 @@ function (window, undefined) {
  		}
  	};
  	UndoRedoData_DataValidation.prototype.applyCollaborative = function (nSheetId, collaborativeEditing) {
@@ -665,7 +666,7 @@ index ba268ee..4102645 100644
  				range.r1 = collaborativeEditing.getLockMeRow2(nSheetId, range.r1);
  				range.r2 = collaborativeEditing.getLockMeRow2(nSheetId, range.r2);
  				range.c1 = collaborativeEditing.getLockMeColumn2(nSheetId, range.c1);
-@@ -3397,14 +3421,6 @@ function (window, undefined) {
+@@ -3397,14 +3417,6 @@ function (window, undefined) {
  		oData = oData.CreateReverseChangeSpreadsheet();
  		return new UndoRedoItemSerializable(ToClass, nActionType, nSheetId, oRange, oData, LocalChange, null)
  	};
@@ -680,7 +681,7 @@ index ba268ee..4102645 100644
  	UndoRedoCell.prototype.UndoRedo = function (Type, Data, nSheetId, bUndo) {
  		let ws = this.wb.getWorksheetById(nSheetId), t = this;
  		if (null == ws) {
-@@ -3583,7 +3599,9 @@ function (window, undefined) {
+@@ -3583,7 +3595,9 @@ function (window, undefined) {
  		} else if (AscCH.historyitem_Worksheet_ShiftCellsBottom === Type) {
  			Type = AscCH.historyitem_Worksheet_ShiftCellsTop;
  		} else if (AscCH.historyitem_Worksheet_Sort === Type) {
@@ -691,7 +692,7 @@ index ba268ee..4102645 100644
  		} else if (AscCH.historyitem_Worksheet_MoveRange === Type || AscCH.historyitem_Worksheet_Rename === Type ||
  			AscCH.historyitem_Worksheet_Hide === Type || AscCH.historyitem_Worksheet_SetDisplayGridlines === Type ||
  			AscCH.historyitem_Worksheet_SetDisplayHeadings === Type || AscCH.historyitem_Worksheet_ChangeMerge === Type ||
-@@ -3599,105 +3617,6 @@ function (window, undefined) {
+@@ -3599,105 +3613,6 @@ function (window, undefined) {
  		}
  		return new UndoRedoItemSerializable(ToClass, Type, nSheetId, oRange, Data, LocalChange);
  	};
@@ -797,7 +798,7 @@ index ba268ee..4102645 100644
  	UndoRedoWoorksheet.prototype.Undo = function (Type, Data, nSheetId, opt_wb) {
  		this.UndoRedo(Type, Data, nSheetId, true, opt_wb);
  	};
-@@ -3847,6 +3766,8 @@ function (window, undefined) {
+@@ -3847,6 +3762,8 @@ function (window, undefined) {
  				operType = c_oAscDeleteOptions.DeleteRows;
  			} else {
  				ws.insertRowsBefore(from, to - from + 1);
@@ -806,7 +807,7 @@ index ba268ee..4102645 100644
  				bInsert = true;
  				operType = c_oAscInsertOptions.InsertRows;
  			}
-@@ -3981,6 +3902,8 @@ function (window, undefined) {
+@@ -3981,6 +3898,8 @@ function (window, undefined) {
  			if ((true == bUndo && AscCH.historyitem_Worksheet_ShiftCellsTop === Type) ||
  				(false == bUndo && AscCH.historyitem_Worksheet_ShiftCellsBottom === Type)) {
  				range.addCellsShiftBottom();
@@ -815,7 +816,7 @@ index ba268ee..4102645 100644
  				bInsert = true;
  				operType = c_oAscInsertOptions.InsertCellsAndShiftDown;
  			} else {
-@@ -4376,12 +4299,16 @@ function (window, undefined) {
+@@ -4376,12 +4295,16 @@ function (window, undefined) {
  				ws.addDataValidation(_dataValidation);
  				_dataValidation._init(ws);
  			}
@@ -832,7 +833,7 @@ index ba268ee..4102645 100644
  					if (dataValidationTo.ranges) {
  						for (i = 0; i < dataValidationTo.ranges.length; i++) {
  							dataValidationTo.ranges[i].r1 = collaborativeEditing.getLockOtherRow2(nSheetId, dataValidationTo.ranges[i].r1);
-@@ -4626,7 +4553,7 @@ function (window, undefined) {
+@@ -4626,7 +4549,7 @@ function (window, undefined) {
  					index += len;
  				}
  			} else if (isRemove) {
@@ -841,7 +842,7 @@ index ba268ee..4102645 100644
  					index -= len;
  				} else if (from <= index && index <= to) {
  					//we don't restore actions inside a range that has already been deleted. like google drive
-@@ -4835,40 +4762,6 @@ function (window, undefined) {
+@@ -4835,40 +4758,6 @@ function (window, undefined) {
  		this.tmpRange.c2 = c2;
  		return true;
  	}
@@ -882,7 +883,7 @@ index ba268ee..4102645 100644
  	function UndoRedoRowCol(wb, bRow) {
  		UndoRedoClassBase.call(this);
  		this.wb = wb;
-@@ -4892,9 +4785,6 @@ function (window, undefined) {
+@@ -4892,9 +4781,6 @@ function (window, undefined) {
  		Data = Data.CreateReverseChangeSpreadsheet();
  		return new UndoRedoItemSerializable(ToClass, Type, nSheetId, oRange, Data, LocalChange);
  	};
@@ -892,7 +893,7 @@ index ba268ee..4102645 100644
  	UndoRedoRowCol.prototype.Undo = function (Type, Data, nSheetId) {
  		this.UndoRedo(Type, Data, nSheetId, true);
  	};
-@@ -5104,8 +4994,10 @@ function (window, undefined) {
+@@ -5104,8 +4990,10 @@ function (window, undefined) {
  		if (Data.bFilter) {
  			if (Data.tableName) {
  				var table = ws.model.autoFilters._getFilterByDisplayName(Data.tableName);
@@ -905,7 +906,7 @@ index ba268ee..4102645 100644
  				ws.model.AutoFilter.SortState = bUndo ? Data.from : Data.to;
  			}
  		} else {
-@@ -5180,19 +5072,6 @@ function (window, undefined) {
+@@ -5180,19 +5068,6 @@ function (window, undefined) {
  		}
  		return new UndoRedoItemSerializable(ToClass, type, nSheetId, oRange, data, LocalChange);
  	};
@@ -927,10 +928,10 @@ index ba268ee..4102645 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..2e8355a
+index 0000000..f3f3265
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,2777 @@
+@@ -0,0 +1,2772 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -2886,9 +2887,13 @@ index 0000000..2e8355a
 +			isDeleted[item.id] = isDeleted[item.id] || CH.historyitem_Worksheet_DataValidationDelete === item.change.nActionType;
 +		});
 +		// only its formula has changed, because cells moved elsewhere: that is not sent
++		let texts = {};
 +		(attached || []).forEach(function (elem) {
 +			let item = elem.item, data = item.Data;
-+			if (!wb._isValidationText(item) || first[data.id])
++			if (!wb._isValidationText(item))
++				return;
++			texts[data.id] = texts[data.id] || {before: data.before, seq: start + elem.before - 1};
++			if (first[data.id])
 +				return;
 +			ids.push(data.id);
 +			first[data.id] = {change: {oClass: item.Class, oData: data}, seq: start, id: data.id, s: item.SheetId, after: data.after};
@@ -2921,7 +2926,12 @@ index 0000000..2e8355a
 +				return null;
 +			if (!ws || (!live && !isDeleted[item.id]))
 +				continue;						// deleted by somebody since
-+			let validation = item.change.oData.before.clone();
++			let validation = item.change.oData.before.clone(), noted = texts[item.id];
++			if (noted && noted.seq < item.seq) {
++				// a part of the step before this change has changed its formulas already: as they were before the step
++				validation.formula1 = noted.before.formula1 && noted.before.formula1.clone();
++				validation.formula2 = noted.before.formula2 && noted.before.formula2.clone();
++			}
 +			// the opposite changes stand where the cells are now: with somebody's lines in between, the text of then can not be put through them
 +			if (item.after && isAlone && [0, 1].every(function (k) {
 +				// the opposite changes bring it back by themselves
@@ -2942,25 +2952,11 @@ index 0000000..2e8355a
 +				continue;
 +			if (!this.IsSameFirst(validation, item.s, was, start - 1))
 +				return null;
-+			// what of the step came before it has changed its formulas already
-+			let done = this.Steps.filter(function (step) {
-+				return step.seq >= start && step.seq < item.seq;
-+			});
 +			for (let k = 0; k < 2; ++k) {
 +				let text = getValidationText(validation, k);
 +				if (null === text || !hasNames(text))
 +					continue;
 +				let probe = createProbe(item.s, text);
-+				if (done.length > 0 && (k ? item.change.oData.isListening2 : item.change.oData.isListening1)) {
-+					// only lines and cells that were put in can be taken out of a formula again without a loss
-+					let back = done.map(function (step) {
-+						let line = t.GetLineChange(step.change);
-+						return line && line.isAdd ? step.change.CreateReverseChange() : null;
-+					}).reverse();
-+					if (!snapshot || -1 !== back.indexOf(null))
-+						return null;
-+					wb.transformFormulasByChanges(snapshot, [probe], back, this.Until);
-+				}
 +				if (isLossless) {
 +					// through the step itself, what came after it and its opposite, in the order in which it all happened
 +					if (all.length > 0 && !snapshot)

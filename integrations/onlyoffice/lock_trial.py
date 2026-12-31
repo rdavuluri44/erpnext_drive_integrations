@@ -9,6 +9,7 @@
 
 Whatever was refused is done again when everything has arrived, as a person would.
 """
+import html
 import io
 import json
 import random
@@ -191,7 +192,7 @@ def lists_in_file(data):
     found = re.findall(r'<(?:x14:)?dataValidation\b.*?</(?:x14:)?dataValidation>', xml, re.S)
     place = lambda x: re.search(r'sqref="([^"]*)"|<xm:sqref>(.*?)</xm:sqref>', x)
     source = lambda x: re.search(r'<(?:x14:)?formula1>(?:<xm:f>)?(.*?)<', x)
-    return [((place(x)[1] or place(x)[2]) if place(x) else '?', source(x)[1].lstrip('=') if source(x) else '?') for x in found]
+    return [((place(x)[1] or place(x)[2]) if place(x) else '?', html.unescape(source(x)[1]).lstrip('=') if source(x) else '?') for x in found]
 
 
 def crossed(first, kind, step, act, put_in, right, soon):
@@ -502,9 +503,9 @@ def listed(where, code, kind='list', other=None):
 
 
 def sourced(text, wanted, moves, both):
-    """`text`: what the list in F10:F14 looks at, {r}: the row of each cell, {r-1}: the one above; a move `cut to X`: cut there; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
+    """`text`: what the list in F10:F14 looks at, {r}: the row of each cell, {r-1}: the one above, {r+3}: three below; a move `cut to X`: cut there; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
     def put(text, r):
-        return text.replace('{r-1}', str(r - 1)).replace('{r}', str(r))
+        return text.replace('{r-1}', str(r - 1)).replace('{r+3}', str(r + 3)).replace('{r}', str(r))
 
     def lists(first, last, text):
         return ['%s%d %s' % (first[0], r, put(text, r)) for r in range(int(first[1:]), int(last[1:]) + 1)]
@@ -630,6 +631,8 @@ def the_sources():
                 ('each cell its own row, two of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$C{r}'), (('C10:C11', 'cut to H10', 0),)),
                 ('each cell its own row, three of the five cells it looks at cut', '$C{r}', ('F10', 'F14', '$H{r}'), (('C10:C12', 'cut to H10', 0),)),
                 ('two references, most of the cells lose only the second one to a cut', '$C{r}>$C{r-1}', ('F10', 'F14', '$C{r}>$H{r-1}'), (('C9:C11', 'cut to H9', 0),)),
+                # two of the cells stay and what they look at moves; most go along with it
+                ('each cell looks three rows down, a row put in, twice', '$C{r+3}', ('F10', 'F16', '$C{r+3}'), (('12:12', put_in, 0), ('12:12', put_in, 0))),
                 ('a whole column, the first row deleted', '$C:$C', ('F10', 'F13', '$C:$C'), (('10:10', gone, 0),))):
             yield 'a list and its source, %s: %s' % (what, 'two people' if both else 'one person'), sourced(text, wanted, moves, both)
     # the first and the last cell keep theirs: they don't speak for the ones between them

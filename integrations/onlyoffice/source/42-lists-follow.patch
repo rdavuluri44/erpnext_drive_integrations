@@ -716,10 +716,10 @@ index 6c55304..d576fd7 100644
  		Point = this.Points[this.Index];
  		AscCommon.CollaborativeEditing.Apply_LinkData();
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index 4102645..be7c675 100644
+index 04b48d1..17224db 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
-@@ -4300,7 +4300,11 @@ function (window, undefined) {
+@@ -4296,7 +4296,11 @@ function (window, undefined) {
  				_dataValidation._init(ws);
  			}
  		} else if (AscCH.historyitem_Worksheet_DataValidationChange === Type && Data.isText) {
@@ -732,7 +732,7 @@ index 4102645..be7c675 100644
  		} else if (AscCH.historyitem_Worksheet_DataValidationChange === Type) {
  			var dataValidationTo = bUndo ? Data.from : Data.to;
  			var dataValidationFrom = ws.getDataValidationById(Data.id);
-@@ -4319,6 +4323,9 @@ function (window, undefined) {
+@@ -4315,6 +4319,9 @@ function (window, undefined) {
  					}
  				}
  				ws.dataValidations.elems[dataValidationFrom.index] = dataValidationTo;
@@ -743,10 +743,10 @@ index 4102645..be7c675 100644
  		} else if (AscCH.historyitem_Worksheet_DataValidationDelete === Type) {
  			if (bUndo) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index 2e8355a..7d85ed6 100644
+index f3f3265..0b3eb30 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
-@@ -1995,6 +1995,8 @@
+@@ -2004,6 +2004,8 @@
  				let text = getValidationText(item.after, k), before = getValidationText(validation, k);
  				if (text === before && (null === text || !AscCommonExcel.isRelativeReference(text)))
  					return true;
@@ -755,7 +755,7 @@ index 2e8355a..7d85ed6 100644
  				let probe = createProbe(item.s, text);
  				if (snapshot && opposite.length > 0)
  					wb.transformFormulasByChanges(snapshot, [probe], opposite, t.Until);
-@@ -2017,7 +2019,10 @@
+@@ -2022,17 +2024,22 @@
  				let text = getValidationText(validation, k);
  				if (null === text || !hasNames(text))
  					continue;
@@ -764,16 +764,6 @@ index 2e8355a..7d85ed6 100644
 +				if (!last)
 +					return null;
 +				let probes = [probe].concat(last.probe || []);
- 				if (done.length > 0 && (k ? item.change.oData.isListening2 : item.change.oData.isListening1)) {
- 					// only lines and cells that were put in can be taken out of a formula again without a loss
- 					let back = done.map(function (step) {
-@@ -2026,18 +2031,20 @@
- 					}).reverse();
- 					if (!snapshot || -1 !== back.indexOf(null))
- 						return null;
--					wb.transformFormulasByChanges(snapshot, [probe], back, this.Until);
-+					wb.transformFormulasByChanges(snapshot, probes, back, this.Until);
- 				}
  				if (isLossless) {
  					// through the step itself, what came after it and its opposite, in the order in which it all happened
  					if (all.length > 0 && !snapshot)
@@ -792,7 +782,7 @@ index 2e8355a..7d85ed6 100644
  			}
  			create(live ? CH.historyitem_Worksheet_DataValidationChange : CH.historyitem_Worksheet_DataValidationAdd, item.s, item.id, validation);
  		}
-@@ -2075,11 +2082,13 @@
+@@ -2070,11 +2077,13 @@
  						continue;
  					if (!snapshot)
  						return null;
@@ -809,7 +799,7 @@ index 2e8355a..7d85ed6 100644
  						this.Reason = "used since";
  						return null;
  					}
-@@ -2105,11 +2114,6 @@
+@@ -2100,11 +2109,6 @@
  		});
  		if (!isRelative)
  			return true;
@@ -821,7 +811,7 @@ index 2e8355a..7d85ed6 100644
  		let from = getFirst(was), to = getFirst(validation.ranges);
  		let place = this.FollowSpan(sheet, new Asc.Range(from.c, from.r, from.c, from.r), seq);
  		if (place && !place.isGone && place.r1 === to.r && place.c1 === to.c)
-@@ -2117,13 +2121,115 @@
+@@ -2112,13 +2116,118 @@
  		this.Reason = "used since";
  		return false;
  	};
@@ -865,8 +855,9 @@ index 2e8355a..7d85ed6 100644
 +		};
 +		return !this.Steps.some(getIsTheirs) || this.Steps.every(function (step) {
 +			let line = t.GetLineChange(step.change), isTheirs = getIsTheirs(step);
-+			if (step.seq <= seq || (!isTheirs && step.seq >= t.End))
-+				return true;				// before it, taken back, or the opposite of the step itself
++			// before it, or the opposite of the step itself. What was taken back since counts: the steps in between have their places with it
++			if (step.seq <= seq || (!isTheirs && step.seq >= t.Count))
++				return true;
 +			let zones = step.zones.places ? [{s: step.zones.s, r1: step.zones.bbox.r1, c1: step.zones.bbox.c1, r2: step.zones.bbox.r2, c2: step.zones.bbox.c2}] : step.zones;
 +			let isApart = all.every(function (item) {
 +				return zones.every(function (zone) {
@@ -893,9 +884,11 @@ index 2e8355a..7d85ed6 100644
 +			all.forEach(function (item) {
 +				if (item.s !== line.s)
 +					return;
-+				item.reach[axis] = item.reach[axis].map(function (at) {
-+					// where lines were taken out, their place stands for the cells next to it
-+					return at < line.at ? at : line.isAdd ? at + line.n : Math.max(at - line.n, line.at);
++				item.reach[axis] = item.reach[axis].map(function (at, isEnd) {
++					// where lines were taken out, their place stands for the cells next to it; when they come back there, they can be the first ones
++					if (at < line.at || (line.isAdd && at === line.at && !isEnd && step.change.ReverseOf))
++						return at;
++					return line.isAdd ? at + line.n : Math.max(at - line.n, line.at);
 +				});
 +			});
 +			return true;
@@ -938,7 +931,7 @@ index 2e8355a..7d85ed6 100644
  		});
  		if (isLostOne) {
  			this.Reason = "used since";
-@@ -2432,6 +2538,23 @@
+@@ -2427,6 +2536,23 @@
  		};
  		return AscCommonExcel.isRelativeReference(before) && count(after) > count(before);
  	}
