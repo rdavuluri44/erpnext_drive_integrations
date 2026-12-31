@@ -4038,6 +4038,17 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** a report is ready, not posted yet.
   **To retire:** yes, when a release passes the part `excel` by itself.
 
+### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
+
+- **What and why:** `Worksheet.deleteNamedSheetViews` (`cell/model/Workbook.js`) looks up each view's place by its name in the list as it is by then, and still subtracts the number of views already taken out.
+  From the second view on, another one goes than was asked for: it could be a colleague's. ONLYOFFICE's own window deletes one at a time, where this can't happen. Our page's clean-up (`editor-wopi.ejs`,
+  `emptyBin`) is written for several, but by the code never holds more than one view for a sheet. Found by reading, before anybody met it.
+- **How:** `integrations/onlyoffice/source/20-filters-kept.patch`: a view is found by its number, at its place at that moment; one that is gone already is passed over (it stopped the editor before).
+  So a view that our own rule sets aside (OFFICE-16) needs no line of its own there.
+- **The change record:** the same bytes, one record for each view.
+- **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file. **Upstream:** to
+  be reported. **To retire:** yes, when a release passes the part `several` by itself.
+
 ## Stalwart mail
 
 Made against: 1.1.1; re-checked on 1.2.2 and moved to 1.2.3 (P163); moved to 1.2.4 and re-checked on the test site (P254, 14 December 2026); moved to 1.3.1 and re-checked on the test

@@ -4,7 +4,7 @@
 GitHub runs it (`.github/workflows/editor-source-trial.yml`); nothing of ours is reached. A small file host stands in for
 Drive, a headless browser for the people.
 
-    filter_trial.py clean | view | made | excel    the editor with every correction of patch_sdkjs.py: each case must filter and save
+    filter_trial.py clean | view | made | excel | several    the editor with every correction of patch_sdkjs.py: each case must filter and save
     filter_trial.py fault    the same page, the corrections of the views (OFFICE-15 to 17) taken out again (`uncorrect`): the
                              editor stops, the person must see it, cannot type on, and the server's log has the error
     filter_trial.py uncorrect <sdk-all.js>    inside the container, before the start: puts ONLYOFFICE's own code back
@@ -527,6 +527,30 @@ def right_names(s):
             and s['one more'] == [*taken, 'View2', 'view1'] == s['names in the file'] and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors'])
 
 
+def several(whose):
+    """Two people, each in a new view of their own, beside five stored ones. The first deletes three in one call, as our page's clean-up is written (`emptyBin`): `whose` in that order."""
+    def run(browser, name):
+        a = Visit(browser, book(views=view_xml('', 'Stay 1', 'Go 1', 'Stay 2', 'Go 2', 'Stay 3')))
+        a.js('()=>{%s}' % NEW_VIEW, wait=6)
+        b = Visit(browser, None, a.ident, who='Second')
+        b.js('()=>{%s}' % NEW_VIEW, wait=6)
+        seen = {'before': [names(a), names(b)]}
+        a.js('(l)=>{const all=Asc.editor.asc_getNamedSheetViews();Asc.editor.asc_deleteNamedSheetViews(l.map(n=>all.find(v=>v.asc_getName()===n)))}', whose, wait=8)
+        seen['after'], seen['in'] = [names(a), names(b)], [[n for n in v.views() if n.endswith(' *')] for v in (a, b)]
+        b.write('H6', 'after')
+        a.write('H5', 'before')
+        a.rest(4)
+        seen['windows'], seen['errors'] = a.window() + b.window(), (a.errors + b.errors)[:2]
+        a.picture(name)
+        b.page.close()
+        seen['file'] = a.saved()
+        seen['names in the file'] = sorted(names_in(SAVES[a.ident][-1])) if seen['file']['saved'] else None
+        return seen
+    stay = sorted({'Stay 1', 'Go 1', 'Stay 2', 'Go 2', 'Stay 3', 'View1', 'View2'} - set(whose))
+    return run, lambda s: (s['before'] == [sorted([*stay, *whose])] * 2 and s['after'] == [stay, stay] and s['names in the file'] == stay and s['in'] == [[] if 'View1' in whose else ['View1 *'], ['View2 *']]
+                           and (s['file']['H5'], s['file']['H6']) == ('before', 'after') and not s['windows'] and not s['errors'])
+
+
 def names_stored(browser, name):
     """A file that already has views of one name: the first keeps it, and the next save puts the others right."""
     v = Visit(browser, book(views=view_xml('', 'Old', 'Old', 'old', 'Other')))
@@ -945,6 +969,10 @@ OURS = {
         'rows hidden by hand and a closed group stay': (hidden_by_hand, lambda s: s['rows'][0] == [1, 3, 4, 7] and s['rows'] == s['a colleague puts buttons on'] == s['the person, off and on']
                                                         and s['the range filter'] == [[None] * 2, [[101, 9, 10]] * 2, [None] * 2, [[101, 9, 10]] * 2]
                                                         and not s['windows'] and not s['errors']),
+    },
+    'several': {
+        'three views deleted at once, in the order of the list': several(['Go 1', 'Go 2', 'View1']),
+        'three views deleted at once, the own one first': several(['View1', 'Go 2', 'Go 1']),
     },
     'excel': {
         'columns filtered and cleared, own view': cleared(False),

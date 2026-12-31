@@ -253,7 +253,7 @@ saves and recovers stuck files.
 | Which faults a release has, with and without ours | `integrations/onlyoffice/faults.py`, run by `.github/workflows/editor-source-trial.yml` |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
-| Upstream register | OFFICE-1 to OFFICE-27 |
+| Upstream register | OFFICE-1 to OFFICE-29 |
 
 **Settings:**
 
