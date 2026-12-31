@@ -3645,6 +3645,8 @@ on the pinned image 26 November 2026).
     while editing, so retyping a 2045 date would make it 1945, and files would carry it as Excel's "system short
     date". A TODAY() cell therefore still shows 22-12-2026 unless formatted.
 - **Upgrade:** **re-apply** with the other patches (OFFICE-25).
+- **Year first:** the reader chooses the format in two places, and a date typed with the year first (2026-12-22) takes the other one. The correction of 22 December changed only one,
+  so such a date showed 22-12-2026 in the trial of 31 December 2026, although this entry named it. Both places are changed now.
 - **Tests:** `rules_trial.py`, "a typed date", in the real editor on GitHub. On the test site, 22 December 2026 (the same change in its first form): with region en-GB the
   entries showed 22/12/2026 (unchanged).
 - **Upstream:** none (a choice, not a fault).

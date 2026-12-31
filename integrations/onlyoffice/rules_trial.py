@@ -11,7 +11,7 @@ from openpyxl.styles import Alignment
 
 import filter_trial as t
 
-LONG = 'This made-up sentence is long enough to need several lines in the merged cells it stands in. ' * 4
+LONG = 'This made-up sentence is long enough to need several lines in the merged cells it stands in. ' * 3 + 'The end.'      # no space at the end: our page would ask about it
 
 
 def book():
@@ -28,6 +28,12 @@ def book():
     return raw.getvalue()
 
 
+def file(v):
+    """The workbook as the server saved it after the visit."""
+    v.saved()
+    return t.SAVES[v.ident][-1]
+
+
 def dates(browser, name):
     v, said = t.Visit(browser, book()), {}
     for row, typed in enumerate(('22-12-26', '22/12/2026', '2026-12-22', '05-01-27', '22-Dec-26'), 10):
@@ -36,7 +42,7 @@ def dates(browser, name):
     v.write('A20', '=ISNUMBER(A10)')
     said['a date'] = str(v.value('A20')).upper()
     v.picture(name)
-    said['saved as'] = str(openpyxl.load_workbook(io.BytesIO(v.saved()))['Sheet1']['A13'].value)[:10]
+    said['saved as'] = str(openpyxl.load_workbook(io.BytesIO(file(v)))['Sheet1']['A13'].value)[:10]
     return said
 
 
@@ -53,7 +59,7 @@ def heights(browser, name):
     said['done again'] = tall()
     v.picture(name)
     v.write('A1', 'changed')
-    v = t.Visit(browser, v.saved())
+    v = t.Visit(browser, file(v))
     said['opened again'], said['errors'] = tall(), v.errors
     v.page.close()
     return said

@@ -90,7 +90,7 @@ index 8346285..30199d8 100644
        var item;
        var activeIndex = this.model.getActive();
 diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
-index d9c6ea8..170c133 100644
+index d9c6ea8..ff01633 100644
 --- a/cell/view/WorksheetView.js
 +++ b/cell/view/WorksheetView.js
 @@ -19515,6 +19515,78 @@ function isAllowPasteLink(pastedWb) {
@@ -197,10 +197,20 @@ index d9c6ea8..170c133 100644
  				t._scrollToRange(new Asc.Range(t.visibleRange.c1, r1, t.visibleRange.c2, r2));
  			}
 diff --git a/common/NumFormat.js b/common/NumFormat.js
-index 7c14e75..3cabbc4 100644
+index 7c14e75..fbf525e 100644
 --- a/common/NumFormat.js
 +++ b/common/NumFormat.js
-@@ -4437,7 +4437,8 @@ FormatParser.prototype =
+@@ -4423,7 +4423,8 @@ FormatParser.prototype =
+                             res.y = aDate[0];
+                             res.m = aDate[1];
+                             res.d = aDate[2];
+-                            res.sDateFormat = getShortDateFormat(cultureInfo);
++                            // Changed 31 December 2026, our own rule (OFFICE-11): the same for a date typed with the year first
++                            res.sDateFormat = "en-IN" === cultureInfo.Name ? "dd-mmm-yy" : getShortDateFormat(cultureInfo);
+                         } else {
+                             for (var i = 0, length = cultureInfo.ShortDatePattern.length; i < length; i++)
+                             {
+@@ -4437,7 +4438,8 @@ FormatParser.prototype =
                                      res.y = val;
                                  }
                              }
