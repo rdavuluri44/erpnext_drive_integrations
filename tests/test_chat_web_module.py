@@ -126,6 +126,39 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
         self.assertIn('voiceOnly: true', join, 'the camera stays off until the person switches it on in the call')
         self.assertIn('if (!call || !window.mxDispatcher) return;', join, 'an unknown id does nothing')
 
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_which_call_is_told(self):
+        """A missed call and the call that rings, in one room; and a page that starts with windows for calls that are over."""
+        code = MODULE[MODULE.index("const CALL = 'org.matrix"):MODULE.index("/** Join in the Desk's box")]
+        script = """
+const FRAMED = true, told = [], now = Date.now(); let toasts = [], people = [], events = [];
+const tell = (m) => told.push(m.type + ' ' + m.id), chatName = (n) => n, setInterval = () => 1, clearInterval = () => {};
+const event = (id, ago) => ({ getId: () => id, getRoomId: () => '!a', getType: () => 'org.matrix.msc4075.rtc.notification', getSender: () => '@ravi',
+    getTs: () => now - ago, getContent: () => ({ sender_ts: now - ago, lifetime: 60000, notification_type: 'ring' }) });
+const toast = (e) => ({ key: 'call__!a', priority: 100, props: { notificationEvent: e } });      // Element's key names the room, not the call
+const room = { roomId: '!a', name: 'Ravi', getLiveTimeline: () => ({ getEvents: () => events }) };
+const cli = { getUserId: () => '@me', getRoom: () => room, getRooms: () => [room], getAccountData: () => null, getPushActionsForEvent: () => ({ notify: true }),
+    matrixRTC: { getRoomSession: () => ({ memberships: people.map((userId) => ({ userId })) }) } };
+const client = () => cli, window = { mxToastStore: { getToasts: () => toasts } };
+""" + code + """
+const step = (name, on) => { told.length = 0; on(); out[name] = [...told]; }, out = {};
+const missed = event('$missed', 20000), rings = event('$rings', 1000), next = event('$next', 0);
+step('a window while the page starts', () => { people = ['@ravi']; toasts = [toast(missed)]; lookAtCalls(); });
+step('over by the look', () => { people = []; events = [missed]; earlierCalls(cli); });
+step('its window is still there', () => { lookAtCalls(); });
+step('a new call', () => { people = ['@ravi']; toasts = [toast(rings)]; events = [missed, rings]; lookAtCalls(); });
+step('looked for again', () => { earlierCalls(cli); });
+step('called again at once', () => { toasts = [toast(next)]; lookAtCalls(); });
+step('over', () => { people = []; lookAtCalls(); });
+step('not told twice', () => { people = ['@ravi']; lookAtCalls(); });
+console.log(JSON.stringify(out));
+"""
+        done = subprocess.run(['node', '-'], input=script, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), {
+            'a window while the page starts': [], 'over by the look': [], 'its window is still there': [], 'a new call': ['call $rings'], 'looked for again': [],
+            'called again at once': ['call-end $rings', 'call $next'], 'over': ['call-end $next'], 'not told twice': []})
+
     def test_the_sign_in_page_is_plain_not_a_photo(self):
         # owner, 30 November 2026: "make this white background" (P129)
         self.assertIn('.mx_AuthPage{background:var(--cpd-color-bg-canvas-default)!important}', MODULE,

@@ -492,7 +492,8 @@ class Desk(Page):
 
 def marks(reader, room):
     """The events this person's read marks stand at, as the other people's pages are told them."""
-    kept = json.dumps({'room': {'rooms': [room], 'timeline': {'limit': 1}}, 'presence': {'types': []}})
+    # The server gives the same question the same stored answer for two minutes: each one is a little different.
+    kept = json.dumps({'room': {'rooms': [room], 'timeline': {'limit': 1, 'not_senders': ['@%s:nowhere.example' % secrets.token_hex(8)]}}, 'presence': {'types': []}})
     found = ask('GET', '/_matrix/client/v3/sync?' + urllib.parse.urlencode({'filter': kept}), token=reader['other'])[1]
     events = found.get('rooms', {}).get('join', {}).get(room, {}).get('ephemeral', {}).get('events', [])
     return sorted(event for e in events if e['type'] == 'm.receipt' for event, kinds in e['content'].items() if any(reader['user_id'] in who for who in kinds.values()))

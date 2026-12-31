@@ -416,7 +416,11 @@ function cameraOff() {
 // opens its window for it (so what Element does not ring for is not told) until the window is gone: answered or declined here or on another device, over,
 // or its time is up. Element opens no window for a call that began before this page was loaded: that one is looked for once, after the sign-in.
 const CALL = 'org.matrix.msc4075.rtc.notification', DECLINE = 'org.matrix.msc4310.rtc.decline', CALL_PRIORITY = 100;
+// While the page starts Element opens windows for a moment for calls that are over: nothing is told before that look. In a room only the newest call counts:
+// a missed one is announced for as long as it would have rung, and declining that one instead of the call that rings would do nothing.
 const waiting = new Map();     // by the id of the event that announced the call
+const callsOver = new Set();
+let callsSettled = false;
 let callsHeard = null, callsTimer = 0;
 const callToasts = () => (window.mxToastStore ? window.mxToastStore.getToasts() : [])
     .filter((toast) => toast.priority === CALL_PRIORITY && /^call_/.test(toast.key) && toast.props && toast.props.notificationEvent);
@@ -473,14 +477,23 @@ const inCall = (cli, room) => cli.matrixRTC.getRoomSession(room).memberships.map
 function callOver(cli, call) {
     if (Date.now() >= call.ends || !cli.getRoom(call.room.roomId)) return true;
     const people = inCall(cli, call.room);
-    if (people.length) call.begun = true;
-    return people.includes(cli.getUserId()) || (call.begun === true && !people.length);
+    return !people.length || people.includes(cli.getUserId());
+}
+function endCall(id) {
+    waiting.delete(id);
+    callsOver.add(id);
+    tell({ type: 'call-end', id });
 }
 function callWaits(cli, event, key) {
     const id = event.getId(), room = cli.getRoom(event.getRoomId());
-    if (!id || !room || waiting.has(id)) return;
-    const call = { id, key, room, ends: ringEnds(event) };
+    if (!id || !room || waiting.has(id) || callsOver.has(id)) return;
+    const call = { id, key, room, ends: ringEnds(event), at: event.getTs() };
     if (callOver(cli, call)) return;
+    for (const other of waiting.values()) {
+        if (other.room.roomId !== room.roomId) continue;
+        if (other.at > call.at) return;
+        endCall(other.id);
+    }
     const content = (cli.getAccountData('m.direct') || { getContent: () => ({}) }).getContent();
     const direct = Object.values(content).flat().includes(room.roomId);
     const name = oneLine(room.name);
@@ -496,12 +509,12 @@ function lookAtCalls() {
     if (!ring && held && held.state === 'suspended' && ringWanted()) held.resume().catch(() => undefined);
     for (const [id, call] of waiting) {
         if ((!call.key || toasts.some((toast) => toast.key === call.key)) && !callOver(cli, call)) continue;
-        waiting.delete(id);
-        tell({ type: 'call-end', id });
+        endCall(id);
     }
-    for (const toast of toasts) callWaits(cli, toast.props.notificationEvent, toast.key);
-    if (waiting.size && !callsTimer) callsTimer = setInterval(lookAtCalls, 1000);
-    if (!waiting.size && callsTimer) { clearInterval(callsTimer); callsTimer = 0; }
+    if (callsSettled) for (const toast of toasts) callWaits(cli, toast.props.notificationEvent, toast.key);
+    const look = waiting.size || toasts.length;
+    if (look && !callsTimer) callsTimer = setInterval(lookAtCalls, 1000);
+    if (!look && callsTimer) { clearInterval(callsTimer); callsTimer = 0; }
 }
 function hearCalls() {
     if (!FRAMED || !window.mxToastStore || callsHeard === window.mxToastStore) return;
@@ -512,15 +525,16 @@ function hearCalls() {
 /** Calls that rang already when this page was loaded. */
 function earlierCalls(cli) {
     if (!FRAMED) return;
+    callsSettled = true;
+    lookAtCalls();
     const me = cli.getUserId();
     for (const room of cli.getRooms()) {
         const events = room.getLiveTimeline().getEvents().slice(-50);
-        for (const event of events) {
-            if (event.getType() !== CALL || event.getSender() === me || Date.now() >= ringEnds(event) || !inCall(cli, room).length) continue;
-            if (events.some((one) => one.getType() === DECLINE && one.getSender() === me && one.relationEventId === event.getId())) continue;
-            const actions = cli.getPushActionsForEvent(event);
-            if (actions && actions.notify) callWaits(cli, event, '');
-        }
+        const event = events.filter((one) => one.getType() === CALL && one.getSender() !== me).pop();
+        if (!event || Date.now() >= ringEnds(event) || !inCall(cli, room).includes(event.getSender())) continue;
+        if (events.some((one) => one.getType() === DECLINE && one.getSender() === me && one.relationEventId === event.getId())) continue;
+        const actions = cli.getPushActionsForEvent(event);
+        if (actions && actions.notify) callWaits(cli, event, '');
     }
     lookAtCalls();
 }
@@ -544,9 +558,8 @@ function declineCall(id) {
     const decline = document.querySelector('.mx_IncomingCallToast_buttons button');
     if (call.key && top && top.key === call.key && decline) { decline.click(); return; }      // its window ends the ringing too
     cli.sendRtcDecline(call.room.roomId, id).catch(() => undefined);
-    waiting.delete(id);
+    endCall(id);
     if (call.key) window.mxToastStore.dismissToast(call.key);
-    tell({ type: 'call-end', id });
 }
 
 /** Element's own settings and "create" dialogs are not for people here: close them if opened. */
