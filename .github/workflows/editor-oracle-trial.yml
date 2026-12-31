@@ -136,6 +136,11 @@ jobs:
           - {way: today, side: ours, part: own/put/1000/undo/profile own/put/100/undo/profile}
           # ONLYOFFICE's untouched image, for the record
           - {way: today, side: image, part: own/entire/2499/undo}
+          # each formula reads the record under it
+          - {way: today, side: ours, part: next/entire/2499/undo/profile}
+          # a page that stands still: when does it lose the others' words?
+          - {way: today, side: image, part: stand/30 stand/130}
+          - {way: today, side: ours, part: stand/130}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,4 +161,4 @@ jobs:
       - name: What the server noted
         if: always()
         run: |
-          docker exec editor grep -A3 -E 'changesError|undoOwnStep|ERROR' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true
+          docker exec editor grep -A3 -iE 'changesError|undoOwnStep|ERROR|ping timeout|disconnect' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true

@@ -6,6 +6,7 @@
         rules (as own, and ten coloured rules over the table), inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row, entire,
         or put (with undo or alone only): a macro puts a whole row in above every second record, all one step; the editor's own command puts in one block at a time
         undo: with two people, then A takes it back; alone: one person, the step, Undo, Redo
+        stand/SECONDS instead of all that: B's page stands still so long while A types a word; does B get it, is B still connected, and what comes of the next words of both? Only told, never red
     With undo or alone it ends red when a page does not show a step within 20 s, or an Undo is refused.
 """
 import bisect
@@ -159,6 +160,44 @@ def one(kind, command, blocks, maps, look):
 LIMIT, SLOW = 120, 20      # a page that has not got there after so many seconds is stopped; later than that is red as well
 
 
+GONE = """()=>{window.GONE=[];const at=()=>new Date().toISOString().slice(11,19);Asc.editor.asc_registerCallback('asc_onCoAuthoringDisconnect',()=>GONE.push(at()+' disconnected'));
+  Asc.editor.asc_registerCallback('asc_onError',(id,level)=>GONE.push(at()+' error '+id+' level '+level))}"""
+
+
+def stand(seconds):
+    """The server drops a page that gives no sign of life for 45 s (pingInterval and pingTimeout in its default.json). What then?"""
+    t.book()
+    a, b = t.Person('A'), t.Person('B')
+    b.js(GONE, wait=200)
+
+    def gets(x, cell, word, most):
+        began = time.time()
+        while time.time() < began + most:
+            try:
+                x.f.wait_for_function("([c,w])=>String(Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetValue())===w", arg=[cell, word], polling=200, timeout=2000)
+                return 'after %.1f s' % (time.time() - began)
+            except t.Late:
+                pass
+        return 'NOT in %d s' % most
+    a.type('F2', 'before')
+    said = ['before it: B gets a word ' + gets(b, 'F2', 'before', 30)]
+    b.f.evaluate('(s)=>{setTimeout(()=>{const end=Date.now()+s*1000;while(Date.now()<end);},300)}', seconds)
+    a.p.wait_for_timeout(1000)
+    a.type('F3', 'meanwhile')
+    said.append('typed meanwhile, B gets it ' + gets(b, 'F3', 'meanwhile', seconds + 120) + ', counted from the typing')
+    a.type('F4', 'later')
+    said.append('typed later, B gets it ' + gets(b, 'F4', 'later', 30))
+    try:
+        b.type('F5', 'by B')
+        said.append("B's own word: B has it %s, A gets it %s" % (gets(b, 'F5', 'by B', 5), gets(a, 'F5', 'by B', 30)))
+    except Exception as e:                                # a window in front, or the page takes no words any more
+        said.append("B can't type: " + str(e)[:200])
+    print('STAND %d s: %s; the page of B noted %s; its errors: %s' % (seconds, '; '.join(said), b.f.evaluate('()=>GONE'), b.errors[:5]), flush=True)
+    print('    windows on B: %s' % b.f.evaluate("()=>[...document.querySelectorAll('.asc-window')].filter(w=>w.getClientRects().length).map(w=>w.innerText.slice(0,300))"), flush=True)
+    for c in t.browser.contexts:
+        c.close()
+
+
 # a macro in the book, and what it does. Nobody filters here: the rows are named, not chosen
 PUT = """blocks=>{Asc.editor.pluginMethod_SetMacros(JSON.stringify({macrosArray:[{name:'put',guid:'put',autostart:false,
   value:"const s=Api.GetActiveSheet();for(let r="+(2*blocks+2)+";r>3;r-=2)s.GetRange('A'+r+':XFD'+r).Insert('down')"}],current:0}))}"""
@@ -178,6 +217,7 @@ def back(kind, command, blocks, two, maps=None):
     a.go('A1' if command == 'put' else f'A4:A{2 * blocks + 2}')
     for _, x in people:
         x.js(t.BUSY, wait=200)
+        x.js(GONE, wait=200)
     a.js("()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMessage',(title,text)=>{text&&NOTICE.push([Math.round(performance.now()),text])})}", wait=200)
     # the last record, 5000, tells: it stands in row 5001, and in another one after the step
     was, after = [0] * len(people), 5001 + (blocks if command == 'put' else -blocks)
@@ -218,8 +258,11 @@ def back(kind, command, blocks, two, maps=None):
         stuck = [None in (n, h) and not a.refused for n, h in zip(now, has)]
         for (who, x), tool, hangs, took in zip(people, tools, stuck, has):
             if hangs:
-                print('    NOT SHOWN: the page of %s has not got there in %d s; its errors: %s' % (who, LIMIT, x.errors[:5]), flush=True)
-                tool.send('Runtime.terminateExecution')
+                answers = busy(x, 5) is not None
+                print('    NOT SHOWN: the page of %s has not got there in %d s; it %s; its errors: %s' % (who, LIMIT, 'answers' if answers else 'is still busy', x.errors[:5]), flush=True)
+                if not answers:
+                    tool.send('Runtime.terminateExecution')
+                print('    it noted: %s' % (x.f.evaluate('()=>GONE') if busy(x, 10) is not None else 'no answer'), flush=True)
             elif took and took > SLOW:
                 print('    SLOW: %s waits longer than %d s' % (who, SLOW), flush=True)
             if maps is not None:
@@ -244,6 +287,9 @@ if __name__ == '__main__':
     with sync_playwright() as play:
         t.browser, bad = play.chromium.launch(), 0
         for case in sys.argv[2:]:
+            if case.startswith('stand/'):
+                stand(int(case.split('/')[1]))
+                continue
             kind, command, blocks, *look = case.split('/')
             if look and look[0] != 'profile':
                 bad += back(kind, command, int(blocks), look[0] == 'undo', maps if look[1:] else None)

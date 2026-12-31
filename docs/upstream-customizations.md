@@ -3976,7 +3976,7 @@ on the pinned image 26 November 2026).
   Tests: `oracle_trial.py` makes the same random steps on the build with and without this patch and compares cells, formulas, names, hidden rows, the saved file and what is sent; `pace_trial.py` measures.
   Known difference, two people: the formulas and names that A's Undo writes again are sent in another order, and the note of a name says where it stood before the Undo instead of halfway. Whoever receives it reads only
   the name from that note. In 324 rounds 53 differed in this and in nothing else: both pages, also with today's script on the receiving one, and the saved file after the Undo were as without this patch. The comparison
-  lets only this kind pass (`known()` in the trial). A third person who opens the file later in a browser: in the trial since 1 January 2027, not run yet. With two people the editor has no Redo.
+  lets only this kind pass (`known()` in the trial). A third person who opened each of the 27 workbooks at its end in a browser, from the changes stored on the server, saw what the others saw and what today's build shows, with either script (run 53038725583). With two people the editor has no Redo.
   A formula whose range includes its own cell shows `#NUM!` when the file opens and a number after the step and its Undo; the formula itself is as before. Seen with one person and with two, with and without this patch.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
@@ -4390,7 +4390,7 @@ Only the last one is reported to ONLYOFFICE.
 
 - **What:** the editor of everybody else redraws the selection and all dashed frames for every single lock that arrives (`onLocksAcquired` in `cell/api.js` calls `updateSelection`, which draws the frames of all others,
   `_drawCollaborativeElements`). With many locks at once each one draws all frames so far; the page doesn't answer until it is through.
-- **Seen:** our Undo of 2,499 deleted whole rows asked for 4,998 locks (OFFICE-24). The other person's page was busy for more than two minutes, about 25 milliseconds for each lock, and had not shown the Undo when the trial stopped it.
+- **Seen:** our Undo of 2,499 deleted whole rows asked for 4,998 locks (OFFICE-24). The other person's page was busy for more than two minutes, about 25 milliseconds for each lock, and had not shown the Undo when the trial stopped it. In another run (53031617487) the page was free again after 128 seconds and still had not shown it after 300; why is not known (the server drops a page that gives no sign of life for 45 seconds).
   Profile of 125.4 seconds: 124.2 in `onLocksAcquired`, 114.9 of these in `updateSelection`, 109.0 in drawing the frames (run 53038725583, `pace_trial.py`).
 - **Not tried:** the same with the untouched image, where deleting many separate columns asks for one lock for each block (`_isLockedCells`), so it should do it too. Read in the code, not seen.
 - **What we do:** nothing in ONLYOFFICE's drawing. An Undo of ours asks for fewer locks instead (OFFICE-24). A repair at the cause would draw once after all locks of one message.
