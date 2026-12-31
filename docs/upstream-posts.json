@@ -502,7 +502,7 @@
       "watch": true,
       "last_seen": "2026-12-30T21:50:01Z",
       "thread_state": "open",
-      "next": "when a release holds the fix, drop the check (VIEW_CHANGES, OFFICE-15) and RENAME_CHANGES (OFFICE-21) in patch_sdkjs.py",
+      "next": "when a release holds the fix, drop the parts of OFFICE-15 and OFFICE-21 in source/20-filters-kept.patch",
       "checks": [
         {
           "date": "2026-12-29",
@@ -530,7 +530,7 @@
       "watch": true,
       "last_seen": "2026-12-30T21:50:00Z",
       "thread_state": "open",
-      "next": "when a release holds the fix, drop HEADING_CHANGES in patch_sdkjs.py (OFFICE-20)",
+      "next": "when a release holds the fix, drop source/30-headings-stay.patch (OFFICE-20)",
       "checks": [
         {
           "date": "2026-12-31",

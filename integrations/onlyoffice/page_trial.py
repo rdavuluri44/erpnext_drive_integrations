@@ -54,7 +54,7 @@ if (/spreadsheeteditor/.test(location.pathname)) {
 
 READ_ONLY = set()
 # Private views are left out at an opening only by the script part (register OFFICE-16); the two are released together.
-STARTS_CLEAN = 'CLEAN_OPEN' in (Path(__file__).parent / 'patch_sdkjs.py').read_text(encoding='utf-8')
+STARTS_CLEAN = (Path(__file__).parent / 'source/50-own-rules.patch').exists()
 STORED = ['Team %d' % n for n in range(1, 24)] + ['View3', 'Private - Person']
 
 

@@ -183,12 +183,12 @@ def classify(lines, counts, documents):
                     documents.add(found.group(1))
 
 
-CORRECTIONS = '/opt/cloud/patch_sdkjs.py'
+CORRECTIONS = '/opt/cloud/editor/use.py'
 
 
 def uncorrected(editor):
-    """What the running editor lacks of our corrections (patch_sdkjs.py --check, writes nothing). At the start it is only
-    said in the container's output, which nobody reads (register OFFICE-15). A start script from before `--check` must
+    """What the running editor lacks of our corrections (editor/use.py --check, writes nothing): nothing when it
+    runs our build of the script, else which one runs. At the start it is only said in the container's output, which nobody reads (register OFFICE-15). A start script from before `--check` must
     not be run here: it would patch the running editor. It is replaced with the editor's next release."""
     out = editor.text('sh', '-c', '[ -f "$1" ] || { echo \'["all: the start script is not there"]\'; exit 0; }; '
                       'grep -q -e --check "$1" || { echo null; exit 0; }; exec python3 "$1" --check', 'sh', CORRECTIONS)
@@ -272,9 +272,12 @@ def watch(config, say=print):
     if copied:
         alarms.append(str(len(copied)) + ' parked document(s) copied to ' + config['recovery_dir'])
     parked_now = len(forgotten(editor))          # the editor answered, so its start (and the corrections) is over
-    lacking = None
+    lacking, script = None, None
     try:
         lacking = uncorrected(editor)
+        if lacking == []:
+            script = editor.text('python3', CORRECTIONS, '--which').strip()
+            say('editor script: ' + script)
         if lacking is None:
             say('editor-safety: our corrections cannot be checked: the start script is from before this check')
     except (RuntimeError, ValueError, IndexError) as exc:
@@ -297,7 +300,7 @@ def watch(config, say=print):
     state['since'] = started
     state_file.write_text(json.dumps(state, indent=1) + '\n')
     status = {'time': started, 'alarms': alarms, 'problems': problems, **counts, 'documents': sorted(documents),
-              'rescued': [c['file'] for c in copied], 'parked_now': parked_now, 'uncorrected': lacking, 'disk_percent': disk, 'cache_mb': cache_mb}
+              'rescued': [c['file'] for c in copied], 'parked_now': parked_now, 'uncorrected': lacking, 'script': script, 'disk_percent': disk, 'cache_mb': cache_mb}
     (state_dir / 'status.json').write_text(json.dumps(status, indent=1) + '\n')
     say('editor-safety ' + ('ALERT: ' + '; '.join(alarms) if alarms else 'ok') +
         (' | documents: ' + ', '.join(sorted(documents)) if documents else '') +

@@ -1,0 +1,224 @@
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index 6a0d0c6..d4465dc 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -7698,7 +7698,16 @@
+ 		this.aSlicers.forEach(function(elem){
+ 			elem && elem.initPostOpen(tableIds, sheetIds);
+ 		});
+-		this.aNamedSheetViews.forEach(function(elem){
++		// Changed 31 December 2026, our own rule (OFFICE-16): a stored view with a person's own name is set aside, so everybody starts with every row. Its number
++		// stays known, for a change recorded in it before
++		this.aNamedSheetViewsAside = this.aNamedSheetViews.filter(function (elem) {
++			elem.isAside = 0 === String(elem.name).indexOf("Private - ");
++			return elem.isAside;
++		});
++		this.aNamedSheetViews = this.aNamedSheetViews.filter(function (elem) {
++			return !elem.isAside;
++		});
++		this.aNamedSheetViews.concat(this.aNamedSheetViewsAside).forEach(function(elem){
+ 			elem.initPostOpen(tableIds, t);
+ 		});
+ 		this.aCellWatches.forEach(function(elem){
+@@ -13541,7 +13550,7 @@
+ 			return elem !== table && elem.DisplayName === newVal;
+ 		});
+ 		if (oldVal !== newVal && !isUsed) {
+-			this.aNamedSheetViews.forEach(function (elem) {
++			this.aNamedSheetViews.concat(this.aNamedSheetViewsAside || []).forEach(function (elem) {
+ 				elem.changeTableName(oldVal, newVal);
+ 			});
+ 		}
+@@ -13604,7 +13613,7 @@
+ 		if (namedSheetViews && arr) {
+ 			var diff = 0;
+ 			for (var i = 0; i < arr.length; i++) {
+-				if (!arr[i]) {
++				if (!arr[i] || arr[i].isAside) {
+ 					continue;
+ 				}
+ 				var index = this.getIndexNamedSheetViewByName(arr[i].name);
+@@ -13670,7 +13679,9 @@
+ 				}
+ 			}
+ 		}
+-		return null;
++		return (this.aNamedSheetViewsAside || []).find(function (elem) {
++			return id === elem.Get_Id();
++		}) || null;
+ 	};
+ 
+ 	Worksheet.prototype.getIndexNamedSheetViewByName = function (name) {
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+index fe9f095..01eee2b 100644
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -1094,7 +1094,7 @@
+ 				var redoNamedSheetViewName = redoNamedSheetView ? redoNamedSheetView.name : null;
+ 				var activeNamedSheetView = worksheet.getNamedSheetViewById(activeNamedSheetViewId);
+ 				var activeNamedSheetViewName = activeNamedSheetView ? activeNamedSheetView.name : null;
+-				var isEqualView = activeNamedSheetViewId !== null && activeNamedSheetViewName === redoNamedSheetViewName;
++				var isEqualView = activeNamedSheetViewId !== null && activeNamedSheetView === redoNamedSheetView;
+ 				if (bCollaborativeChanges && isEqualView) {
+ 					//if in the same view - don't accept changes in one filter from another user
+ 					//keep those that came last
+@@ -1162,8 +1162,9 @@
+ 
+ 				var nsvFilter, nsvFilterIndex;
+ 				if ((activeNamedSheetViewId !== null && !bCollaborativeChanges) || redoNamedSheetViewName) {
+-					if (redoNamedSheetViewName && redoNamedSheetViewName !== activeNamedSheetViewName) {
+-						nsvFilter = worksheet.getNvsFilterByTableName(filterObj.filter.DisplayName, redoNamedSheetViewName);
++					// Changed 31 December 2026, our own rule (OFFICE-16): a view set aside may have the name of the one in use, so views are told apart by themselves
++					if (redoNamedSheetView && redoNamedSheetView !== activeNamedSheetView) {
++						nsvFilter = worksheet.getNvsFilterByTableName(filterObj.filter.DisplayName, null, redoNamedSheetViewId);
+ 					} else {
+ 						nsvFilter = worksheet.getNvsFilterByTableName(filterObj.filter.DisplayName);
+ 					}
+diff --git a/cell/view/WorkbookView.js b/cell/view/WorkbookView.js
+index 8346285..30199d8 100644
+--- a/cell/view/WorkbookView.js
++++ b/cell/view/WorkbookView.js
+@@ -2833,6 +2833,10 @@
+ 
+   /** @param event {jQuery.Event} */
+   WorkbookView.prototype.resize = function(event) {
++    // Changed 31 December 2026, our own rule (OFFICE-18): while the document is loaded again there is no standard font and nothing to draw; the end of the loading draws
++    if (!this.Api.isDocumentLoadComplete && !AscCommonExcel.g_oDefaultFormat.xfs.font) {
++      return;
++    }
+     if (this._canResize()) {
+       var item;
+       var activeIndex = this.model.getActive();
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index d9c6ea8..170c133 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -19515,6 +19515,78 @@ function isAllowPasteLink(pastedWb) {
+ 		}
+     };
+ 
++	// Changed 31 December 2026, our own rule (OFFICE-14): "Auto fit row height" also counts a wrapped text in cells merged within one row. It gives the rows from r1 to r2
++	// that have one, each with the height it needs (px at 100%), or null. Hidden rows, turned text and cells merged over several rows are left out.
++	WorksheetView.prototype._getRowsWithMergedText = function (r1, r2) {
++		var t = this, heights = {}, res = [];
++		// it stands inside the undo step of the command, which must be closed whatever happens
++		try {
++			if (this.getZoom() < 0.5) {
++				return null;
++			}
++			this.model.getMergedByRange(new Asc.Range(0, r1, gc_nMaxCol0, r2)).all.forEach(function (elem) {
++				var bbox = elem.bbox, isHidden = false;
++				if (bbox.r1 !== bbox.r2 || bbox.c2 >= t.cols.length) {
++					return;
++				}
++				t.model._getRowNoEmpty(bbox.r1, function (row) {
++					isHidden = row ? row.getHidden() : false;
++				});
++				if (isHidden) {
++					return;
++				}
++				var cache = t._addCellTextToCache(bbox.c1, bbox.r1, true);
++				if (cache && cache.metrics && cache.flags.wrapText && !cache.angle && !cache.flags.verticalText) {
++					heights[bbox.r1] = Math.max(heights[bbox.r1] || 0, cache.metrics.height);
++				}
++			});
++			Object.keys(heights).forEach(function (key) {
++				var r = +key, height = heights[key];
++				// a row that was never on the screen has not been measured, so its other cells are measured here
++				if (r >= t.rows.length) {
++					t.model.getRowIterator(r, 0, r, gc_nMaxCol0, function (itRow) {
++						itRow.setRow(r);
++						var cell;
++						while (cell = itRow.next()) {
++							var cache = t._addCellTextToCache(cell.nCol, r, true);
++							if (cache && cache.metrics && !cache.angle && !(cache.flags.getMergeType() & c_oAscMergeType.rows)) {
++								height = Math.max(height, cache.metrics.height);
++							}
++						}
++					});
++				}
++				res.push({row: r, height: height});
++			});
++			return res.length ? res : null;
++		} catch (e) {
++			return null;
++		}
++	};
++	WorksheetView.prototype._setRowsWithMergedText = function (rows, r1, r2) {
++		var t = this, isChanged = false, oldExcludeCollapsed = this.model.bExcludeCollapsed;
++		if (!rows) {
++			return;
++		}
++		try {
++			this.model.bExcludeCollapsed = true;
++			rows.forEach(function (elem) {
++				var height = Math.min(t.maxRowHeightPx, elem.height);
++				if (height > AscCommonExcel.convertPtToPx(t._getRowHeightReal(elem.row))) {
++					t.model.setRowHeight(AscCommonExcel.convertPxToPt(height), elem.row, elem.row, true);
++					isChanged = true;
++				}
++			});
++			this.model.bExcludeCollapsed = oldExcludeCollapsed;
++			if (isChanged) {
++				this._updateRange(new Asc.Range(0, r1, gc_nMaxCol0, r2));
++				this.draw();
++			}
++		} catch (e) {
++		} finally {
++			this.model.bExcludeCollapsed = oldExcludeCollapsed;
++		}
++	};
++
+     WorksheetView.prototype.autoFitRowHeight = function (r1, r2) {
+ 		if (this.model.isUserProtectedRangesIntersection(new Asc.Range(0, r1, gc_nMaxCol0, r2))) {
+ 			this.model.workbook.handlers.trigger("asc_onError", c_oAscError.ID.ProtectedRangeByOtherUser, c_oAscError.Level.NoCritical);
+@@ -19537,13 +19609,13 @@ function isAllowPasteLink(pastedWb) {
+                 return;
+             }
+ 
+-            var r;
++            var r, rowsWithMergedText = t._getRowsWithMergedText(r1, r2);
+             for (r = r1; r <= r2; ++r) {
+ 				if (t.model.getRowCustomHeight(r)) {
+ 					break;
+ 				}
+ 			}
+-            if (r2 < r) {
++            if (r2 < r && !rowsWithMergedText) {
+                 t._updateRange(new Asc.Range(0, r1, gc_nMaxCol0, r2));
+                 t.draw();
+ 				if (scrollToSelection) {
+@@ -19568,6 +19640,7 @@ function isAllowPasteLink(pastedWb) {
+ 			t.model.setRowBestFit(true, AscCommonExcel.oDefaultMetrics.RowHeight, r1, r2);
+ 			t._updateRange(new Asc.Range(0, r1, gc_nMaxCol0, r2));
+ 			t.draw();
++			t._setRowsWithMergedText(rowsWithMergedText, r1, r2);
+ 			if (scrollToSelection) {
+ 				t._scrollToRange(new Asc.Range(t.visibleRange.c1, r1, t.visibleRange.c2, r2));
+ 			}
+diff --git a/common/NumFormat.js b/common/NumFormat.js
+index 7c14e75..3cabbc4 100644
+--- a/common/NumFormat.js
++++ b/common/NumFormat.js
+@@ -4437,7 +4437,8 @@ FormatParser.prototype =
+                                     res.y = val;
+                                 }
+                             }
+-                            res.sDateFormat = getShortDateFormat(cultureInfo);
++                            // Changed 31 December 2026, our own rule (OFFICE-11): in India a typed date is shown as 05-Dec-26
++                            res.sDateFormat = "en-IN" === cultureInfo.Name ? "dd-mmm-yy" : getShortDateFormat(cultureInfo);
+                         }
+                     }
+                     if(null != res.y)
+diff --git a/common/NumFormatData.js b/common/NumFormatData.js
+index a8d56fc..2e09f43 100644
+--- a/common/NumFormatData.js
++++ b/common/NumFormatData.js
+@@ -2670,6 +2670,7 @@ var g_aCultureInfos = {
+ 			"[$-2010401]d/mm/yyyy\\ h:mm\\ AM/PM;@"
+ 		],
+ 		"16393": [
++			"[$-14009]dd\\-mmm\\-yy;@",		// Changed 31 December 2026, our own rule (OFFICE-11): the first in the list
+ 			"[$-14009]dd\\-mm\\-yyyy;@",
+ 			"[$-14009]dd\\-mm\\-yy;@",
+ 			"[$-14009]d\\-m\\-yy;@",

@@ -152,7 +152,7 @@ Register: OFFICE-9.
 ### ONLYOFFICE/DocumentServer#4051: Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named
 
 Register: OFFICE-15, OFFICE-21.
-Next: when a release holds the fix, drop the check (VIEW_CHANGES, OFFICE-15) and RENAME_CHANGES (OFFICE-21) in patch_sdkjs.py
+Next: when a release holds the fix, drop the parts of OFFICE-15 and OFFICE-21 in source/20-filters-kept.patch
 
 - 2026-12-29: posted; no existing report found (searched nsvFilter, renamed table, createFilter, namedSheetView); #3954 is similar
 - 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68
@@ -166,7 +166,7 @@ Register: OFFICE-22.
 ### ONLYOFFICE/DocumentServer#4053: Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68
 
 Register: OFFICE-20.
-Next: when a release holds the fix, drop HEADING_CHANGES in patch_sdkjs.py (OFFICE-20)
+Next: when a release holds the fix, drop source/30-headings-stay.patch (OFFICE-20)
 
 - 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading)
 

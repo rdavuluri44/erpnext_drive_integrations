@@ -27,7 +27,6 @@ from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 
 import filter_trial
-import patch_sdkjs
 from filter_trial import ERROR, FILES, OUT, SAVES, Host, Visit, guid, server_log
 
 PEOPLE = ['A', 'B']                         # their own views are "Private - A" and "Private - B"
@@ -39,7 +38,7 @@ PRIVATE = {'filter', 'date', 'clearcol', 'clear', 'view', 'resize'}         # ne
 KEEPS = PRIVATE | {'sort', 'buttons', 'wide', 'insrow', 'inscol', 'rename', 'torange', 'totable', 'copysheet', 'addsheet', 'movesheet', 'reopen'}     # loses no cell
 
 PLAIN = os.environ.get('GROUND') == 'untouched'  # ONLYOFFICE's own page and script, nothing of ours: no own views, so no rule about them
-CLEAN = not PLAIN and 'start-clean' in getattr(patch_sdkjs, 'REGISTER', ())   # the rules of OFFICE-16 hold: an opening has no private view and shows every row
+CLEAN = not PLAIN                               # the rules of OFFICE-16 hold: an opening has no private view and shows every row
 OWN, MADE = 'Private - ', re.compile(r'(View|Temporary View )\d+')           # MADE: the editor's own names; our page gives another at once
 
 

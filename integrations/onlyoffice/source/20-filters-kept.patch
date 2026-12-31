@@ -1,0 +1,231 @@
+diff --git a/cell/model/NamedSheetViews.js b/cell/model/NamedSheetViews.js
+index 3dd64ed..211954d 100644
+--- a/cell/model/NamedSheetViews.js
++++ b/cell/model/NamedSheetViews.js
+@@ -251,6 +251,11 @@
+ 		for (var i = 0; i < this.nsvFilters.length; ++i) {
+ 			this.nsvFilters[i].initPostOpen(tableIds);
+ 		}
++		// Changed 31 December 2026 (OFFICE-15): an entry whose table or range is gone, and columns without a filter, are not kept
++		this.nsvFilters = this.nsvFilters.filter(function (nsvFilter) {
++			nsvFilter.removeEmptyColumns();
++			return "0" === nsvFilter.tableId ? !!ws.AutoFilter : !!nsvFilter.tableId;
++		});
+ 		if (!this.ws) {
+ 			this.setWS(ws);
+ 		}
+@@ -364,11 +369,32 @@
+ 	CT_NamedSheetView.prototype.addFilter = function (filter) {
+ 		var nsvFilter = new CT_NsvFilter();
+ 		nsvFilter.init(filter);
+-		this.nsvFilters.push(nsvFilter);
++		this.setNsvFilter(nsvFilter);
+ 		//TODO history
+ 
+ 	};
+ 
++	// Changed 31 December 2026 (OFFICE-15): one entry for a table or range; one left under the same name gives way
++	CT_NamedSheetView.prototype.setNsvFilter = function (nsvFilter) {
++		this.nsvFilters = this.nsvFilters.filter(function (elem) {
++			return elem.tableId !== nsvFilter.tableId;
++		});
++		this.nsvFilters.push(nsvFilter);
++	};
++
++	// Changed 31 December 2026 (OFFICE-21): a view knows a table by its name, so it follows when the table is renamed
++	CT_NamedSheetView.prototype.changeTableName = function (oldVal, newVal) {
++		var nsvFilter = this.nsvFilters.find(function (elem) {
++			return elem.tableId === oldVal;
++		});
++		this.nsvFilters = this.nsvFilters.filter(function (elem) {
++			return elem === nsvFilter || elem.tableId !== newVal;
++		});
++		if (nsvFilter) {
++			nsvFilter.tableId = newVal;
++		}
++	};
++
+ 	CT_NamedSheetView.prototype.deleteFilter = function (filter) {
+ 		if (!this.nsvFilters || !this.nsvFilters.length || !filter) {
+ 			return;
+@@ -402,9 +428,21 @@
+ 		}
+ 		for (var i = 0; i < this.nsvFilters.length; i++) {
+ 			if (this.nsvFilters[i].tableId === val) {
++				this.nsvFilters[i].removeEmptyColumns();
+ 				return this.nsvFilters[i];
+ 			}
+ 		}
++		// Changed 31 December 2026 (OFFICE-15): no entry yet for a table or range of this sheet: it is made here, without any column
++		var filter = this.ws && ("0" === val ? this.ws.AutoFilter : this.ws.TableParts.find(function (table) {
++			return table.DisplayName === val;
++		}));
++		if (filter) {
++			var nsvFilter = new CT_NsvFilter();
++			nsvFilter.init(filter);
++			nsvFilter.columnsFilter = [];
++			this.nsvFilters.push(nsvFilter);
++			return nsvFilter;
++		}
+ 		return null;
+ 	};
+ 
+@@ -436,7 +474,15 @@
+ 		return this;
+ 	}
+ 
++	// Changed 31 December 2026 (OFFICE-15): a column without a filter says nothing, and what reads it expects one
++	CT_NsvFilter.prototype.removeEmptyColumns = function () {
++		this.columnsFilter = (this.columnsFilter || []).filter(function (elem) {
++			return elem && elem.filter;
++		});
++	};
++
+ 	CT_NsvFilter.prototype.toStream = function (s, tableIds) {
++		this.removeEmptyColumns();
+ 		s.WriteUChar(AscCommon.g_nodeAttributeStart);
+ 		s._WriteString2(0, this.filterId);
+ 		if (null !== this.ref) {
+@@ -612,6 +658,7 @@
+ 			}
+ 		}
+ 		if (this.sortRules) {
++			res.sortRules = [];
+ 			for (i = 0; i < this.sortRules.length; ++i) {
+ 				res.sortRules[i] = this.sortRules[i].clone();
+ 			}
+@@ -679,7 +726,7 @@
+ 		if (this.columnsFilter && this.columnsFilter.length) {
+ 			for (var i = 0; i < this.columnsFilter.length; i++) {
+ 				var _filterColumn = this.columnsFilter[i] && this.columnsFilter[i].filter;
+-				if (_filterColumn.isApplyAutoFilter()) {
++				if (_filterColumn && _filterColumn.isApplyAutoFilter()) {
+ 					res = true;
+ 					break;
+ 				}
+diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
+index 05d622d..ba268ee 100644
+--- a/cell/model/UndoRedo.js
++++ b/cell/model/UndoRedo.js
+@@ -6564,7 +6564,7 @@ function (window, undefined) {
+ 			case AscCH.historyitem_NamedSheetView_DeleteFilter: {
+ 				sheetView = ws.getNamedSheetViewById(Data.sheetView);
+ 				if (sheetView && bUndo) {
+-					sheetView.nsvFilters.push(Data.from);
++					sheetView.setNsvFilter(Data.from);
+ 				}
+ 				break;
+ 			}
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index 18ef9ef..6a0d0c6 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -13535,6 +13535,18 @@
+ 		this.workbook.handlers && this.workbook.handlers.trigger("asc_onChangeActiveNamedSheetView");
+ 	};
+ 
++	// Changed 31 December 2026 (OFFICE-21): undo and redo come here too, a view's filters have no record of their own for it
++	Worksheet.prototype.changeTableNameInViews = function (oldVal, newVal, table) {
++		var isUsed = this.TableParts.some(function (elem) {
++			return elem !== table && elem.DisplayName === newVal;
++		});
++		if (oldVal !== newVal && !isUsed) {
++			this.aNamedSheetViews.forEach(function (elem) {
++				elem.changeTableName(oldVal, newVal);
++			});
++		}
++	};
++
+ 	Worksheet.prototype.getNvsFilterByTableName = function (val, opt_name, viewId) {
+ 		var activeNamedSheetViewId;
+ 		if (viewId) {
+diff --git a/cell/model/WorkbookElems.js b/cell/model/WorkbookElems.js
+index 6221305..0845d3c 100644
+--- a/cell/model/WorkbookElems.js
++++ b/cell/model/WorkbookElems.js
+@@ -10845,9 +10845,10 @@ function RangeDataManagerElem(bbox, data)
+ 			for (i in this.Values) {
+ 				length++;
+ 			}
+-			writer.WriteLong(length);
++			// Changed 31 December 2026 (OFFICE-17): the values are words, not numbers; a length below zero says that words follow
++			writer.WriteLong(-1 - length);
+ 			for (i in this.Values) {
+-				writer.WriteLong(i);
++				writer.WriteString2(i);
+ 			}
+ 
+ 		} else {
+@@ -10876,15 +10877,20 @@ function RangeDataManagerElem(bbox, data)
+ 		var i, length;
+ 		if (reader.GetBool()) {
+ 			length = reader.GetLong();
++			var isText = length < 0;		// else a record made before the change above
++			if (isText) {
++				length = -1 - length;
++			}
+ 			for (i = 0; i < length; ++i) {
+-				this.Values[reader.GetLong()] = true;
++				this.Values[isText ? reader.GetString2() : reader.GetLong()] = true;
+ 			}
+ 		}
+ 		if (reader.GetBool()) {
+ 			length = reader.GetLong();
+ 			for (i = 0; i < length; ++i) {
+ 				var _date = new AutoFilterDateElem();
+-				this.Dates.push(_date.Read_FromBinary2(reader));
++				_date.Read_FromBinary2(reader);		// Changed 31 December 2026 (OFFICE-8): the reader gives nothing back
++				this.Dates.push(_date);
+ 			}
+ 		}
+ 		if (reader.GetBool()) {
+@@ -12903,13 +12909,14 @@ function RangeDataManagerElem(bbox, data)
+ 		this.dateTimeGrouping = dateTimeGrouping;
+ 	}
+ 	AutoFilterDateElem.prototype.Write_ToBinary2 = function(w) {
+-		w.WriteLong(this.start);
+-		w.WriteLong(this.end);
++		// Changed 31 December 2026 (OFFICE-8): a time of day is a part of a day
++		w.WriteDouble2(this.start);
++		w.WriteDouble2(this.end);
+ 		w.WriteLong(this.dateTimeGrouping);
+ 	};
+ 	AutoFilterDateElem.prototype.Read_FromBinary2 = function(r) {
+-		this.start = r.GetLong();
+-		this.end = r.GetLong();
++		this.start = r.GetDoubleLE();
++		this.end = r.GetDoubleLE();
+ 		this.dateTimeGrouping = r.GetLong();
+ 	};
+ 	AutoFilterDateElem.prototype.clone = function() {
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+index edda8bd..fe9f095 100644
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -1181,7 +1181,8 @@
+ 							_columnFilter.colId = newFilterColumn.ColId;
+ 							_columnFilter.filter = newFilterColumn;
+ 
+-							nsvFilter.columnsFilter.push(_columnFilter);
++							// Changed 31 December 2026 (OFFICE-15): its place is kept, so a column that filters nothing is taken out again below
++							nsvFilterIndex = nsvFilter.columnsFilter.push(_columnFilter) - 1;
+ 						} else {
+ 							nsvFilterIndex = newFilterColumn.index;
+ 							newFilterColumn = newFilterColumn.filter;
+@@ -2224,7 +2225,7 @@
+ 							if (Asc.CT_NamedSheetView.prototype.getNsvFiltersByTableId) {
+ 								worksheet.forEachView(function (curView, isActive) {
+ 									var nsvFilter = curView.getNsvFiltersByTableId(bTablePart ? filter.DisplayName : null);
+-									if (nsvFilter.columnsFilter && nsvFilter.columnsFilter.length) {
++									if (nsvFilter && nsvFilter.columnsFilter && nsvFilter.columnsFilter.length) {
+ 										changeFilterColumns(nsvFilter.columnsFilter, true, isActive);
+ 									}
+ 								});
+@@ -3466,6 +3467,7 @@
+ 				worksheet.workbook.dependencyFormulas.changeTableName(tableName, newName);
+ 				tablePart.changeDisplayName(newName);
+ 				worksheet.changeTableName(oldFilter.DisplayName, newName);
++				worksheet.changeTableNameInViews(oldFilter.DisplayName, newName, tablePart);
+ 
+ 
+ 				this._addHistoryObj({
