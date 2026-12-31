@@ -12,7 +12,7 @@ discussion that led to a decision is not repeated here.
   could take something that is not the drill's.
 - **Stopped in the middle:** the drill clears up first. A drill that ends early writes a failed report.
 - **The same in `tools/backup_to_snapshot.py`**, with its two databases; an error that came first is still the one shown.
-- **State:** built, and tried with made-up data on the test server. Not installed there yet.
+- **State:** built, and tried with made-up data on the test server. Installed there on 31 December 2026; its first weekly run is on 3 January 2027.
 - **Where:** `integrations/backup/restore_drill.py`, `tools/backup_to_snapshot.py`; guide `docs/guides/operations-backups-and-recovery.md`; tests `tests/backup/test_backup.py`,
   `tests/test_backup_to_snapshot.py`. No step of an SOP changes. AI-assisted by Claude Code.
 
