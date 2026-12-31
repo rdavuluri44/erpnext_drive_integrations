@@ -61,11 +61,17 @@ def frame(p):
 def opened(p, ident, late=None, seconds=25):
     """Opens the file; `late`: this part is held back until the others are there. Did it open?"""
     from versions_trial import DRIVE
-    held, errors = [], []
+    held, errors, failed = [], [], []
 
     def heard(error):
         errors.append(str(error)[:120])
+
+    def missed(request):
+        # a script that did not load at all is another fault than one that came too early: which one, why, and did the worker answer for it
+        if '/web-apps/' in request.url and '.js' in request.url:
+            failed.append(f"{request.url.split('/web-apps/')[-1].split('?')[0]}: {request.failure}, {'the worker' if request.service_worker else 'the page'}")
     p.page.on('pageerror', heard)
+    p.context.on('requestfailed', missed)
     if late:
         p.page.route(f'**/common/main/lib/{late}.js*', lambda route: held.append(route))
     p.page.goto(DRIVE + '/f/' + ident.replace('$', '%24').replace('!', '%21'))
@@ -90,9 +96,10 @@ def opened(p, ident, late=None, seconds=25):
     except Exception:
         scripts = 0
     p.page.remove_listener('pageerror', heard)
+    p.context.remove_listener('requestfailed', missed)
     if late:
         p.page.unroute_all(behavior='ignoreErrors')
-    return {'opened': good, 'scripts': scripts, 'held back': was_held, 'errors': errors[:2]}
+    return {'opened': good, 'scripts': scripts, 'held back': was_held, 'errors': errors[:2], **({'did not load': failed[:4]} if failed else {})}
 
 
 class Plain:
