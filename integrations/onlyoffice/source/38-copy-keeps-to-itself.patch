@@ -93,10 +93,18 @@ index ba268ee..14c0f5e 100644
  				// frozen area origin travels in c2/r2 of the bbox
  				var frozenOrigin = (updateData.c2 > 0 || updateData.r2 > 0) ? {c: updateData.c2, r: updateData.r2} : null;
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index e55636d..43b70a4 100644
+index e55636d..9cae694 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
-@@ -7254,8 +7254,12 @@
+@@ -4614,6 +4614,7 @@
+ 		});
+ 		//init trigger
+ 		wb.init({}, true, false);
++		wb.isSnapshot = true;
+ 		return wb;
+ 	};
+ 	Workbook.prototype.getAllFormulas = function(needReturnCellProps) {
+@@ -7254,8 +7255,12 @@
  		var ws = new Worksheet(wb, this.index, this.Id);
  		ws.sName = this.sName;
  		for (var i = 0; i < this.TableParts.length; ++i) {
@@ -111,3 +119,21 @@ index e55636d..43b70a4 100644
  		}
  		for (i = 0; i < this.sheetViews.length; ++i) {
  			ws.sheetViews.push(this.sheetViews[i].clone());
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+index 78e30e3..6ca1e39 100644
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -870,8 +870,11 @@
+ 			addAutoFilter: function (styleName, activeRange, addFormatTableOptionsObj, offLock, props, filterInfo) {
+ 				this._clearViewMarksWithoutFilter();
+ 				var worksheet = this.worksheet, t = this, cloneFilter;
+-				var wsView = Asc['editor'].wb.getWorksheet(worksheet.getIndex());
+-				var isTurnOffHistory = worksheet.workbook.bUndoChanges || worksheet.workbook.bRedoChanges;
++				// Changed by Unformat, 2026-12-31 (OFFICE-33): on a copy of the workbook this is a repeat too. What makes room for the heading row
++				// comes there as steps of its own; it was made once more, for the formulas on the copy and for the comments of the real page
++				var isSnapshot = !!worksheet.workbook.isSnapshot;
++				var wsView = isSnapshot ? null : Asc['editor'].wb.getWorksheet(worksheet.getIndex());
++				var isTurnOffHistory = worksheet.workbook.bUndoChanges || worksheet.workbook.bRedoChanges || isSnapshot;
+ 
+ 				if (!filterInfo) {
+ 					filterInfo = this._getFilterInfoByAddTableProps(activeRange, addFormatTableOptionsObj, !!styleName);

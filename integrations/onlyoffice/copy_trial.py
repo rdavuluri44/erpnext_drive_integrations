@@ -103,7 +103,7 @@ def look(ask, a, b, right, typed=True):
     with_values, with_texts = (openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only).worksheets[0] for only in (True, False))
     ask('saved: what they show', ' '.join(str(with_values[c].value) for c in shown), ' '.join(right[:3] if typed else (right[0], right[2])))
     ask('saved: the table', with_texts.tables['Data'].ref, right[4])
-    # ONLYOFFICE's own, by the code with one person too: the file gets the place a comment had before cells moved it (coords, Serialize.js)
+    # ONLYOFFICE's own: when a table's row or column goes, the file gets the place a comment had before (coords, Serialize.js); with a whole sheet row it is right
     ask('NOTE saved: where the comments are, and where they belong', (' '.join(c for c in PLACES if with_texts[c].comment), right[5]), None)
     print('      saved, their texts:', [with_texts[c].value for c in shown], flush=True)
 
@@ -161,12 +161,61 @@ def undone(what, spoilt):
     return steps
 
 
+def headed(pushed):
+    """B makes a table of A2:B5, which has no heading row: the editor puts one in, and the cells go down by one. Then A's Undo of an emptied cell, whose
+    formulas looked at them: the table is made once more on the copy only. pushed: something stands in the row below, and goes down too."""
+    def steps(ask):
+        b = openpyxl.Workbook()
+        s = b.active
+        s.title = 'Sheet'
+        for r in range(2, 7 if pushed else 6):
+            s[f'A{r}'], s[f'B{r}'] = r - 1, 'name%d' % r
+        formulas = {'D10': '=A2', 'D11': '=SUM(A2:A5)', **({'D12': '=A6'} if pushed else {})}
+        for cell, formula in formulas.items():
+            s[cell] = formula
+        for cell in ('B3', 'A5', *(['A6'] if pushed else [])):
+            s[cell].comment = Comment('note', 'Somebody')
+        out = io.BytesIO()
+        b.save(out)
+        t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+        a, b = Person('A'), Person('B')
+        t.CLOSED.extend((a, b))
+        a.js(NOTICE, wait=200)
+        notes = ('A4', 'A5', 'A6', 'A7', 'A8', 'B3', 'B4', 'B5', 'B6')
+        places = lambda x: x.f.evaluate("(c)=>{const s=Asc.editor.getJsApi().GetActiveSheet();return c.filter(c=>s.GetRange(c).GetComment()).join(' ')}", list(notes))
+        shown, texts, stand = ('1 10 5', ['=A3', '=SUM(A3:A6)', '=A7'], 'A6 A7 B4') if pushed else ('1 10', ['=A3', '=SUM(A3:A6)'], 'A6 B4')
+        ask('before', (a.shows(formulas), places(a)), (shown, 'A5 A6 B3' if pushed else 'A5 B3'))
+        a.at('D10:D12', '()=>{Asc.editor.asc_emptyCells(Asc.c_oAscCleanOptions.Text)}')
+        a.p.wait_for_timeout(4000)
+        ask('emptied', b.shows(formulas).strip(), '')
+        b.at('A2:B5', "()=>{const o=Asc.editor.asc_getAddFormatTableOptions('A2:B5');o.asc_setIsTitle(false);Asc.editor.asc_addAutoFilter('TableStyleMedium2',o)}")
+        b.p.wait_for_timeout(4000)
+        for who, x in (('A', a), ('B', b)):
+            ask(f'the table is made, the cells have gone down: {who}', x.shows(['A3', 'A6']), '1 4')
+            ask(f'where the comments are: {who}', places(x), stand)
+        a.p.bring_to_front()
+        a.undo()
+        a.p.wait_for_timeout(5000)
+        ask('the Undo is made', a.f.evaluate('()=>NOTICE'), [])
+        for who, x in (('A', a), ('B', b)):
+            ask(f'the formulas are back: {who}', x.texts(formulas), texts)
+            ask(f'what they show: {who}', x.shows(formulas), shown)
+            ask(f'where the comments are, after the Undo: {who}', places(x), stand)
+        t.saved()
+        s = openpyxl.load_workbook(io.BytesIO(t.FILE['data'])).worksheets[0]
+        ask('saved: the formulas', [s[c].value for c in formulas], texts)
+        ask('saved: the table', [x.ref for x in s.tables.values()], ['A2:B6'])
+        ask('NOTE saved: where the comments are, and where they belong', (' '.join(c for c in notes if s[c].comment), stand), None)
+    return steps
+
+
 t.PARTS.update({
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),
                'a table column deleted while the other types, the typing first': at_once('column', 'B')},
     'copies-undo': {'a table row deleted, undo': undone('row', False), 'a table row deleted, undo refused': undone('row', True), 'a table column deleted, undo refused': undone('column', False),
-                    'the last table row deleted, undo refused': undone('last', False)},
+                    'the last table row deleted, undo refused': undone('last', False), 'a table made without a heading row, undo': headed(False),
+                    'the same, with something in the row below, undo': headed(True)},
     'typed': {f'a table {what} deleted while the other types formulas that look at it, {words} first': at_once(what, first, CROSSED)
               for what in ('row', 'column') for first, words in (('A', 'the deletion'), ('B', 'the typing'))},
 })
