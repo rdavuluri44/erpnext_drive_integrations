@@ -10,7 +10,9 @@ discussion that led to a decision is not repeated here.
 - **Why:** browsers blocked the new window it used, and with unsaved changes the editor asked a question whose OK took them all back.
 - **How:** the editor writes the file to Drive and then tells the Drive page only "versions". Drive takes the file from its own address; the Desk shows it in Drive's tab and accepts for this one exact
   address form. Without the Desk, Drive shows it in the same browser tab.
-- **When saving fails or takes over a minute:** the person stays in the file with the editor's own signs about saving; no text of ours.
+- **What stays unknown:** the server says nothing when Drive has everything already, nor when a colleague's write still runs. The page waits up to 15 seconds for a word and then opens Drive; rarely the
+  newest version is then not in the list yet. Nothing is lost.
+- **When saving fails, the line is lost or it takes over a minute:** the person stays in the file with the editor's own signs about saving; no text of ours.
 - **Alternatives, not taken:** a window opened with the click and filled later (still a new window, and empty while saving); ONLYOFFICE's own history view inside the editor (a much
   larger build; Drive's page already shows and restores versions).
 - **Where:** `docs/guides/office-editor.md`, register OFFICE-31. Drive's script is now served as `workspace-20261231-versions.js`, so that no browser keeps the old one.

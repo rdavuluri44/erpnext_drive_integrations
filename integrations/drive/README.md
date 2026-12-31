@@ -57,7 +57,7 @@ only (owner, 18 December 2026): on a PC the Desk says "new-tabs" instead, and a 
 the Desk opens in a new browser tab from the person's click; the page stays where it was. See `docs/guides/desk-portal.md`, "Files open at once", and register DRIVE-1.
 
 Version history (P61, 31 December 2026): the office editor saves first and then says `versions`. The workspace adapter takes that only from the editor in its own page and only while a file is
-open in it, and asks the Desk to show `/f/<id>?details=versions` in Drive's own tab; without the Desk it goes there in the same browser tab. No window is opened. See
+open in it, and asks the Desk to show `/f/<id>?details=versions` in Drive's own tab; without the Desk it goes there in the same browser tab. Before that it waits until Drive has checked the file just written (30 seconds at most). No window is opened. See
 `docs/guides/office-editor.md` and register OFFICE-31.
 
 Thin clients (P190, P219): inside the Desk the workspace adapter saves a file the Desk hands over into the person's
