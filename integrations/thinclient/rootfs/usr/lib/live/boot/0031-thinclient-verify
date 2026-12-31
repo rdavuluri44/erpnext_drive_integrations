@@ -127,20 +127,25 @@ Tc_note ()
 		Tc_efi_mount || return 0
 		_TC_NOTE=/run/tc-efi/EFI/debian/start-refused.txt
 	fi
+	# Only a plain file (or none) is written: a link, a folder or anything else of that name is left as it is.
+	if [ -L "${_TC_NOTE}" ] || { [ -e "${_TC_NOTE}" ] && [ ! -f "${_TC_NOTE}" ]; }
+	then
+		return 0
+	fi
 	{ printf '%s' "${_TC_LINE}" > "${_TC_NOTE}"; } 2>/dev/null || true
 	sync
 }
 
-# A refused start (owner, 31 December 2026): the screen shows only the one text below; the code word ($1, may be empty)
-# and the reason ($2) go to the log and the note; the PC switches itself off after two minutes.
+# A refused start (owner, 31 December 2026): the screen shows only the one text below, first; the code word ($1, may be
+# empty) and the reason ($2) then go to the log and the note on their own, in the background, so a stick that does not
+# answer never holds the screen or the switch-off: the PC switches itself off after two minutes whatever they do.
 Tc_stop ()
 {
 	Tc_screen_free
-	_TC_WHY="${1:+${1} }${2}"
-	Tc_log "Start refused: ${_TC_WHY}"
-	Tc_note "${_TC_WHY}"
 	printf '\033[2J\033[H' > /dev/console
 	echo "This PC did not start and will switch off. Turn it on again. If it happens again, ask your administrator." > /dev/console
+	_TC_WHY="${1:+${1} }${2}"
+	( Tc_log "Start refused: ${_TC_WHY}"; Tc_note "${_TC_WHY}" ) < /dev/null > /dev/null 2>&1 &
 	sleep 120
 	poweroff -f
 }

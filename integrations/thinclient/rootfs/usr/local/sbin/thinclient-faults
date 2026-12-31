@@ -507,11 +507,14 @@ class Service:
                         if not chunk:
                             break
                         data += chunk
-                    msg = tcfaults.from_kiosk(json.loads(data.split(b'\n', 1)[0].decode('utf-8')))
+                    msg = tcfaults.from_kiosk(json.loads(data.split(b'\n', 1)[0].decode('utf-8')), uid)
                     if msg:
                         if self.kiosk(msg, pid, uid) is True:
-                            conn.sendall(b'1')      # profile-ctl's word taken: it opens Personal's browser now
+                            conn.sendall(b'1')      # a root word taken (Personal's browser opens; the note may go)
                 except (OSError, ValueError, UnicodeDecodeError, struct.error):
+                    continue
+                except Exception as exc:   # noqa: BLE001 one word, whatever it holds, never ends the socket
+                    log(f'a word on the socket was not read ({exc.__class__.__name__})')
                     continue
 
     # ---- clicks while a box waits

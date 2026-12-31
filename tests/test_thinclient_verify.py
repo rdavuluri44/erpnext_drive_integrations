@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -229,7 +230,7 @@ class StartUpImage(unittest.TestCase):
                 .replace('> /dev/kmsg', f'>> {root}/kmsg'))
         step = root / 'step'
         step.write_text(text, encoding='utf-8', newline='\n')
-        script = ('mount () { return 1; }; umount () { :; }; sync () { :; }; sleep () { :; }; '
+        script = ('mount () { return 1; }; umount () { :; }; sync () { :; }; sleep () { wait; }; '
                   'reboot () { echo REBOOT; exit 0; }; poweroff () { echo POWEROFF; exit 0; }; '
                   '. "$1"; Verify_checksums "$2"; echo "rc=$?"')
         keep = {k: v for k, v in os.environ.items()
@@ -337,7 +338,7 @@ class StartUpImage(unittest.TestCase):
             with self.subTest(code=code):
                 root = Path(tempfile.mkdtemp())
                 self.addCleanup(shutil.rmtree, root)
-                script = ('mount () { return 1; }; sync () { :; }; sleep () { :; }; poweroff () { exit 0; }; '
+                script = ('mount () { return 1; }; sync () { :; }; sleep () { wait; }; poweroff () { exit 0; }; '
                           '. "$1"; _TC_ROUTE=desktop; _TC_MEDIUM="$2"; Tc_stop "$3" "$4"')
                 step = root / 'step'
                 (root / 'cmdline').write_text('boot=live\n', encoding='utf-8')
@@ -407,7 +408,7 @@ class StartUpImage(unittest.TestCase):
         step.write_text(text, encoding='utf-8', newline='\n')
         script = ('Tc_own_or_label () { echo "/dev/null/$1"; }; '
                   'mount () { case "$*" in *vfat*) return "$TC_EFI_RC" ;; esac; return 0; }; umount () { :; }; '
-                  'sync () { :; }; sleep () { :; }; reboot () { echo REBOOT; exit 0; }; '
+                  'sync () { :; }; sleep () { wait; }; reboot () { echo REBOOT; exit 0; }; '
                   'poweroff () { echo POWEROFF; exit 0; }; . "$1"; Verify_checksums "$2"; echo "rc=$?"')
         keep = {k: v for k, v in os.environ.items()
                 if k not in ('MODULE', 'PERSISTENCE', 'FETCH', 'MODULETORAM', 'PLAIN_ROOT')}
@@ -453,7 +454,84 @@ class StartUpImage(unittest.TestCase):
         self.assertEqual(uses, ['_TC_NOTE="${_TC_MEDIUM}/start-refused.txt"',
                                 '_TC_NOTE=/run/tc-efi/EFI/debian/start-refused.txt'])
         self.assertEqual([line.strip() for line in text.splitlines() if '_TC_NOTE}' in line],
-                         ['{ printf \'%s\' "${_TC_LINE}" > "${_TC_NOTE}"; } 2>/dev/null || true'])
+                         ['if [ -L "${_TC_NOTE}" ] || { [ -e "${_TC_NOTE}" ] && [ ! -f "${_TC_NOTE}" ]; }',
+                          '{ printf \'%s\' "${_TC_LINE}" > "${_TC_NOTE}"; } 2>/dev/null || true'])
+
+    def stop_with(self, note_body, make=None):
+        """Tc_stop on an office desktop, with Tc_note replaced by `note_body` (None: the real one) and the two minutes
+        not waited: (seconds it took, the console's text, the shell's output, the folder)."""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root, True)
+        if make:
+            make(root)
+        (root / 'cmdline').write_text('boot=live\n', encoding='utf-8')
+        step = root / 'step'
+        step.write_text(LIVE_STEP.read_text(encoding='utf-8').replace('> /dev/console', f'>> {root}/console')
+                        .replace('$(cat /proc/cmdline)', f'$(command cat {root}/cmdline)')
+                        .replace('> /dev/kmsg', f'>> {root}/kmsg'), encoding='utf-8', newline='\n')
+        # with the real note, the two minutes wait for its job (a note that blocks then fails the test by its timeout)
+        wait = '' if note_body else 'wait; '
+        script = ('mount () { return 1; }; sync () { :; }; sleep () { ' + wait + 'echo SLEEP "$1"; }; '
+                  'poweroff () { echo POWEROFF; exit 0; }; . "$1"; '
+                  + (f'Tc_note () {{ {note_body}; }}; ' if note_body else '') +
+                  '_TC_ROUTE=desktop; _TC_MEDIUM="$2"; Tc_stop refused_check "why"')
+        began = time.monotonic()
+        done = subprocess.run([SH, '-c', script, 'sh', str(step), str(root)], capture_output=True, text=True,
+                              timeout=30)
+        took = time.monotonic() - began
+        console = (root / 'console').read_text(encoding='utf-8') if (root / 'console').exists() else ''
+        return took, console, done.stdout.split(), root
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_a_note_that_never_finishes_neither_holds_the_screen_nor_the_switch_off(self):
+        # review of 31 December 2026: a stick that does not answer must not leave a blank screen that never goes off
+        root_pid = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root_pid, True)
+        pid_file = root_pid / 'pid'
+
+        def stop_the_sleeper():
+            try:
+                os.kill(int(pid_file.read_text().strip()), 9)
+            except (OSError, ValueError):
+                pass
+        self.addCleanup(stop_the_sleeper)
+        took, console, out, _ = self.stop_with(f"sh -c 'echo $$ > {pid_file}.new; mv {pid_file}.new {pid_file}; "
+                                               "exec sleep 60'")
+        self.assertLess(took, 20)
+        for _ in range(200):          # the note's job is still running on its own: its sleeper is stopped at the end
+            if pid_file.exists():
+                break
+            time.sleep(0.05)
+        self.assertTrue(pid_file.exists(), 'the note step was started')
+        self.assertEqual(console.rsplit(CLEAR, 1)[-1], STOP_TEXT + '\n')
+        self.assertEqual(out, ['SLEEP', '120', 'POWEROFF'])
+        # the sentence comes before anything is mounted or written
+        text = LIVE_STEP.read_text(encoding='utf-8')
+        stop = text[text.index('Tc_stop ()'):]
+        stop = stop[:stop.index('\n}\n')]
+        self.assertLess(stop.index('This PC did not start'), stop.index('Tc_note'))
+        self.assertIn(') < /dev/null > /dev/null 2>&1 &', stop)
+        self.assertLess(stop.index('&\n'), stop.index('sleep 120'))
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_a_fifo_link_or_folder_named_like_the_note_is_left_alone(self):
+        def fifo(root):
+            os.mkfifo(root / 'start-refused.txt')
+
+        def link(root):
+            (root / 'vault.img').write_bytes(b'v' * 64)
+            (root / 'start-refused.txt').symlink_to(root / 'vault.img')
+
+        def folder(root):
+            (root / 'start-refused.txt').mkdir()
+        for make in (fifo, link, folder):
+            with self.subTest(make=make.__name__):
+                took, console, out, root = self.stop_with(None, make)
+                self.assertLess(took, 20)
+                self.assertEqual(out[-1], 'POWEROFF')
+                self.assertEqual(console.rsplit(CLEAR, 1)[-1], STOP_TEXT + '\n')
+                if make is link:
+                    self.assertEqual((root / 'vault.img').read_bytes(), b'v' * 64, 'never written through a link')
 
     def test_the_hook_carries_the_script_gpgv_and_every_update_keyring(self):
         text = HOOK.read_text(encoding='utf-8')

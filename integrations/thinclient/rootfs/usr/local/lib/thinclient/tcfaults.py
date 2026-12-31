@@ -29,7 +29,6 @@ Written with AI assistance (Claude).
 """
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -91,8 +90,11 @@ EVENTS = frozenset((
 # Nothing else of the note comes here: it is written on a partition anybody can write.
 REFUSED_CODES = ('refused_start_line', 'refused_check')
 # What the kiosk's helper may say (thinclient-consent-host, from the consent extension's watch of its own pages);
-# 'personal' and 'refused' are taken from root only.
+# 'personal' and 'refused' are taken from root only (thinclient-faults' kiosk); a ROOT_ONLY word from anyone else is
+# not even read.
 FROM_KIOSK = ('beat', 'hung', 'back', 'crashed', 'box', 'sign_in', 'personal', 'refused')
+ROOT_ONLY = ('refused',)
+MOMENT_MOST = 1e11           # a time in seconds: anything larger (or smaller than its minus) is no time of ours
 KIOSK_PARTS = ('desk', 'editor', 'sign_in', 'start')
 
 
@@ -121,9 +123,20 @@ def whole(value, most, least=0):
     return max(least, min(most, number))
 
 
-def from_kiosk(msg):
-    """The kiosk helper's word, in its fixed form, or None: {what, part?, open?, n?}. Nothing else passes."""
+def a_moment(value):
+    """value as a float when it is a plain number of seconds within MOMENT_MOST (bool, text, NaN, an endless or a huge
+    number: None). The range is checked before anything else is done with it."""
+    if type(value) not in (int, float) or not -MOMENT_MOST <= value <= MOMENT_MOST:
+        return None
+    return float(value)
+
+
+def from_kiosk(msg, uid=None):
+    """The kiosk helper's word, in its fixed form, or None: {what, part?, open?, n?}. Nothing else passes. uid: the
+    sender's (None: not known, not root); a ROOT_ONLY word from anyone but root is refused before any of its fields is read."""
     if not isinstance(msg, dict) or msg.get('what') not in FROM_KIOSK:
+        return None
+    if msg['what'] in ROOT_ONLY and uid != 0:
         return None
     what = msg['what']
     out = {'what': what}
@@ -147,16 +160,18 @@ def from_kiosk(msg):
         if msg.get('code') not in REFUSED_CODES:
             return None
         out['code'] = msg['code']
-        if type(msg.get('at')) in (int, float) and math.isfinite(msg['at']):
-            out['at'] = float(msg['at'])
+        at = a_moment(msg.get('at'))
+        if at is not None:
+            out['at'] = at
     return out
 
 
 def refused_at(at, now):
     """The time of a refused start's report: the note's own time when it is plausible (not ahead of `now`, not older than
     7 days: the ERP refuses an older report, too_old), else `now`, the good start's."""
-    if type(at) in (int, float) and math.isfinite(at) and now - WEEK <= at <= now:
-        return float(at)
+    at = a_moment(at)
+    if at is not None and now - WEEK <= at <= now:
+        return at
     return float(now)
 
 
@@ -701,9 +716,12 @@ class Faults:
                       'at': refused_at(at, self.clock()), 'kind': 'start_failed', 'part': 'start', 'mode': 'none',
                       'again': 0, 'up_s': 0, 'log': [{'s': 0, 'e': code}]}
             self._add(report)
-            kept = self._keep(sync=True)
+            kept = self._keep(sync=True) and any(r['id'] == report['id'] for r in self.queue)
+            if not kept:      # not on the disk (full, gone): not kept in memory either, the note stays for later
+                self.queue = [r for r in self.queue if r['id'] != report['id']]
+                return False
         self.soon()
-        return kept and any(r['id'] == report['id'] for r in self.queue)
+        return True
 
     def _keep(self, soon=True, sync=False):
         """The queue to the stick. A repeat (soon=False) is written at most once in SAVE_EVERY (save_late). sync: written

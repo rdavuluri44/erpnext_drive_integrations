@@ -863,14 +863,16 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   slot passes its check, an unsafe start option, the stick's boot partition not found):
   - **The screen** is cleared and shows only: "This PC did not start and will switch off. Turn it on again. If it
     happens again, ask your administrator." The PC switches itself off after two minutes, as before. The checks are
-    as strict as before.
+    as strict as before. The sentence comes first; the log line and the note are written after it, on their own, so a
+    stick that does not answer while they are written never keeps the screen blank or the PC on.
   - **The reason** goes to the kernel log (and a serial console named on the start line) and into a note for the
     administrator: one line beside the boot state, `EFI/debian/start-refused.txt` on the stick's TC_EFI (an office
     desktop: `TC_DATA/start-refused.txt`), overwritten each time. The start-up image cleans the line itself: tabs and
     line ends become spaces, anything that is not printable ASCII is dropped, and it is cut at 512 characters. Its
     first word is a fixed code: `refused_start_line` (an unsafe start option) or `refused_check` (neither version
     passed its check); a refusal without one (the boot partition not found, when a second try mounts it after all)
-    writes the reason alone.
+    writes the reason alone. Only a plain file is written: a link, a folder or anything else of that name is left
+    as it is, and no note is written.
   - **At the next good start** `thinclient-stick good` logs the line ("a start before this one was refused: ...") and,
     when its first word is exactly one of the two codes, asks `thinclient-faults` (root only, on its socket) for one
     fault report to the ERP: `start_failed`, part `start`, mode `none`, and the code alone in its log (at 0 seconds).
@@ -882,7 +884,15 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
     report goes by itself like every fault report: signed with this start's session key when the ERP counts it (a TPM
     proof, or an approval), so with nobody signed in; without such a key it waits for a Work session's ticket; on
     `403 not_known` it stays queued. A note without a code, or one that is not read, is logged (or not) and deleted,
-    and nothing is sent. An administrator can also read the note with the stick plugged into another PC.
+    and nothing is sent; an empty folder of its name is removed, a folder that is not empty stays (the log says so at
+    each good start) until an administrator removes it. A report that cannot be written to the queue (a full
+    TC_DATA) is not kept in memory either: the note stays for the next good start. An administrator can also read the
+    note with the stick plugged into another PC.
+  - **Under which PC, and when:** the report is made by the PC where the stick next starts well, under that PC's name:
+    a stick refused on one PC and then started on another is reported by the second. Its time comes from the stick
+    and from that PC's clock: when the note's time is later than that clock, or more than 7 days before it, the
+    report carries the good start's time instead; a good start whose clock is far off can so send a time the ERP
+    finds older than 7 days, and that report is refused (`too_old`) and dropped.
   - **The note is foreign text:** anybody with the stick can write its boot partition. So only `thinclient-stick
     good` reads it, nothing in the start does; a note that is not one line of 1 to 512 printable ASCII characters, or
     is a link or not a plain file, is not read (a line in the log says so) and is deleted all the same; it is never run

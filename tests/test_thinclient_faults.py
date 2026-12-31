@@ -842,8 +842,9 @@ class ReviewService(unittest.TestCase):
         svc.faults.quiet = 'personal'
         svc.kiosk({'what': 'personal', 'on': False}, 9, uid=0)
         self.assertEqual(svc.mode, 'none')
-        self.assertEqual(tcfaults.from_kiosk({'what': 'personal'}), None)
-        self.assertEqual(tcfaults.from_kiosk({'what': 'personal', 'on': True, 'x': 1}), {'what': 'personal', 'on': True})
+        self.assertEqual(tcfaults.from_kiosk({'what': 'personal'}, 0), None)
+        self.assertEqual(tcfaults.from_kiosk({'what': 'personal', 'on': True, 'x': 1}, 0),
+                         {'what': 'personal', 'on': True})
 
     def test_the_journal_from_now_and_on_from_its_cursor(self):
         svc = self.service()
@@ -1182,15 +1183,18 @@ class RefusedStart(Base):
     word and time, and one report start_failed, part start, goes with the code alone in its log."""
 
     def test_the_word_from_root_carries_a_known_code_and_a_time_only(self):
-        self.assertEqual(tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_check', 'at': 5, 'text': PRIVATE[0]}),
-                         {'what': 'refused', 'code': 'refused_check', 'at': 5.0})
-        self.assertEqual(tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_start_line'}),
+        self.assertEqual(tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_check', 'at': 5, 'text': PRIVATE[0]},
+                                             0), {'what': 'refused', 'code': 'refused_check', 'at': 5.0})
+        self.assertEqual(tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_start_line'}, 0),
                          {'what': 'refused', 'code': 'refused_start_line'})
         for bad in ({'what': 'refused'}, {'what': 'refused', 'code': 'other'}, {'what': 'refused', 'code': PRIVATE[0]},
                     {'what': 'refused', 'code': 'refused_check '}, {'what': 'refused', 'code': ['refused_check']}):
-            self.assertIsNone(tcfaults.from_kiosk(bad), bad)
-        for at in ('5', None, float('nan'), float('inf'), True):
-            self.assertNotIn('at', tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_check', 'at': at}), at)
+            self.assertIsNone(tcfaults.from_kiosk(bad, 0), bad)
+        for at in ('5', None, float('nan'), float('inf'), -float('inf'), True, 10 ** 400, -10 ** 400, 1e300, [1]):
+            self.assertNotIn('at', tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_check', 'at': at}, 0), at)
+        # from anyone but root a refused-start word is not read at all, whatever its fields hold
+        for uid in (None, 1000, 1):
+            self.assertIsNone(tcfaults.from_kiosk({'what': 'refused', 'code': 'refused_check', 'at': 10 ** 400}, uid))
         self.assertEqual(tcfaults.REFUSED_CODES, ('refused_start_line', 'refused_check'))
         self.assertLessEqual(set(tcfaults.REFUSED_CODES), set(tcfaults.EVENTS))
         text = (LIB / 'tcfaults.py').read_text(encoding='utf-8')
@@ -1213,7 +1217,8 @@ class RefusedStart(Base):
     def test_the_reports_time_is_the_notes_when_plausible_else_now(self):
         now = self.wall.now
         for at, want in ((now - 60, now - 60), (now - 7 * 86400, now - 7 * 86400), (now + 60, now),
-                         (now - 7 * 86400 - 1, now), (None, now), (float('nan'), now), ('x', now)):
+                         (now - 7 * 86400 - 1, now), (None, now), (float('nan'), now), ('x', now), (10 ** 400, now),
+                         (-10 ** 400, now), (float('inf'), now), (True, now)):
             with self.subTest(at=at):
                 self.assertEqual(tcfaults.refused_at(at, now), want)
         f = self.faults(write_synced=lambda path, text: None)
@@ -1225,6 +1230,7 @@ class RefusedStart(Base):
             raise OSError('disk full')
         f = self.faults(write_synced=broken)
         self.assertFalse(f.refused('refused_check', self.wall.now))
+        self.assertEqual(f.waiting, 0, 'not kept in memory either: the note stays and nothing is sent twice')
 
     def test_the_real_writer_syncs_and_the_report_is_read_back(self):
         store = self.dir / 'faults' / 'reports.json'
@@ -1303,6 +1309,40 @@ class RefusedStartService(unittest.TestCase):
             svc = self.service()
             svc.begin()
         self.assertFalse(svc.mark.get('refused'))
+
+    @unittest.skipIf(os.name == 'nt', 'a Unix socket')
+    def test_one_word_never_ends_the_socket(self):
+        # a word the socket cannot use (a huge number, a broken line, a failure inside) is dropped; the next is read
+        svc = self.service()
+        sock = self.dir / 'f.sock'
+        me = mock.Mock(pw_uid=os.getuid(), gr_gid=os.getgid())     # this test's user stands for the kiosk user
+        with mock.patch.object(self.script, 'SOCK', str(sock)), mock.patch.object(self.script.os, 'chown'), \
+                mock.patch.object(self.script.pwd, 'getpwnam', return_value=me), \
+                mock.patch.object(self.script.grp, 'getgrnam', return_value=me):
+            worker = threading.Thread(target=svc.serve, daemon=True)
+            worker.start()
+            for _ in range(100):
+                if sock.exists():
+                    break
+                time.sleep(0.05)
+
+            def say(text):
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                    conn.settimeout(5)
+                    conn.connect(str(sock))
+                    conn.sendall(text + b'\n')
+                    try:
+                        return conn.recv(1)
+                    except OSError:
+                        return b''
+            big = ('{"what": "refused", "code": "refused_check", "at": ' + '9' * 400 + '}').encode()
+            with mock.patch.object(svc, 'kiosk', side_effect=[RuntimeError('inside'), True, True]) as kiosk:
+                self.assertEqual(say(big), b'')
+                self.assertEqual(say(b'not json'), b'')
+                self.assertEqual(say(b'{"what": "beat"}'), b'')               # RuntimeError inside: dropped
+                self.assertEqual(say(b'{"what": "beat"}'), b'1')              # the socket still serves
+                self.assertTrue(worker.is_alive())
+            self.assertEqual(kiosk.call_count, 2, 'the huge number from this test user is never handed on')
 
     def test_the_socket_answers_only_when_taken(self):
         text = (RFS / 'usr/local/sbin/thinclient-faults').read_text(encoding='utf-8')

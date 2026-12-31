@@ -242,6 +242,23 @@ class Stick(unittest.TestCase):
         self.assertIn('faults_tell(code, tcfaults.refused_at(mtime,', note)
         self.assertEqual(note.count('faults_tell('), 1)
 
+    def test_a_folder_named_like_the_note_is_removed_when_empty_and_said_when_not(self):
+        note = self.parts['TC_EFI'] / 'EFI/debian/start-refused.txt'
+        note.mkdir()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.mod.good()
+        self.assertFalse(os.path.lexists(note))
+        self.assertIn('is not read', err.getvalue())
+        note.mkdir()
+        (note / 'inside').write_text('x', encoding='utf-8')
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.mod.good()
+        self.assertTrue((note / 'inside').exists())
+        self.assertIn('stays until an administrator removes it', err.getvalue())
+        self.assertEqual(self.mod.read_state(str(self.state))['slot'], 'A', 'the good mark as always')
+
     def test_only_the_good_mark_reads_the_note(self):
         text = HELPER.read_text(encoding='utf-8')
         self.assertEqual(text.count('refused_read('), 2)   # its definition and refused_note

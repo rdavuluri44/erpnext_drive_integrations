@@ -16502,8 +16502,13 @@ check themselves in keep their existing workflows.
   waits for a ticket; on not_known it stays queued. **Alternative:** a text field in the report (set aside: whatever
   stands on a stick would reach the administrators' page). `start_failed` now means "did not start", no kiosk within
   3 minutes being one way to notice it.
+- **Order and limits** (review of 31 December 2026): the sentence is shown first and the note written in the
+  background, so the switch-off after two minutes never waits for the stick; only a plain file is written; the fault
+  service reads a root word's fields only from root, takes a time only within a fixed range, and one word never ends
+  its socket; a report that cannot be written is not kept; the report comes under the PC of the next good start.
 - **Not covered:** no note when TC_EFI cannot be mounted; a start that hangs, or a stick whose start part is not found;
-  a PC without TC_DATA keeps the note (its reports are in memory only).
+  a PC without TC_DATA keeps the note (its reports are in memory only); a folder of the note's name that is not empty
+  stays until an administrator removes it.
 - **Where:** guide `docs/guides/thin-clients.md` ("A refused start", and the kinds table), `docs/guides/fault-logs.md`
   (section 4, section 6); code `integrations/thinclient/rootfs/usr/lib/live/boot/0031-thinclient-verify` (`Tc_stop`,
   `Tc_note`, `Tc_efi_mount`), `integrations/thinclient/rootfs/usr/local/sbin/thinclient-stick` (`refused_note`,

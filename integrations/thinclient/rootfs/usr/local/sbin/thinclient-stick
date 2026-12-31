@@ -1994,8 +1994,21 @@ def refused_note(folder, now=None):
                   file=sys.stderr)
             return line
         print(f'the fault report of the refused start is queued ({code})')
-    os.unlink(path)
+    refused_remove(path)
     return line or ''
+
+
+def refused_remove(path):
+    """The note goes: a file or a link is deleted, an empty folder of its name removed; a folder that is not empty stays
+    (said in the log at each good start, an administrator removes it)."""
+    try:
+        if stat.S_ISDIR(os.lstat(path).st_mode):
+            os.rmdir(path)
+        else:
+            os.unlink(path)
+    except OSError as exc:
+        print(f'the note of a refused start could not be removed ({exc.__class__.__name__}): a folder of its name that '
+              'is not empty stays until an administrator removes it', file=sys.stderr)
 
 
 def gave_way_line(folder):
