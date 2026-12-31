@@ -66,7 +66,7 @@ def start(side, image, kit):
         mounts[HERE / 'editor-wopi.ejs'] = DS + '/web-apps/apps/api/wopi/editor-wopi.ejs'
     if side == 'ours':
         mounts[Path(kit).resolve()], first = '/opt/cloud/editor', 'python3 /opt/cloud/editor/use.py || exit 9; '
-    docker('run', '-d', '--name', NAME, '--label', 'faults=trial', '--add-host', 'office-collaboration:172.17.0.1', '-p', '127.0.0.1:8080:80', '-e', 'JWT_ENABLED=false', '-e', 'WOPI_ENABLED=true',
+    docker('run', '-d', '--name', NAME, '--label', 'faults=trial', '--add-host', 'office-collaboration:172.17.0.1', '-p', '127.0.0.1:8080:80', '-e', 'JWT_ENABLED=false', '-e', 'JWT_SECRET=made-up', '-e', 'WOPI_ENABLED=true',
            '-e', 'GENERATE_FONTS=false', '--entrypoint', '/bin/sh', *(x for a, b in mounts.items() for x in ('-v', f'{a}:{b}:ro')), image,
            '-c', first + 'exec /app/ds/run-document-server.sh')
     # the image starts its services twice; a file opened in between is closed again

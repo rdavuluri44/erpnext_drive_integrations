@@ -7,10 +7,12 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from authentik_blueprint import retained
+import runtime_mounts
 from prepare_runtime import prepare
 from prepare_ingress import prepare as ingress
 from prepare_auth_bridge import prepare as auth_bridge
@@ -68,7 +70,13 @@ class Reconstruction(unittest.TestCase):
                 'network':'isolated-workspace','network_subnet':'10.44.0.0/24','editor_product':'onlyoffice',
                 'erp_image':'example/erp:test','mail_image':'example/mail:test','projects':['drive','editor'],
                 'settings':{'CI_MAIL_WEBMAIL_OAUTH_CLIENT_ID':'office-mail'}}
-            output=Path(folder)/'runtime';prepare(ROOT,output,profile)
+            # our build of the editor's script is kept in the repository only for a version meant for a site: a made-up one here
+            kit=Path(folder)/'kit';kit.mkdir()
+            for name in ('build.json','sdk-all-min.js.xz','sdk-all.js.xz'):(kit/name).write_text('made-up')
+            output=Path(folder)/'runtime'
+            with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':'docs'}),self.assertRaises(SystemExit):prepare(ROOT,Path(folder)/'r1',profile)
+            with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':str(kit)}):prepare(ROOT,output,profile)
+            self.assertEqual((output/'mounts/editor_onlyoffice_2/build.json').read_text(),'made-up')
             editor=json.loads((output/'compose/editor.json').read_text())['services']
             self.assertEqual(list(editor),['onlyoffice'])
             self.assertRegex(editor['onlyoffice']['image'],r'^onlyoffice/documentserver@sha256:[0-9a-f]{64}$')
