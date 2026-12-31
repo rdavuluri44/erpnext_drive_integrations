@@ -119,7 +119,7 @@ the app puts no mark in its User-Agent.
 `sign_in`, `bluetooth_settings`, `update_now`, `retry`, `close`, `allow`, `decline`, `end_support`, `keep_working`,
 `close_anyway`. Pages: `start`, `approval`, `signin-failed`, `no-bluetooth`, `offline`, `too-old`, `not-set-up`,
 `support-ask`, `support-bar`, `unsaved`, `paused`. `support-ask` and
-`support-bar` read `name` (the question also has an `id`, which the bridge adds to the answer by itself); `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working` and `failed`. The page
+`support-bar` read `name` (the question also has an `id`, which the bridge adds to the answer by itself); `no-bluetooth` reads the codes `off` and `none`; `too-old` reads `working`, `failed`, and the causes `disk`, `network`, `damaged`, `open` and `busy`. The page
 `download` (the strip at the bottom) reads `saved`, `failed` and `blocked` and has the actions `open_file` and `show_file`
 (`blocked` has no button). `paused` reads `product`, the shown name (`name` in `config.json`), and has only `close`, which
 puts the window away. `rights` (the bar above the full rights, section 22) reads `code` and `left`, and says `end_rights`. `paused` comes before `too-old` when both hold. When either comes up, the Desk behind it is emptied and the windows it opened are closed. If the engine itself cannot start, the app shows Windows' own message box.
@@ -133,6 +133,8 @@ puts the window away. `rights` (the bar above the full rights, section 22) reads
   `config.json`'s bytes beside the program; `missing` without a file, `unreadable` when Windows does not give it. Nothing else is in that line.
 - The updater writes `update-ready.json` (`{"version"}`) when a checked update is ready; the app reads it at start and
   every 15 minutes. `update.exe apply` ends the app, switches and starts it again. `update.exe check` looks for one.
+- `update.exe` ends with 0, or for a failure with its cause: 1 not known, 2 disk full, 3 no connection, 4 damaged, 5 still open, 6 another one runs. `update.exe apply --quiet`: an update that the app installs by itself while paused; no box says that it did not come.
+- New log codes, also in `update-status.json`: `file_in_use`, `server_wrong`.
 - Installed in `%LOCALAPPDATA%\Programs\<product>\`: versions in `versions\<version>\`, app and node data in `data\`,
   a small starter `wc.exe` (the one autostart and the Start menu use), `update-ready.json` and `too-old.json`
   (`{"version","after"}`) at the top. A waiting update is also finished at the next start.

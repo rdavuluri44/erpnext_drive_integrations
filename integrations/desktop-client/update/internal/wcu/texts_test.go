@@ -168,6 +168,56 @@ func TestAFailureAfterTheSwitch(t *testing.T) {
 	}
 }
 
+// A setup file with newer phones, and a switch that fails: the phones are the very file of before, or there is none.
+func TestThePhonesOfASetupThatFailed(t *testing.T) {
+	for _, known := range []bool{true, false} {
+		w := installed(t)
+		path := w.store.path(phonesIn)
+		if known {
+			w.publish("1.0.0", "good")
+			w.must("check")
+		} else {
+			os.Remove(path)
+		}
+		before := w.text(phonesIn)
+		was, _ := os.Stat(path)
+		if known != (was != nil) {
+			t.Fatalf("phones there: %v", !known)
+		}
+		w.conf["trusted_phones"] = TrustedPhones("stand-in", "stable", 9, NewPhone(), NewPhone())
+		setup := w.setupFile("1.1.0", "good")
+		taken, free := false, func() {}
+		w.store.Step = func(what string) {
+			switch what {
+			case "wrote " + phonesIn:
+				taken = w.text(phonesIn) != before
+			case "write " + pointerIn: // another program holds the pointer: it cannot be replaced
+				free = held(t, w.store.path(pointerIn))
+			}
+		}
+		err := do(w.store, w.fetch, "setup "+setup)
+		free()
+		w.store.Step = nil
+		if !taken || err == nil || w.current().Current != "1.0.0" {
+			t.Fatalf("taken %v, %v: %s", taken, err, UpdateText(err))
+		}
+		is, _ := os.Stat(path)
+		if w.text(phonesIn) != before || (known && !os.SameFile(was, is)) || (!known && is != nil) {
+			t.Errorf("known before: %v, and the phones are not as they were", known)
+		}
+		if left, _ := filepath.Glob(path + partMark + "*"); len(left) != 0 {
+			t.Errorf("left: %v", left)
+		}
+		w.must("setup " + setup)
+		if w.current().Current != "1.1.0" || w.text(phonesIn) == before {
+			t.Error("the same setup again did not bring its version and its phones")
+		}
+		if left, _ := filepath.Glob(path + partMark + "*"); len(left) != 0 {
+			t.Errorf("left: %v", left)
+		}
+	}
+}
+
 func TestAStartDuringAnUpdate(t *testing.T) {
 	w := installed(t)
 	free, err := w.store.lock(lockIn, 0)

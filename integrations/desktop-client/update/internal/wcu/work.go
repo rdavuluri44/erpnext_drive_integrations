@@ -209,6 +209,36 @@ func (s *Store) adopt(c Config) error {
 	return s.writeJSON(phonesIn, Trust{Phones: c.Phones})
 }
 
+// keepsPhones puts the phones that this PC trusts aside before a setup file brings others. back(true) is for a setup that
+// failed: the very file is there again, or none if none was. It needs no room on the disk. After a power cut the setup goes
+// on when it is started again, as before; what was put aside is cleaned up then.
+func (s *Store) keepsPhones() (back func(failed bool) error, err error) {
+	path := s.path(phonesIn)
+	aside := path + partMark + mark()
+	there := s.exists(phonesIn)
+	if there && os.Link(path, aside) != nil { // a disk that knows no second name for a file
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, disk(err)
+		}
+		if err := s.write(aside, data); err != nil {
+			return nil, err
+		}
+	}
+	return func(failed bool) error {
+		switch {
+		case failed && there:
+			if err := move(aside, path); err != nil {
+				return err
+			}
+		case failed:
+			return retry(func() error { return gone(os.Remove(path)) })
+		}
+		os.Remove(aside) // also after a move: of two names of one file Windows moves none
+		return nil
+	}, nil
+}
+
 // offer says that a version waits, and keeps the list that named its package.
 func (s *Store) offer(r ready, list []byte) error {
 	if err := s.write(s.path(offerIn), list); err != nil {
@@ -544,10 +574,17 @@ func (s *Store) Setup(p Payload, c Config, l List) (err error) {
 			done = had && !s.usable(old.Current) // it was the damaged one, and its place is empty now
 			return err
 		}
-		if err := s.adopt(c); err != nil {
+		back, err := s.keepsPhones()
+		if err != nil {
 			return err
 		}
-		if err := s.install(l, p.List, had); err != nil {
+		if err = s.adopt(c); err == nil {
+			err = s.install(l, p.List, had)
+		}
+		if again := back(err != nil); again != nil {
+			done = true // the phones are not as they were
+		}
+		if err != nil {
 			return err
 		}
 		done = true
