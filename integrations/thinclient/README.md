@@ -1136,7 +1136,11 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   workspace stays with no binding and the cover stays on (also at the idle end, at that start and after a refused
   unlock) until the kiosk has stopped (`systemctl stop`, then its unit read every `KIOSK_POLL_SECONDS` until it is inactive or
   failed or runs a new main process, because a kiosk restart planned by `thinclient-profile-ctl` can replace the stop
-  job; at most `KIOSK_STOP_SECONDS` in all); then the kiosk starts again.
+  job; at most `KIOSK_STOP_SECONDS` in all); then the kiosk starts again. A kiosk still there after
+  `KIOSK_STOP_SECONDS` is killed (`systemctl kill --signal=SIGKILL`; when that fails, its old main process) and waited
+  for again, at most `KIOSK_KILL_SECONDS`; one that does not end even then, or a systemd that does not answer, keeps
+  the cover on for good and the lock does nothing more (logged once), so the screens stay covered until the PC is
+  switched off or restarted.
   The unit has `OOMScoreAdjust=-900`; the lock browser is started through `choom -n 0`. Known limit: in the second
   between the service ending and systemd starting it again, a monitor switched on again is not covered. So does `thinclient-profile-ctl` saying the session is no longer open; when it does
   not answer, the screen stays locked.
