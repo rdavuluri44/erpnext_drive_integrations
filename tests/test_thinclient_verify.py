@@ -22,6 +22,10 @@ VERIFY = MODULE / 'rootfs/usr/local/lib/thinclient/tc-verify-slot'
 LIVE_STEP = MODULE / 'rootfs/usr/lib/live/boot/0031-thinclient-verify'
 HOOK = MODULE / 'rootfs/etc/initramfs-tools/hooks/thinclient-verify'
 SH = shutil.which('sh')
+BUSYBOX = shutil.which('busybox')
+# A refused start's only screen text (owner, 31 December 2026), after the screen is cleared.
+STOP_TEXT = 'This PC did not start and will switch off. Turn it on again. If it happens again, ask your administrator.'
+CLEAR = '\033[2J\033[H'
 
 
 def fake_gpgv(folder, ok):
@@ -196,12 +200,12 @@ class StartUpImage(unittest.TestCase):
                 self.assertEqual(release(), 'rc=0')
                 (root / place).unlink()
 
-    def run_check(self, line, bad=()):
+    def run_check(self, line, bad=(), env=None):
         """Verify_checksums on an office desktop's TC_DATA (no mounts), with a stand-in for tc-verify-slot that refuses
         a slot folder holding a file named bad. Returns (console and stand-in output lines, grubenv text)."""
         root = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, root)
-        medium = root / 'medium'
+        medium = self.last_medium = root / 'medium'
         for folder in ('live', 'live-b'):
             (medium / folder).mkdir(parents=True)
             (medium / folder / 'filesystem.squashfs').write_bytes(b's')
@@ -210,12 +214,14 @@ class StartUpImage(unittest.TestCase):
         env_text = '# GRUB Environment Block\nslot=A\n'
         (medium / 'grubenv').write_text(env_text + '#' * (1024 - len(env_text)), encoding='utf-8', newline='\n')
         (root / 'run').mkdir()
+        (root / 'tmp').mkdir()
         (root / 'cmdline').write_text(line + '\n', encoding='utf-8')
         fake = root / 'tc-verify-slot'
         fake.write_text('#!/bin/sh\nif [ -e "$2/bad" ]; then echo "refused file"; exit 3; fi\n'
                         'echo "verified v1"; exit 0\n', encoding='utf-8', newline='\n')
         fake.chmod(0o755)
         text = (LIVE_STEP.read_text(encoding='utf-8')
+                .replace('/tmp/', f'{root}/tmp/')   # first: the folders put in below may be under /tmp
                 .replace('$(cat /proc/cmdline)', f'$(command cat {root}/cmdline)')
                 .replace('/usr/local/lib/thinclient/tc-verify-slot', str(fake))
                 .replace('/run/thinclient-verify', f'{root}/run/thinclient-verify')
@@ -228,6 +234,7 @@ class StartUpImage(unittest.TestCase):
                   '. "$1"; Verify_checksums "$2"; echo "rc=$?"')
         keep = {k: v for k, v in os.environ.items()
                 if k not in ('MODULE', 'PERSISTENCE', 'FETCH', 'MODULETORAM', 'PLAIN_ROOT')}
+        keep.update(env or {})
         done = subprocess.run([SH, '-c', script, 'sh', str(step), str(medium)], capture_output=True, text=True,
                               env=keep)
         console = (root / 'console').read_text(encoding='utf-8') if (root / 'console').exists() else ''
@@ -268,6 +275,162 @@ class StartUpImage(unittest.TestCase):
         # tc_check counts only in a tool's start
         out, _ = self.run_check(f'{base} tc_check=A', bad=('live',))
         self.assertEqual(out, ['rc=0'])
+
+    def screen_after_clear(self):
+        """What a refused start leaves on the PC's screen: the console after its last clear."""
+        return self.last_console.rsplit(CLEAR, 1)[-1]
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_a_refused_start_shows_only_the_agreed_text_and_still_switches_off(self):
+        # owner, 31 December 2026: one text, no reason and no old advice on the screen; off after two minutes
+        text = LIVE_STEP.read_text(encoding='utf-8')
+        stop = text[text.index('Tc_stop ()'):]
+        stop = stop[:stop.index('\n}\n')]
+        self.assertIn('sleep 120', stop)
+        self.assertLess(stop.index('sleep 120'), stop.index('poweroff -f'))
+        self.assertNotIn('Write the stick again', text)
+        line = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B tc_slot=A'
+        out, env = self.run_check(line, bad=('live', 'live-b'))
+        self.assertIn('POWEROFF', out)
+        self.assertNotIn('rc=0', out)
+        self.assertIn('\nslot=A\n', env)
+        self.assertIn(CLEAR, self.last_console)
+        self.assertEqual(self.screen_after_clear(), STOP_TEXT + '\n')
+        # the reason goes to the log (and a serial console, where the test rounds wait for it)
+        self.assertTrue(any(o.startswith('<5>thinclient-verify: Start refused: Neither version on this stick passed '
+                                         'its check.') for o in out), out)
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_the_reason_of_a_refused_start_goes_into_a_note_beside_the_boot_state(self):
+        line = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B tc_slot=A'
+        self.run_check(line, bad=('live', 'live-b'))
+        note = (self.last_medium / 'start-refused.txt').read_bytes()
+        self.assertEqual(note, b'Neither version on this stick passed its check. Slot A: refused file. Slot B: '
+                               b'refused file.')
+        self.assertNotIn('refused file', self.screen_after_clear())
+        # an unsafe start option is refused at once: its reason goes into the note, not onto the screen
+        self.run_check(line, env={'MODULE': 'evil'})
+        note = (self.last_medium / 'start-refused.txt').read_text(encoding='ascii')
+        self.assertEqual(note, 'The start line asks for a system from elsewhere (module=evil).')
+        self.assertEqual(self.screen_after_clear(), STOP_TEXT + '\n')
+        self.assertNotIn('module=evil', self.screen_after_clear())
+
+    def note(self, reason, before=None):
+        """Tc_note on an office desktop's TC_DATA (a folder): the note's bytes."""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        if before is not None:
+            (root / 'start-refused.txt').write_bytes(before)
+        script = 'mount () { return 1; }; sync () { :; }; . "$1"; _TC_ROUTE=desktop; _TC_MEDIUM="$2"; Tc_note "$3"'
+        subprocess.run([SH, '-c', script, 'sh', str(LIVE_STEP), str(root), reason], check=True, capture_output=True)
+        return (root / 'start-refused.txt').read_bytes()
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_the_note_is_one_cleaned_line_of_at_most_512_printable_characters_overwritten_each_time(self):
+        reason = 'first\tline\nsecond\rline \x01\x7f caf\u00e9 ' + 'x' * 600
+        got = self.note(reason)
+        self.assertEqual(len(got), 512)
+        self.assertTrue(all(0x20 <= b <= 0x7e for b in got), got[:80])
+        self.assertTrue(got.startswith(b'first line second line  caf x'), got[:80])
+        self.assertEqual(self.note('short', before=b'an older and longer note ' * 10), b'short')
+
+    @unittest.skipUnless(BUSYBOX and os.name != 'nt', 'needs busybox (the start-up image\'s shell and tools)')
+    def test_the_note_is_cleaned_the_same_by_busybox(self):
+        tools = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tools)
+        for name in ('sh', 'tr', 'head', 'printf'):
+            (tools / name).symlink_to(BUSYBOX)
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        script = 'mount () { return 1; }; sync () { :; }; . "$1"; _TC_ROUTE=desktop; _TC_MEDIUM="$2"; Tc_note "$3"'
+        reason = 'a\tb\nc \x01\x7f caf\u00e9 ' + 'y' * 600
+        subprocess.run([str(tools / 'sh'), '-c', script, 'sh', str(LIVE_STEP), str(root), reason], check=True,
+                       capture_output=True, env=dict(os.environ, PATH=str(tools)))
+        got = (root / 'start-refused.txt').read_bytes()
+        self.assertEqual(len(got), 512)
+        self.assertTrue(got.startswith(b'a b c  caf y'), got[:40])
+
+    def run_stick(self, efi_mounts, env=None):
+        """Verify_checksums on a stick (slot A refused, slot B too), with TC_EFI mountable or not. Returns (output
+        lines, the note's bytes or None)."""
+        root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, root)
+        medium, other, efi = root / 'medium', root / 'other', root / 'efi'
+        for folder in (medium, other):
+            (folder / 'live').mkdir(parents=True)
+            (folder / 'live/filesystem.squashfs').write_bytes(b's')
+            (folder / 'bad').write_text('x', encoding='utf-8')
+        (efi / 'EFI/debian').mkdir(parents=True)
+        env_text = '# GRUB Environment Block\nslot=A\n'
+        (efi / 'EFI/debian/grubenv').write_text(env_text + '#' * (1024 - len(env_text)), encoding='utf-8',
+                                                newline='\n')
+        for name in ('run', 'tmp', 'mark'):
+            (root / name).mkdir()
+        (root / 'cmdline').write_text('boot=live verify-checksums toram tc_slot=A\n', encoding='utf-8')
+        fake = root / 'tc-verify-slot'
+        fake.write_text('#!/bin/sh\nif [ -e "$2/bad" ]; then echo "refused file"; exit 3; fi\n'
+                        'echo "verified v1"; exit 0\n', encoding='utf-8', newline='\n')
+        fake.chmod(0o755)
+        text = (LIVE_STEP.read_text(encoding='utf-8')
+                .replace('/tmp/', f'{root}/tmp/')   # first: the folders put in below may be under /tmp
+                .replace('$(cat /proc/cmdline)', f'$(command cat {root}/cmdline)')
+                .replace('/usr/local/lib/thinclient/tc-verify-slot', str(fake))
+                .replace('/run/thinclient-verify', f'{root}/run/thinclient-verify')
+                .replace('/run/tc-efi', str(efi)).replace('/run/tc-other', str(other))
+                .replace('/run/tc-mark', str(root / 'mark'))
+                .replace('> /dev/console', f'>> {root}/console')
+                .replace('> /dev/kmsg', f'>> {root}/kmsg'))
+        step = root / 'step'
+        step.write_text(text, encoding='utf-8', newline='\n')
+        script = ('Tc_own_or_label () { echo "/dev/null/$1"; }; '
+                  'mount () { case "$*" in *vfat*) return "$TC_EFI_RC" ;; esac; return 0; }; umount () { :; }; '
+                  'sync () { :; }; sleep () { :; }; reboot () { echo REBOOT; exit 0; }; '
+                  'poweroff () { echo POWEROFF; exit 0; }; . "$1"; Verify_checksums "$2"; echo "rc=$?"')
+        keep = {k: v for k, v in os.environ.items()
+                if k not in ('MODULE', 'PERSISTENCE', 'FETCH', 'MODULETORAM', 'PLAIN_ROOT')}
+        keep.update(env or {}, TC_EFI_RC='0' if efi_mounts else '1')
+        done = subprocess.run([SH, '-c', script, 'sh', str(step), str(medium)], capture_output=True, text=True,
+                              env=keep)
+        self.last_console = (root / 'console').read_text(encoding='utf-8') if (root / 'console').exists() else ''
+        note = efi / 'EFI/debian/start-refused.txt'
+        return done.stdout.split(), (note.read_bytes() if note.exists() else None)
+
+    @unittest.skipUnless(SH and os.name != 'nt', 'needs a POSIX sh')
+    def test_a_stick_keeps_the_note_on_its_efi_part_and_none_when_that_cannot_be_mounted(self):
+        out, note = self.run_stick(efi_mounts=True)
+        self.assertIn('POWEROFF', out)
+        self.assertEqual(note, b'Neither version on this stick passed its check. Slot A: refused file. Slot B: '
+                               b'refused file.')
+        self.assertEqual(self.screen_after_clear(), STOP_TEXT + '\n')
+        out, note = self.run_stick(efi_mounts=True, env={'MODULE': 'evil'})
+        self.assertIn('POWEROFF', out)
+        self.assertEqual(note, b'The start line asks for a system from elsewhere (module=evil).')
+        # the known gap (owner, 31 December 2026): TC_EFI cannot be mounted, so no note; the screen is the same
+        out, note = self.run_stick(efi_mounts=False)
+        self.assertIn('POWEROFF', out)
+        self.assertIsNone(note)
+        self.assertEqual(self.screen_after_clear(), STOP_TEXT + '\n')
+
+    def test_nothing_in_the_start_reads_the_note(self):
+        # owner, 31 December 2026 (security review): only "thinclient-stick good" reads it; the start-up image only
+        # writes it, and no menu, loader or other helper names it
+        names = []
+        for path in MODULE.rglob('*'):
+            if path.is_file() and '__pycache__' not in path.parts:
+                try:
+                    if 'start-refused' in path.read_text(encoding='utf-8'):
+                        names.append(path.relative_to(MODULE).as_posix())
+                except (UnicodeDecodeError, OSError):
+                    pass
+        self.assertEqual(sorted(names), ['rootfs/usr/lib/live/boot/0031-thinclient-verify',
+                                         'rootfs/usr/local/sbin/thinclient-stick'])
+        text = LIVE_STEP.read_text(encoding='utf-8')
+        uses = [line.strip() for line in text.splitlines()
+                if 'start-refused' in line and not line.lstrip().startswith('#')]
+        self.assertEqual(uses, ['_TC_NOTE="${_TC_MEDIUM}/start-refused.txt"',
+                                '_TC_NOTE=/run/tc-efi/EFI/debian/start-refused.txt'])
+        self.assertEqual([line.strip() for line in text.splitlines() if '_TC_NOTE}' in line],
+                         ['{ printf \'%s\' "${_TC_LINE}" > "${_TC_NOTE}"; } 2>/dev/null || true'])
 
     def test_the_hook_carries_the_script_gpgv_and_every_update_keyring(self):
         text = HOOK.read_text(encoding='utf-8')

@@ -851,12 +851,36 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   own list), and before the system is used the start-up image checks the slot's system, kernel and start-up image
   against it with the update keys built into the image. A slot that does not match is not started: an update's trial
   gives way to the version before at once; a good slot gives way to the other slot when that one checks out; else
-  the screen says so and the PC turns off (no shell). A slot without a list (a stick written before, or a slot an
-  older system updated) starts "unverified", and its first good start fetches the published list and keeps it when
-  it is for that very version and the slot's files match. The check costs a read of the system image (about 650 MB)
+  the start is refused and the PC turns off (no shell; see "A refused start" below). A slot without a list (a stick
+  written before, or a slot an older system updated) starts "unverified", and its first good start fetches the
+  published list and keeps it when it is for that very version and the slot's files match. The check costs a read of the system image (about 650 MB)
   at each start. **Its limit:** the checker is on the stick too, in the start-up image, which Secure Boot does not
   check (on UEFI or BIOS); someone who can write to the stick could replace both. It stops damage and casual changes,
   not a determined attacker with the stick in hand; the TPM seal (P224) is what keeps such a stick out of our network.
+- **A refused start** (owner, 31 December 2026: "build the thin client start text and note into the current build";
+  **replaces** the screen of the refusal, which showed the technical reason and "This PC is not started from it.
+  Write the stick again from the current download, or ask IT."). Whenever the start-up image refuses a start (neither
+  slot passes its check, an unsafe start option, the stick's boot partition not found):
+  - **The screen** is cleared and shows only: "This PC did not start and will switch off. Turn it on again. If it
+    happens again, ask your administrator." The PC switches itself off after two minutes, as before. The checks are
+    as strict as before.
+  - **The reason** goes to the kernel log (and a serial console named on the start line) and into a note for the
+    administrator: one line beside the boot state, `EFI/debian/start-refused.txt` on the stick's TC_EFI (an office
+    desktop: `TC_DATA/start-refused.txt`), overwritten each time. The start-up image cleans the line itself: tabs and
+    line ends become spaces, anything that is not printable ASCII is dropped, and it is cut at 512 characters.
+  - **At the next good start** `thinclient-stick good` logs the line ("a start before this one was refused: ...") and
+    deletes the note. An administrator can also read it with the stick plugged into another PC.
+  - **The note is foreign text:** anybody with the stick can write its boot partition. So only `thinclient-stick
+    good` reads it, nothing in the start does; a note that is not one line of 1 to 512 printable ASCII characters, or
+    is a link or not a plain file, is not read (a line in the log says so) and is deleted all the same; it is never run
+    and never shown on the screen.
+  - **Not covered:** a stick whose TC_EFI cannot be mounted gets no note (the screen is the same); a start that hangs
+    completely, or a stick whose start part is not found, never reaches the check.
+  - **Not built yet:** a fault report to the ERP (P198) for a refused start. The fault report's form carries fixed
+    codes only, with no place for a line of text, so how the note goes there waits for a decision; until then the log
+    line is the record.
+  - The fall-back screens before a restart into the other slot ("Going back to the version before.", "Starting the
+    other version on this stick (...)") are not changed.
 - **Only the listed system starts, and a release stick needs its list** (P221, owner, 12 December 2026: "go 1", after
   the combined build's tests found both gaps). live-boot starts every system layer it finds beside the system image
   (any `*.squashfs`, `*.ext2/3/4`, `*.xfs`, `*.jffs2` or `*.dir`, also in a per-PC subfolder, or what a `*.module`
@@ -1085,7 +1109,7 @@ client](../sop/thin-client-approval.md).
 | `rootfs/usr/local/lib/thinclient/tcwinjob.py`, `rootfs/usr/local/sbin/thinclient-winjob` (+ timer), `windows/boot-guard.ps1` (`Run-Job`) | Windows jobs (owner, 21 December 2026, section 26): a job only Windows can do, by a restart into Windows and back; tests `tests/test_thinclient_winjob.py` |
 | `thinclient.py` | Checks the profile (defaults in `DEFAULTS`, ranges in `check_profile`) and renders the files below |
 | `build_stick.sh` (P221 part), `templates/stick-grub.cfg` | Partition 7 `TC_BIOS` and GRUB's BIOS loader (core.img in the gap, the start code in the protective MBR, written by hand: no loop device); GRUB's BIOS modules in `EFI/debian/i386-pc`; `--signed-list` puts the release's signed list into slot A; `--pmbr-active` for a BIOS that wants an active entry; the BIOS-only menu line for the PC's own disk |
-| `rootfs/usr/local/lib/thinclient/tc-verify-slot`, `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/etc/initramfs-tools/hooks/thinclient-verify` | The image check at every start (P221): results `verified`, `unverified` (no list; exit 10, or no key; 11) and `refused` (signature 2, a file 3, the version 4, no list or key on a release stick 5, a system layer the list does not name 6); unsafe start options stop the start; written to `/run/thinclient-verify` (with `release=1` on a release stick) and the console. Release marks: `build_stick.sh --signed-list`, `thinclient-stick` (update, install drive), both installers |
+| `rootfs/usr/local/lib/thinclient/tc-verify-slot`, `rootfs/usr/lib/live/boot/0031-thinclient-verify`, `rootfs/etc/initramfs-tools/hooks/thinclient-verify` | The image check at every start (P221): results `verified`, `unverified` (no list; exit 10, or no key; 11) and `refused` (signature 2, a file 3, the version 4, no list or key on a release stick 5, a system layer the list does not name 6); unsafe start options stop the start; written to `/run/thinclient-verify` (with `release=1` on a release stick) and the log. A refused start (`Tc_stop`, 31 December 2026) shows one plain text and writes its reason into `start-refused.txt` beside the boot state (`Tc_note`); `thinclient-stick good` logs and deletes it (`refused_note`, `refused_read`). Release marks: `build_stick.sh --signed-list`, `thinclient-stick` (update, install drive), both installers |
 | `build.sh`, `customize-base.sh`, `customize.sh`, `tcbase.py`, `build_in_container.sh`, `tctools.sh` | The build (P303, section 16): the cached Debian base (mmdebstrap from a pinned Debian snapshot and stage 1, the package-only work), then stage 2 on a copy (our files, kiosk user, masks, initramfs), then the squashfs |
 | `rootfs/etc/systemd/system/thinclient-kiosk.service` | sway (P219, in place of cage) and the browser for the user `kiosk`, restarted when it ends |
 | `templates/thinclient-browser.template` | The browser's flags; the profile wiped at every start |

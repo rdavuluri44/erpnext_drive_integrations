@@ -79,6 +79,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -297,6 +298,10 @@ def good():
                     os.unlink(gave_way_path(efi))
         except (OSError, ValueError):
             pass
+        try:   # 31 December 2026: why a start before this one was refused, to the log, then deleted
+            refused_note(efi)
+        except (OSError, ValueError) as exc:   # never stops the good mark
+            print(f'the note of a refused start was not handled: {exc}', file=sys.stderr)
     try:   # 20 December 2026: a line written from a stick has done its work once its slot is the good one
         if stick_lines_remove():
             print('the line a stick wrote for this version is removed: this slot\'s own lines start it now')
@@ -1904,6 +1909,57 @@ def gave_way_note(folder, what, slot, version):
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(path + '.new', path)
+
+
+# A refused start (owner, 31 December 2026): the start-up image (0031-thinclient-verify) leaves its technical reason
+# beside the boot state, one line of at most REFUSED_MOST printable ASCII characters, and shows the person only that the
+# PC did not start. The good mark of the next start that works logs the line and deletes the note. Anybody can write
+# the stick's boot partition, so the note is foreign text: read here only, never run, never shown on the screen, and
+# nothing in the start reads it. An administrator can also read it with the stick plugged into another PC.
+REFUSED = 'start-refused.txt'
+REFUSED_MOST = 512
+
+
+def refused_path(folder):
+    return os.path.join(os.path.dirname(state_path(folder)), REFUSED)
+
+
+def refused_read(path):
+    """The note's one line, or None when it is not one line of 1 to REFUSED_MOST printable ASCII characters (a line
+    ending after it is allowed). A link, a folder or any other file that is not a plain file is not read."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > REFUSED_MOST + 2:
+            return None
+        data = os.read(fd, REFUSED_MOST + 3)
+    finally:
+        os.close(fd)
+    if data.endswith(b'\r\n'):
+        data = data[:-2]
+    elif data.endswith(b'\n'):
+        data = data[:-1]
+    if not data or len(data) > REFUSED_MOST or any(byte < 0x20 or byte > 0x7e for byte in data):
+        return None
+    return data.decode('ascii')
+
+
+def refused_note(folder):
+    """The note of a refused start: logged and deleted. Its line, '' when it was not one we read, None without a note."""
+    path = refused_path(folder)
+    if not os.path.lexists(path):
+        return None
+    try:
+        line = refused_read(path)
+    except OSError:
+        line = None
+    if line is None:
+        print('a start before this one was refused; its note on the stick is not one line of at most '
+              f'{REFUSED_MOST} printable characters, so it is not read', file=sys.stderr)
+    else:
+        print(f'a start before this one was refused: "{line}"')
+    os.unlink(path)
+    return line or ''
 
 
 def gave_way_line(folder):

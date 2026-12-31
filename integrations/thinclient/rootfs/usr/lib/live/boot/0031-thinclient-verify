@@ -11,7 +11,8 @@
 #   unverified        no signed list in the slot yet (a stick written before P221, or a slot an older system updated):
 #                     started; the running system fetches the list and checks the slot (thinclient-stick good)
 #   refused           not started. A trial slot (just updated) gives way to the good slot at once; a good slot gives
-#                     way to the other slot when that one checks out; else the screen says so and the PC turns off.
+#                     way to the other slot when that one checks out; else the start is refused (Tc_stop): the screen
+#                     shows one plain text, the reason goes to the log and a note on the stick, and the PC switches off.
 #
 # A release stick (owner, 12 December 2026, "go 1"): build_stick.sh --signed-list leaves a mark, a file named
 # release-stick, in three places: TC_EFI's EFI/thinclient/, slot A and slot B (an office desktop installed from such a
@@ -100,12 +101,43 @@ Tc_get_env ()
 	grep "^${2}=" "${1}" 2>/dev/null | head -n 1 | cut -d = -f 2-
 }
 
+# The stick's TC_EFI, mounted for writing at /run/tc-efi (once in a start).
+Tc_efi_mount ()
+{
+	[ -n "${_TC_EFI_ON:-}" ] && return 0
+	mkdir -p /run/tc-efi
+	mount -t vfat "$(Tc_own_or_label TC_EFI)" /run/tc-efi 2>/dev/null || return 1
+	_TC_EFI_ON=1
+}
+
+# The refusal's technical reason, for the administrator (owner, 31 December 2026): one line beside the boot state, the
+# stick's EFI/debian/start-refused.txt (an office desktop: TC_DATA/start-refused.txt), overwritten each time, at most
+# 512 printable ASCII characters. Only "thinclient-stick good" reads it, at the next good start (it logs it and deletes
+# it); nothing in the start reads it. A stick whose TC_EFI cannot be mounted gets no note.
+Tc_note ()
+{
+	_TC_LINE=$(printf '%s' "${1}" | tr '\t\n\r' '   ' | tr -cd '\040-\176' | head -c 512)
+	if [ "${_TC_ROUTE:-}" = desktop ]
+	then
+		mount -o remount,rw "${_TC_MEDIUM}" 2>/dev/null
+		_TC_NOTE="${_TC_MEDIUM}/start-refused.txt"
+	else
+		Tc_efi_mount || return 0
+		_TC_NOTE=/run/tc-efi/EFI/debian/start-refused.txt
+	fi
+	{ printf '%s' "${_TC_LINE}" > "${_TC_NOTE}"; } 2>/dev/null || true
+	sync
+}
+
+# A refused start (owner, 31 December 2026): the screen shows only the one text below; the reason goes to the log and
+# the note; the PC switches itself off after two minutes.
 Tc_stop ()
 {
 	Tc_screen_free
-	echo "${1}" > /dev/console
-	echo "" > /dev/console
-	echo "This PC is not started from it. Write the stick again from the current download, or ask IT." > /dev/console
+	Tc_log "Start refused: ${1}"
+	Tc_note "${1}"
+	printf '\033[2J\033[H' > /dev/console
+	echo "This PC did not start and will switch off. Turn it on again. If it happens again, ask your administrator." > /dev/console
 	sleep 120
 	poweroff -f
 }
@@ -202,8 +234,8 @@ Verify_checksums ()
 		_TC_OTHER_DIR="${_TC_MEDIUM}/live"; [ "${_TC_SLOT}" = A ] && _TC_OTHER_DIR="${_TC_MEDIUM}/live-b"
 		_TC_OTHER_IMAGE="${_TC_OTHER_DIR}/filesystem.squashfs"
 	else
-		mkdir -p /run/tc-efi /run/tc-other
-		mount -t vfat "$(Tc_own_or_label TC_EFI)" /run/tc-efi 2>/dev/null || Tc_stop "The stick's boot partition was not found."
+		mkdir -p /run/tc-other
+		Tc_efi_mount || Tc_stop "The stick's boot partition was not found."
 		_TC_ENV=/run/tc-efi/EFI/debian/grubenv
 		_TC_OTHER=B; [ "${_TC_SLOT}" = B ] && _TC_OTHER=A
 		mount -o ro "$(Tc_own_or_label "TC_${_TC_OTHER}")" /run/tc-other 2>/dev/null
@@ -224,7 +256,7 @@ Verify_checksums ()
 		echo "Starting the other version on this stick ($(cut -d ' ' -f 2 /run/thinclient-verify-other))." > /dev/console
 	else
 		sync
-		Tc_stop "Neither version on this stick passed its check."
+		Tc_stop "Neither version on this stick passed its check. Slot ${_TC_SLOT}: ${_TC_OUT}. Slot ${_TC_OTHER}: $(head -c 200 /run/thinclient-verify-other 2>/dev/null)."
 	fi
 	sync
 	umount /run/tc-efi /run/tc-other 2>/dev/null

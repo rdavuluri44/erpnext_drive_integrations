@@ -16477,3 +16477,24 @@ check themselves in keep their existing workflows.
   `thinclient-tpm-reprove.timer`, `thinclient-tailnet-new-code.service`; tests
   `tests/test_thinclient_session_proof.py`, `tests/test_thinclient_desk_screens.py`. No manual step for people; the
   switch is the owner's. AI-assisted by Claude Code.
+
+### Thin clients: a refused start shows one plain text; its reason goes into a note on the stick (31 December 2026)
+
+- **Decided:** the owner, 31 December 2026: "build the thin client start text and note into the current build".
+  **Replaces** the refusal screen of the image check (P221), which showed the technical reason and "This PC is not
+  started from it. Write the stick again from the current download, or ask IT."
+- **What:** a refused start clears the screen and shows only "This PC did not start and will switch off. Turn it on
+  again. If it happens again, ask your administrator."; the PC still switches itself off after two minutes and the
+  checks are as strict as before. The reason goes to the log and into one cleaned line of at most 512 printable ASCII
+  characters, `start-refused.txt` beside the boot state (the stick's `EFI/debian/`, a desktop's TC_DATA), overwritten
+  each time. The next good start logs it and deletes it. Why: the person at the PC needs one safe next step, the
+  administrator needs the reason.
+- **Security:** anybody can write the stick's boot partition, so the note is foreign text: only `thinclient-stick
+  good` reads it, it is never run or shown on the screen, and a note that is not one printable line of at most 512
+  characters is not read and is deleted.
+- **Not covered:** no note when TC_EFI cannot be mounted; a start that hangs, or a stick whose start part is not found.
+  Not built yet: a fault report to the ERP for it (the fault report's form has no place for a line of text).
+- **Where:** guide `docs/guides/thin-clients.md` ("A refused start"); code
+  `integrations/thinclient/rootfs/usr/lib/live/boot/0031-thinclient-verify` (`Tc_stop`, `Tc_note`, `Tc_efi_mount`),
+  `integrations/thinclient/rootfs/usr/local/sbin/thinclient-stick` (`refused_note`, `refused_read`, called from
+  `good`); tests `tests/test_thinclient_verify.py`, `tests/test_thinclient_stick.py`. AI-assisted by Claude Code.
