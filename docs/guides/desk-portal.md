@@ -852,6 +852,7 @@ every changed form of the page now, also one behind the form that shows.
 - **Today's rights count again at Open.** Who may no longer make or change the document is not asked. A field whose right is gone is left out.
 - **No copy** of: the set-up of the system (accounts, roles, scripts, connections, workflows, settings pages), every type with a password field, a form of more than
   2,000,000 characters or 5,000 rows. More types: the hook `form_copy_left_out`, a list of type names in any app's `hooks.py`. At most 20 copies for a person; the oldest go.
+- **Salary forms are kept too:** encrypted, and only for the person who typed them.
 - Small windows that open over a form ("quick entry", a dialog) are no forms: what is typed there is not kept.
 
 **Who can open one:** only the person, in their own sign-in in a browser. Not HR, not an administrator, not through a list, a report, an export, the search or the REST
