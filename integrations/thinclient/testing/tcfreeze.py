@@ -124,7 +124,9 @@ def corner_counts(fr):
 def series(p, rest):
     secs, every, label, command = rest.split(' ', 3)
     secs, every = float(secs), float(every)
-    p.sh(f'( {command} ) > /run/tc-test/series-{label}.txt 2>&1 &', 30)
+    # in braces: p.sh adds "; printf ..." after the command, and "&;" is a syntax error, so nothing ran (live run B,
+    # 31 December 2026: no series file, no mark, the lock never asked)
+    p.sh(f'{{ ( {command} ) > /run/tc-test/series-{label}.txt 2>&1 & }}', 30)
     start, lines, n = time.monotonic(), [], 0
     while time.monotonic() - start < secs:
         t = time.monotonic() - start

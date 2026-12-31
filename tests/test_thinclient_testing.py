@@ -1028,5 +1028,26 @@ class AddonWiringTest(unittest.TestCase):
         self.assertIn('none in this version folder', out.getvalue())
 
 
+@unittest.skipUnless(shutil.which('bash'), 'bash is needed to read the line')
+class FreezeSeriesTest(unittest.TestCase):
+    """series' background command, as the test shell gets it (p.sh adds "; printf ..."), is a line bash can read:
+    "( ... ) &; printf" is a syntax error, and in live run B (31 December 2026) the command never ran."""
+
+    def test_the_background_command_is_valid_bash_with_the_end_mark(self):
+        import tcfreeze
+        sent = []
+
+        class P:
+            def sh(self, command, timeout=120):
+                sent.append(command)
+                return ''
+
+        tcfreeze.series(P(), "0 0.25 m1 python3 /x.py mark m1; python3 /x.py lock menu")
+        line = sent[0] + "; printf '\\n__%s%s__ %s\\n' ab cd \"$?\""
+        check = subprocess.run(['bash', '-n', '-c', line], capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertIn('/run/tc-test/series-m1.txt', sent[0])
+
+
 if __name__ == '__main__':
     unittest.main()
