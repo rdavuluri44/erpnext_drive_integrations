@@ -40,6 +40,9 @@ class Pass(http.server.BaseHTTPRequestHandler):
             inner.request(self.command, self.path, body, {**sent, 'X-Forwarded-Proto': 'https'})
             answer = inner.getresponse()
             data = answer.read()
+            # The ERP puts this script into its pages where the sign-in service is in force (portal/sso.py); this site has none.
+            if 'text/html' in (answer.getheader('Content-Type') or '') and b'/session.js' not in data:
+                data = data.replace(b'</head>', b'<script defer src="/assets/erpnext_drive_integrations/session.js?v=trial"></script></head>', 1)
             self.send_response(answer.status)
             for name, value in answer.getheaders():
                 if name.lower() not in ('connection', 'transfer-encoding', 'content-length', 'date', 'server'):

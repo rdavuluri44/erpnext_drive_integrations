@@ -16,7 +16,7 @@ import traceback
 
 import frappe
 
-PATHS = re.compile(r'\.file_links\.|/received-file|/file-link|/file-request')
+PATHS = re.compile(r'\.file_links\.|\.form_copy\.|/received-file|/file-link|/file-request')     # and a person's unsaved form (form_copy)
 
 
 def forget():

@@ -174,6 +174,9 @@ class Wiring(unittest.TestCase):
         for word in ('localStorage', 'sessionStorage', 'indexedDB', 'document.cookie', 'console.'):
             self.assertNotIn(word, page, 'nothing of a copy stays in the browser')
 
+    def test_the_logs_of_a_call_that_never_began_have_no_value_either(self):
+        self.assertIn(r"re.compile(r'\.file_links\.|\.form_copy\.|", self.read('erpnext_drive_integrations/file_links/quiet.py'))
+
     def test_the_agreed_words_stand_in_the_desk_and_in_a_page_of_its_own(self):
         for path in ('erpnext_drive_integrations/www/place_holder.html', 'erpnext_drive_integrations/public/form-copy.js'):
             text = self.read(path)
