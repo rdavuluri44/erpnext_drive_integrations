@@ -4165,6 +4165,8 @@ on the pinned image 26 November 2026).
   3. A macro writes into a heading cell, or numbers are pasted over headings: the table's list of columns does not hear of it.
 
   Beside it, seen by the reader only: a list whose headings are dates or amounts is made a table, and "Jan-26" becomes the bare number of the day. The file opens (seen, run 53016259712: 2024, Jan-26, 12.50 become 2024, 46023, 12.5). Not part of this patch: formulas that read such a heading change with it.
+  Excel LTSC 2021 makes the same three headings the texts 2024, Jan-26 and 12.50, and sums that read them stay unchanged (tried on 1 January 2027). Reported 1 January 2027,
+  https://github.com/ONLYOFFICE/DocumentServer/issues/4070.
 - **Cause (ONLYOFFICE's own):** `_setColorStyleTable` (`cell/model/autofilters.js`) writes the headings with `setValue` and turns the result into a text afterwards, and only when the table has a style.
 - **How:** `integrations/onlyoffice/source/47-heading-filled.patch`: headings and the total row's words are written as the text they are, with or without a style, and one that is right already is left alone.
   And a net for everything else, also for files that are so already (`headingsForFile`, called by `cell/model/Serialize.js`): while a file is written, a heading that is not right becomes a text and its column
