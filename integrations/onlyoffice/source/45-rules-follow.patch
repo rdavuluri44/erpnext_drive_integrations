@@ -553,10 +553,10 @@ index d576fd7..601d74f 100644
  	this.UndoRedoPrepare(oRedoObjectParam, true);
  
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index be7c675..cff4e4f 100644
+index 17224db..4227031 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
-@@ -2772,6 +2772,9 @@ function (window, undefined) {
+@@ -2768,6 +2768,9 @@ function (window, undefined) {
  		this.id = id;
  		this.from = from;
  		this.to = to;
@@ -566,7 +566,7 @@ index be7c675..cff4e4f 100644
  	}
  	UndoRedoData_CF.prototype.CreateReverseChangeSpreadsheet = function () {
  		return new UndoRedoData_CF(this.id, this.to, this.from);
-@@ -6109,14 +6112,29 @@ function (window, undefined) {
+@@ -6105,14 +6108,29 @@ function (window, undefined) {
  						return ascRanges;
  					};
  
@@ -599,10 +599,10 @@ index be7c675..cff4e4f 100644
  				}
  			}
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index 7d85ed6..420fe2e 100644
+index 354b0a3..66b1a91 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
-@@ -1486,6 +1486,13 @@
+@@ -1485,6 +1485,13 @@
  			this.Blocker = null;
  			return null;
  		}
@@ -616,7 +616,7 @@ index 7d85ed6..420fe2e 100644
  		let follow = function (ranges) {
  			let places = ranges.map(function (range) {
  				let place = t.FollowRigid(s, range, seq, 0);
-@@ -1780,6 +1787,15 @@
+@@ -1779,6 +1786,15 @@
  				let rule = data.from.clone();
  				rule.id = data.id;
  				rule.ranges = ranges;
@@ -632,7 +632,7 @@ index 7d85ed6..420fe2e 100644
  				res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Worksheet_CFRuleAdd, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, rule), false));
  				continue;
  			}
-@@ -2262,6 +2278,21 @@
+@@ -2115,6 +2131,21 @@
  		}
  		// one formula can be rewritten several times in a step: what it was at first, and at last
  		let chains = [], places = {}, t = this;
@@ -654,7 +654,7 @@ index 7d85ed6..420fe2e 100644
  		let paths = new CCellPaths(this, WRITE.Value);
  		formulas.forEach(function (elem, index) {
  			if (t.IsLate || (0 === (index & 63) && t.CheckTime()))
-@@ -2295,6 +2326,17 @@
+@@ -2148,6 +2179,17 @@
  			return new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCell, CH.historyitem_Cell_ChangeValue, chain.item.SheetId || (step[0] && step[0].change.nSheetId),
  				null, new AscCommonExcel.UndoRedoData_CellSimpleData(0, 0, null, value), false);
  		});
@@ -672,7 +672,7 @@ index 7d85ed6..420fe2e 100644
  		let isOtherSheet = false;
  		let opposite = step.map(function (item) {
  			let change = item.change;
-@@ -2342,6 +2384,28 @@
+@@ -2195,6 +2237,28 @@
  			this.Formulas.push({change: change, seq: start - 1});
  			res.push(change);
  		}
@@ -702,7 +702,7 @@ index 7d85ed6..420fe2e 100644
  	};
  	/**
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 474d6db..4c485a6 100644
+index 3edcca3..8901072 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -645,6 +645,7 @@
@@ -828,7 +828,7 @@ index 474d6db..4c485a6 100644
  		return AscCommonExcel.g_oUndoRedoSharedFormula === item.Class && AscCH.historyitem_SharedFormula_ChangeFormula === item.Type;
  	};
  	/**
-@@ -7532,7 +7571,12 @@
+@@ -7542,7 +7581,12 @@
  		if (wsFrom.isConditionalFormattingRules()) {
  			let t = this;
  			wsFrom.forEachConditionalFormattingRules(function (val) {
@@ -842,7 +842,7 @@ index 474d6db..4c485a6 100644
  			})
  		}
  		if (wsFrom.sheetPr)
-@@ -10423,11 +10467,13 @@
+@@ -10433,11 +10477,13 @@
  		var prepared = this._moveMergedAndHyperlinksPrepare(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset);
  		this._movePivots(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this._moveCleanRanges(oBBoxFrom, oBBoxTo, copyRange, wsTo);
@@ -857,7 +857,7 @@ index 474d6db..4c485a6 100644
  		this.moveSparklineGroup(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this.moveProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this._moveUserProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
-@@ -14249,10 +14295,14 @@
+@@ -14259,10 +14305,14 @@
  		}
  		this.aConditionalFormattingRules[rule.id] = rule;
  	};
@@ -874,7 +874,7 @@ index 474d6db..4c485a6 100644
  		});
  	};
  
-@@ -14295,6 +14345,7 @@
+@@ -14305,6 +14355,7 @@
  
  		val.recalcInterfaceFormula(this);
  		this.addConditionalFormattingRule(val);
@@ -882,7 +882,7 @@ index 474d6db..4c485a6 100644
  		this.cleanConditionalFormattingRangeIterator();
  		if (addToHistory) {
  			AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleAdd, this.getId(), val.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(val.id, null, val.clone ? val.clone() : val));
-@@ -14348,6 +14399,8 @@
+@@ -14358,6 +14409,8 @@
  		let oRule = this.getCFRuleById(id);
  		if (oRule) {
  			delete this.aConditionalFormattingRules[id];
@@ -891,7 +891,7 @@ index 474d6db..4c485a6 100644
  			this.cleanConditionalFormattingRangeIterator();
  			if (addToHistory) {
  				AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleDelete, this.getId(), oRule.getUnionRange(),
-@@ -14386,7 +14439,21 @@
+@@ -14396,7 +14449,21 @@
  			oRule.setOffset(offset, range, t, true);
  		});
  	};
@@ -914,7 +914,7 @@ index 474d6db..4c485a6 100644
  		var t = this;
  		if (!wsTo) {
  			wsTo = this;
-@@ -14438,6 +14505,13 @@
+@@ -14448,6 +14515,13 @@
  							if (_moveRanges.length) {
  								_newRule = _rule.clone();
  								_newRule.ranges = _moveRanges;

@@ -1,8 +1,110 @@
+diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
+index ba268ee..14c0f5e 100644
+--- a/cell/model/UndoRedo.js
++++ b/cell/model/UndoRedo.js
+@@ -3706,6 +3706,8 @@ function (window, undefined) {
+ 	};
+ 	UndoRedoWoorksheet.prototype.UndoRedo = function (Type, Data, nSheetId, bUndo, opt_wb) {
+ 		var wb = opt_wb ? opt_wb : this.wb;
++		// Changed by Unformat, 2026-12-31 (OFFICE-33): steps are also repeated on a copy of the workbook, to work out formulas. The view belongs to the
++		// real one: its comments, watched cells and frozen rows moved, or went away, for a step that was not done there
+ 		var worksheetView, nRow, nCol, oLockInfo, index, from, to, range, r1, c1, r2, c2, temp, i, length, data;
+ 		var bInsert, operType; // ToDo get rid of this
+ 		var ws = wb.getWorksheetById(nSheetId);
+@@ -3794,7 +3796,7 @@ function (window, undefined) {
+ 
+ 			//needed to properly set colors in formatted table when manually hiding rows affecting the formatted table (undo/redo)
+ 			//TODO for the case of hiding rows by filter (undo), setColorStyleTable function may be called twice - review
+-			worksheetView = wb.oApi.wb.getWorksheetById(nSheetId);
++			worksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;
+ 			if (worksheetView) {
+ 				worksheetView.model.autoFilters.reDrawFilter(null, index);
+ 			}
+@@ -3820,7 +3822,7 @@ function (window, undefined) {
+ 
+ 			ws.setRowHidden(nRow, from, to);
+ 
+-			worksheetView = wb.oApi.wb.getWorksheetById(nSheetId);
++			worksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;
+ 			if (worksheetView) {
+ 				worksheetView.model.autoFilters.reDrawFilter(new Asc.Range(0, from, ws.nColsCount - 1, to));
+ 			}
+@@ -3857,7 +3859,7 @@ function (window, undefined) {
+ 			}
+ 
+ 			// ToDo This is not the right way, need to fix (move logic to model and separate rendering)
+-			worksheetView = wb.oApi.wb.getWorksheetById(nSheetId);
++			worksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;
+ 			if (worksheetView) {
+ 				worksheetView.cellCommentator.updateCommentsDependencies(bInsert, operType, range);
+ 				worksheetView.shiftCellWatches(bInsert, operType, range);
+@@ -3904,7 +3906,7 @@ function (window, undefined) {
+ 			}
+ 
+ 			// ToDo This is not the right way, need to fix (move logic to model and separate rendering)
+-			worksheetView = wb.oApi.wb.getWorksheetById(nSheetId);
++			worksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;
+ 			if (worksheetView) {
+ 				worksheetView.cellCommentator.updateCommentsDependencies(bInsert, operType, range);
+ 				worksheetView.shiftCellWatches(bInsert, operType, range);
+@@ -3951,7 +3953,7 @@ function (window, undefined) {
+ 			}
+ 
+ 			// ToDo This is not the right way, need to fix (move logic to model and separate rendering)
+-			worksheetView = wb.oApi.wb.getWorksheetById(nSheetId);
++			worksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;
+ 			if (worksheetView) {
+ 				worksheetView.cellCommentator.updateCommentsDependencies(bInsert, operType, range.bbox);
+ 				worksheetView.shiftCellWatches(bInsert, operType, range.bbox);
+@@ -3990,7 +3992,7 @@ function (window, undefined) {
+ 			}
+ 
+ 			// ToDo This is not the right way, need to fix (move logic to model and separate rendering)
+-			worksheetView = wb.oApi.wb.getWorksheetById(nSheetId);
++			worksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;
+ 			if (worksheetView) {
+ 				worksheetView.cellCommentator.updateCommentsDependencies(bInsert, operType, range.bbox);
+ 				worksheetView.shiftCellWatches(bInsert, operType, range.bbox);
+@@ -4018,7 +4020,7 @@ function (window, undefined) {
+ 			range = ws.getRange3(bbox.r1, bbox.c1, bbox.r2, bbox.c2);
+ 			range._sortByArray(bbox, places, null, sortByRow);
+ 
+-			worksheetView = wb.oApi.wb.getWorksheetById(nSheetId);
++			worksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;
+ 			if (worksheetView) {
+ 				worksheetView.model.autoFilters.resetTableStyles(bbox);
+ 			}
+@@ -4058,7 +4060,7 @@ function (window, undefined) {
+ 					ws._moveRange(from, to, copyRange, wsTo);
+ 				}
+ 			}
+-			worksheetView = wb.oApi.wb.getWorksheetById(nSheetId);
++			worksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;
+ 			if (worksheetView) {
+ 				if (bUndo)//if on Undo a range is moved from a formatted table - the formatted table style should not attach
+ 				{
+@@ -4196,7 +4198,7 @@ function (window, undefined) {
+ 			} else {
+ 				_c1 = updateData.c1;
+ 			}
+-			worksheetView = wb.oApi.wb.getWorksheetById(nSheetId);
++			worksheetView = wb === this.wb ? wb.oApi.wb.getWorksheetById(nSheetId) : null;
+ 			if (worksheetView) {
+ 				// frozen area origin travels in c2/r2 of the bbox
+ 				var frozenOrigin = (updateData.c2 > 0 || updateData.r2 > 0) ? {c: updateData.c2, r: updateData.r2} : null;
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index e55636d..37e1e0c 100644
+index e55636d..9cae694 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
-@@ -7254,8 +7254,12 @@
+@@ -4614,6 +4614,7 @@
+ 		});
+ 		//init trigger
+ 		wb.init({}, true, false);
++		wb.isSnapshot = true;
+ 		return wb;
+ 	};
+ 	Workbook.prototype.getAllFormulas = function(needReturnCellProps) {
+@@ -7254,8 +7255,12 @@
  		var ws = new Worksheet(wb, this.index, this.Id);
  		ws.sName = this.sName;
  		for (var i = 0; i < this.TableParts.length; ++i) {
@@ -17,3 +119,21 @@ index e55636d..37e1e0c 100644
  		}
  		for (i = 0; i < this.sheetViews.length; ++i) {
  			ws.sheetViews.push(this.sheetViews[i].clone());
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+index 78e30e3..6ca1e39 100644
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -870,8 +870,11 @@
+ 			addAutoFilter: function (styleName, activeRange, addFormatTableOptionsObj, offLock, props, filterInfo) {
+ 				this._clearViewMarksWithoutFilter();
+ 				var worksheet = this.worksheet, t = this, cloneFilter;
+-				var wsView = Asc['editor'].wb.getWorksheet(worksheet.getIndex());
+-				var isTurnOffHistory = worksheet.workbook.bUndoChanges || worksheet.workbook.bRedoChanges;
++				// Changed by Unformat, 2026-12-31 (OFFICE-33): on a copy of the workbook this is a repeat too. What makes room for the heading row
++				// comes there as steps of its own; it was made once more, for the formulas on the copy and for the comments of the real page
++				var isSnapshot = !!worksheet.workbook.isSnapshot;
++				var wsView = isSnapshot ? null : Asc['editor'].wb.getWorksheet(worksheet.getIndex());
++				var isTurnOffHistory = worksheet.workbook.bUndoChanges || worksheet.workbook.bRedoChanges || isSnapshot;
+ 
+ 				if (!filterInfo) {
+ 					filterInfo = this._getFilterInfoByAddTableProps(activeRange, addFormatTableOptionsObj, !!styleName);
