@@ -61,7 +61,7 @@ class App {
     this.clicks = new WeakMap();
     this.state = { deskLoaded: false, deskTrying: false, deskEver: false, deskFailed: false, deskReady: false, leftDesk: false, signIn: false, signInFailed: false, bluetooth: 'unknown', bluetoothAt: 0, bluetoothAsked: false,
       retries: 0, retryAt: 0, lostAt: 0, needsApproval: false, code: '', connected: false, open: false, paused: false, tooOld: false, updateState: '', ready: '', pauseWaits: false, pauseAt: 0, asking: false, forPause: false, thenUpdate: false,
-      unsaved: [], filesAt: 0, checkAt: 0, helper: null, calls: { port: 0, password: '' }, chatsEnd: 0, chatsGo: false, noteLeft: 0, note: '', on: null, barSaid: false, noticeKind: '', ending: false, picking: null, finding: null, bar: BAR, turn: 0 };
+      unsaved: [], givenUp: [], filesAt: 0, checkAt: 0, helper: null, calls: { port: 0, password: '' }, chatsEnd: 0, chatsGo: false, noteLeft: 0, note: '', on: null, barSaid: false, noticeKind: '', ending: false, picking: null, finding: null, bar: BAR, turn: 0 };
     this.chats = new Set();
     this.emptying = new Set();      // Chat's frames that have not become an empty page yet, after a sign-out
     this.altF4 = this.altSpace = -Infinity;
@@ -667,7 +667,7 @@ class App {
         if (this.rights.view) this.tellDesk('rights', { type: 'open', case: this.rights.case });      // the Desk loaded again
         break;
       case 'notify': if (this.notices.tell(call.kind, call.count, this.away)) this.notice(call.kind); break;
-      case 'unsaved': s.unsaved = call.names; if (s.asking) this.refresh(); break;
+      case 'unsaved': s.unsaved = call.names; s.givenUp = []; if (s.asking) this.refresh(); break;
       case 'keepOffline':
         // Not from a page whose person has left or is on the way out: an answer of the server may come after the sign-out.
         if (this.page !== this.undressed && !this.wiping && !this.out && !(this.due && this.due.told)) this.offline.keep(call.inbox, call.tasks, up());
@@ -687,7 +687,7 @@ class App {
       case 'lock': this.lock(); break;
       case 'putAway': this.putAway(); break;
       case 'escaped': if (this.escapes.said('desk', call.used)) this.escapedTwice(); break;
-      case 'restartForUpdate': if (s.ready) this.quit(true, true); break;
+      case 'restartForUpdate': this.quit(true, true); break;      // also when the update is gone meanwhile: then the updater's no is said
       case 'web.sites': if (!this.outside.setSites(call.sites)) this.log('web: the list was refused'); break;
       case 'web.open': {
         const code = this.outside.open(call.id);
@@ -766,7 +766,7 @@ class App {
     s.turn++;
     this.offline.clear();
     this.notices.clear();
-    s.unsaved = [];
+    s.unsaved = s.givenUp = [];
     // The node ends an open question or view by itself then, with the reason "signed_out": nothing of ours may come before it.
     this.question.clear();
     s.on = null;
@@ -996,8 +996,9 @@ class App {
       case 'close_anyway': {
         const forPause = s.forPause;
         s.asking = s.forPause = false;
+        s.givenUp = s.unsaved;
         s.unsaved = [];
-        if (forPause) this.readUpdateFiles(); else this.quit(false, s.thenUpdate);
+        if (forPause) { this.readUpdateFiles(); this.takeBack(); } else this.quit(false, s.thenUpdate);
         break;
       }
       case 'open_site': if (!this.outside.open(id)) { this.webPage(); this.focus(); } break;
@@ -1227,15 +1228,15 @@ class App {
   askLeave() {
     // A second box would have no owner and could lie behind our window. Nothing is lost: the page stays.
     if (this.boxes.open) { this.log('box: a page wanted to leave behind an open box, it stays'); this.boxes.front(); return false; }
-    const names = this.state.unsaved.join(', ') || this.config.name;
     // While this box is open we hear no yes, and the updater would end us 10 seconds after it.
     const update = this.stopUpdater();
+    const names = this.state.unsaved.join(', ') || this.config.name;
     const leaves = this.faults.holds(() => dialog.showMessageBoxSync(this.window, { type: 'none', title: this.config.name, message: `You have unsaved work in ${names}. If you close now, it will be lost.`, buttons: ['Keep working', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true })) === 1;
     if (update && leaves) setImmediate(() => this.quit(false, true));
     return leaves;
   }
 
-  started() { this.block.clear(); this.copies(); this.state.unsaved = []; this.state.chatsGo = false; this.chats.clear(); this.requests.newPage(); if (this.outside) { this.outside.hide(); this.rights.show(false); } this.closeFind(); }
+  started() { this.block.clear(); this.copies(); this.state.unsaved = this.state.givenUp = []; this.state.chatsGo = false; this.chats.clear(); this.requests.newPage(); if (this.outside) { this.outside.hide(); this.rights.show(false); } this.closeFind(); }
   moved(address) {
     const s = this.state, a = core.parseAddress(address);
     const left = !!a && (a.origin !== this.config.deskOrigin || a.path === '/login' || a.path.startsWith('/login/')), signIn = core.atSignIn(this.config, address);
@@ -1742,9 +1743,16 @@ class App {
     const stop = win.askToSwitch(this.updater, alone ? ['apply', '--quiet'] : ['apply'], UPDATE_ANSWER, () => this.mayEnd(it), code => {
       this.updaterRun = null;
       if (this.state.ending) return;
+      this.takeBack();
       if (it.alone) { this.log('update: did not work'); this.faults.update(this.state.ready); this.forgetAway(); } else this.updateFailed(code);
     });
     it.stop = stop;
+  }
+  // "Close anyway", and we stay open all the same: the work is still there and not saved. The Desk says its list only when it changes.
+  takeBack() {
+    const s = this.state;
+    if (s.givenUp.length) s.unsaved = s.givenUp;
+    s.givenUp = [];
   }
   // The updater said yes, up to a minute after the press. The Desk could be used in that time: what is not saved now is asked about again.
   mayEnd(it) {
@@ -1764,6 +1772,7 @@ class App {
     if (!it || it.yes) return false;
     this.updaterRun = null;
     it.stop();
+    this.takeBack();
     this.log('update: stopped');
     if (this.state.updateState === 'working') this.state.updateState = '';
     return true;
@@ -1786,7 +1795,7 @@ class App {
   // Nothing of the sites runs on: not even the Desk under our page.
   stop() {
     const s = this.state;
-    Object.assign(s, { asking: false, forPause: false, pauseWaits: false, unsaved: [], deskLoaded: false, deskTrying: false, deskReady: false });
+    Object.assign(s, { asking: false, forPause: false, pauseWaits: false, unsaved: [], givenUp: [], deskLoaded: false, deskTrying: false, deskReady: false });
     this.cancelPick();
     this.closeFind();
     this.webOut().catch(() => {});      // the next wipe tries again

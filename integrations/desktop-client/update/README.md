@@ -49,6 +49,7 @@ and `fix` of `../app/tests/e2e/check.py`, **P** `../app/tests/e2e/package.ps1` (
 |:--|:--|:--|:--|
 | unsaved work at the press | the page "You have unsaved work"; the updater is not started yet | waits | R |
 | yes | the window goes, the new version comes | switched | R, I |
+| "Close anyway", and then a no, no answer or an updater that was ended | the box as below; the work is still there, and the next "Restart now" or "Quit" asks about it again | as for that no | R |
 | yes, but there is unsaved work again since the press | the same page again; the updater is ended first. "Keep working": as before. "Close anyway": asked anew | waits | R |
 | no, 10 the disk is full (the real updater writes nothing before its yes, so this comes only in the trial) | box "The disk is full. Nothing was changed.", the Desk stays | waits | R |
 | no, 12 damaged | box "The file is damaged. Nothing was changed." | fetched again | R, T |
@@ -69,7 +70,9 @@ and `fix` of `../app/tests/e2e/check.py`, **P** `../app/tests/e2e/package.ps1` (
 
 | Answer | The person sees | On the disk | Trial |
 |:--|:--|:--|:--|
-| the check fails: 10, 11, 12, 13, 14 or another cause | the sentence on the page, and "Try again" | nothing waits, or what waited before | O |
+| the check fails and nothing waits: 10, 11, 12, 13, 14 or another cause | the sentence on the page, and "Try again" | as before | O |
+| the check fails and an update waits already | no sentence about the check: it goes on with that update, as in 1 | as in 1 | |
+| the check finds nothing newer | "It did not work. Nothing was changed.", and "Try again" | as before | |
 | the check has something, then a yes or a no | as in 1, with the sentence on the page instead of a box | as in 1 | O, P |
 | a second press while it works | nothing more; one updater, one answer | as for that answer | |
 | the check brings a list by which this version may go on | the Desk comes back; from then on as in 1, with a box | as in 1 | |
@@ -83,7 +86,8 @@ and `fix` of `../app/tests/e2e/check.py`, **P** `../app/tests/e2e/package.ps1` (
 | a file is held | the earlier version starts, nothing is said | waits | T |
 | damaged | the earlier version starts, nothing is said | fetched again | T |
 | an old program does not end | the earlier version, and "The program is still open. Restart the PC." | waits | T |
-| the disk is full | "The disk is full. Free some space." | as before | T |
+| the disk is full, and an update waits | the earlier version starts, and "The disk is full. Nothing was changed." | waits | T |
+| the disk is full, and a new version is on trial | nothing starts, "The disk is full. Free some space." | as before | T |
 | an updater works for more than 30 seconds | "An update is running. Try again in a minute." | as before | T |
 | a second start while the program runs | its window comes to the front; no update | waits | F |
 

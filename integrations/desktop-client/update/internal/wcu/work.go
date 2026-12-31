@@ -421,8 +421,10 @@ func (s *Store) waiting() (string, string, error) {
 		err = s.verify(r.Version, sum)
 	}
 	if err != nil {
-		if Code(err) == "file_in_use" { // it waits on, and the next check looks at it
-			s.stillHeld(r.Version, time.Now())
+		if Code(err) == "file_in_use" { // it waits on, and the next check looks at it. Only a check begins a new day
+			if s.state().Held.Version != r.Version {
+				s.stillHeld(r.Version, time.Now())
+			}
 		} else { // the next check fetches it again
 			s.removeFile(readyIn)
 		}

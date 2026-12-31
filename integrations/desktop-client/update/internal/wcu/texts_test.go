@@ -284,6 +284,7 @@ func TestAFileHeldForADay(t *testing.T) {
 	w.store.stillHeld("1.1.0", day) // as at a "Restart now"
 	unlock()
 	code(t, "4 hours", at(4*time.Hour), "file_in_use")
+	code(t, "a start or a press in between begins no new day", do(w.store, w.fetch, "apply"), "file_in_use")
 	code(t, "20 hours", at(20*time.Hour), "file_in_use")
 	if fetched != 0 {
 		t.Fatal("fetched before the day was over")
@@ -545,7 +546,12 @@ func TestAFullDisk(t *testing.T) {
 	}
 	w := installed(t)
 	w.publish("1.1.0", "good")
-	w.must("check", "apply") // on trial: the next start writes current.json
+	w.must("check")
+	waits := filepath.Join(small, "waits")
+	if err := os.CopyFS(waits, os.DirFS(w.store.Root)); err != nil {
+		t.Fatal(err)
+	}
+	w.must("apply") // on trial: the next start writes current.json
 	root := filepath.Join(small, "pc")
 	if err := os.CopyFS(root, os.DirFS(w.store.Root)); err != nil {
 		t.Fatal(err)
@@ -567,6 +573,11 @@ func TestAFullDisk(t *testing.T) {
 	err = s.Launch(nil)
 	if Code(err) != "disk_full" || StartText(err) != TextFreeSpace {
 		t.Errorf("a start: %v", err)
+	}
+	was := &Store{Root: waits, Host: w.store.Host} // an update waits: the version that is there starts
+	err = was.Launch(nil)
+	if p, _ := was.pointer(); err != nil || KnownText(was.Left) != TextDiskFull || p.Current != "1.0.0" || !was.exists(readyIn) {
+		t.Errorf("a start with a waiting update: %v, left %v, %+v", err, was.Left, p)
 	}
 	err = s.write(s.path("x"), make([]byte, 100000))
 	if UpdateText(err) != TextDiskFull {
