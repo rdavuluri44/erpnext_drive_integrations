@@ -3931,7 +3931,8 @@ on the pinned image 26 November 2026).
 - **The change record:** same form, no new kind. One more "show row" record when a hidden record goes away in Default. **Server and browsers must run the same script:** each moves the marks itself; with
   an older script on one side the rows shown differ (and in Default the file keeps the server's), the cells do not.
 - **Limits:** without the repair of Undo, undoing a deletion made in a view: a record that was hidden in Default only comes back visible there until that filter is given again. Two filtered tables side by side: a row both hide is
-  given to one or the other by its values. Putting a filter on a table beside another filtered one still shows rows the other hides (ONLYOFFICE's own); "Reapply" on the other puts it right.
+  given to one or the other by its values. A column put in or taken out in
+  the same moment as an undo: by the code, the rows put back may show until "Reapply". Putting a filter on a table beside another filtered one still shows rows the other hides (ONLYOFFICE's own); "Reapply" on the other puts it right.
 - **Upgrade:** **re-apply** (the patch must fit the new tag; then the trial). **Tests:** `follow_trial.py` (`editor-follow-trial.yml`): on the untouched editor the faults must show, on ours all must be right.
   **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4055 and https://github.com/ONLYOFFICE/DocumentServer/issues/4054. **To retire:** yes, when a release holds the fix.
 
@@ -3942,6 +3943,19 @@ on the pinned image 26 November 2026).
   rows that show, in one step. As there, a row hidden by hand or in a closed group also stays, but only while a filter is on. A macro that names cells gets exactly these cells, as before.
 - **The change record:** same form; one record for each block of rows.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
+
+### OFFICE-26 A colleague's text stays beside its record when rows are deleted across a filter (31 December 2026; re-apply)
+
+- **What and why:** two people in a file. One chooses a row that a filter hides on his screen, then Delete > Entire row: nothing is deleted, as it should be. The next word a colleague types stands one row
+  too high on the screen of the first, beside another record. Met by the random rounds of the stress trial (seed 82).
+- **Cause (ONLYOFFICE's own):** each person keeps a note of the rows he has deleted and not sent yet, and moves what arrives from others by it. `WorksheetView._isLockedCells` noted the whole range
+  that was chosen; `Worksheet.removeRows` leaves the rows a filter hides. The note was too long, or stood for nothing, and stayed until the person's next change was sent. By the code, several separate
+  blocks chosen with Ctrl were noted wrongly too (only one of them), and all rows of a table chosen (one stays).
+- **How:** `integrations/onlyoffice/source/17-only-removed-rows.patch`: `removeRows` tells each block it really removes, and `changeWorksheet` notes that block, in that order. Nothing is noted when the
+  lock is given.
+- **The change record:** the same bytes. The row numbers that go along with a deletion, for the locks of the others, now name the rows that went.
+- **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `rows` (a hidden row chosen; the colleague's words sent before and after the deletion, each reaching the other late; the undo, when the repair of
+  Undo is in the build). **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
 ## Stalwart mail
 

@@ -170,6 +170,7 @@ saves and recovers stuck files.
   Default and in every view, whoever did it. A new row stays visible to everybody who is in that view until the filter is given again; who comes into the view later sees it only when it matches. A value typed into a row that no longer matches leaves the row
   there until then. "Reapply" (Data tab) hides what no longer matches and shows what matches again.
 - **Deleting table rows leaves hidden records alone** (owner, 31 December 2026; P61, register OFFICE-23): with rows chosen across a filter, only those that show are deleted, as with "Entire row".
+- **A colleague's text stays beside its record** (owner, 31 December 2026: every fault we find goes into the one patch; P61, register OFFICE-26), also when somebody deletes rows across a filter at the same moment.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.
 - **An error ends the editing, it never passes unseen** (owner, 29 December 2026; P61). When a filter, a sort or the own view fails inside the editor,
@@ -233,13 +234,13 @@ saves and recovers stuck files.
 | Upgrade helper | `tools/refresh_editor_original.py` |
 | The opening and views, tried in the real editor | `integrations/onlyoffice/page_trial.py`, run by `.github/workflows/editor-page-trial.yml`; a file opened again (`tab`) and a lost line (`line`) only when started by hand |
 | Filters in sheet views, headings and renamed tables, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, `table_trial.py`, run by `.github/workflows/editor-filter-trial.yml` |
-| Filters that follow the records, the change in ONLYOFFICE's source and its trial | `integrations/onlyoffice/source/10-filter-follows.patch`, `15-hidden-rows-stay.patch`, `follow_trial.py`, run by `.github/workflows/editor-follow-trial.yml` |
+| Filters that follow the records, the change in ONLYOFFICE's source and its trial | `integrations/onlyoffice/source/10-filter-follows.patch`, `15-hidden-rows-stay.patch`, `17-only-removed-rows.patch`, `follow_trial.py`, run by `.github/workflows/editor-follow-trial.yml` |
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
 | Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells, the check of every sheet view, start clean, words of a filter, no redraw while loading, headings of a table, a renamed table | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-23 |
+| Upstream register | OFFICE-1 to OFFICE-26 |
 
 **Settings:**
 

@@ -1,17 +1,17 @@
-"""Our changes to ONLYOFFICE's source (register OFFICE-22, OFFICE-23): marked with the date, and one function for every way a record moves."""
+"""Our changes to ONLYOFFICE's source (register OFFICE-22, OFFICE-23, OFFICE-26): marked with the date, and one function for every way a record moves."""
 import re
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FOLLOW, STAY = ((ROOT / 'integrations/onlyoffice/source' / name).read_text(encoding='utf-8')
-                for name in ('10-filter-follows.patch', '15-hidden-rows-stay.patch'))
+FOLLOW, STAY, NOTED = ((ROOT / 'integrations/onlyoffice/source' / name).read_text(encoding='utf-8')
+                for name in ('10-filter-follows.patch', '15-hidden-rows-stay.patch', '17-only-removed-rows.patch'))
 
 
 class SourcePatches(unittest.TestCase):
     def test_every_changed_file_says_so_with_the_date(self):
         # AGPL v3, section 5a
-        for patch in (FOLLOW, STAY):
+        for patch in (FOLLOW, STAY, NOTED):
             for part in patch.split('diff --git ')[1:]:
                 self.assertRegex(part, r'\n\+.*Changed by Unformat, \d{4}-\d\d-\d\d', part.split('\n')[0])
 
@@ -32,6 +32,11 @@ class SourcePatches(unittest.TestCase):
     def test_the_table_asks_what_the_sheet_asks(self):
         self.assertIn('bIsExcludeHiddenRows(arn', STAY)
         self.assertIn('_getNoHiddenRowsArr(', STAY)
+
+    def test_rows_are_noted_where_they_go_and_nowhere_else(self):
+        self.assertEqual(2, len(re.findall(r'\n-[^\n]*collaborativeEditing\.removeRows\(', NOTED)))
+        self.assertEqual(1, len(re.findall(r'\n\+[^\n]*collaborativeEditing\.removeRows\(', NOTED)))
+        self.assertEqual(1, NOTED.count('+\t\t\topt_fRemoved && opt_fRemoved('))
 
 
 if __name__ == '__main__':
