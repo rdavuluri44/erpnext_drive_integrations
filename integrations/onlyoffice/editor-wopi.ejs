@@ -457,9 +457,12 @@ div {
             var tries = 0;
             versions = makeVersions();
             var timer = setInterval(function () {
-                var frame = document.querySelector('iframe[name="frameEditor"]'), io = null;
+                var frame = document.querySelector('iframe[name="frameEditor"]'), w = null, io = null;
                 if (++tries > 4800) clearInterval(timer);
-                try { io = typeof frame.contentWindow.io === 'function' ? frame.contentWindow.io : frame.contentWindow.require('socketio'); } catch (e) {}
+                try {
+                    w = frame.contentWindow;
+                    io = typeof w.io === 'function' ? w.io : w.require.defined('socketio') && w.require('socketio');
+                } catch (e) {}
                 if (!io || !io.Socket) return;
                 clearInterval(timer);
                 versions.listen(io.Socket);

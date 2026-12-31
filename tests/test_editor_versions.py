@@ -212,7 +212,7 @@ const api={forceSave:()=>false,isDocumentModified:()=>false,asc_registerCallback
 const file={hide:()=>did.push('menu hides'),fireEvent:function(n,a){did.push('file '+(a&&a[1]));}};
 const left={api,leftMenu:{getMenu:n=>n==='file'?file:null},clickMenuFileItem:(m,a)=>did.push('own '+a)},main={onError:()=>did.push('sign')};
 const hooked={prototype:{emit(){},onevent(){},onconnect(){}}},was=hooked.prototype.onevent;
-const w={require:n=>n==='socketio'&&{Socket:hooked},DE:{getController:n=>({LeftMenu:left,Main:main})[n]},Asc:{c_oAscAsyncAction:{},c_oAscError:{ID:{},Level:{}}}};
+const w={require:Object.assign(()=>({Socket:hooked}),{defined:n=>n==='socketio'}),DE:{getController:n=>({LeftMenu:left,Main:main})[n]},Asc:{c_oAscAsyncAction:{},c_oAscError:{ID:{},Level:{}}}};
 const document={querySelector:()=>({contentWindow:w})},window={parent:{postMessage:m=>did.push(m)}};
 """ + BLOCK + r"""
 cloudLine();timers[0]();cloudVersions();timers[1]();

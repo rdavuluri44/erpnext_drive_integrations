@@ -100,10 +100,12 @@ saves and recovers stuck files.
   already has. No new window opens, so a browser has nothing to block. The file stays open in its own tab.
   - Drive in a browser tab of its own, or a file in its own window: Drive shows the versions in that same tab, in place of the file.
   - Two people in the file: only the one who pressed it sees the versions; the other one goes on working.
-  - Saving fails, or takes over a minute: the person stays in the file with everything they typed, and sees the editor's own signs about saving.
+  - Saving fails: the person stays in the file with everything they typed, and sees the editor's own error. It can come after a few seconds; at the latest it comes after a minute, also when the server
+    gave no answer at all. A write that is still running after a minute shows the editor's own "Saving", and no error; press again once it is over.
+  - Somebody who has just opened a file that a colleague changed earlier: the versions can take until 30 seconds after the file was opened. Everybody else gets them as soon as the file is written.
   - The line to the editor is lost: the person stays in the file, with the editor's own sign. Once the line is back they press again.
   - A cell is still open with a wrong formula: the editor says so once and the versions don't open. Put the formula right and press again.
-  - Drive checks each written file for viruses. The versions open once that is over, 30 seconds at most.
+  - Drive checks each written file for viruses. The versions open once that is over, 30 seconds at most. Somebody who types on in the file meanwhile stays there; press again when ready.
   - Somebody who may only look at the file: nothing needs saving, Drive opens at once and shows the file's details. The versions themselves Drive keeps from readers.
   - **Setting an old version back:** close the file first, everybody. While it is open for editing Drive refuses, and its page says nothing about it: "Restore" seems to do nothing
     (Drive's own behaviour, seen 31 December 2026, not changed by us). Closing can add one more version with the newest content on top of the list.
@@ -247,13 +249,17 @@ saves and recovers stuck files.
 
 - **Version history never costs anybody their changes, and never opens a window** (owner, 31 December 2026: "build the version history repair"; P61, OFFICE-31). Before, the versions opened in a
   new browser window, which a pop-up blocker stops, and with unsaved changes ONLYOFFICE first asked whether to leave without saving; its OK took every unsaved change back.
-  - Saving comes first. Drive is told only when the editor's server has everything the person typed and has written it to Drive, or had nothing newer.
-  - What a colleague types in that moment is not waited for; it is saved as always.
-  - **What the page can't know:** the server says nothing when Drive has everything already, and nothing either when a colleague's write that holds the changes is still running. The page follows every write it
-    hears of. When it knows the person's own changes are in Drive it waits 3 seconds for an answer, otherwise 15. If a write takes longer than that without a word, the newest version can still
-    be missing from the list; it comes with the next look. Nothing is lost.
-  - **A write that failed before** is repeated by the server when the person presses, but the editor then goes on showing "Saving" for 15 minutes and ends with an error, though the file is written (a fault of
-    ONLYOFFICE's). The page asks again after 5 seconds, sees that the file is written, takes the sign away and opens the versions. If it goes on failing for a minute, the editor's own error shows.
+  - Saving comes first. Drive is told only when it is certain that everything known at the press, and everything the person types until then, is in Drive: the server has said that a write with it ended
+    well, or that nothing is newer than such a write. If it isn't certain, the person stays in the file.
+  - What a colleague types after the press is not waited for; it is saved as always.
+  - **How the page knows:** the server tells everybody in the file when any write ends, and answers every question for a write once. ONLYOFFICE's page keeps most of that to itself, so our page hears the
+    messages directly. ~~Waiting 3 or 15 seconds for a word and then opening~~ (the first version of 31 December 2026, never released).
+  - Somebody who may only look is never asked about; the versions open at once.
+  - **What the page can't know:** whether a colleague's write that began before this person came is still running. When the last change is older than that, the server says "nothing newer" and nothing is heard
+    for 30 seconds after the person came, the page takes it as written (31 December 2026; first proposed as 15 seconds, but a big file with a virus scan can take longer). If that write lasts longer, the newest version is missing from the list until it is over. Times are
+    whole seconds, so a colleague's change in the very second a write began can also be missing for a moment. Nothing is lost in either case.
+  - **A write that failed before** is repeated by the server at the next press. ONLYOFFICE's page would then show "Saving" for 15 minutes and end with an error, though the file is written (its fault); our page
+    corrects that answer before the editor sees it.
   - The editor tells Drive only "versions". Which file it is comes from Drive's own address, so no page can send a person to another place this way.
 
 ## 5. In the code
@@ -291,8 +297,9 @@ saves and recovers stuck files.
 | Open dialog: files changed recently | 10, newest first; search windows 7 days, 30 days, this year, last year; up to 500 results each | `workspace.js` (fixed) |
 | Open dialog size | 87% of the width and height | `workspace.js` (fixed) |
 | Version history: longest wait for saving | 60 s, then the person stays in the file | start page (fixed) |
-| Version history: wait for the server's word | 3 s when the person's own changes are known to be in Drive, else 15 s; asked again every 5 s while a write runs | start page (fixed) |
-| Version history: wait for Drive's virus scan | asked every half second, 30 s at most | `workspace.js` (fixed) |
+| Version history: a change from before the person came | taken as written 30 s after they came, when the server says "nothing newer" and nothing else is heard | start page (fixed) |
+| Version history: asked again | every 3 s while it isn't certain | start page (fixed) |
+| Version history: wait for Drive's virus scan | asked every half second, 30 s at most, 5 s for one answer | `workspace.js` (fixed) |
 | Editor stop time | 5 minutes | stack |
 | Safety watch | every 5 minutes; writes down which build of the script runs; the image's own instead of ours is an alarm; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
 | Cache expiry | ONLYOFFICE's own: folders older than one day, hourly | image default (not changed) |
