@@ -4235,7 +4235,8 @@ on the pinned image 26 November 2026).
   (`WriteComment` in `Serialize.js` writes the place from `coords`, which is not brought up to date there). `copy_trial.py` says it as a note. Seen with two people in the file; one person alone
   is not tried. When a whole sheet row is deleted or put in, by one person, the saved place is right (tried on the untouched 10.0.0.1, 10.0.5.68 and 10.1.0.7).
 - **Tests:** `copy_trial.py` (`editor-source-trial.yml`, parts `copies` and `copies-undo`): a table row or column deleted while the other person types formulas with the table's name, in both orders; the own
-  Undo, made and refused; what both see, formulas typed after it, the range of the name, two comments, the saved file. A table made from cells without a heading row, then the other person's Undo of emptied formulas.
+  Undo, made and refused; what both see, formulas typed after it, the range of the name, two comments, the saved file. A table made from cells without a heading row, then
+  the other person's Undo of emptied formulas on another sheet that look at those cells. (With formulas on the same sheet the Undo is refused, and nothing is tried on a copy.)
 - **Upgrade:** **re-apply**; look again for places that ask `bUndoChanges` or `bRedoChanges` and reach `Asc.editor.wb`. **Upstream:** not reported yet. **To retire:** yes, when their copy tells itself.
 
 ### OFFICE-35 A view holds a column twice, or under its old number (31 December 2026; re-apply)
@@ -4261,6 +4262,9 @@ on the pinned image 26 November 2026).
 | Something is pasted over the first cells of a drop-down list or condition, or it is taken away from them (`CDataValidations.clear`): its text is not written anew for the cell that is the first one now, so a source without `$` is off for the cells that keep it | only read in the code |
 | A drop-down list is cut to a place that overlaps its old one (`_moveDataValidation` empties the new place first): cells lose the list | only read in the code |
 | Rows are deleted while hidden rows between them stay: drop-down lists below move by the whole range instead of by the rows that went | only read in the code |
+| A table's heading is given another word, and before that is sent a colleague's new column left of the table comes in: the word goes out with the old column number (`UndoRedoData_AutoFilter.applyCollaborative` moves `activeCells`, not `nRow` and `nCol`). In the colleague's page and in the saved file the column next to it gets the name: headings No, Name, City, but the table's columns No, City, Town. The change of a total row is sent the same way | seen, in the untouched image and in our build alike (`copy_trial.py`, part `renamed`, branch `p61/editor-heading-trial`); a row put in above and the total row only read in the code |
+| A renamed heading that comes in from a colleague is moved along with one's own unsent rows and columns (`UndoRedoAutoFilters.UndoRedo` writes `nRow` and `nCol` into the record itself, and asks the real workbook also when it works on a copy). If it were tried on a copy first, it would be moved twice | only read in the code; it does not happen today, because one's own unsent changes are passed over there (OFFICE-33). Tried in both orders with a row and a column: the name lands right. Look again when that is repaired |
+| A renamed or new heading is tried on a copy of the workbook (`autofilters._getColumnName`): the copy takes its own language's word for "Column", not the one in the record. Only the copy's own headings differ | only read in the code |
 | One person types a formula while another deletes a row above the cells it names: the other person's page keeps the old references, and the saved file too when the deletion reached the server first | seen with two people on the untouched image; https://github.com/ONLYOFFICE/DocumentServer/issues/4063 |
 
 Only the last one is reported to ONLYOFFICE.
