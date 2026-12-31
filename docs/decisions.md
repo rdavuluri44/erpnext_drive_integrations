@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)
+
+- **Decided (owner, 31 December 2026):** one comprehensive patch for each ONLYOFFICE release, kept up to date until the next one, planned on the latest release, and "always try to find a
+  comprehensive solution that helps OF also in a way instead of throwing workarounds and quick fixes"; then "build the editor patch".
+- **How:** readable patches to ONLYOFFICE's public source; the spreadsheet script is built from it with a pinned compiler and put in the place of the image's own before the editor
+  starts. The image itself stays as published.
+- **Why this can be trusted:** the unchanged source gives the image's own files, byte for byte.
+- **Replaces** the corrections made in the built script at the start (`patch_sdkjs.py`, 3 to 31 December 2026) and the one made by our start page (OFFICE-2). **Why:** they were
+  found by names that change with every build, could not be read, and could not be offered to ONLYOFFICE.
+- **Alternatives, not taken:** our own editor image (gigabytes to build and keep, for two files); only joining the source files without the compiler (35 MB for each browser instead of
+  12 MB); going on with changes in the built script.
+- **All or nothing:** the two files belong together, and the server must run the same script as the browsers.
+- **The built files are in the repository** once for each version meant for a site, not for each trial, because every copy stays in the history.
+- **One table for each release:** `faults.py` says for every fault whether the untouched editor has it, whether ours repairs it, and so whether ours is still needed.
+- **State:** built, tried in the real editor on GitHub with made-up files; not on the test site.
+- **Where:** `integrations/onlyoffice/source/`, `integrations/onlyoffice/editor/`, `integrations/onlyoffice/faults.py`; register OFFICE-25; guide `docs/guides/office-editor.md`.
+
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** "build the heading repair into the current build" and "build the rename repair together with the heading repair".

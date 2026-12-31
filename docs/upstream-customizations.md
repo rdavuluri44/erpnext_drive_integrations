@@ -3464,13 +3464,11 @@ on the pinned image 26 November 2026).
 
 - **What and why:** in 10.0.0 build 169, an empty column filter makes
   `CT_NsvFilter.IU()` throw and the workbook goes blank.
-- **How:** in `editor-wopi.ejs`, a patch of **minified** methods (`IU`, `zq`, `Eh`, ...)
-  that applies only while the unsafe method is detected; repair tool
-  `integrations/onlyoffice/sheetview_sanitize.py`.
-- **Too late when the script reads the file in one go** (seen 30 December 2026): the check of OFFICE-15 inside the script does the work; this stays as a second one.
-- **Upgrade:** **re-check;** minified names change in every build, so the guard switches
-  itself off **silently** (safe if upstream fixed it, unsafe if not). Test whether the
-  new build still crashes; remove the guard once it does not.
+- **How:** `integrations/onlyoffice/source/20-filters-kept.patch` (OFFICE-25), since 31 December 2026: a column with nothing inside is left out where a file is opened and
+  where a view is read, and the question "is a filter set?" no longer stops at one. It replaces the change our start page made in the built script
+  (`editor-wopi.ejs`), which came too late when the script read the file in one go. Repair tool for a saved file: `integrations/onlyoffice/sheetview_sanitize.py`.
+- **Upgrade:** **re-check** with `integrations/onlyoffice/faults.py`; drop this part when the untouched editor passes.
+- **In the trial:** `filter_trial.py view`, "a column with nothing inside".
 - **Tests:** `tests/test_onlyoffice_sheetview_filter.py`.
 - **Upstream:** ONLYOFFICE/DocumentServer#3954 (26 November 2026). The throwing code is
   unchanged in sdkjs `v10.0.0.176` and master.
@@ -3535,27 +3533,13 @@ on the pinned image 26 November 2026).
 - **Cause:** `Filters.Read_FromBinary2` (`cell/model/WorkbookElems.js`) stores the return value of
   `AutoFilterDateElem.Read_FromBinary2`, which returns nothing, so a date filter read back from a change record
   becomes an empty entry; writing it again throws. Still so in upstream `master` on 3 December 2026.
-- **How:** `integrations/onlyoffice/patch_sdkjs.py`, mounted into the editor and run before it starts: it reads the
-  element and then stores it, in the built `sdkjs/cell/sdk-all.js` (browser and server use the same file), only when
-  the faulty statement appears exactly once, and rebuilds the script cache. The editor's own start script gives
-  browsers a new cache address at every start. The [upload SOP](sop/spreadsheet-upload.md) applies until the
-  correction is on the server in question.
-- **Second correction, same file:** `AutoFilterDateElem` wrote start and end as whole numbers in the change record,
-  so a date filter by hour, minute or second lost its time in a view's copy. Both are now written and read as full
-  numbers. It changes the record, so server and browsers must run the same script (they do; a restart gives
-  browsers a new cache address; an open tab should be reloaded).
-- **The start log** says `date-filter correction patched` on a file it corrects and `date-filter correction already`
-  on one corrected before (a restart without a recreate). Until 22 December 2026 it said `date-filter correction NOT
-  applied: this editor build is different` after every such restart, though the correction was in place: "already"
-  was tested by the corrected shape appearing exactly once, and that shape is ordinary code elsewhere in the file (16
-  times in a corrected 10.0.0 build 169 file, 15 in the original). Now only the date filter element's own class counts
-  (found by its reader, `this.start=…;this.end=…`): checked on the test editor's running file (already) and on the
-  image's original file (patched, then already), 22 December 2026. Test:
-  `test_an_already_corrected_file_says_so_among_ordinary_code_of_the_same_shape`.
-- **Upgrade:** **re-check, enforced:** run `tools/onlyoffice_filter_check.py` (without and with `--corrected`) on the test host and record the result
-  in `integrations/onlyoffice/filter-view-check.json`; the tests fail on a new image until then. Also read the start
-  log after a restart of the new image: `patched` or `already`, never `NOT applied`. When it reports
-  fixed on the version we run, bring the owner the result to retire the practice.
+- **How:** `integrations/onlyoffice/source/20-filters-kept.patch` (OFFICE-25): the element is read and then stored.
+- **Second correction, same place:** `AutoFilterDateElem` wrote start and end as whole numbers in the change record, so a date filter by hour, minute or second lost its time
+  in a view's copy. Both are written and read as full numbers. It changes the record, so server and browsers must run the same script. A record made by an editor without the
+  correction and read by one with it (or the other way) gives a wrong date filter: only with no file open.
+- **Upgrade:** **re-check, enforced:** run `tools/onlyoffice_filter_check.py` on the test host and record the result in `integrations/onlyoffice/filter-view-check.json`; the
+  tests fail on a new image until then. When it reports fixed on the version we run, bring the owner the result to retire the practice of the
+  [upload SOP](sop/spreadsheet-upload.md).
 - **Tests:** `tests/test_onlyoffice_filter_check.py`; the check itself needs a Docker host.
 - **Upstream:** reported on ONLYOFFICE/DocumentServer#3954 (comment, 3 December 2026).
 
@@ -3650,32 +3634,19 @@ on the pinned image 26 November 2026).
   "go, add 22-Dec-26 to this release". In 10.0.0 build 169 the en-IN region (OFFICE-10) gives a date typed as numbers
   its short date, dd-mm-yyyy (22-12-2026), and en-IN's own list of date formats has no dd-mmm-yy. Our choice, not a
   fault of ONLYOFFICE's.
-- **How:** `integrations/onlyoffice/patch_sdkjs.py` (with OFFICE-8), in the built `sdkjs/cell/sdk-all.js`, for en-IN
-  only:
-  - the reader of typed text (`cell/model/NumFormat.js`, the parser's date part) gives a date typed as numbers
-    (22-12-26, 22/12/2026, 2026-12-22) the format `dd-mmm-yy` when the region is en-IN, instead of the region's short
-    date (`getShortDateFormat`). Only that one statement changes. The day and month order is still read from en-IN's
-    short date (day first), so 05-01-27 is 5 January. A date typed with a month name (22-Dec-26) keeps ONLYOFFICE's
-    own `d-mmm-yy`, which shows the same for days 10 to 31 (5-Dec-26 for the 5th);
-  - `[$-14009]dd\-mmm\-yy;@` is put first in en-IN's own list of date formats (Format cells, Date, English
-    (India)). In the editor that list follows the region's short date and long date, as ONLYOFFICE builds it.
+- **How:** `integrations/onlyoffice/source/50-own-rules.patch` (OFFICE-25), for en-IN only:
+  - the reader of typed text (`cell/model/NumFormat.js`, the parser's date part) gives a date typed as numbers (22-12-26, 22/12/2026, 2026-12-22) the format `dd-mmm-yy`
+    when the region is en-IN, instead of the region's short date (`getShortDateFormat`). The day and month order is still read from en-IN's short date (day first), so
+    05-01-27 is 5 January. A date typed with a month name (22-Dec-26) keeps ONLYOFFICE's own `d-mmm-yy`, which shows the same for days 10 to 31 (5-Dec-26 for the 5th);
+  - `[$-14009]dd\-mmm\-yy;@` is put first in en-IN's own list of date formats (Format cells, Date, English (India)). In the editor that list follows the region's short date
+    and long date, as ONLYOFFICE builds it.
   - The short date itself is **not** changed: it is also the edit text in the formula bar (22-12-2026, four-digit
     year), built-in format 14 in files and the format of TODAY() and DATE(). Changing it would show two-digit years
     while editing, so retyping a 2045 date would make it 1945, and files would carry it as Excel's "system short
     date". A TODAY() cell therefore still shows 22-12-2026 unless formatted.
-  - Applied only when each original statement appears exactly once; otherwise that change is left out, the start log
-    says `india-typed-date correction NOT applied ... (register OFFICE-11)` (or `india-date-list`) and the editor
-    starts unpatched. Each change stands alone.
-  - `sdk-all-min.js` holds no region data or date reader (only the table of region numbers and names): not changed.
-    The browser gets the compressed copy `sdk-all.js.gz` (the web server's `gzip_static`), which the editor's start
-    does not write again after the image's first start. The script now writes it again whenever it no longer matches
-    `sdk-all.js`; before, a correction applied at a later start reached the server but not browsers.
-- **Upgrade:** **re-apply**: the script finds the statements by their shape; on a new build check the start log for
-  `NOT applied` and, if so, find the new shape and change the patterns and `tests/test_onlyoffice_sdk_correction.py`.
-- **Tests:** `tests/test_onlyoffice_sdk_correction.py` (the statements as shaped in build 169, India only, applied once,
-  a changed build left alone, the compressed copy). On the test site, 22 December 2026: in the editor with region
-  en-IN, 22-12-26, 22/12/2026, 22-Dec-26 and 2026-12-22 each became a date (ISNUMBER TRUE, TEXT(...,"yyyy-mm-dd")
-  2026-12-22) shown as 22-Dec-26; with region en-GB the same entries showed 22/12/2026 (unchanged).
+- **Upgrade:** **re-apply** with the other patches (OFFICE-25).
+- **Tests:** `rules_trial.py`, "a typed date", in the real editor on GitHub. On the test site, 22 December 2026 (the same change in its first form): with region en-GB the
+  entries showed 22/12/2026 (unchanged).
 - **Upstream:** none (a choice, not a fault).
 - **Workaround to retire:** no.
 
@@ -3738,7 +3709,7 @@ on the pinned image 26 November 2026).
 - **What and why:** the owner's text stood in B to G, merged and wrapped, and "Auto fit row height" showed only its first line.
   ONLYOFFICE measures the whole text and then counts one line on purpose, as Microsoft does (`_updateRowHeight`,
   `cell/view/WorksheetView.js`, "mergedWrapHeight"; 8.1.0 counted all of it).
-- **Made against:** 10.0.0 build 169. **How:** `integrations/onlyoffice/patch_sdkjs.py`, in `sdkjs/cell/sdk-all.js`, `autoFitRowHeight`: after
+- **Made against:** 10.0.0 build 169. **How:** `integrations/onlyoffice/source/50-own-rules.patch` (OFFICE-25), `autoFitRowHeight`: after
   the command has fitted the rows as before, a row with such a cell gets the height of the whole text, in the same undo step.
   It is kept as a height set by hand; a fitted height would fall back to one line at the next change.
 - **Only the command** does this (the menu, the toolbar, a double click on the row's edge, `AutoFit` in a macro). Opening a file or typing
@@ -3750,12 +3721,9 @@ on the pinned image 26 November 2026).
   sheet that has not been opened yet counts one line. 10,000 such rows at once took 32 s, against 15 s for ONLYOFFICE's own command; taking it back took 15 s.
 - **An error in our part** is caught and the undo step is closed. Before the first row, the command ends as ONLYOFFICE made it; later, the rows already
   done keep their new height.
-- **Relies on (re-check at every upgrade):** the statements in `FIT_START`, `FIT_CHOICE`, `FIT_DONE` and `FIT_RELIES_ON`, by this build's short names.
-  A new build has other names, so expect `merged-row-height correction NOT applied ... (register OFFICE-14)` in the start log: the
-  editor then works as ONLYOFFICE made it, and the other corrections are not affected. Find the names again, or drop this entry if theirs is mended.
-- **Upgrade:** **re-apply**. Test by hand: text over B to G, merged and wrapped, long and short; the menu and a double click on the row's edge; one
-  Ctrl+Z; save and open again.
-- **Tests:** `tests/test_onlyoffice_sdk_correction.py`. Tried in the real editor on 29 December 2026 (made-up file, with and without the
+- **Upgrade:** **re-apply** with the other patches (OFFICE-25), or drop this part if theirs is mended. By hand: text over B to G, merged and wrapped, long and short; the menu
+  and a double click on the row's edge; one Ctrl+Z; save and open again.
+- **Tests:** `rules_trial.py`. The same change in its first form was tried in the real editor on 29 December 2026 (made-up file, with and without the
   correction): long and short text, line breaks, two fonts, an indent, a hidden row, a filter, a merge wider than the screen, a protected sheet, two people at
   once, view only, zoom 50 to 200 %, screen scale 125 and 150 %, save and open again, the converter's PDF, LibreOffice. Not tried: Excel; a row that another
   person's private view hides.
@@ -3775,7 +3743,7 @@ on the pinned image 26 November 2026).
 - **A column with nothing inside:** OK in the filter window with everything ticked, on a column without a filter, left such a column in the view: `applyAutoFilter`
   takes it out only for a column that was there before. Saved, it stopped the next opening as soon as the sheet was shown ("reading 'FH'").
   Our page's guard (OFFICE-2) did not prevent it: it looks for the script every 50 ms, and the script reads the file before that. Seen on 30 December 2026 on ONLYOFFICE's page and ours.
-- **Made against:** 10.0.0 build 169. **How:** `integrations/onlyoffice/patch_sdkjs.py`, `VIEW_CHANGES` in `sdkjs/cell/sdk-all.js`, all or none. Since 30 December
+- **Made against:** 10.0.0 build 169. **How:** `integrations/onlyoffice/source/20-filters-kept.patch` (OFFICE-25). Since 30 December
   2026 the check stands at the lookup every reader uses (`Worksheet.getNvsFilterByTableName`, `CT_NamedSheetView.getNsvFiltersByTableId`), which replaces the change in `applyAutoFilter`:
   1. a missing entry is made there, without any column; a column with nothing inside is left out there;
   2. at the opening the same, and an entry for a table or range that is gone is left out;
@@ -3802,20 +3770,19 @@ on the pinned image 26 November 2026).
   so `tools/editor_safety.py address --not OLD` compares it after the restart (promotion plan).
   **What stays is the tab that is open during the restart:** it goes on with the old script until it is loaded again. Until 30 December 2026 only a written step
   ("wait until no file is open") stood against that. Now `tools/editor_safety.py open` asks the editor and refuses (exit 2) while a tab has a file open or it cannot be told.
-- **Never unnoticed:** `tools/editor_safety.py watch` asks the running editor every five minutes (`patch_sdkjs.py --check`, writes nothing). A correction
-  that is not in, or an older compressed copy for the browsers, is an alarm to the administrators (`editor-safety`, critical).
+- **Never unnoticed:** `tools/editor_safety.py watch` asks the running editor every five minutes (`editor/use.py --check`, writes nothing). The image's own
+  script, or an older compressed copy for the browsers, is an alarm to the administrators (`editor-safety`, critical).
 - **On a site only with no file open, and every tab loaded again afterwards; the same on the way back.** The server and all browsers must run the same script: an
   open tab with the old one stops when another person's filter with the new entry reaches it.
 - **Limits:** the listener is in spreadsheets only. ~~After a table was renamed, a filter stored in a view before is not taken over; people filter again.~~ (filtering again did not work; put right by OFFICE-21) The entry
   under the old name does nothing and is left out at the next opening. A stored sort rule is kept, not applied.
 - **Left alone until 30 December 2026, now OFFICE-19:** in a sheet view, filter, switch the filter buttons off and on: the old filter's rows are hidden again, and
   the same filter once more shows all rows.
-- **Relies on (re-check at every upgrade):** `VIEW_CHANGES` and `VIEW_RELIES_ON`, by this build's short names; in our page `sendClientLog`, `sendEvent`,
-  `asc_coAuthoringDisconnect`, `asc_onError` with `EditingError` (sent by their handler only) and `c_oAscError`, by their public names.
-- **Upgrade:** **re-apply**. On a site an editor of another build starts without it and says `view-without-entry correction NOT applied ... (register
-  OFFICE-15)`; the trial on GitHub stops there, so the change is seen before a release.
-- **Tests:** `integrations/onlyoffice/filter_trial.py` in the real editor (`.github/workflows/editor-filter-trial.yml`, when the editor's files change);
-  `tests/test_onlyoffice_sdk_correction.py`, `tests/test_onlyoffice_private_views.py`, `tests/test_editor_safety.py`.
+- **Relies on (re-check at every upgrade):** in our page `sendClientLog`, `sendEvent`, `asc_coAuthoringDisconnect`, `asc_onError` with `EditingError` (sent by their handler
+  only) and `c_oAscError`, by their public names.
+- **Upgrade:** **re-apply** with the other patches (OFFICE-25).
+- **Tests:** `integrations/onlyoffice/filter_trial.py` in the real editor (`.github/workflows/editor-source-trial.yml`);
+  `tests/test_onlyoffice_private_views.py`, `tests/test_editor_safety.py`.
 - **Upstream:** reported 29 December 2026, [DocumentServer 4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051). Similar, another place: [DocumentServer 3954](https://github.com/ONLYOFFICE/DocumentServer/issues/3954). sdkjs `master` and
   `develop` had the same code on 29 December 2026.
 - **Workaround to retire:** yes, when ONLYOFFICE handles a view without an entry.
@@ -3823,7 +3790,7 @@ on the pinned image 26 November 2026).
 ### OFFICE-16 A stored view named "Private - ..." is not loaded (owner, 30 December 2026; re-apply)
 
 - **What and why:** decision "A spreadsheet opens clean". Private views stayed in the file with every fault they had; now each opening starts without them.
-- **How:** `patch_sdkjs.py`, `CLEAN_CHANGES`, all or none: `Worksheet.prototype.initPostOpen` leaves them out, in the browser and on the server, before the
+- **How:** `integrations/onlyoffice/source/50-own-rules.patch` (OFFICE-25): `Worksheet.prototype.initPostOpen` leaves them out, in the browser and on the server, before the
   recorded changes are applied. Views get their numbers while the file is read, so the others keep theirs. The name is the page's
   (`editor-wopi.ejs`); a test compares the two.
 - **A change recorded before the correction was in** names its view by number. The left-out views are kept in memory under their numbers, not shown and not saved, so
@@ -3832,15 +3799,15 @@ on the pinned image 26 November 2026).
 - **Limits:** a view somebody named "Private - ..." in another program is left out too. "View1" and other names stay, also when our page once left them behind.
 - **Server and browsers must run the same script:** same bytes in the change record, but another set of views. On a site only with no file open, every tab loaded
   again; the same on the way back. After the way back, views left out and saved since then are gone from the file (Drive keeps the earlier versions).
-- **Upgrade:** **re-apply**; an editor of another build says `start-clean correction NOT applied`, and the watch raises the alarm.
-- **Tests:** `filter_trial.py` (part `clean`), `tests/test_onlyoffice_sdk_correction.py`.
+- **Upgrade:** **re-apply** with the other patches (OFFICE-25).
+- **Tests:** `filter_trial.py` (part `clean`).
 - **Workaround to retire:** no; it is our own rule.
 
 ### OFFICE-17 The words of a filter are written as text into the change record (30 December 2026; re-apply)
 
 - **What and why:** `Filters.Write_ToBinary2` (`cell/model/WorkbookElems.js`) writes the words of a filter with `WriteLong`, so each becomes 0. A sheet view made while
   Default or another view is filtered by words was saved with the filter "0": at the next opening it hid every row. Seen on 30 December 2026.
-- **How:** `patch_sdkjs.py`, `WORDS_CHANGES`: text is written and read. The count is written below zero to say so; a record in the old form is still read.
+- **How:** `integrations/onlyoffice/source/20-filters-kept.patch` (OFFICE-25): text is written and read. The count is written below zero to say so; a record in the old form is still read.
 - **It changes the bytes of the change record:** a tab with the old script cannot read the new form. On a site only with no file open, every tab loaded again.
 - **Limit:** a view already saved with "0" stays as it is; clear its filter.
 - **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE writes text.
@@ -3850,7 +3817,7 @@ on the pinned image 26 November 2026).
 - **What and why:** by the code, a redraw (a window's `resize`) while the editor loads the file again in the open tab stops at "Cannot read properties of null
   (reading 'c')": the workbook's standard font is gone, the drawing still stands. **Not reproduced:** on 30 December 2026 neither a slow first opening nor a second
   loading in the tab showed it, with the window resized all the time, on ONLYOFFICE's page and ours. So this is a harmless guard, not a proven repair.
-- **How:** `patch_sdkjs.py`, `REDRAW_CHANGES`: `WorkbookView.prototype.resize` does nothing while the document is not loaded and the workbook's standard font is not there.
+- **How:** `integrations/onlyoffice/source/50-own-rules.patch` (OFFICE-25): `WorkbookView.prototype.resize` does nothing while the document is not loaded and the workbook's standard font is not there.
 - **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Workaround to retire:** yes, when ONLYOFFICE checks it.
 
 ### OFFICE-19 What a filter leaves behind in a sheet view (30 December 2026; re-apply)
@@ -3879,14 +3846,14 @@ on the pinned image 26 November 2026).
   the records. When the file was opened again, the column names were written over the record that had come to stand in the first row: that record was lost.
 - **Cause:** inside the editor "no number" means a heading row and 0 means none. The reader keeps a 1 as it is, and then half the places ask "is there no number?":
   `TablePart.getRangeWithoutHeaderFooter`, `getTableRangeForFormula`, the ribbon's "Header row" (tick and switch) and the place of the sort state. `isHeaderRow()` accepts a 1.
-- **How:** `patch_sdkjs.py`, `HEADING_CHANGES`: any number but 0 is read as no number, at the one place that reads a table (a file, a pasted table, a table in a change record).
+- **How:** `integrations/onlyoffice/source/30-headings-stay.patch` (OFFICE-25), `TablePart.setHeaderRowCount`: any number but 0 is read as no number, wherever a table is read (a file, a pasted table, a table in a change record).
 - **What stays as it is:** 0 (no heading row), the total row, the change records (none carries this number by itself). The next save leaves the number out, which means the same.
   A file that says 2 or more is saved as one heading row; the editor knows no more than one.
 - **What it does not do:** a file the fault has been at is not repaired. One that was sorted and saved, and not opened since, still loses that record at its next
   opening. The record is in Drive's version from before the sort.
 - **Server and browsers must run the same script.** A tab still on the script of before can sort the headings in with the rows and lose a record; nothing tells it, so every tab is
   loaded again. **Way back:** the script of before, no file open; files saved in between stay good.
-- **Upgrade:** **re-apply**. **Tests:** `table_trial.py heading` and `heading-fault`, `tests/test_onlyoffice_sdk_correction.py`.
+- **Upgrade:** **re-apply**. **Tests:** `table_trial.py heading`.
   **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4053. The fault no longer happens in ONLYOFFICE's test build 10.1.0.7; it still does in 10.0.5.68.
   **Workaround to retire:** yes, when a release holds the fix.
 
@@ -3897,16 +3864,43 @@ on the pinned image 26 November 2026).
   change for it), so Ctrl+Z did not help.
 - **Cause:** a view finds its filters by the table's name (`nsvFilters[].tableId`), and `changeDisplayNameTable` (sdkjs `cell/model/autofilters.js`) renames the table, its formulas
   and slicers, but not the views. **ONLYOFFICE's own,** the same on their untouched script; there the next filter also stopped the editor (OFFICE-15).
-- **How:** `patch_sdkjs.py`, `RENAME_CHANGES`, all or none: right after the new name, every view of the sheet gets it, also those "start clean" keeps aside. An entry left under
+- **How:** `integrations/onlyoffice/source/20-filters-kept.patch` (OFFICE-25), `changeTableNameInViews`; the views "start clean" keeps aside in `50-own-rules.patch`: right after the new name, every view of the sheet gets it, also those "start clean" keeps aside. An entry left under
   the new name by a table that is gone goes first. When another table of the sheet has that very name, nothing is touched.
 - **Colleagues, undo, redo and the server's save** come through the same function. The change record keeps its form.
 - **What it does not do:** taking a renaming back with two people in the file still does nothing: rename it back by hand, the filters go along.
 - **Server and browsers must run the same script.** **Way back:** as OFFICE-20.
 - **Limits:** with two people in the file, undoing a filter made before the rename does nothing (the undo looks for the old name); clear the filter instead. A table deleted, its name given to
   another and both undone: the private filter of the first is gone and its rows show. No cell is lost in either.
-- **Upgrade:** **re-apply**. **Tests:** `table_trial.py rename` and `rename-fault`, `tests/test_onlyoffice_sdk_correction.py`.
+- **Upgrade:** **re-apply**. **Tests:** `table_trial.py rename`.
   **Upstream:** reported 31 December 2026, https://github.com/ONLYOFFICE/DocumentServer/issues/4051#issuecomment-8235728278. The fault no longer happens in ONLYOFFICE's test build 10.1.0.7; it still does in 10.0.5.68.
   **Workaround to retire:** yes, when a release holds the fix.
+
+### OFFICE-25 Our build of the spreadsheet script (31 December 2026; build anew at every upgrade)
+
+- **What and why:** until 31 December 2026 our repairs changed statements in ONLYOFFICE's **built** script while the editor started, found by names that are other ones in every
+  build. Now they are readable patches to their public source (`ONLYOFFICE/sdkjs`), in `integrations/onlyoffice/source/`; the script is built from source and patches, and the image
+  stays untouched. Each repair stands where the fault is, and can be offered to ONLYOFFICE as it is.
+- **Why the build can be trusted:** the source at tag `v10.0.0.169`, unchanged, compiled with Closure Compiler `v20240317`, gives the image's own two files **byte for byte**. The
+  GitHub check proves that first, each time, and then builds the same with our patches.
+- **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
+  file. Both are in our own copies (`tools/upstream_copies.py`).
+- **The patches,** in this order: `20-filters-kept` (OFFICE-2, 8, 15, 17, 21), `30-headings-stay` (OFFICE-20), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not
+  faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+- **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
+  built files are put there only for a version meant for a site (`build_cell.py pack`); `tools/prepare_runtime.py` refuses a revision without them.
+- **Taken into use wholly or not at all:** `use.py` runs before every start. It replaces both files, the packed copies for browsers and the server's compiled copy, and keeps the image's own
+  beside them. If it is stopped half-way, the next start puts it right; the editor never starts with one file of each kind. An image whose files are not the ones we built for is left alone.
+- **Which build runs:** `use.py --which`. `tools/editor_safety.py watch` writes it down every five minutes; the image's own script where ours should be is an alarm.
+- **Only the spreadsheet editor.** A change in the shared part (`common/`) reaches spreadsheets only; texts and presentations keep ONLYOFFICE's own files.
+- **On a site only with no file open, and every tab loaded again afterwards,** as OFFICE-15. **Way back:** the revision of before, the same way; the container is made anew.
+- **Upgrade:** 1. `faults.py --image NEW --untouched` says which faults the new release still has; drop the patches it no longer needs. 2. Set tag, commit and version in `lock.json`; the
+  unchanged build must be the new image's own files. If not, their compiler or its settings changed: find them first. 3. Apply the patches; one that does not apply is adapted by hand in
+  readable code. 4. `faults.py` for the whole table, then the stress trial. 5. `pack`, and the test site.
+- **Tests:** `.github/workflows/editor-source-trial.yml` (build, swap, every fault with and without ours, speed, stress), `source/swap_trial.sh`, `tests/test_onlyoffice_built_script.py`,
+  `tests/test_onlyoffice_faults.py`, `tests/test_editor_safety.py`.
+- **Speed** (31 December 2026, GitHub, made-up file, one run each; image's own / ours): opening 2.4 / 2.25 s, 5,000 rows 2.5 / 1.8 s, 1,000 cells written 179 / 158 ms, memory 108 / 109 MB. No difference
+  beyond chance.
+- **Workaround to retire:** patch by patch, as ONLYOFFICE takes them over; 11 and 16 stay ours.
 
 ## Stalwart mail
 

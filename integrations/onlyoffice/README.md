@@ -249,7 +249,7 @@ files. It never deletes a parked document or a Drive file.
   to Drive (`PutFile` errors, also from the Drive editor bridge), edits the editor could
   not apply (`changesError`) and parked documents (`storeForgotten`); names the document
   keys concerned; runs the rescue; asks the running editor whether our corrections are in
-  (`patch_sdkjs.py --check`, writes nothing; an alarm when one is missing); checks disk use of the editor and Drive volumes
+  (`editor/use.py --check`, writes nothing; the image's own script instead of ours is an alarm); checks disk use of the editor and Drive volumes
   (alarm at 80 percent) and the editor cache (alarm at 2048 MB). Signals only, delivery
   is P72: exit code 0 fine, 1 a check could not run, 2 an alarm;
   `/var/lib/cloud-editor-safety/status.json`; one journal line per run
@@ -304,11 +304,23 @@ For the administrator:
 Tests: `tests/test_editor_safety.py` (a fake Docker plays the editor, with sample log lines
 shaped like the incident of 20 November 2026).
 
+## Our build of the spreadsheet script (register OFFICE-25)
+
+The repairs below are readable patches to ONLYOFFICE's public source, in `source/`. The script is built from that source and
+the patches; built without them, it is the image's own file, byte for byte. The image stays as published.
+
+    python3 source/build_cell.py build SDKJS OUT source/*.patch    compile; needs Java, and the compiler named in source/lock.json (COMPILER_JAR)
+    python3 source/build_cell.py pack OUT OWN editor source/*.patch    the folder a site gets, only for a version meant for a site
+    python3 faults.py                                    every fault, on the untouched editor and on ours, in one table (Docker)
+    python3 faults.py --image NEW --untouched            which faults does a new release still have?
+
+`editor/use.py` puts both built files, the browsers' packed copies and the server's compiled copy in place before the editor starts: all or nothing, and
+nothing on another image. `use.py --which` says which build runs. Only the spreadsheet editor is changed. How to upgrade: the register entry.
+
 ## Date filters and sheet views (register OFFICE-8)
 
 In ONLYOFFICE Docs 10.0.0 build 169, a new sheet view on a sheet with an active date filter makes the save fail, and
-the private views above create one by themselves. `patch_sdkjs.py`, run before the editor starts, corrects the
-faulty statement; on an editor without it, filters are cleared before upload
+the private views above create one by themselves. Our build of the script corrects it; on an editor without it, filters are cleared before upload
 ([SOP](../../docs/sop/spreadsheet-upload.md)). After every editor image change, run on the test host:
 
     python3 tools/onlyoffice_filter_check.py --sudo
@@ -317,31 +329,25 @@ and record the result in `filter-view-check.json`; the tests fail until the reco
 
 ## Row height of merged cells (register OFFICE-14)
 
-`patch_sdkjs.py` also makes "Auto fit row height" count every line of a text that is wrapped in cells merged across columns.
-It is made for exactly one build; on any other the start log says `NOT applied ... (register OFFICE-14)` and the command stays ONLYOFFICE's own.
+"Auto fit row height" also counts every line of a text that is wrapped in cells merged across columns.
 
 ## Sheet views: start clean, and one check (register OFFICE-15 to OFFICE-19)
 
-`patch_sdkjs.py` leaves stored views named "Private - ..." out when a file opens; the own view is made anew at the first filter. Every other view stays.
+The editor leaves stored views named "Private - ..." out when a file opens; the own view is made anew at the first filter. Every other view stays.
 ONLYOFFICE stops on a sheet view that lacks a table (for example after it was renamed) or holds a column with nothing inside. One check at the place where the
 editor looks a view's entry up puts both right, in the browser and on the server. The words of a filter are written as text into the change record.
 Server and browsers must run the same script: change it only with no file open, and have every tab loaded again. Our page (`makePrivateViewKeeper` in `editor-wopi.ejs`) runs every changing call through `act`, so an error opens
 ONLYOFFICE's error window and ends the editing; it is never dropped.
 
-`filter_trial.py` tries both in the editor we pin, with a made-up workbook. GitHub runs it when the editor's files change; after an image change
-it stops when a correction no longer fits. It needs Docker, so run it there:
-
-    gh workflow run editor-filter-trial.yml --ref <branch>
+`filter_trial.py` tries both in the editor we pin, with a made-up workbook. It needs Docker, so GitHub runs it (`editor-source-trial.yml`).
 
 `table_trial.py` belongs to the same run: a table whose file spells out its heading row (register OFFICE-20) is read like one that leaves it out, so a sort keeps
-the headings on top; and a renamed table keeps the filters of every sheet view (register OFFICE-21). Its two `-fault` parts take both corrections out again and must show the faults.
+the headings on top; and a renamed table keeps the filters of every sheet view (register OFFICE-21).
 
 `stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
 
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 
-With the India region (en-IN), `patch_sdkjs.py` gives a date typed as numbers (22-12-26, 22/12/2026, 2026-12-22) the
-format `dd-mmm-yy` (22-Dec-26) and puts `dd-mmm-yy` first in English (India)'s list of date formats. The region's
-short date stays dd-mm-yyyy (formula bar, TODAY(), built-in format 14). Each change applies only when ONLYOFFICE's
-statement is found exactly once; otherwise the start log says `NOT applied ... (register OFFICE-11)` and the editor
-starts unpatched. The script also writes the browsers' compressed copy `sdk-all.js.gz` again when it no longer matches.
+With the India region (en-IN), a date typed as numbers (22-12-26, 22/12/2026, 2026-12-22) gets the
+format `dd-mmm-yy` (22-Dec-26), and `dd-mmm-yy` is first in English (India)'s list of date formats. The region's
+short date stays dd-mm-yyyy (formula bar, TODAY(), built-in format 14).

@@ -228,13 +228,14 @@ saves and recovers stuck files.
 | Repair of unreadable sheet views | `sheetview_sanitize.py` |
 | Upgrade helper | `tools/refresh_editor_original.py` |
 | The opening and views, tried in the real editor | `integrations/onlyoffice/page_trial.py`, run by `.github/workflows/editor-page-trial.yml`; a file opened again (`tab`) and a lost line (`line`) only when started by hand |
-| Filters in sheet views, headings and renamed tables, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, `table_trial.py`, run by `.github/workflows/editor-filter-trial.yml` |
+| Filters in sheet views, headings and renamed tables, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, `table_trial.py`, `rules_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
-| Date-filter correction, India typed dates (dd-mmm-yy), row height of merged cells, the check of every sheet view, start clean, words of a filter, no redraw while loading, headings of a table, a renamed table | `integrations/onlyoffice/patch_sdkjs.py`, run before the editor starts |
+| Repairs and own rules in the spreadsheet script (OFFICE-2, 8, 11, 14 to 21) | patches to ONLYOFFICE's source in `integrations/onlyoffice/source/`; built files and `use.py`, run before the editor starts, in `integrations/onlyoffice/editor/`; register OFFICE-25 |
+| Which faults a release has, with and without ours | `integrations/onlyoffice/faults.py`, run by `.github/workflows/editor-source-trial.yml` |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-21 |
+| Upstream register | OFFICE-1 to OFFICE-21, OFFICE-25 |
 
 **Settings:**
 
@@ -248,7 +249,7 @@ saves and recovers stuck files.
 | Open dialog: files changed recently | 10, newest first; search windows 7 days, 30 days, this year, last year; up to 500 results each | `workspace.js` (fixed) |
 | Open dialog size | 87% of the width and height | `workspace.js` (fixed) |
 | Editor stop time | 5 minutes | stack |
-| Safety watch | every 5 minutes; a correction missing in the running editor is an alarm; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
+| Safety watch | every 5 minutes; writes down which build of the script runs; the image's own instead of ours is an alarm; disk alarm at 80 %; cache alarm at 2048 MB | `editor-safety.example.json` |
 | Cache expiry | ONLYOFFICE's own: folders older than one day, hourly | image default (not changed) |
 
 **The watch's exit codes:** 0 fine, 1 a check could not run, 2 an alarm. The watch never deletes a parked
