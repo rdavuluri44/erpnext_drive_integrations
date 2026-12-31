@@ -50,6 +50,10 @@ class InABrowser(shared.Browser):
     def test_chat_has_its_size_while_hidden_and_nobody_sees_or_reaches_it(self):
         page = self.open(front='')
         how = "(()=>{const f=document.querySelector('[name=place-holder-chat]'),r=f.getBoundingClientRect(),s=getComputedStyle(f);return[f.hidden,r.width>800&&r.height>500,s.visibility,document.elementFromPoint(600,400)===f];})()"
+        grab = "window.focus();document.getElementById('f').focus();"
+        self.chat.evaluate(grab)
+        page.wait_for_timeout(50)
+        self.assertNotEqual(page.evaluate('document.activeElement.name'), 'place-holder-chat', 'the hidden page cannot take the keyboard')
         self.assertEqual(page.evaluate(how), [True, True, 'hidden', False], 'Home')
         self.front(page, 'drive')
         self.assertEqual(page.evaluate(how), [True, True, 'hidden', False], 'another application')
@@ -59,7 +63,7 @@ class InABrowser(shared.Browser):
         self.assertFalse(page.locator('[name=place-holder-drive]').is_visible())
 
     def test_what_is_in_front_is_as_large_as_before_and_the_keys_of_the_desk_work(self):
-        page = self.open()
+        page = self.open(client=True)      # the Desk's keys are taken in the clients, not in a plain browser
         look = "(()=>{const b=e=>{const r=e.getBoundingClientRect();return[r.x,r.y,r.width,r.height];};return[b(document.querySelector('[name=place-holder-drive]')),b(document.getElementById('ph-frames')),b(document.getElementById('ph-top')),document.documentElement.scrollWidth,document.documentElement.scrollHeight];})()"
         seen = []
         for old in (False, True):
@@ -71,9 +75,11 @@ class InABrowser(shared.Browser):
                 self.run_on(page, 1000)
                 seen.append(page.evaluate(look))
             page.set_viewport_size({'width': 1280, 'height': 800})
+            self.run_on(page, 1000)
             page.keyboard.press('Alt+Space')
-            self.assertTrue(page.evaluate("document.getElementById('ph-commands').open"))
+            page.locator('#ph-commands').wait_for(state='visible')
             page.keyboard.press('Escape')
+            page.locator('#ph-commands').wait_for(state='hidden')
         self.assertEqual(seen[:5], seen[5:])
 
     def test_without_the_right_to_chat_there_is_no_frame(self):
@@ -165,8 +171,9 @@ class InABrowser(shared.Browser):
         self.assertEqual(page.locator('#ph-notice img').count(), 0)
 
     def test_the_keyboard_stays_where_it_is_and_reaches_the_buttons(self):
-        page = self.open(front='')
+        page = self.open(client=True, front='')
         page.keyboard.press('Alt+Space')
+        page.locator('#ph-commands').wait_for(state='visible')
         page.fill('#ph-cmd-find', 'half')
         self.chat_says(page, CALL)
         page.keyboard.type(' a word')

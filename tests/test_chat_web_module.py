@@ -107,7 +107,7 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
                      '.mx_IncomingCallToast_AvatarWithDetails>:last-child>:last-child'):
             self.assertIn(part, hidden)
         for stays in ('.mx_IncomingCallToast_buttons', '.mx_IncomingCallToast_actionButton'):
-            self.assertNotIn(stays, MODULE)
+            self.assertFalse([part for part in hidden if stays in part], stays)
         self.assertIn("if (cameraSeen.has(box)) continue;", MODULE, 'pressed once: what the person chooses afterwards stays')
         self.assertIn("if (box.checked) box.click();", MODULE)
 
