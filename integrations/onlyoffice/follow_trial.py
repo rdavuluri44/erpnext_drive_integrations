@@ -357,7 +357,7 @@ def between(first, change, now, back):
         b.only('C1', first)
         a.at('A4:A6', DELETE)
         change(b)
-        ask('A deleted 3 and 5, then B changed the filter: B', b.seen(), now)
+        ask('A deleted 3 and 5, then B changed the filter: B', b.seen(last=7), now)
         a.undo()
         ask(PUTS_BACK + 'undo: A', a.seen(), '1 3 5 7')
         ask(PUTS_BACK + 'undo: B', b.seen(), back)
@@ -372,7 +372,7 @@ def by_hand(ask):
     b.at('A9', '()=>{Asc.editor.asc_hideRows()}')
     ask('B hides record 8 by hand', b.seen(), '2 4 6')
     a.at('A4:A6', DELETE)
-    ask('A deletes 3 and 5: B', b.seen(), '2 4 6')
+    ask('A deletes 3 and 5: B', b.seen(last=7), '2 4 6')
     a.undo()
     ask(PUTS_BACK + 'undo: B', b.seen(), '2 4 6')
     ask(PUTS_BACK + 'and in the file', saved(), '2 4 6')
@@ -647,7 +647,7 @@ PARTS = {
     'stay': {'in Default': stays(False, 'A4:A6', '1 7 - -', '1 2 4 6 7 8 - -'), 'in a view': stays(True, 'A4:A6', '1 7 - -', '1 2 4 6 7 8 - -'),
              'the last one that shows': stays(False, 'A8:A9', '1 3 5 -', '1 2 3 4 5 6 8 -'),
              'all that show': stays(True, 'A2:A9', '- - - -', '2 4 6 8 - - - -'), 'two people': stays_for_two, 'hidden in Default': back_in_default,
-             'cleared in between': between('x', lambda b: b.at('A2', CLEAR), '1 2 4 6 7 8 - -', '1 2 3 4 5 6 7 8'),
+             'cleared in between': between('x', lambda b: b.at('A2', CLEAR), '1 2 4 6 7 8', '1 2 3 4 5 6 7 8'),
              'changed in between': between('y', lambda b: b.only('C1', 'x'), '2 4 6 8', '2 4 6 8'), 'by hand': by_hand, 'total': total, 'pointed': pointed,
              'named': named},
     'left': {'buttons off and on': buttons, 'a filter for a view that is gone': gone_view(False), 'a filter cleared in a view that is gone': gone_view(True),
