@@ -4133,7 +4133,8 @@ on the pinned image 26 November 2026).
   the heading or of the total.
 - **How:** `integrations/onlyoffice/source/46-heading-stays.patch` (`cell/model/UndoRedo.js`, one place): these two go along as well.
 - **The change record:** the same fields; only the numbers are other ones, in the case that was wrong. A page with the script of before reads it. What such a page sends itself is as wrong as before.
-- **Tests:** `copy_trial.py`, part `renamed`: a heading and a total, a row and a column, each in both orders; both pages, the table in the saved file. Part `renamed-old`: one page with the script of before.
+- **Tests:** `copy_trial.py`, part `renamed`: a heading and a total, a row and a column, each in both orders; both pages, the table in the saved file. Part `renamed-old`: one page with the script of before (`faults.py` takes the untouched image's).
+  Four more cases, written 31 December 2026 and not run yet: a column put in exactly at the heading; two tables side by side; both people looking at another sheet; undo as soon as the word is sent.
   Run 52988624927, 31 December 2026: on the untouched image the four cases where the word is sent last are wrong, the other four right; with the repair all eight are right, and
   both cases with an older page. With a row, the untouched image kept the old name Town, and the other person could not use the new one in a formula. The total stood right in the cells on both pages;
   only the table's own label in the file was missing (an empty one in the column to the left, when a column came in).

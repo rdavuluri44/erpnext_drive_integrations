@@ -4,7 +4,7 @@
     copy_trial.py PART     PART: copies (two people at the same moment), copies-undo (the own Undo with two people, only with our build),
                            typed (a formula typed while somebody else deletes the cells it looks at; ONLYOFFICE's own fault, not repaired by us),
                            renamed (a table's heading or total gets another word while somebody else puts a row or a column in before the table, OFFICE-36),
-                           renamed-old (the same, one page with the script of before, OLD_KIT), counted (two notes)
+                           renamed-old (the same, one page with the script of before: OLD_KIT, a folder with its two files), counted (two notes)
 
 A table "Data" of eight records, and formulas under it, outside its rows and columns, that use its name. After each step: what the formulas show for
 both, a formula typed newly, the range behind the table's name, where two comments stand, and the saved file.
@@ -45,25 +45,45 @@ NOTICE = "()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMess
 
 class Person(t.Person):
     """slow: this page's own wish to save waits on its way to the server."""
-    slow, held = False, ()
+    slow, held, sent = False, (), 0
 
     def line(self, page):
         server = page.connect_to_server()
-        server.on_message(page.send)
+
+        def heard(message):
+            if self.deaf and isinstance(message, str) and '"saveChanges"' in message:
+                self.late.append(lambda: page.send(message))
+            else:
+                page.send(message)
+        server.on_message(heard)
 
         def said(message):
+            self.sent += isinstance(message, str) and '"saveChanges"' in message
             if self.slow and isinstance(message, str) and '"isSaveLock"' in message:
                 self.held = [*self.held, lambda: server.send(message)]
             else:
                 server.send(message)
         page.on_message(said)
 
-    def arrive(self):
+    def arrive(self, wait=8000):
         self.slow, held, self.held = False, self.held, ()
         for say in held:
             say()
-        self.p.wait_for_timeout(8000)
+        self.p.wait_for_timeout(wait)
         return len(held)
+
+    def arrive_just_now(self):
+        """Back as soon as the change itself has left this page."""
+        before = self.sent
+        held = self.arrive(0)
+        for _ in range(200):
+            if self.sent > before:
+                break
+            self.p.wait_for_timeout(50)
+        return held > 0 and self.sent > before
+
+    def read(self, sheet, cells, how='GetValue'):
+        return self.f.evaluate("([n,c,h])=>{const s=Asc.editor.getJsApi().GetSheet(n);return c.map(c=>String(s.GetRange(c)[h]()))}", [sheet, list(cells), how])
 
     def shows(self, cells):
         return self.f.evaluate("(c)=>{const s=Asc.editor.getJsApi().GetActiveSheet();return c.map(c=>s.GetRange(c).GetValue()).join(' ')}", list(cells))
@@ -224,8 +244,9 @@ def headed(pushed):
     return steps
 
 
-def listed(spelled=None):
-    """A table with a free column and free rows before it, and a total row. spelled: what the file says about its heading row; nothing, as Excel does it."""
+def listed(spelled=None, beside=False, apart=False):
+    """A table with a free column and free rows before it, and a total row. spelled: what the file says about its heading row; nothing, as Excel does it.
+    beside: a second table, `Other`, begins in the very next column. apart: the formula stands on a sheet of its own, `Sums`."""
     book = openpyxl.Workbook()
     s = book.active
     s.title = 'Sheet'
@@ -237,7 +258,19 @@ def listed(spelled=None):
     table.autoFilter = AutoFilter(ref='B4:D12')
     table.tableColumns = [TableColumn(id=n + 1, name=name, **({} if n else {'totalsRowLabel': 'Total'})) for n, name in enumerate(rows[0])]
     s.add_table(table)
-    s['H20'] = '=COUNTA(Data[Town])'
+    if apart:
+        book.create_sheet('Sums')['A1'] = '=COUNTA(Data[Town])'
+    else:
+        s['H20'] = '=COUNTA(Data[Town])'
+    if beside:
+        for r, row in enumerate([['Nr', 'Word', 'Place']] + [[n, 'word%d' % n, 'place%d' % n] for n in range(1, 9)]):
+            for c, value in enumerate(row):
+                s.cell(r + 4, c + 5, value)
+        other = Table(displayName='Other', ref='E4:G12', headerRowCount=None)
+        other.autoFilter = AutoFilter(ref='E4:G12')
+        other.tableColumns = [TableColumn(id=n + 1, name=name) for n, name in enumerate(('Nr', 'Word', 'Place'))]
+        s.add_table(other)
+        s['H21'] = '=COUNTA(Other[Nr])'
     out = io.BytesIO()
     book.save(out)
     t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
@@ -284,6 +317,106 @@ def renamed(change, what, first, old=None):
     return steps
 
 
+COLUMN = '()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)}'
+
+
+def agreed(ask, a, b, tables, formulas, free):
+    """Both pages and the saved file: tables: name -> (range, headings); formulas: (sheet, cell) -> (text, what it shows); free: the sheet, a free cell and
+    the column that a formula typed now by A names."""
+    heads = {name: [f'{openpyxl.utils.get_column_letter(c)}{row}' for c in range(first, last + 1)]
+             for name, (ref, _) in tables.items() for first, row, last, _ in (openpyxl.utils.range_boundaries(ref),)}
+    for who, x in (('A', a), ('B', b)):
+        for name, (_, words) in tables.items():
+            ask(f'the headings of {name}: {who}', x.read('Sheet', heads[name]), words)
+        for (sheet, cell), right in formulas.items():
+            ask(f'the formula in {sheet}!{cell}: {who}', (x.read(sheet, [cell], 'GetFormula')[0], x.read(sheet, [cell])[0]), right)
+    sheet, cell, column = free
+    a.type(cell, f'=COUNTA(Data[{column}])+100')
+    a.p.wait_for_timeout(4000)
+    for who, x in (('A', a), ('B', b)):
+        ask(f'one typed now by A: {who}', x.read(sheet, [cell]), ['108'])
+    t.saved()
+    book = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))
+    for name, (ref, words) in tables.items():
+        one = book['Sheet'].tables[name]
+        ask(f'saved: the range of {name}', one.ref, ref)
+        ask(f'saved: the columns of {name}', [c.name for c in one.tableColumns], words)
+        ask(f'saved: the headings of {name} in the cells', [book['Sheet'][c].value for c in heads[name]], words)
+    texts = {**{at: text for at, (text, _) in formulas.items()}, (sheet, cell): f'=COUNTA(Data[{column}])+100'}
+    ask('saved: the formulas', [book[s][c].value for s, c in texts], list(texts.values()))
+
+
+def at_the_heading(ask):
+    """A puts a whole column in exactly where the heading stands, inside the table; B, who has not heard of it, gives that heading another word. (Not the
+    other way round: by the server's code, compareExcelBlock, a column cannot be put in over a cell that a colleague has locked.)"""
+    listed()
+    a, b = Person('A'), Person('B')
+    t.CLOSED.extend((a, b))
+    b.deaf = True
+    a.at('D1', COLUMN)
+    a.p.wait_for_timeout(3000)
+    ask('B has not heard of the column', b.read('Sheet', ['D4', 'E4']), ['Town', ''])
+    b.type('D4', 'City')
+    ask('it was on its way', b.hear() > 0, True)
+    b.p.wait_for_timeout(4000)
+    new = a.read('Sheet', ['D4'])[0]                          # the editor finds the name of the new column
+    ask('the new column has a name of its own', new not in ('', 'No', 'Name', 'Town', 'City'), True)
+    agreed(ask, a, b, {'Data': ('B4:E13', ['No', 'Name', new, 'City'])}, {('Sheet', 'I20'): ('=COUNTA(Data[City])', '8')}, ('Sheet', 'I25', 'City'))
+
+
+def side_by_side(ask):
+    """The first heading of the second table: one column to the left stands the last heading of the first one."""
+    listed(beside=True)
+    a, b = Person('A'), Person('B')
+    t.CLOSED.extend((a, b))
+    b.slow = True
+    b.type('E4', 'Key')
+    a.at('A1', COLUMN)
+    a.p.wait_for_timeout(6000)
+    ask('it was on its way', b.arrive() > 0, True)
+    agreed(ask, a, b, {'Data': ('C4:E13', ['No', 'Name', 'Town']), 'Other': ('F4:H12', ['Key', 'Word', 'Place'])},
+           {('Sheet', 'I20'): ('=COUNTA(Data[Town])', '8'), ('Sheet', 'I21'): ('=COUNTA(Other[Key])', '8')}, ('Sheet', 'I25', 'Town'))
+
+
+def not_open(ask):
+    """Both have gone to another sheet before the column and the word reach the other one."""
+    listed(apart=True)
+    a, b = Person('A'), Person('B')
+    t.CLOSED.extend((a, b))
+    b.slow = a.deaf = b.deaf = True
+    b.type('D4', 'City')
+    a.at('A1', COLUMN)
+    for x in (a, b):
+        x.p.bring_to_front()
+        x.js('()=>{Asc.editor.asc_showWorksheet(1)}')
+    ask('both look at the other sheet', [x.f.evaluate('()=>Asc.editor.getJsApi().GetActiveSheet().GetName()') for x in (a, b)], ['Sums', 'Sums'])
+    a.p.wait_for_timeout(3000)
+    ask('the column was on its way', b.hear() > 0, True)
+    ask('the word was on its way', b.arrive() > 0, True)
+    ask('and reaches A now', a.hear() > 0, True)
+    agreed(ask, a, b, {'Data': ('C4:E13', ['No', 'Name', 'City'])}, {('Sums', 'A1'): ('=COUNTA(Data[City])', '8')}, ('Sums', 'C5', 'City'))
+
+
+def undone_at_once(ask):
+    """B's word is sent after A's column has come in, and B takes it back at that moment. Made or refused, but the same everywhere."""
+    listed()
+    a, b = Person('A'), Person('B')
+    t.CLOSED.extend((a, b))
+    b.js(NOTICE, wait=200)
+    b.slow = True
+    b.type('D4', 'City')
+    a.at('A1', COLUMN)
+    a.p.wait_for_timeout(6000)
+    b.p.bring_to_front()
+    ask('the word has just left', b.arrive_just_now(), True)
+    b.undo()
+    b.p.wait_for_timeout(8000)
+    notice = b.f.evaluate('()=>NOTICE')
+    ask('NOTE the notice', notice, None)
+    name = 'City' if notice else 'Town'
+    agreed(ask, a, b, {'Data': ('C4:E13', ['No', 'Name', name])}, {('Sheet', 'I20'): (f'=COUNTA(Data[{name}])', '8')}, ('Sheet', 'I25', name))
+
+
 def counted(ask):
     """Does the heading count along where the file spells the heading row out (OFFICE-20)?"""
     for spelled in (None, 1):
@@ -317,8 +450,12 @@ def new_table(ask):
 
 
 t.PARTS.update({
-    'renamed': {f'a {change} gets another word, a {what} put in before the table, {words} first': renamed(change, what, first) for change in ('heading', 'total')
+    'renamed': {**{f'a {change} gets another word, a {what} put in before the table, {words} first': renamed(change, what, first) for change in ('heading', 'total')
                 for what in ('row', 'column') for first, words in ((what, 'the ' + what), ('word', 'the word'))},
+                'a heading gets another word, a column put in exactly there': at_the_heading,
+                'two tables side by side, a heading of the second gets another word, a column put in before both': side_by_side,
+                'a heading gets another word, a column put in before the table, both look at another sheet': not_open,
+                'a heading gets another word, a column put in before the table, undo as soon as the word is sent': undone_at_once},
     'renamed-old': {f'a heading gets another word, a {what} put in before the table and there first, {words}': renamed('heading', what, what, old)
                     for what in ('row', 'column') for old, words in (('A', 'the page that gets the word is on the script of before'),)},
     'counted': {'the heading row spelled out, or not': counted, 'a new table in the saved file': new_table},

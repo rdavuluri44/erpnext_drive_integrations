@@ -45,14 +45,14 @@ FAULTS = {
     'OFFICE-29': ('several views deleted at once: wrong ones go', ((FILTER, 'several'),), ()),
     'OFFICE-30': ('a drop-down list looks at the wrong cells after rows or columns were deleted', ((LOCK, 'sources'),), ()),
     'OFFICE-33': ("a copy of the workbook changes the real one's name of a table", ((COPY, 'copies'), (COPY, 'copies-undo')), ()),
-    'OFFICE-36': ('a heading gets another word while a column comes in before the table: the next column gets it', ((COPY, 'renamed'),), ()),
+    'OFFICE-36': ('a heading gets another word while a column comes in before the table: the next column gets it', ((COPY, 'renamed'), (COPY, 'renamed-old')), ()),
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 9, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
          (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 38, (LOCK, 'asked'): 28, (LOCK, 'sources'): 42,
-         (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 8}
+         (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 12, (COPY, 'renamed-old'): 2}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
 BARE = (FOLLOW, UNDO, LOCK, COPY)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
@@ -136,7 +136,7 @@ def closing(lines, part, code):
 
 
 def published(image):
-    """The image's own two files in a folder: undo_trial.py gives them to the one person whose tab is older than the server."""
+    """The image's own two files in a folder: two trials give them to the one person whose tab is older than the server."""
     folder = Path('out/published').resolve()
     folder.mkdir(parents=True, exist_ok=True)
     made = docker('create', image)
@@ -148,7 +148,8 @@ def published(image):
 
 def answers(script, part, image):
     given = [part] + (['ours'] if script == FOLLOW else [])
-    environ = {**os.environ, **({'PUBLISHED_SCRIPT': published(image)} if (script, part) == (UNDO, 'more') else {})}
+    older = {(UNDO, 'more'): 'PUBLISHED_SCRIPT', (COPY, 'renamed-old'): 'OLD_KIT'}.get((script, part))
+    environ = {**os.environ, **({older: published(image)} if older else {})}
     run = subprocess.Popen([sys.executable, '-u', str(HERE / script), *given], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environ, text=True, encoding='utf-8', errors='replace')
     lines = []
     for line in run.stdout:

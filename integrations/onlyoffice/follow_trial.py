@@ -109,7 +109,8 @@ class Person:
             def give(route):
                 name = route.request.url.split('?')[0].rsplit('/', 1)[1]
                 self.given.append(name)
-                route.fulfill(body=lzma.decompress((Path(kit) / (name + '.xz')).read_bytes()), content_type='application/javascript')
+                plain = Path(kit) / name                   # as taken from an image, or packed as we ship it
+                route.fulfill(body=plain.read_bytes() if plain.is_file() else lzma.decompress((Path(kit) / (name + '.xz')).read_bytes()), content_type='application/javascript')
             p.route(re.compile(r'/sdkjs/cell/sdk-all(-min)?\.js(\?|$)'), give)
         self.deaf, self.late = False, []                  # deaf: what the others change waits
         p.route_web_socket(re.compile('.*'), self.line)
