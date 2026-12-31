@@ -1225,6 +1225,9 @@ class Run:
                         'grep thinclient-kiosk || true')
                 self.note('restart asked while stopping: '
                           + self.sh('systemctl is-active thinclient-kiosk || true').strip()[-40:])
+            self.note('while it stops: ' + ' | '.join(self.sh(
+                'systemctl show -p ActiveState -p SubState -p MainPID thinclient-kiosk; pgrep -a sway | head -3; '
+                'ls /run/thinclient-sway 2>&1 | head -3').strip().splitlines()))
             self.give_back_covered(other['name'], label)
             self.pc('slowstop', '0')
             for _ in range(60):
