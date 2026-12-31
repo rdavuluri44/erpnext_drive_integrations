@@ -2,11 +2,14 @@
 """Undo asks for the locks of an ordinary step (P61, OFFICE-24). Two people, made-up workbooks, on GitHub only (`editor-source-trial.yml`).
 
     lock_trial.py locks     one takes a step back while the other's step is on its way: nothing is lost, both pages and the file are the same
+    lock_trial.py asked     two requests at the same moment, words far from the rows, links, charts, late answers, a lost line, drop-down lists
+    lock_trial.py fault     the server never hears of the undo's request: the named cases must go wrong, or this trial would not see a missing lock
     lock_trial.py count     how often is an undo refused, and how long does it take, while a colleague types in the same table? It tells, and judges nothing
 
 Whatever was refused is done again when everything has arrived, as a person would.
 """
 import io
+import json
 import random
 import re
 import subprocess
@@ -30,10 +33,17 @@ RULES = """()=>[0,1].map(i=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.w
     return String(r.asc_getLocation()[1])+' '+(s?s.asc_getCFVOs().map(v=>String(v.asc_getVal())).join():String(r.asc_getValue1()))}).sort())"""
 
 
+LISTS = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f;try{f=s.GetRange('F'+r).GetValidation().GetFormula1()}catch(e){}
+    if(f)o.push(r+' '+f)}return o}"""
+BLIND = False                                             # the fault: see `fault`
+
+
 class Person(U.Person):
-    """`deaf`: what the others change waits on its way to this page; `slow`: this page's own wish to save waits on its way to the server."""
+    """`deaf`: what the others change waits on its way to this page; `slow`: this page's own wish to save waits on its way to the server;
+    `asking`: so do its requests for locks."""
     def __init__(self, who):
         self.deaf, self.late, self.slow, self.held, self.locks = False, [], False, [], 0
+        self.asking, self.wishes, self.blind, self.blocks, self.user, self.ends = False, [], False, set(), None, None
         person = self
 
         class Line:                                       # the line is ours before the page opens
@@ -48,8 +58,12 @@ class Person(U.Person):
 
     def line(self, page):
         server = page.connect_to_server()
+        self.ends = page, server
 
         def heard(message):
+            if isinstance(message, str) and '"getLock"' in message and not self.user:
+                locks = json.loads(message[message.index('['):])[1].get('locks') or {}
+                self.user = next((x['user'] for x in locks.values() if x and x['block']['guid'] in self.blocks), None)
             if self.deaf and isinstance(message, str) and '"saveChanges"' in message:
                 self.late.append(lambda: page.send(message))
             else:
@@ -59,6 +73,16 @@ class Person(U.Person):
             if isinstance(message, str):
                 self.locks += '"getLock"' in message
                 super(Person, self).note(message)
+                if '"getLock"' in message:
+                    blocks = json.loads(message[message.index('['):])[1]['block']
+                    self.blocks |= {x['guid'] for x in blocks}
+                    if self.blind:                        # granted at once, and the server never hears of it
+                        locks = {x['guid']: {'time': 1, 'user': self.user, 'block': x} for x in blocks}
+                        page.send('42' + json.dumps(['message', {'type': 'getLock', 'locks': locks}]))
+                        return
+                    if self.asking:
+                        self.wishes.append(lambda: server.send(message))
+                        return
             if self.slow and isinstance(message, str) and '"isSaveLock"' in message:
                 self.held.append(lambda: server.send(message))
             else:
@@ -77,6 +101,35 @@ class Person(U.Person):
             go()
         self.p.wait_for_timeout(7000)
         return len(waited)
+
+    def undo(self):
+        if BLIND and not self.user:
+            raise RuntimeError('the name of this person at the server is not known')
+        self.blind = BLIND
+        super().undo()
+        self.p.wait_for_timeout(300)
+        self.blind = False
+
+    def ask(self):
+        """Its requests for locks go on to the server."""
+        self.asking, waited, self.wishes = False, self.wishes, []
+        for go in waited:
+            go()
+        self.p.wait_for_timeout(400)
+        return len(waited)
+
+    def cut(self):
+        """The line is lost, with the request on it."""
+        self.asking, self.wishes = False, []
+        for end in self.ends:
+            end.close()
+
+    def linked(self, where):
+        self.go(where)
+        return self.js('()=>!!Asc.editor.asc_getCellInfo().asc_getHyperlink()')
+
+    def drawings(self):
+        return self.js('()=>Asc.editor.getJsApi().GetActiveSheet().GetAllDrawings().length')
 
     def grid(self):
         return [row[:6] for row in self.read()[0][:14]]
@@ -101,6 +154,11 @@ def book(kind):
     else:                                                 # rules, a validation and a name that look at other cells, one from another sheet
         for r in range(1, 29):
             a.append(['%s%d' % (c, r) for c in 'abcdef'])
+        if kind in ('list', 'lists'):
+            a.add_data_validation(DataValidation(type='list', formula1='$C$5', sqref='F10:F14' + (' F17' if kind == 'lists' else '')))
+            out = io.BytesIO()
+            b.save(out)
+            return U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
         a['C5'], blue = 'go', PatternFill(bgColor='99CCFF', fill_type='solid')
         b.defined_names['Limit'] = DefinedName('Limit', attr_text='Sheet1!$C$5')
         for where, text in (('F20', '$C$5="go"'), ('F25', 'SUM($C$5:$C$8)>0'), ('F26', 'Limit="go"'), ('B15:B18', '$C15="go"'), ('F12', '$C$13="go"')):
@@ -202,6 +260,203 @@ def looked_at(kind, where, code, alone=False):
     return steps
 
 
+def goes_on(who, other, ask, where='E2'):
+    """Nobody is stuck: a word of the one arrives at the other."""
+    who.type(where, 'more')
+    who.p.wait_for_timeout(6000)
+    column, row = ord(where[0]) - 65, int(where[1:]) - 1
+    ask('a word of %s after it' % who.who, [p.read()[0][row][column] for p in (who, other)], ['more', 'more'])
+
+
+def together(kind, first):
+    """Both ask before the server has heard of either. It gives both their locks; only the one that came first may go on."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        shift = lambda: a.call('A4:C4', U.insert('down'))
+        if kind == 'two steps':
+            acts = {'A': shift, 'B': lambda: b.call('3:4', U.delete('delrow'))}
+            right = {'A': '1 2 - 3 4 5 6 7 8', 'B': '1 4 5 6 7 8'}
+        elif kind == 'an undo and a step':
+            b.call('6:7', U.insert('insrow'))
+            b.p.wait_for_timeout(5000)
+            acts, right = {'A': shift, 'B': b.undo}, {'A': '1 2 - 3 4 - - 5 6 7 8', 'B': '1 2 3 4 5 6 7 8'}
+        else:
+            a.call('4:4', U.insert('insrow'))
+            a.p.wait_for_timeout(5000)
+            b.call('8:8', U.insert('insrow'))
+            b.p.wait_for_timeout(5000)
+            acts, right = {'A': a.undo, 'B': b.undo}, {'A': '1 2 3 4 5 - 6 7 8', 'B': '1 2 - 3 4 5 6 7 8'}
+        both = {'A': a, 'B': b}
+        a.asking = b.asking = True
+        for who in 'AB':
+            acts[who]()
+        a.p.wait_for_timeout(500)
+        second = 'B' if first == 'A' else 'A'
+        ask('both have asked', [both[who].ask() > 0 for who in (first, second)], [True, True])
+        a.p.wait_for_timeout(6000)
+        for who in (a, b):
+            who.agree()
+            ask('only %s went on: %s' % (first, who.who), who.grid(), records(right[first]))
+        goes_on(both[second], both[first], ask)
+        goes_on(both[first], both[second], ask, 'F2')
+        people.close(ask)
+    return steps
+
+
+def far(where, code, word, at):
+    """A word that is not sent yet goes along with rows or columns that an undo puts in or takes out."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        before = b.grid()
+        b.call(where, code)
+        b.p.wait_for_timeout(5000)
+        a.slow = True
+        a.type(word, 'word')
+        a.p.wait_for_timeout(1500)
+        b.undo()
+        b.p.wait_for_timeout(5000)
+        ask('taken back', (b.grid(), b.told()), (before, []))
+        ask('the word was waiting', a.through() > 0, True)
+        for who in (a, b):
+            ask('the word: ' + who.who, ['%s%d' % (chr(65 + c), r + 1) for r, row in enumerate(who.read()[0]) for c, x in enumerate(row) if x == 'word'], [at])
+        people.close(ask)
+    return steps
+
+
+def linked(word):
+    """B takes a link back while a word of A is on its way: into the same cell, or into another."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        b.link('D3')
+        b.p.wait_for_timeout(5000)
+        ask('a link', [p.linked('D3') for p in (a, b)], [True, True])
+        b.told()
+        a.slow = True
+        a.type(word, 'word')
+        a.p.wait_for_timeout(1500)
+        b.undo()
+        b.p.wait_for_timeout(5000)
+        ask('B is told', b.told(), [U.PLAIN] if word == 'D3' else [])
+        a.through()
+        ask('the link', [p.linked('D3') for p in (a, b)], [word == 'D3'] * 2)
+        ask('the word', [p.read()[0][int(word[1:]) - 1][3] for p in (a, b)], ['word'] * 2)
+        people.close(ask)
+    return steps
+
+
+def chart(people, ask, tell):
+    book('plain')
+    a, b = people(), people('B')
+    b.go('A1:A9')
+    b.js('()=>{Asc.editor.asc_addChartDrawingObject(Asc.editor.asc_getChartSettings())}')
+    b.p.wait_for_timeout(6000)
+    ask('a chart', [p.drawings() for p in (a, b)], [1, 1])
+    b.told()
+    a.slow = True
+    a.type('E3', 'word')
+    b.go('A1')
+    b.undo()
+    b.p.wait_for_timeout(6000)
+    ask('taken back', (b.drawings(), b.told()), (0, []))
+    a.through()
+    ask('gone, the word is there', [(p.drawings(), p.read()[0][2][4]) for p in (a, b)], [(0, 'word')] * 2)
+    people.close(ask)
+
+
+def waits(how):
+    """The answer comes after three seconds; a colleague's word comes in before it; or the line is lost."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        b.call('6:7', U.insert('insrow'))
+        b.p.wait_for_timeout(5000)
+        b.told()
+        b.asking = True
+        b.undo()
+        if how == 'a word':
+            a.type('E2', 'word')
+        b.p.wait_for_timeout(1000 if how == 'line' else 3000)
+        ask('nothing before the answer', b.grid()[5][0], '')
+        if how == 'line':
+            b.cut()
+            b.p.wait_for_timeout(25000)
+        else:
+            b.ask()
+            b.p.wait_for_timeout(5000)
+        refused = how != 'late'
+        ask('B is told', b.told(), [U.PLAIN] if refused else [])
+        ask('the rows', b.grid()[5][0], '' if refused else '5')
+        goes_on(b, a, ask, 'F2')
+        goes_on(a, b, ask, 'F3')
+        if refused:
+            b.undo()
+            b.undo()
+            b.p.wait_for_timeout(6000)
+            ask('taken back in the end', [p.grid()[5][0] for p in (a, b)], ['5', '5'])
+        people.close(ask)
+        ask('in the file', in_file()[2][5], 'more')
+    return steps
+
+
+def listed(where, code, kind='list', other=None):
+    """A drop-down list goes along with the rows, its source as well; after the undo all is as before. `other`: what A does in between."""
+    def steps(people, ask, tell):
+        book(kind)
+        a, b = people(), people('B')
+
+        def state():
+            return [(p.grid(), p.js(LISTS)) for p in (a, b)]
+        before = state()
+        ask('the lists of the file', before[0][1], ['%d $C$5' % r for r in (*range(10, 15), *([17] if kind == 'lists' else []))])
+        b.call(where, code)
+        b.p.wait_for_timeout(5000)
+        if other:
+            a.call(*other)
+            a.p.wait_for_timeout(5000)
+        after = state()
+        ask('something has changed', after != before, True)
+        ask('both see the same', after[0], after[1])
+        b.told()
+        b.undo()
+        b.p.wait_for_timeout(5000)
+        now, notice = state(), b.told()
+        ask('both see the same after the undo', now[0], now[1])
+        if notice:
+            tell('refused %s' % b.said[-1:])
+            ask('refused: nothing has changed', now, after)
+        elif not other:
+            ask('all as before', now, before)
+        elif other[0] == '2:2':                           # the colleague's row above everything stays
+            ask('the lists, one row lower', now[0][1], ['%d $C$6' % r for r in range(11, 16)])
+        people.close(ask)
+    return steps
+
+
+def the_asked():
+    for kind in ('two steps', 'an undo and a step', 'two undos'):
+        for first in 'AB':
+            yield 'asked at the same moment, %s: %s first' % (kind, first), together(kind, first)
+    yield 'a word far below, two rows taken back', far('6:7', U.insert('insrow'), 'E25', 'E23')
+    yield 'a word far below, two deleted rows come back', far('6:7', U.delete('delrow'), 'E25', 'E27')
+    yield 'a word beside, two columns taken back', far('B:C', U.insert('inscol'), 'F20', 'D20')
+    yield 'a link taken back, a word on its way into the same cell', linked('D3')
+    yield 'a link taken back, a word on its way elsewhere', linked('D9')
+    yield 'a chart taken back', chart
+    yield 'the answer comes after three seconds', waits('late')
+    yield 'a word comes in before the answer', waits('a word')
+    yield 'the line is lost before the answer', waits('line')
+    put_in, gone = U.insert('insrow'), U.delete('delrow')
+    for what, where, code in (('rows above it put in', '2:3', put_in), ('rows above it deleted', '2:3', gone), ('rows below it put in', '20:21', put_in), ('a row inside it put in', '12:12', put_in),
+                              ('its end deleted', '13:16', gone), ('all of it deleted', '9:16', gone)):
+        yield 'a drop-down list, ' + what, listed(where, code)
+    yield 'a drop-down list in two places, one of them deleted', listed('16:18', gone, 'lists')
+    yield 'a drop-down list, a row inside it, a row of the other above', listed('12:12', put_in, other=('2:2', put_in))
+    yield 'a drop-down list, a row inside it, deleted by the other with those beside it', listed('12:12', put_in, other=('11:13', gone))
+
+
 def alone(people, ask, tell):
     """One person in the file: nobody is asked for anything."""
     book('table')
@@ -249,9 +504,19 @@ def the_cases():
     yield 'rules look at moved cells, one person, undone and redone', looked_at('two sheets', '12:12', U.delete('delrow'), alone=True)
 
 
-def locks():
+def fault():
+    """Without the undo's request at the server the colleague's step is let through. Where the colleague was first, the page knows the lock already."""
+    global BLIND
+    BLIND = True
+    named = ['two rows taken back, a row above: table, B first, 1', 'two rows taken back, a row above: plain, B first, 1', 'two deleted rows come back, a row above: plain, B first']
+    chosen = [(name, steps) for name, steps in the_cases() if name in named]
+    red = locks(chosen)
+    return ['the trial does not see it: ' + name for name in named if name not in red]
+
+
+def locks(cases=None):
     bad = []
-    for name, steps in the_cases():
+    for name, steps in cases or the_cases():
         wrong, told, there = [], [], []
 
         def ask(what, got, right):
@@ -322,10 +587,10 @@ def count():
 if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), U.Host).serve_forever, daemon=True).start()
     BROWSER = sync_playwright().start().chromium.launch()
-    failed = {'locks': locks, 'count': count}[sys.argv[1]]()
+    failed = {'locks': locks, 'asked': lambda: locks(the_asked()), 'fault': fault, 'count': count}[sys.argv[1]]()
     BROWSER.close()
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
-    if b'changesError' in log:
+    if b'changesError' in log and not BLIND:
         failed.append("the server's log has a changesError")
     failed += U.refused_so_far()
     says = (['wrong: ' + '; '.join(failed)] if failed else []) + (['not known: ' + '; '.join(U.UNKNOWN)] if U.UNKNOWN else [])

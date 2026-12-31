@@ -159,6 +159,11 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(faults.read(['WRONG one\n', '      {}\n', 'ok    one\n']), {'one': 'WRONG'})
         self.assertEqual(faults.read([*self.broke('Timeout'), 'ok    one\n']), {'one': 'broke'})
 
+    def test_a_refusal_is_named_and_is_no_fault(self):
+        said = faults.read(['ok    one\n', "      refused ['no lock']\n", 'ok    two\n', "      B: refused ['no lock']; A: done\n"])
+        self.assertEqual(said, {'one': 'refused', 'two': 'ok'})
+        self.assertEqual(faults.unnamed([{'side': 'ours', 'said': {'x y': {'cases': said, 'end': 'all right'}}}]), [])
+
     def test_the_editors_own_error_is_the_fault_and_not_a_broken_trial(self):
         place = '(http://localhost:8080/1/sdkjs/cell/sdk-all.js:1:2)'
         self.assertEqual(faults.read(self.broke(f'Error: Page.evaluate: TypeError: x is null\n    at y {place}\n    at eval (<anonymous>:1:1)')), {'one': 'WRONG'})
