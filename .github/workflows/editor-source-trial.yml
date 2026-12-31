@@ -4,7 +4,7 @@ name: Editor source trial
 on:
   workflow_dispatch:
   push:
-    branches: ['p61/editor-patch-c-lists-run5', 'p61/editor-patch-a', 'p61/editor-patch-joined', 'p198/**', main]
+    branches: ['p61/editor-patch-c-lists-run5, p61/editor-patch-c-lists-run6', 'p61/editor-patch-a', 'p61/editor-patch-joined', 'p198/**', main]
     paths: &paths ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/*.py', 'integrations/onlyoffice/model_trial/**', 'integrations/onlyoffice/failed_lists_trial.json', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/filter-view-check.json', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json']
   pull_request:
     paths: *paths
@@ -151,7 +151,7 @@ jobs:
             undo[0-9]) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py random "${PART#undo}" 15 ;;
             lock-count) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py count ;;             # it tells, and is read by a person
             lock-fault) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py fault ;;
-            rule-faults) $FAULTS start image-bare; $PY $IN/rule_faults_trial.py page ;;             # it tells, and is read by a person
+            rule-faults) $FAULTS start image-bare; $PY $IN/hidden_rows_trial.py page ;;             # it tells, and is read by a person
             fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
             *) $FAULTS try "$WAY" ${PART//+/ } ;;
           esac
