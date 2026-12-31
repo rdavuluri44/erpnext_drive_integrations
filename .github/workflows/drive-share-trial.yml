@@ -1,0 +1,36 @@
+# Trial of "Drive's page sends a sharing when the file is ready": the Drive release we pin, on 127.0.0.1 of the runner, with generated
+# people and files, on its page in a browser. Read-only, nothing private, no server of ours.
+name: Drive share trial
+on:
+  workflow_dispatch:
+  push:
+    branches: ['p198/**', main]
+    paths: &paths ['integrations/drive/share_trial.py', 'integrations/drive/links_trial.py', 'integrations/drive/workspace.js', 'integrations/file-archive/drive_trial.py', 'deployment/stacks/drive.compose.json', '.github/workflows/drive-share-trial.yml']
+  pull_request:
+    paths: *paths
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  share:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Drive (the version we pin), its checksum checked
+        run: |
+          grep -q '"9.0.0-rc.3"' deployment/upstream-watch.json   # another version there: change it here too
+          curl -fsSL -o "$RUNNER_TEMP/ocis" https://github.com/owncloud/ocis/releases/download/v9.0.0-rc.3/ocis-9.0.0-rc.3-linux-amd64
+          echo "439fb06befcea7c8af2114ab556c0a245fbef510a5904e5fea7a902504b62d6b  $RUNNER_TEMP/ocis" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/ocis"
+      - name: A browser
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - run: |
+          "$RUNNER_TEMP/page/bin/python" -u integrations/drive/share_trial.py "$RUNNER_TEMP/ocis"
