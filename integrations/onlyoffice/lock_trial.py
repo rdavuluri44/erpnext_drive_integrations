@@ -3,6 +3,7 @@
 
     lock_trial.py locks     one takes a step back while the other's step is on its way: nothing is lost, both pages and the file are the same
     lock_trial.py asked     two requests at the same moment, words far from the rows, links, charts, late answers, a lost line, drop-down lists
+    lock_trial.py sources   a drop-down list goes on looking at the cells it was made for (OFFICE-30)
     lock_trial.py fault     the server never hears of the undo's request: the named cases must go wrong, or this trial would not see a missing lock
     lock_trial.py count     how often is an undo refused, and how long does it take, while a colleague types in the same table? It tells, and judges nothing
 
@@ -35,6 +36,8 @@ RULES = """()=>[0,1].map(i=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.w
 
 LISTS = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(let r=1;r<=34;r++){let f;try{f=s.GetRange('F'+r).GetValidation().GetFormula1()}catch(e){}
     if(f)o.push(r+' '+f)}return o}"""
+SOURCES = """()=>{const s=Asc.editor.getJsApi().GetSheets()[0],o=[];for(const c of 'DEFGH')for(let r=1;r<=20;r++){let f;try{f=s.GetRange(c+r).GetValidation().GetFormula1()}catch(e){}
+    if(f)o.push(c+r+' '+f)}return o}"""
 BLIND = False                                             # the fault: see `fault`
 
 
@@ -115,7 +118,7 @@ class Person(U.Person):
         self.asking, waited, self.wishes = False, self.wishes, []
         for go in waited:
             go()
-        self.p.wait_for_timeout(400)
+        self.p.wait_for_timeout(20)                       # short: the next one's request has to be there before this one's step is saved
         return len(waited)
 
     def cut(self):
@@ -367,7 +370,7 @@ def chart(people, ask, tell):
 
 
 def waits(how):
-    """The answer comes after three seconds; a colleague's word comes in before it; or the line is lost."""
+    """The answer comes after 1.5 seconds, or after 5 when the undo has given up; a colleague's word comes in before it; or the line is lost."""
     def steps(people, ask, tell):
         book('plain')
         a, b = people(), people('B')
@@ -378,7 +381,7 @@ def waits(how):
         b.undo()
         if how == 'a word':
             a.type('E2', 'word')
-        b.p.wait_for_timeout(1000 if how == 'line' else 3000)
+        b.p.wait_for_timeout({'line': 1000, 'too late': 5000}.get(how, 1500))
         ask('nothing before the answer', b.grid()[5][0], '')
         if how == 'line':
             b.cut()
@@ -391,7 +394,9 @@ def waits(how):
         ask('the rows', b.grid()[5][0], '' if refused else '5')
         goes_on(b, a, ask, 'F2')
         goes_on(a, b, ask, 'F3')
-        if refused:
+        if how == 'too late':                             # the lock that came after all has gone back
+            goes_on(a, b, ask, 'A6')
+        elif refused:
             b.undo()
             b.undo()
             b.p.wait_for_timeout(6000)
@@ -399,6 +404,57 @@ def waits(how):
         people.close(ask)
         ask('in the file', in_file()[2][5], 'more')
     return steps
+
+
+def typed(first):
+    """Both start to type in the same cell. One keeps the text; the other's editor closes."""
+    def steps(people, ask, tell):
+        book('plain')
+        a, b = people(), people('B')
+        both = {'A': a, 'B': b}
+        for who in both.values():
+            who.go('E2')
+            who.asking = True
+            who.p.keyboard.type(who.who.lower())
+        second = 'B' if first == 'A' else 'A'
+        ask('both have asked', [both[who].ask() > 0 for who in (first, second)], [True, True])
+        a.p.wait_for_timeout(2000)
+        for who in (second, first):
+            both[who].p.keyboard.press('Enter')
+        a.p.wait_for_timeout(6000)
+        ask('the text of the first', [who.grid()[1][4] for who in (a, b)], [first.lower()] * 2)
+        goes_on(both[second], both[first], ask, 'F2')
+        people.close(ask)
+        ask('in the file', in_file()[1][4], first.lower())
+    return steps
+
+
+def three(people, ask, tell):
+    """B comes second and presses again before its lock has gone back; the third one is not held up for long."""
+    book('plain')
+    a, b, c = people(), people('B'), people('C')
+    a.asking = b.asking = a.slow = b.slow = True
+    a.call('3:3', U.delete('delrow'))
+    b.call('3:4', U.delete('delrow'))
+    a.p.wait_for_timeout(500)
+    ask('both have asked', [a.ask() > 0, b.ask() > 0], [True, True])
+    b.p.wait_for_timeout(1500)
+    b.agree()
+    b.call('3:4', U.delete('delrow'))
+    b.p.wait_for_timeout(4000)
+    b.agree()
+    ask('B has done nothing', b.grid(), records('1 2 3 4 5 6 7 8'))
+    a.through()
+    for who in (a, b, c):
+        ask('only A went on: ' + who.who, who.grid(), records('1 3 4 5 6 7 8'))
+    goes_on(c, a, ask, 'E9')
+    b.through()
+    goes_on(c, b, ask, 'E3')
+    b.call('3:4', U.delete('delrow'))
+    b.p.wait_for_timeout(6000)
+    for who in (a, b, c):
+        ask('B later: ' + who.who, [row[0] for row in who.grid()[:6]], ['No', '1', '5', '6', '7', '8'])
+    people.close(ask)
 
 
 def listed(where, code, kind='list', other=None):
@@ -435,6 +491,82 @@ def listed(where, code, kind='list', other=None):
     return steps
 
 
+def sourced(text, wanted, moves, both):
+    """`text`: what the list in F10:F14 looks at; `wanted`: its first and last cell and the text after all `moves`. Then undo, and with one person redo; with two the file, opened again."""
+    def lists(first, last, text):
+        return ['%s%d %s' % (first[0], r, text) for r in range(int(first[1:]), int(last[1:]) + 1)]
+
+    def steps(people, ask, tell):
+        b = openpyxl.Workbook()
+        a, other = b.active, b.create_sheet('Sheet2')
+        a.title = 'Sheet1'
+        for sheet in (a, other):
+            for r in range(1, 21):
+                sheet.append(['%s%d' % (c, r) for c in 'abcdef'])
+        b.defined_names['Places'] = DefinedName('Places', attr_text='Sheet1!$C$5:$C$8')
+        a.add_data_validation(DataValidation(type='list', formula1=text, sqref='F10:F14'))
+        out = io.BytesIO()
+        b.save(out)
+        U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
+        all_ = [people()] + ([people('B')] if both else [])
+        last, before, after = all_[-1], lists('F10', 'F14', text), lists(*wanted)
+
+        def look(what, right):
+            for p in all_:
+                ask('%s: %s' % (what, p.who), p.js(SOURCES), right)
+
+        def move():
+            for where, code, sheet in moves:
+                last.call(where, code, sheet)
+                last.p.wait_for_timeout(4000)
+        look('at first', before)
+        move()
+        look('moved', after)
+        last.told()
+        for _ in moves:
+            last.undo()
+            last.p.wait_for_timeout(4000)
+        ask('no refusal', last.told(), [])
+        look('taken back', before)
+        if not both:
+            for _ in moves:
+                last.js('()=>{Asc.editor.asc_Redo()}')
+                last.p.wait_for_timeout(1500)
+            look('redone', after)
+            return people.close(ask)
+        move()
+        look('moved again', after)
+        people.close(ask)
+        in_file()
+        sheet = openpyxl.load_workbook(io.BytesIO(U.FILE['saved'])).worksheets[0]
+        ask('in the file', [(str(v.sqref), v.formula1.lstrip('=')) for v in sheet.data_validations.dataValidation], [(wanted[0] + ':' + wanted[1], wanted[2])])
+        U.FILE.update(data=U.FILE['saved'], version=U.FILE['version'] + 1, saved=None)
+        again = people()
+        ask('opened again', again.js(SOURCES), after)
+        again.call('1:1', U.insert('insrow'))
+        again.p.wait_for_timeout(3000)
+        again.undo()
+        again.p.wait_for_timeout(3000)
+        ask('opened again, a row put in and taken back', again.js(SOURCES), after)
+        people.close(ask)
+    return steps
+
+
+def the_sources():
+    source, put_in, gone = '$C$5:$C$8', U.insert('insrow'), U.delete('delrow')
+    for both in (False, True):
+        for what, text, wanted, moves in (
+                ('rows deleted', source, ('F8', 'F12', '$C$3:$C$6'), (('2:3', gone, 0),)),
+                ('rows put in', source, ('F12', 'F16', '$C$7:$C$10'), (('2:3', put_in, 0),)),
+                ('rows deleted, then a row put in', source, ('F9', 'F13', '$C$4:$C$7'), (('2:3', gone, 0), ('1:1', put_in, 0))),
+                ('a column deleted', source, ('E10', 'E14', '$B$5:$B$8'), (('A:A', U.delete('delcol'), 0),)),
+                ('a column put in', source, ('G10', 'G14', '$D$5:$D$8'), (('A:A', U.insert('inscol'), 0),)),
+                ('all it looks at deleted', source, ('F6', 'F10', '#REF!'), (('5:8', gone, 0),)),
+                ('it looks at another sheet, rows deleted here and there', 'Sheet2!' + source, ('F9', 'F13', 'Sheet2!$C$4:$C$7'), (('2:2', gone, 0), ('2:2', gone, 1))),
+                ('it looks at a name', 'Places', ('F8', 'F12', 'Places'), (('2:3', gone, 0),))):
+            yield 'a list and its source, %s: %s' % (what, 'two people' if both else 'one person'), sourced(text, wanted, moves, both)
+
+
 def the_asked():
     for kind in ('two steps', 'an undo and a step', 'two undos'):
         for first in 'AB':
@@ -445,7 +577,11 @@ def the_asked():
     yield 'a link taken back, a word on its way into the same cell', linked('D3')
     yield 'a link taken back, a word on its way elsewhere', linked('D9')
     yield 'a chart taken back', chart
-    yield 'the answer comes after three seconds', waits('late')
+    yield 'the answer comes after 1.5 seconds', waits('late')
+    yield 'the answer comes after 5 seconds', waits('too late')
+    for first in 'AB':
+        yield 'both type in one cell: %s first' % first, typed(first)
+    yield 'three people, the second presses again before its lock is back', three
     yield 'a word comes in before the answer', waits('a word')
     yield 'the line is lost before the answer', waits('line')
     put_in, gone = U.insert('insrow'), U.delete('delrow')
@@ -587,7 +723,7 @@ def count():
 if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), U.Host).serve_forever, daemon=True).start()
     BROWSER = sync_playwright().start().chromium.launch()
-    failed = {'locks': locks, 'asked': lambda: locks(the_asked()), 'fault': fault, 'count': count}[sys.argv[1]]()
+    failed = {'locks': locks, 'asked': lambda: locks(the_asked()), 'sources': lambda: locks(the_sources()), 'fault': fault, 'count': count}[sys.argv[1]]()
     BROWSER.close()
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
     if b'changesError' in log and not BLIND:

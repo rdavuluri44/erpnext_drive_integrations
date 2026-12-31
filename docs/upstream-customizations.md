@@ -3954,6 +3954,8 @@ on the pinned image 26 November 2026).
   a build that was never released; found by the trial).
 - **Two requests at the same moment:** ONLYOFFICE's server compares only the ids of locks, so it gives both people the same cells, for ordinary steps too. Its answer lists all locks of the file. Whoever finds another
   person's lock on the same place in it has come second and steps back; the first one never sees the second's. Changed in `cell/model/CollaborativeEditing.js` (`onCallbackAskLock`) and `common/docscoapi.js` (`_onGetLock`).
+  The second one's locks stay with it until its next save, but allow it nothing: a second try before that asks again (`isLockedByMe`). For that moment the first one can be refused on the same cells too, and when the
+  lock of a drawing goes back, the second one may briefly not see the first one's mark on it; its next request is still refused.
 - **A drop-down list (validation) that only went along with rows or columns** goes back with them, with its source. One of several ranges deleted whole is taken out of the list's cells also when the others stand still
   (`CDataValidation.prototype.shift`, a fault of theirs: the list then stood on cells it never had).
 - **The change record gets one optional property,** `isPutBack`, only in the record of rows or cells that an undo puts back. Filters use it to give each person's own answer for these rows (OFFICE-22).
@@ -3978,7 +3980,7 @@ on the pinned image 26 November 2026).
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
 - **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27),
-  `30-headings-stay` (OFFICE-20), `40-undo-own-step` (OFFICE-24), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+  `30-headings-stay` (OFFICE-20), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
   a revision without them, built without that patch, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
@@ -4056,6 +4058,19 @@ on the pinned image 26 November 2026).
 - **The change record:** the same bytes; a view that waits for its name is recorded with the name it was given. An older script would show two equal names (see above).
 - **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name); the report about the column without a filter is ready, not posted yet.
   **To retire:** yes, when a release passes the part `excel` by itself.
+
+### OFFICE-30 A drop-down list looks at the wrong cells after rows or columns were deleted (31 December 2026; re-apply)
+
+- **What and why:** a drop-down list whose choices stand in cells (`$C$5:$C$8`). Rows or columns above or left of it are deleted: the list moves with its cells, but its source keeps the old place, so it offers
+  other cells. With two people the wrong source is saved, and an undo of such a deletion could end with it. The editor says nothing.
+- **Cause (ONLYOFFICE's own):** before the rows are taken out, the list is replaced by a copy with other cells (`CDataValidations.change`). The formula of the copy is not parsed yet, so it does not listen when the
+  rows go. It starts to listen at its first use, too late.
+- **How:** `integrations/onlyoffice/source/42-lists-follow.patch` (`DataValidation.js`, `UndoRedo.js`, `History.js`). The copy listens at once and the one it replaces stops; a new list listens from the start. One person's undo
+  and redo put back the text of the source, also after `#REF!`. No change record gets other bytes.
+- **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
+- **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew.
+- **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, saved and opened again, on the untouched image and with ours.
+- **Upgrade:** **re-apply**; first run `sources` on the untouched new version. **To retire:** yes, when a release passes it by itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 

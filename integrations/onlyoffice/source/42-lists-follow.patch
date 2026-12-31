@@ -1,0 +1,122 @@
+diff --git a/cell/model/DataValidation.js b/cell/model/DataValidation.js
+index 1112950..98bf20b 100644
+--- a/cell/model/DataValidation.js
++++ b/cell/model/DataValidation.js
+@@ -281,6 +281,27 @@
+ 			this.formula2._init(ws, null, doNotBuildDependencies);
+ 		}
+ 	};
++	/**
++	 * Changed by Unformat, 2026-12-31: it is replaced or deleted, so its formulas do not go along with cells any more
++	 */
++	CDataValidation.prototype.stopListening = function () {
++		[this.formula1, this.formula2].forEach(function (formula) {
++			if (formula && formula._formula) {
++				formula._formula.removeDependencies();
++				formula._formula = null;
++			}
++		});
++	};
++	/**
++	 * Changed by Unformat, 2026-12-31: the formulas as they were at another moment. They go along with cells again when the undo is over
++	 */
++	CDataValidation.prototype.putTexts = function (other) {
++		this.stopListening();
++		if (this.formula1 && other.formula1)
++			this.formula1.text = other.formula1.text;
++		if (this.formula2 && other.formula2)
++			this.formula2.text = other.formula2.text;
++	};
+ 	CDataValidation.prototype._buildDependencies = function (ws, doNotBuildDependencies) {
+ 		if (this.formula1 && this.formula1._formula) {
+ 			this.formula1._formula.buildDependencies();
+@@ -1336,6 +1357,10 @@
+ 
+ 	CDataValidations.prototype.add = function (ws, val, addToHistory) {
+ 		this.elems.push(val);
++		// Changed by Unformat, 2026-12-31: its formulas go along at once, not only after their first use
++		if (ws.workbook && ws.workbook.getWorksheetById(ws.getId()) === ws) {
++			val._init(ws);
++		}
+ 		if (addToHistory) {
+ 			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationAdd, ws.getId(), null,
+ 				new AscCommonExcel.UndoRedoData_DataValidation(val.Id, null, val));
+@@ -1347,9 +1372,11 @@
+ 			return;
+ 		}
+ 		to.Id = from.Id;
++		let isReplaced = false;
+ 		for (var i = 0; i < this.elems.length; i++) {
+ 			if (this.elems[i].Id === to.Id) {
+ 				this.elems[i] = to;
++				isReplaced = true;
+ 			}
+ 		}
+ 		if (addToHistory) {
+@@ -1359,6 +1386,11 @@
+ 			data.after = to.clone();
+ 			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationChange, ws.getId(), null, data);
+ 		}
++		// Changed by Unformat, 2026-12-31: the new one goes along with its cells from now on; the rows are taken out only after this
++		if (isReplaced && from !== to) {
++			from.stopListening();
++			to._init(ws);
++		}
+ 	};
+ 
+ 	CDataValidations.prototype.delete = function (ws, id, addToHistory) {
+@@ -1376,6 +1408,9 @@
+ 			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationDelete, ws.getId(), null, data);
+ 		}
+ 
++		if (deleteElem) {
++			deleteElem.stopListening();
++		}
+ 		return deleteElem;
+ 	};
+ 
+diff --git a/cell/model/History.js b/cell/model/History.js
+index 6c55304..0179446 100644
+--- a/cell/model/History.js
++++ b/cell/model/History.js
+@@ -747,6 +747,13 @@ CHistory.prototype.UndoRedoEnd = function (Point, oRedoObjectParam, bUndo) {
+ 	});
+ 	// Changed by Unformat, 2026-12-31: all values are in, so rows that an undo has put back get the answer of their filter
+ 	t.workbook.hideRowsPutBack();
++	// Changed by Unformat, 2026-12-31: lists whose text this undo has put back
++	t.workbook.aWorksheets.forEach(function (ws) {
++		if (ws.dataValidations)
++			ws.dataValidations.elems.forEach(function (validation) {
++				validation._init(ws);
++			});
++	});
+ 	if (!bUndo && null == Point) {
+ 		Point = this.Points[this.Index];
+ 		AscCommon.CollaborativeEditing.Apply_LinkData();
+diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
+index 4102645..be7c675 100644
+--- a/cell/model/UndoRedo.js
++++ b/cell/model/UndoRedo.js
+@@ -4300,7 +4300,11 @@ function (window, undefined) {
+ 				_dataValidation._init(ws);
+ 			}
+ 		} else if (AscCH.historyitem_Worksheet_DataValidationChange === Type && Data.isText) {
+-			// Changed by Unformat, 2026-12-31: a note for an own undo with others, see CUndoTrace.GetReverseValidations
++			// Changed by Unformat, 2026-12-31: a note for an own undo with others, see CUndoTrace.GetReverseValidations.
++			// For one person it holds the text itself: #REF! can not be turned round by moving cells
++			let noted = ws.getDataValidationById(Data.id), text = bUndo ? Data.before : Data.after;
++			if (noted && text && !wb.bCollaborativeChanges)
++				noted.data.putTexts(text);
+ 		} else if (AscCH.historyitem_Worksheet_DataValidationChange === Type) {
+ 			var dataValidationTo = bUndo ? Data.from : Data.to;
+ 			var dataValidationFrom = ws.getDataValidationById(Data.id);
+@@ -4319,6 +4323,9 @@ function (window, undefined) {
+ 					}
+ 				}
+ 				ws.dataValidations.elems[dataValidationFrom.index] = dataValidationTo;
++				// Changed by Unformat, 2026-12-31: see CDataValidations.change
++				dataValidationFrom.data.stopListening();
++				dataValidationTo._init(ws);
+ 			}
+ 		} else if (AscCH.historyitem_Worksheet_DataValidationDelete === Type) {
+ 			if (bUndo) {
