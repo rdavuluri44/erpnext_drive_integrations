@@ -122,8 +122,8 @@ def book(kind='table', views=None):
 
 def headings_unlike(z):
     """Tables with a heading cell that is not a text with exactly its column's name (register OFFICE-39). Excel LTSC 2021 itself, 31 December 2026: it does not
-    open a file with an empty heading, another word, or the number 2024 where the column is called 2024; with the text 2024 it does. Compared here to the letter:
-    capitals and spaces count (not tried with Excel); a line break may be written as _x000a_. A formula in a heading is told as well (not tried)."""
+    open a file with an empty heading, another word, a space more at the end, a space for a line break, or the number 2024 where the column is called 2024.
+    Capitals do not matter to it, and a line break in the column's name may be written as _x000a_. A formula in a heading is told as well (not tried with Excel)."""
     tree = lambda part: ElementTree.fromstring(re.sub(rb'\sxmlns="[^"]*"', b'', z.read(part)))
     strings = [''.join(t.text or '' for r in [si, *si.findall('r')] for t in r.findall('t')) for si in tree('xl/sharedStrings.xml').findall('si')] if 'xl/sharedStrings.xml' in z.namelist() else []
     plain = lambda word: re.sub(r'_x([0-9A-Fa-f]{4})_', lambda m: chr(int(m[1], 16)), word or '').replace('\r\n', '\n')
@@ -150,7 +150,7 @@ def headings_unlike(z):
                     value = strings[int(value)]
                 if cell is not None and value and (cell.get('t') not in ('s', 'str', 'inlineStr') or cell.find('f') is not None):
                     wrong.append(f'{table.get("displayName")}: the heading in {at}{row} is not a plain text: {value!r}')
-                elif plain(value) != plain(column.get('name')):
+                elif plain(value).casefold() != plain(column.get('name')).casefold():
                     wrong.append(f'{table.get("displayName")}: the heading in {at}{row} is {value!r}, the column is {column.get("name")!r}')
     return wrong
 

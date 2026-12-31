@@ -133,6 +133,8 @@ class VerdictTests(unittest.TestCase):
         self.assertIn('the heading in AB4 is \'\'', said(''))
         self.assertIn('the column is \'Town\'', said('<c r="AB4" t="s"><v>0</v></c>', name='Town'))
         self.assertEqual(said('', table='headerRowCount="0"'), '')
+        self.assertEqual(said('<c r="AB4" t="s"><v>0</v></c>', name='COLUMN1'), '')
+        self.assertIn('the column is', said('<c r="AB4" t="s"><v>0</v></c>', name='Column1 '))
         self.assertIn('not a plain text', said('<c r="AB4"><v>2024</v></c>', name='2024'))
         self.assertIn('not a plain text', said('<c r="AB4" t="str"><f>A1</f><v>Column1</v></c>'))
         self.assertEqual(said('<c r="AB4" t="inlineStr"><is><t>2024</t></is></c>', name='2024'), '')

@@ -4158,17 +4158,20 @@ on the pinned image 26 November 2026).
 ### OFFICE-39 A table's heading that is not a text with its column's name: Excel does not open the file (31 December 2026; re-apply)
 
 - **What and why:** Excel LTSC 2021 opens a file only if every heading cell of a table is a text cell with exactly its column's name (tried on 31 December 2026: an empty cell, another word, and the number
-  2024 under a column called 2024 are refused; the text 2024 opens). By the source the editor breaks this in three ways, with one person alone:
+  2024 under a column called 2024 are refused, also a space more at the end; the text 2024 opens, and capitals do not matter). By the source the editor breaks this in three ways, with one person alone:
   1. A table without any style (files made by other programs can be so) gets a new column, and the cell of its heading stays empty.
   2. A heading that reads like a date or an amount, "Jan-26", "5%", "12.50": whenever a row or a column is put into the table, every heading is written anew as if somebody typed it. "Jan-26" becomes the
      number of a day, for the reader too. A year stays as it is.
   3. A macro writes into a heading cell: the table's list of columns does not hear of it.
+
+  Beside it, seen by the reader only: a list whose headings are dates or amounts is made a table, and "Jan-26" becomes the bare number of the day. The file opens.
 - **Cause (ONLYOFFICE's own):** `_setColorStyleTable` (`cell/model/autofilters.js`) writes the headings with `setValue` and turns the result into a text afterwards, and only when the table has a style.
 - **How:** `integrations/onlyoffice/source/47-heading-filled.patch`: headings and the total row's words are written as the text they are, with or without a style, and one that is right already is left alone.
   And a net for everything else, also for files that are so already (`headingsForFile`, called by `cell/model/Serialize.js`): while a file is written, a heading that is not right becomes a text, and its column
   gets the text the cell shows. Where the cell is empty, or another column has that text, the cell gets the column's name. Formulas that name the column go along. Afterwards the page is as it was.
-- **The change record:** no new kind. A heading is sent as a text cell, as before after a rename. A page with the script of before reads it.
-- **Not changed:** a list whose headings are dates, made a table: the editor calls the column by the bare number of the day. The file opens.
+- **The change record:** no new kind. A heading is sent as a text cell, as before after a rename; a list with such headings made a table sends one rename more for each. A page with the script of before reads it.
+  A list made a table: the table is made as before, then every heading that showed something else than the bare number behind it gets the text it showed, as if the person had renamed it (`addAutoFilter`).
+  How a date shows depends on each person's language, so the word itself goes to the others.
 - **Tests:** `copy_trial.py`, parts `headings` (columns put in, a heading emptied or pasted over, the heading row off and on, Undo and Redo; with a style, without one, one without a name) and `headings-text`
   (years, months, amounts, a formula, two equal headings, two lines, macros, files that are wrong already, two people). `filter_trial.headings_unlike` looks at every workbook that any trial gets back.
 - **Upgrade:** **re-apply**. **Upstream:** to be reported. **To retire:** yes, when a release passes both parts by itself.

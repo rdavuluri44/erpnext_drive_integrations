@@ -20,10 +20,39 @@ index 07aaa66..f04ff0c 100644
              pptx_content_writer._End();
  			if (noBase64) {
 diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
-index b92b5b0..7519c32 100644
+index b92b5b0..81c3209 100644
 --- a/cell/model/autofilters.js
 +++ b/cell/model/autofilters.js
-@@ -3891,8 +3891,7 @@
+@@ -958,6 +958,17 @@
+ 						}
+ 
+ 
++						// Changed by Unformat, 2026-12-31: a heading that shows a month or an amount keeps what it shows, not the bare number behind it. How a
++						// date shows depends on the person's language, so the word goes to the others as a renamed heading, and nobody works it out again
++						var shownHeadings = [];
++						for (let col = filterRange.c1; styleName && !addNameColumn && !tablePart && !isTurnOffHistory && col <= filterRange.c2; col++) {
++							let cell = worksheet.getCell3(filterRange.r1, col);
++							let shown = cell.getValueWithFormat();
++							if (shown !== "" && shown !== cell.getValueWithoutFormat()) {
++								shownHeadings.push({cell: cell, shown: shown});
++							}
++						}
++
+ 						//add to model
+ 						var newFilter = t._addNewFilter(filterRange, styleName, bWithoutFilter, displayName,
+ 							tablePart, offset);
+@@ -984,6 +995,10 @@
+ 							t._setColorStyleTable(worksheet.TableParts[worksheet.TableParts.length - 1].Ref,
+ 								worksheet.TableParts[worksheet.TableParts.length - 1], null, true);
+ 						}
++						shownHeadings.forEach(function (one) {
++							t._setCellText(one.cell, one.shown);
++							t.renameTableColumn(one.cell.bbox);
++						});
+ 					}
+ 
+ 					t.updateNamedSheetViewAfterAddFilter(cloneFilter ? cloneFilter : newFilter);
+@@ -3891,8 +3906,7 @@
  									filter.TableColumns[j - tableRange.c1].setTableColumnName("");
  									generateName = this._generateNextColumnName(filter.TableColumns, val);
  									if (!bUndo) {
@@ -33,7 +62,7 @@ index b92b5b0..7519c32 100644
  									}
  									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
  									newVal = generateName;
-@@ -3912,8 +3911,7 @@
+@@ -3912,8 +3926,7 @@
  									filter.TableColumns[j - tableRange.c1].setTableColumnName("");
  									generateName = this._generateColumnName(filter.TableColumns);
  									if (!bUndo) {
@@ -43,7 +72,7 @@ index b92b5b0..7519c32 100644
  									}
  									filter.TableColumns[j - tableRange.c1].setTableColumnName(generateName);
  									newVal = generateName;
-@@ -5735,6 +5733,86 @@
+@@ -5735,6 +5748,86 @@
  				return res;
  			},
  
@@ -130,7 +159,7 @@ index b92b5b0..7519c32 100644
  			//TODO remove strikethrough
  			_setColorStyleTable: function (range, options, isOpenFilter, isSetVal, isSetTotalRowType) {
  				var worksheet = this.worksheet;
-@@ -5754,7 +5832,9 @@
+@@ -5754,7 +5847,9 @@
  					totalsRowCount = options.TotalsRowCount;
  				}
  
@@ -141,7 +170,7 @@ index b92b5b0..7519c32 100644
  					//fill column names
  					if (true !== isOpenFilter && isSetVal && !bRedoChanges) {
  						if ((headerRowCount > 0 || totalsRowCount > 0) && options.TableColumns) {
-@@ -5763,16 +5843,14 @@
+@@ -5763,16 +5858,14 @@
  								var num = ncol - bbox.c1;
  								var tableColumn = options.TableColumns[num];
  								if (null != tableColumn && null != tableColumn.getTableColumnName() && headerRowCount > 0) {
@@ -160,7 +189,7 @@ index b92b5b0..7519c32 100644
  									}
  
  									var formula = tableColumn.getTotalRowFormula(options);
-@@ -5790,6 +5868,9 @@
+@@ -5790,6 +5883,9 @@
  						}
  					}
  

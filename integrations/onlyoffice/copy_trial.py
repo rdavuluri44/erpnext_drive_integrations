@@ -662,9 +662,10 @@ def range_of_dates():
 
 def made_table(a):
     before = shown_at(a)
+    a.p.bring_to_front()
     a.at('B4:D12', "()=>{const e=Asc.editor;e.asc_addAutoFilter('TableStyleMedium2',e.asc_getAddFormatTableOptions())}")
     after = shown_at(a)
-    return [('NOTE the headings before and after it became a table', [[x[c] for c in ('B4', 'C4', 'D4')] for x in (before, after)], None)]
+    return [('the headings after it became a table', [after[c] for c in ('B4', 'C4', 'D4')], [before[c] for c in ('B4', 'C4', 'D4')])]
 
 
 def then_a_row(first):
@@ -697,6 +698,35 @@ def numbers_pasted(a):
         a.go(cells)
         a.p.keyboard.press(key)
         a.p.wait_for_timeout(2500)
+
+
+def table_for_two(ask):
+    """A makes a list headed by a year, a month and an amount a table; what does B see, and what is there after A's Undo and Redo?"""
+    range_of_dates()
+    a, b = Person('A'), Person('B')
+    t.CLOSED.extend((a, b))
+    a.js(NOTICE, wait=200)
+    heads = ['B4', 'C4', 'D4']
+    before = a.read('Sheet', heads)
+    made_table(a)
+    a.p.wait_for_timeout(4000)
+    for who, x in (('A', a), ('B', b)):
+        ask(f'the headings after it became a table: {who}', x.read('Sheet', heads), before)
+    a.p.bring_to_front()
+    a.undo()
+    a.p.wait_for_timeout(5000)
+    ask('the Undo is made', a.f.evaluate('()=>NOTICE'), [])
+    for who, x in (('A', a), ('B', b)):
+        ask(f'after the Undo: {who}', x.read('Sheet', heads), before)
+    a.redo()
+    a.p.wait_for_timeout(5000)
+    for who, x in (('A', a), ('B', b)):
+        ask(f'after the Redo: {who}', x.read('Sheet', heads), before)
+    t.saved()
+    s = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))['Sheet']
+    data = next(iter(s.tables.values()))
+    ask('saved: the headings and the columns', ([s[c].value for c in heads], [c.name for c in data.tableColumns]), (before, before))
+    ask('saved: Excel can open it', refused_by_excel(t.FILE['data']), '')
 
 
 def month_for_two(ask):
@@ -732,6 +762,7 @@ TEXTS.update({name: headings(name, do, 3, book=range_of_dates) for name, do in (
     ('a list headed by a year, a month and an amount made a table', made_table),
     ('the same, then a row put in', then_a_row(made_table)))})
 TEXTS['a month typed over a heading, a colleague puts a row in'] = month_for_two
+TEXTS['a list headed by a year, a month and an amount made a table, two people, Undo, Redo'] = table_for_two
 
 
 def counted(ask):
