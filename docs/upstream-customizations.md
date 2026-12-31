@@ -3862,16 +3862,16 @@ on the pinned image 26 November 2026).
 - **ONLYOFFICE's own, on their untouched page and script:** the leftover rows in a view with a plain range (29 December 2026); in Default switching off and on leaves
   nothing behind. A range filter laid over a table (its headings and the cells beside them selected), saved and opened again: the same filter once more shows all rows, in
   Default too (30 December 2026).
-- **How:** `patch_sdkjs.py`, `LEFT_CHANGES`, all or none:
-  1. before a filter is put on a table or range, marks on rows with no filter over them are taken away (`ufMarks`). They don't count at that moment, so no screen
+- **How:** all three points are in ONLYOFFICE's source, `integrations/onlyoffice/source/10-filter-follows.patch` (before: `patch_sdkjs.py`, `LEFT_CHANGES`):
+  1. before a filter is put on a table or range, marks on rows with no filter over them are taken away (`_clearViewMarksWithoutFilter`, in `addAutoFilter` and `applyAutoFilter`). They don't count at that moment, so no screen
      changes; rows hidden by hand or in a closed group under a filter carry the same mark and keep it;
   2. a recorded filter, or the clearing of one, that names a view which is gone is left out; by the code, the filter was applied to Default for everybody, and the
-     clearing stopped on a table with a stored sort;
+     clearing stopped on a table with a stored sort (`applyAutoFilter`, `Redo` in `autofilters.js`);
   3. a table's own filter button and window go before those of a range filter that lies over the table: the window read the range's (empty) filter while the
-     filter was written to the table's.
+     filter was written to the table's (`WorksheetView.js`: once for the keys, once for the mouse).
 - **Server and browsers must run the same script:** same bytes in the change record; point 2 changes what a record does.
 - **Limit:** buttons on taken back with Ctrl+Z and then buttons off taken back too: the view has its filter again, its rows show until it is given once more. By the code.
-- **Upgrade:** **re-apply**. **Tests:** as OFFICE-16. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE clears the marks.
+- **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `left`, a case for each point; `filter_trial.py`, part `made`. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE clears the marks.
 
 ### OFFICE-20 A table whose file spells out its heading row (31 December 2026; re-apply)
 
