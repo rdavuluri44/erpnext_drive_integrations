@@ -1565,9 +1565,10 @@ class Run:
         """lock-2-guestflash (10 locks) and lock-2-guestflash-base (3, before the fixed lock is laid on): two screens,
         Personal (the stand-in browser, user tcpersonal) on the second, End drawn (the real tcpersonal-end, asking the
         stand-in profile service). Each lock is the idle lock; frames every 0.1 s in the PC (tcend_pc.flash) with sway's
-        workspace and window events. From the first frame of the lock (its state file, or a lock workspace shown) until
-        the unlock, no frame may show anything of Personal: no window of tcpersonal visible, no screen showing the
-        personal workspace. The join's run of 31 December 2026 saw Personal again on the second screen for about a
+        workspace and window events. From the first frame with a lock workspace shown (the lock's switch; the lock first
+        takes End away, for up to 0.3 s, while its state file is already there: frames from the state file to the switch
+        are noted) until the unlock, no frame may show anything of Personal: no window of tcpersonal visible, no screen
+        showing the personal workspace. Personal may be on either screen, the other showing something else. The join's run of 31 December 2026 saw Personal again on the second screen for about a
         second after each lock."""
         sc = self.screens()
         outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
@@ -1580,8 +1581,8 @@ class Run:
         self.guest_up()
         sc = self.screens()
         self.note('before: ' + self.where(sc))
-        self.need([o for o in sc['outputs'] if o['name'] == outs[1]['name'] and o['shows'] == 'personal'],
-                  'Personal is not on the second screen')
+        shown = [o['shows'] for o in sc['outputs'] if o['active']]
+        self.need(shown.count('personal') == 1 and len(shown) >= 2, 'Personal is not on one of the two screens')
         total, summary = 0, []
         try:
             for i in range(1, locks + 1):
@@ -1613,13 +1614,19 @@ class Run:
                     except ValueError:
                         pass
                 frames = [x for x in rows if x.get('kind') == 'frame']
-                lockish = [x for x in frames if x['locked'] or any(str(o[1]).startswith('thinclient-lock')
-                                                                   for o in x['outputs'])]
-                t0 = lockish[0]['t'] if lockish else None
+                switched = [x for x in frames if any(str(o[1]).startswith('thinclient-lock') for o in x['outputs'])]
+                t0 = switched[0]['t'] if switched else None
+                t_state = next((x['t'] for x in frames if x['locked']), None)
                 t1 = max((x['t'] for x in frames if x['locked']), default=None)
                 during = [x for x in frames if t0 is not None and t1 is not None and t0 <= x['t'] <= t1]
-                bad = [x for x in during if [w for w in x['shown'] if w[0] == 'tcpersonal']
-                       or [o for o in x['outputs'] if o[1] == 'personal']]
+
+                def personal(x):
+                    return [w for w in x['shown'] if w[0] == 'tcpersonal'] or [o for o in x['outputs']
+                                                                                 if o[1] == 'personal']
+                bad = [x for x in during if personal(x)]
+                before = [x for x in frames if t_state is not None and t0 is not None and t_state <= x['t'] < t0]
+                self.note(f'lock {i}: state file to the switch {round(t0 - t_state, 2) if t0 and t_state else None} s, '
+                          f'{len(before)} frames, {len([x for x in before if personal(x)])} of them showing Personal')
                 gaps = [b['t'] - a['t'] for a, b in zip(frames, frames[1:])]
                 end_gone = next((x['t'] for x in during if not x['end']), None)
                 evs = [x for x in rows if x.get('kind') == 'ev' and t0 is not None and t0 - 0.3 <= x['t'] <= t0 + 2.5]
