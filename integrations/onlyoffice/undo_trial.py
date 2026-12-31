@@ -575,6 +575,7 @@ def cases(part):
                     b.js('()=>{Asc.editor.asc_setActiveNamedSheetView("View2")}')
                     b.only('C1', 'x')
             before = [p.seen() for p in (a, b) if p]
+            hides = not view or before == ['1 3 5 7', '2 4 6 8'][:len(before)]       # else the filter, or what asks for hidden rows, does nothing
             first(a)
             wait()
             middle = a.read(), a.table()
@@ -583,7 +584,7 @@ def cases(part):
                 wait()
             a.undo()
             wait()
-            return {'middle': middle, 'table': a.table(), 'before': before, 'after': [p.seen() for p in (a, b) if p]}
+            return {'middle': middle, 'table': a.table(), 'hides': hides, 'before': before, 'after': [p.seen() for p in (a, b) if p]}
         return steps
 
     def in_rows(where, what):
@@ -593,7 +594,7 @@ def cases(part):
 
     def back(s, e, m):
         """Everything as before, for both, and each still sees the same rows."""
-        return s == e and m['middle'] != (e, m['table']) and m['before'] == m['after']
+        return s == e and m['middle'] != (e, m['table']) and m['before'] == m['after'] and m['hides']
 
     def large(a, b, wait):
         took = []
@@ -926,6 +927,9 @@ def speed():
             a.only('C1', 'y')
             a.p.wait_for_timeout(4000)
             start, seen, called = values(a), shows(a), names(a)
+            every = int(kind.split()[2]) if ' ' in kind else 2
+            if seen != ' '.join(str(n) for n in range(1, rows + 1) if n % every == 1):       # else nothing below says anything about hidden rows
+                wrong.append('the filter does not hide the other rows')
             for p in (a, b):
                 p.js(BUSY)
             a.go('A4:A%d' % (rows + 1))

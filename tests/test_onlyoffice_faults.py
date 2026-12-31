@@ -22,6 +22,15 @@ WORDS = 'filtered by words, a view made from it'
 OTHERS = {f'case {n}': 'ok' for n in range(10)}                                 # `clean` has 11 cases
 
 
+class HiddenRowTests(unittest.TestCase):
+    def test_hidden_is_asked_of_a_whole_row(self):
+        """Asked of a single cell the editor always says that it is not hidden, and a trial would be right whatever happens."""
+        asked = {file.name: re.findall(r'(\w+\(\))?\.GetHidden\(\)', file.read_text(encoding='utf-8')) for file in sorted((ROOT / 'integrations/onlyoffice').glob('*_trial.py'))}
+        asked = {name: found for name, found in asked.items() if found}
+        self.assertGreater(len(asked), 3, 'the trials that ask')
+        self.assertEqual({name: set(found) for name, found in asked.items()}, {name: {'GetEntireRow()'} for name in asked})
+
+
 class VerdictTests(unittest.TestCase):
     def say(self, answers, entry='OFFICE-17', end='all right'):
         return faults.verdict([{'side': 'image', 'version': 'x', 'said': {'filter_trial.py clean': {'cases': answers, 'end': end}}}], 'image', entry)
