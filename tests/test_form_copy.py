@@ -110,11 +110,16 @@ class TheCalls(unittest.TestCase):
         patch = mock.patch.dict(sys.modules, {'frappe': fake, 'frappe.rate_limiter': limiter})
         patch.start()
         self.addCleanup(patch.stop)
-        for name in ('service', 'api'):
-            sys.modules.pop(f'erpnext_drive_integrations.form_copy.{name}', None)
+        import erpnext_drive_integrations.form_copy as package
+
+        def fresh():        # the package keeps its modules as attributes too, with the frappe of an earlier test in them
+            for name in ('service', 'api'):
+                sys.modules.pop(f'erpnext_drive_integrations.form_copy.{name}', None)
+                vars(package).pop(name, None)
+        fresh()
+        self.addCleanup(fresh)
         from erpnext_drive_integrations.form_copy import api
         self.api, self.frappe = api, fake
-        self.addCleanup(lambda: [sys.modules.pop(f'erpnext_drive_integrations.form_copy.{name}', None) for name in ('service', 'api')])
 
     def test_the_request_is_empty_before_anything_runs_and_the_log_has_no_word_of_the_form(self):
         def broken(*_):

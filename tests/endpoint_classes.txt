@@ -216,6 +216,10 @@ file_links.request_public.decline
 file_links.request_public.finish
 file_links.request_public.open_link
 file_links.request_public.part
+form_copy.api.drop
+form_copy.api.keep
+form_copy.api.newest
+form_copy.api.show
 notifications.entry_points.asset_transfer
 notifications.entry_points.bank_bulk_entry_and_reconcile
 notifications.entry_points.bank_bulk_internal_transfer

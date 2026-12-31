@@ -31,7 +31,8 @@ class Person(Browser):
         self.user = user
         self.token = site(f'''
 from frappe.sessions import hash_sid
-row = frappe.db.sql("select sessiondata from tabSessions where sid=%s", (hash_sid({self.http.cookies.get("sid")!r}),))
+table = frappe.qb.DocType("Sessions")
+row = frappe.qb.from_(table).select(table.sessiondata).where(table.sid == hash_sid({self.http.cookies.get("sid")!r})).run()
 out = {{"token": json.loads(row[0][0]).get("csrf_token") if row else None}}''')['token'] or ''
 
     def call(self, name, **values):
@@ -106,9 +107,10 @@ out = 1''')
     site(f'''
 from frappe.sessions import hash_sid
 sid = hash_sid({b.http.cookies.get("sid")!r})
-data = json.loads(frappe.db.sql("select sessiondata from tabSessions where sid=%s", (sid,))[0][0])
+table = frappe.qb.DocType("Sessions")
+data = json.loads(frappe.qb.from_(table).select(table.sessiondata).where(table.sid == sid).run()[0][0])
 data["user"] = {A!r}; data["impersonated_by"] = "Administrator"
-frappe.db.sql("update tabSessions set user=%s, sessiondata=%s where sid=%s", ({A!r}, json.dumps(data), sid)); frappe.cache.hdel("session", sid)
+frappe.qb.update(table).set(table.user, {A!r}).set(table.sessiondata, json.dumps(data)).where(table.sid == sid).run(); frappe.cache.hdel("session", sid)
 out = 1''')
     said = b.call('newest', live=[])
     check('who works as the person is refused', said.get('code') == 'not_own_sign_in', said)

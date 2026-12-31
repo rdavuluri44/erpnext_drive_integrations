@@ -1236,8 +1236,7 @@
         "erpnext_drive_integrations/form_copy/**",
         "erpnext_drive_integrations/public/form-copy.js",
         "tests/test_form_copy.py",
-        "tools/form_copy_trial/**",
-        ".github/workflows/form-copy.yml"
+        "tools/form_copy_trial/**"
       ],
       "depends_on": [
         "erp-addon-shell",

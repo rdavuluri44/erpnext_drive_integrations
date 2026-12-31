@@ -154,8 +154,9 @@ def _lost(user, live):
                          (user, _now() - _days() * 86400), as_dict=True)
     if not rows:
         return []
-    signed = {each[0] for each in frappe.db.sql('SELECT `sid` FROM `tabSessions` WHERE `sid` IN %s AND `lastupdate`>%s',
-                                                (tuple({row.session for row in rows}), get_expired_threshold()))}
+    table = frappe.qb.DocType('Sessions')      # Frappe keeps the hash of a session's id there, and so does a copy (_session)
+    signed = set(frappe.qb.from_(table).select(table.sid).where(table.sid.isin({row.session for row in rows}))
+                 .where(table.lastupdate > get_expired_threshold()).run(pluck=True))
     mine = _session()
 
     def there(row):
