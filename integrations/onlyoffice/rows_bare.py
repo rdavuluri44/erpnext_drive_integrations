@@ -1,6 +1,6 @@
 # docker run -d -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true onlyoffice/documentserver:10.0.0.1
 # pip install playwright openpyxl && playwright install chromium
-import io, json, re, threading, time, urllib.request
+import io, json, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import openpyxl
 from openpyxl.worksheet.table import Table
@@ -58,36 +58,22 @@ def seen(p, last=10):                                     # the rows that are no
 
 def view(p, name): js(p, '(n)=>{Asc.editor.asc_setActiveNamedSheetView(n)}', name)                       # View > Sheet View > the view, or Default
 
-def menu(p, cell, *names):                                # right-click on a cell, then the menu items
-    go(p, cell)
-    x, y = p.f.evaluate("()=>{const c=Asc.editor.asc_getActiveCellCoord(),o=document.querySelector('#ws-canvas-outer').getBoundingClientRect();return [o.x+c.asc_getX()+15,o.y+c.asc_getY()+8]}")
-    p.mouse.click(x, y); p.wait_for_timeout(800)
-    texts = lambda: p.f.evaluate("()=>[...document.querySelectorAll('.dropdown-menu a')].filter(e=>e.getBoundingClientRect().width>0).map(e=>e.innerText.trim().split(/\\s{2,}|\\n|\\t/)[0])")
-    for turn in range(3):
-        p.mouse.click(x, y, button='right', delay=90); p.wait_for_timeout(1500)
-        if 'Delete' in str(texts()): break
-        print('  no menu yet:', texts(), p.f.evaluate("([x,y])=>{const e=document.elementFromPoint(x,y);return [x,y,e&&e.id,e&&String(e.className).slice(0,40),document.querySelector('#ce-cell-name').value]}", [x, y]))
-        p.keyboard.press('Escape'); p.wait_for_timeout(500)
-    try:
-        for name in names:
-            item = p.f.locator('.dropdown-menu a:visible').filter(has_text=re.compile(r'^\s*' + name + r'\s*($|Ctrl|Alt|Shift)')).first
-            item.hover(timeout=6000); p.wait_for_timeout(1000)
-        item.click(); p.wait_for_timeout(5000); print('  (through the menu)')
-    except Exception:
-        print('  MENU', texts(), '- the function behind it is called instead'); p.keyboard.press('Escape'); p.keyboard.press('Escape'); go(p, cell)
-        js(p, "()=>{Asc.editor.asc_%s('Data',Asc.%s)}" % (('deleteCellsInTable', 'c_oAscDeleteOptions.DeleteRows') if names[0] == 'Delete' else ('insertCellsInTable', 'c_oAscInsertOptions.InsertTableRowAbove')))
-
 threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
 browser = sync_playwright().start().chromium.launch()
 
 
-for item in (('Delete', 'Row'), ('Insert', 'Row Above')):                # of the table, in the right-click menu
-    for where in ('Default', 'View1', 'B filters, A deletes or inserts'):
+DELETE = "()=>{Asc.editor.asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)}"            # right-click > Delete > Row
+INSERT = "()=>{Asc.editor.asc_insertCellsInTable('Data',Asc.c_oAscInsertOptions.InsertTableRowAbove)}"   # right-click > Insert > Row Above
+ENTIRE = '()=>{Asc.editor.asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteRows)}'                          # right-click > Delete > Entire row
+for name, code in (('Delete > Row', DELETE), ('Insert > Row Above', INSERT), ('Delete > Entire row', ENTIRE)):
+    for where in ('A alone in Default', 'A alone in View1', 'B filters in View1, A is in Default'):
         book(); a = visit('A'); b = None
-        if where != 'Default': js(a, '()=>{Asc.editor.asc_addNamedSheetView(null,true)}')                # View > Sheet View > New
-        if where[0] == 'B': b = visit('B'); view(a, None); view(b, 'View1')                              # A goes back to Default, B is in View1
+        if 'View1' in where: js(a, '()=>{Asc.editor.asc_addNamedSheetView(null,true)}')                  # View > Sheet View > New
+        if where[0] == 'B': b = visit('B'); view(a, None); view(b, 'View1')
         reader = b or a
-        only(reader, 'C1', 'y'); print(f'\n{" > ".join(item)} at A4, {where}'); print('  filter Town = y', seen(reader))
-        menu(a, 'A4', *item); print('  afterwards     ', seen(reader), flush=True)
+        only(reader, 'C1', 'y'); print(f'\n{where}: {name} at A4'); print('  filter Town = y', seen(reader))
+        go(a, 'A4'); js(a, code); print('  afterwards     ', seen(reader), flush=True)
+        if name == 'Delete > Row' and not b:
+            js(a, "()=>{Asc.editor.asc_reapplyAutoFilter('Data')}"); print('  Data > Reapply ', seen(a), flush=True)
         a.close(); b and b.close()
 browser.close()
