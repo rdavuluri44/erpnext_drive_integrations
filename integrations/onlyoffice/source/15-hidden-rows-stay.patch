@@ -1,0 +1,30 @@
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index d9c6ea8..5b52e4b 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -23434,9 +23434,23 @@ function isAllowPasteLink(pastedWb) {
+ 					range = t.model.getRange3(arn.r1, arn.c1, arn.r2, arn.c2);
+                     res = range.deleteCellsShiftLeft(preDeleteAction);
+                 } else {
+-					arn = t.model.autoFilters.checkDeleteAllRowsFormatTable(arn, true);
++					// Changed by Unformat, 2026-12-31: rows that a filter hides stay, as when sheet rows are deleted (removeRows)
++					var shownRows = [{start: arn.r1, stop: arn.r2}];
++					if (!activeRange && t.model.autoFilters.bIsExcludeHiddenRows(arn, t.model.selectionRange.activeCell)) {
++						shownRows = t.model._getNoHiddenRowsArr(arn.r1, arn.r2);
++					}
++					if (1 === shownRows.length && shownRows[0].start === arn.r1 && shownRows[0].stop === arn.r2) {
++						arn = t.model.autoFilters.checkDeleteAllRowsFormatTable(arn, true);
++						shownRows = [{start: arn.r1, stop: arn.r2}];
++					}
++					var chosenRange = arn;
++					for (var i = shownRows.length - 1; i >= 0; i--) {
++						arn = new asc_Range(chosenRange.c1, shownRows[i].start, chosenRange.c2, shownRows[i].stop);
++						range = t.model.getRange3(arn.r1, arn.c1, arn.r2, arn.c2);
++						res = range.deleteCellsShiftUp(preDeleteAction) || res;
++					}
++					arn = chosenRange;
+ 					range = t.model.getRange3(arn.r1, arn.c1, arn.r2, arn.c2);
+-                    res = range.deleteCellsShiftUp(preDeleteAction);
+                 }
+ 
+ 				History.EndTransaction();

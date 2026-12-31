@@ -1,20 +1,24 @@
 #!/usr/bin/env python3
 """Do the hidden rows of a filter follow their records? (P61, OFFICE-22) Made-up workbooks, on GitHub only (`editor-follow-trial.yml`).
 
-    follow_trial.py PART GROUND     PART: one, two, more, large; GROUND: ours (all must be right) or untouched (the faults must show)
+    follow_trial.py PART GROUND     PART: one, two, more, stay, near, large; GROUND: ours (all must be right) or untouched (the faults must show)
 
 Records 1 to 8 have the towns y x y x y x y x, so the filter "y" shows 1, 3, 5, 7 and "x" shows 2, 4, 6, 8. '-' is an empty row.
 The right-click menu does not open in a browser without a screen: the functions behind its items are called instead.
 """
 import io
 import json
+import re
 import sys
 import threading
 import time
 import urllib.request
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import openpyxl
+from openpyxl.chart import BarChart, Reference
+from openpyxl.worksheet.filters import AutoFilter
 from openpyxl.worksheet.table import Table
 
 RUN, FILE = 'k%d-' % time.time(), {'data': b'', 'version': 1}
@@ -65,6 +69,15 @@ def book(kind='table', rows=8):
             for c, v in zip('ABC', [n + 10, 'low%d' % n, 'xy'[n % 2]] if n else ['Nr', 'Low', 'City']):
                 s[f'{c}{n + 13}'] = v
         s.add_table(Table(displayName='Low', ref='A13:C21'))
+    if kind == 'total':
+        s.append(['=SUBTOTAL(103,Data[No])', None, 'total'])
+        s.tables['Data'].ref, s.tables['Data'].totalsRowCount = 'A1:C10', 1
+        s.tables['Data'].autoFilter = AutoFilter(ref='A1:C9')
+    if kind == 'pointed':                                 # formulas and a chart that point into the table
+        s['H1'], s['H2'] = '=SUM(Data[No])', '=SUM(A2:A9)'
+        chart = BarChart()
+        chart.add_data(Reference(s, min_col=1, min_row=2, max_row=9))
+        s.add_chart(chart, 'J2')
     out = io.BytesIO()
     b.save(out)
     FILE.update(data=out.getvalue(), version=FILE['version'] + 1)
@@ -225,14 +238,105 @@ def below(ask):
     ask('undo', a.seen(last=10), '1 3 5 7 -')
 
 
-def several(ask):
+CLEAR = '()=>{Asc.editor.asc_clearFilter()}'
+
+
+def stays(view, chosen, shown, kept, kind='table'):
+    """Rows chosen across hidden ones: only those that show are deleted, in one step."""
+    def steps(ask):
+        book(kind)
+        a = Person('A')
+        if view:
+            a.new_view()
+        a.only('C1', 'y')
+        a.at(chosen, DELETE)
+        ask(chosen + ' chosen and deleted', a.seen(), shown)
+        a.undo()
+        ask('one undo', a.seen(), '1 3 5 7')
+        a.redo()
+        ask('redo', a.seen(), shown)
+        a.undo()
+        a.js(CLEAR)
+        ask('undo, the filter cleared: all there, in place', a.seen(), '1 2 3 4 5 6 7 8')
+        a.only('C1', 'y')
+        a.at(chosen, DELETE)
+        a.js(CLEAR)
+        ask('deleted, the filter cleared: the hidden ones are there', a.seen(), kept)
+    return steps
+
+
+def stays_for_two(ask):
+    a, b = two('View1', 'View2')
+    a.only('C1', 'y')
+    b.only('C1', 'x')
+    a.at('A4:A6', DELETE)
+    ask('A deletes 3 to 5: A', a.seen(last=7), '1 7')
+    ask('B, who sees record 4, keeps it', b.seen(last=7), '2 4 6 8')
+    a.undo()
+    ask('NOTE one undo with two people: A', a.seen(), '1 3 5 7')
+    ask('NOTE one undo with two people: B', b.seen(), '2 4 6 8')
+
+
+def total(ask):
+    book('total')
+    a = Person('A')
+    a.only('C1', 'y')
+    ask('with a total row', a.seen('C', last=10), 'y y y y total')
+    a.at('A4:A6', DELETE)
+    ask('3 to 5 deleted', a.seen('C', last=8), 'y y total')
+    a.undo()
+    a.at('A8:A10', DELETE)
+    ask('7 to the total row deleted', a.seen('A', last=8), '1 3 5')
+    a.js(CLEAR)
+    ask('the filter cleared: record 8 is there', a.seen('A', last=8), '1 2 3 4 5 6 8')
+
+
+def pointed(ask):
+    book('pointed')
+    a = Person('A')
+    CLOSED.append(a)
+    a.only('C1', 'y')
+    a.at('A4:A6', DELETE)
+    ask('the sums without 3 and 5', a.f.evaluate("()=>['H1','H2'].map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetValue()).join(' ')"), '28 28')
+    ask('saved', saved(), '1 7 - -')
+    with zipfile.ZipFile(io.BytesIO(FILE['data'])) as z:
+        chart = next(z.read(n).decode() for n in z.namelist() if re.match(r'xl/charts/chart\d+\.xml', n))
+        sheet = z.read('xl/worksheets/sheet1.xml').decode()
+    ask('the chart points to', re.findall(r'<c:f>(.*?)</c:f>', chart), ['Sheet!$A$2:$A$7'])
+    ask('the formula', re.findall(r'<f>(SUM\(A.*?)</f>', sheet), ['SUM(A2:A7)'])
+
+
+def named(ask):
     book()
     a = Person('A')
     a.only('C1', 'y')
-    a.at('A4:A6', DELETE)
-    ask('3 to 5 chosen and deleted', a.seen(last=6), '1 7')
-    a.js(MACRO % "Asc.editor.asc_clearFilter()")
-    ask('NOTE the filter cleared: is hidden record 4 still there?', a.seen(last=9), '1 2 4 6 7 8 - -')
+    a.js(MACRO % "s.GetRange('A4:C6').Delete('up')")
+    a.js(CLEAR)
+    ask('a macro names the cells of 3 to 5: it gets them all, as before', a.seen(last=6), '1 2 6 7 8')
+
+
+def near(what, do):
+    """What the editor's other commands do with hidden records: only told."""
+    def steps(ask):
+        book()
+        a = Person('A')
+        a.only('C1', 'y')
+        do(a)
+        a.js(CLEAR)
+        ask('NOTE ' + what + ': numbers', a.seen(last=12), None)
+        ask('NOTE names', a.seen('B', last=12), None)
+        ask('NOTE beside', [a.seen(c, last=12) for c in 'EFG'], None)
+    return steps
+
+
+def keys(*steps):
+    def do(a):
+        for cell, press in steps:
+            a.p.bring_to_front()
+            a.go(cell)
+            a.p.keyboard.press(press)
+            a.p.wait_for_timeout(2500)
+    return do
 
 
 def macros(ask):
@@ -377,8 +481,18 @@ PARTS = {
             'A in a view, B without a filter': together('View1', None, 'y', None),
             'A in a view, Default filtered': together('View1', None, 'x', 'y'),
             'two views': together('View1', 'View2', 'y', 'x')},
-    'more': {'typed': typed, 'below': below, 'several': several, 'macros': macros, 'cut': cut, 'cells': cells, 'beside': beside,
+    'more': {'typed': typed, 'below': below, 'macros': macros, 'cut': cut, 'cells': cells, 'beside': beside,
              'one beside': one_beside, 'under': under, 'sort': sorted_by_other, 'sheet row': sheet_row},
+    'stay': {'in Default': stays(False, 'A4:A6', '1 7 - -', '1 2 4 6 7 8 - -'), 'in a view': stays(True, 'A4:A6', '1 7 - -', '1 2 4 6 7 8 - -'),
+             'the last one that shows': stays(False, 'A8:A9', '1 3 5 -', '1 2 3 4 5 6 8 -'),
+             'all that show': stays(True, 'A2:A9', '- - - -', '2 4 6 8 - - - -'), 'two people': stays_for_two, 'total': total, 'pointed': pointed,
+             'named': named},
+    'near': {'Delete key': near('B4:B6 chosen, Delete key', keys(('B4:B6', 'Delete'))),
+             'cut': near('A4:C6 cut, pasted at E12', keys(('A4:C6', 'Control+x'), ('E12', 'Control+v'))),
+             'paste over': near('B2:B4 copied (two rows show), pasted over from B6', keys(('B2:B4', 'Control+c'), ('B6', 'Control+v'))),
+             'fill down': near('B4:B8 chosen, Ctrl+D', keys(('B4:B8', 'Control+d'))),
+             'several rows': near('A4:A6 chosen, Insert > Row Above', lambda a: a.at('A4:A6', ABOVE)),
+             'column': near('B4:B6 chosen, Delete > Column', lambda a: a.at('B4:B6', table('asc_delete', 'DeleteOptions.DeleteColumns')))},
     'large': {'large': large},
 }
 
@@ -392,7 +506,7 @@ def main(part, ground, names=()):
         wrong[name] = 0
 
         def ask(what, said, right):
-            ok = said == right
+            ok = said == right or right is None
             if not ok and not what.startswith('NOTE'):
                 wrong[name] += 1
             print(f"  {'ok   ' if ok else 'WRONG'} {what}: {said}" + ('' if ok else f'   (right: {right})'), flush=True)
@@ -405,6 +519,8 @@ def main(part, ground, names=()):
             c.close()
         CLOSED.clear()
     print('\n' + json.dumps(wrong), flush=True)
+    if part == 'near':
+        return 0
     return int(any(wrong.values())) if ground == 'ours' else int(not any(wrong.values()))
 
 
