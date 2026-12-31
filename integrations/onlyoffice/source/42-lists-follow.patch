@@ -848,7 +848,7 @@ index 04b48d1..17224db 100644
  		} else if (AscCH.historyitem_Worksheet_DataValidationDelete === Type) {
  			if (bUndo) {
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index 427969c..2462056 100644
+index 427969c..b73eb1c 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
 @@ -2351,8 +2351,9 @@
@@ -999,7 +999,7 @@ index 427969c..2462056 100644
  	/**
  	 * Has a sheet or a name in the formulas of a deleted validation got another name since, or gone away? One that still stands shows it itself
  	 * @returns {?{}} the change
-@@ -2812,6 +2887,48 @@
+@@ -2812,6 +2887,57 @@
  			});
  		});
  	}
@@ -1009,18 +1009,27 @@ index 427969c..2462056 100644
 +	 * @returns {string}
 +	 */
 +	function getTaken(validation, ws, line) {
-+		let count = validation.ranges.length, taken = new Set(), res = [];
++		let count = validation.ranges.length, cells = [], res = [];
 +		validation.getReach(ws).forEach(function (area, index) {
-+			let mine = new Set();
++			let from = 0, to = -1;
 +			if (line && area.sheet === line.s) {
-+				let from = Math.max(line.at, line.isRow ? area.r1 : area.c1), to = Math.min(line.at + line.n - 1, line.isRow ? area.r2 : area.c2);
-+				for (let i = from; i <= to; ++i)
-+					(index < count ? taken : mine).add(i);
++				from = Math.max(line.at, line.isRow ? area.r1 : area.c1);
++				to = Math.min(line.at + line.n - 1, line.isRow ? area.r2 : area.c2);
 +			}
 +			if (index >= count)
-+				res.push(mine.size);
++				res.push(Math.max(0, to - from + 1));
++			else if (from <= to)
++				cells.push({from: from, to: to});
 +		});
-+		return [taken.size].concat(res).join();
++		// its own cells can stand side by side: each line counts once
++		let sum = 0, last = -1;
++		cells.sort(function (a, b) {
++			return a.from - b.from;
++		}).forEach(function (part) {
++			sum += Math.max(0, part.to - Math.max(part.from, last + 1) + 1);
++			last = Math.max(last, part.to);
++		});
++		return [sum].concat(res).join();
 +	}
 +	/**
 +	 * Somebody's whole rows or columns, made after an own step: where they would be without it. The own ones go along with them
@@ -1048,7 +1057,7 @@ index 427969c..2462056 100644
  	// its cells and its formulas
  	function getState(validation) {
  		return (validation.ranges || []).map(function (range) {
-@@ -3125,7 +3242,7 @@
+@@ -3125,7 +3251,7 @@
  			if (1 === drawings.size || (drawing && drawings.has(drawing.Get_Id())))
  				return;
  			isKnown = false;
