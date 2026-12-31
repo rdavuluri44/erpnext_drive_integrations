@@ -5,6 +5,7 @@
         KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none),
         rules (as own, and ten coloured rules over the table), inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row or entire
         undo: with two people, then A takes it back; alone: one person, the step, Undo, Redo
+    Ends red when a page does not show a step within 300 s, or an Undo is refused.
 """
 import bisect
 import collections
@@ -157,7 +158,7 @@ def one(kind, command, blocks, maps, look):
 def back(kind, command, blocks, two, maps=None):
     """The step, Undo, and alone Redo: how long is each person's page busy with each, and are all records there again?"""
     book(kind)
-    a = t.Person('A')
+    a, bad = t.Person('A'), 0
     people = [a, t.Person('B')] if two else [a]
     a.only('C1', 'y')
     a.p.wait_for_timeout(3000)
@@ -169,11 +170,13 @@ def back(kind, command, blocks, two, maps=None):
     was, last = [0] * len(people), f"()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('A{5002 - blocks}').GetValue()"
     for what, code, empty in (('the step', {'row': t.DELETE, 'entire': t.ENTIRE}[command], True), ('Undo', '()=>{Asc.editor.asc_Undo()}', False),
                               ('Redo', '()=>{Asc.editor.asc_Redo()}', True))[:2 if two else 3]:
-        if maps:
-            tool = a.p.context.new_cdp_session(a.p)
+        tools = []
+        for x in people if maps is not None else ():
+            tool = x.p.context.new_cdp_session(x.p)
             tool.send('Profiler.enable')
             tool.send('Profiler.setSamplingInterval', {'interval': 1000})
             tool.send('Profiler.start')
+            tools.append(tool)
         a.f.evaluate('()=>{window.NOTICE.length=0;window.BEGAN=performance.now()}')
         began, has = time.time(), []
         a.f.evaluate(code)
@@ -189,13 +192,19 @@ def back(kind, command, blocks, two, maps=None):
         print('PACE %s, %s, %d blocks, %s: %s: busy %s s; shown after %s s' % (kind, command, blocks, 'two people' if two else 'alone', what,
               ' / '.join('%.2f' % ((n - w) / 1000) for n, w in zip(now, was)), ' / '.join('%.1f' % n for n in has)), flush=True)
         was = now
-        if maps:
-            spent(tool.send('Profiler.stop')['profile'], maps, 'A, ' + what)
+        for who, x, tool in zip('AB', people, tools):
+            spent(tool.send('Profiler.stop')['profile'], maps, who + ', ' + what)
+        for who, x in zip('AB', people):
+            if not a.refused and (x.f.evaluate(last) == '') != empty:
+                bad = 1
+                print('    NOT SHOWN: the page of %s has not got there; its errors: %s' % (who, x.errors[:5]), flush=True)
         if a.refused:
+            bad = 1
             print('    REFUSED: %s; shown to A: %s' % (a.refused, a.f.evaluate("()=>NOTICE.map(n=>'%s after %s s'.replace('%s',n[1]).replace('%s',((n[0]-BEGAN)/1000).toFixed(1)))")), flush=True)
             break
     for c in t.browser.contexts:
         c.close()
+    return bad
 
 
 if __name__ == '__main__':
@@ -203,10 +212,11 @@ if __name__ == '__main__':
     maps = {} if sys.argv[1] == '-' else {p.name[:-4]: Map(p) for p in Path(sys.argv[1]).glob('*.map')}
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), t.Host).serve_forever, daemon=True).start()
     with sync_playwright() as play:
-        t.browser = play.chromium.launch()
+        t.browser, bad = play.chromium.launch(), 0
         for case in sys.argv[2:]:
             kind, command, blocks, *look = case.split('/')
             if look and look[0] != 'profile':
-                back(kind, command, int(blocks), look[0] == 'undo', maps if look[1:] else None)
+                bad += back(kind, command, int(blocks), look[0] == 'undo', maps if look[1:] else None)
             else:
                 one(kind, command, int(blocks), maps, bool(look))
+    sys.exit(1 if bad else 0)
