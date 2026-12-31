@@ -172,7 +172,7 @@ saves and recovers stuck files.
 - **Deleting table rows leaves hidden records alone** (owner, 31 December 2026; P61, register OFFICE-23): with rows chosen across a filter, only those that show are deleted, as with "Entire row".
 - **A colleague's text stays beside its record** (owner, 31 December 2026: every fault we find goes into the one patch; P61, register OFFICE-26), also when somebody deletes rows across a filter, or several blocks of rows or columns, at the same moment. Rows in which a colleague is typing are not deleted, whichever block they are in; delete them again when the colleague is done.
   **Known limit:** a macro that shifts cells (not entire rows or columns) is not covered.
-- **A saved workbook opens in Excel, also after filters in a view were cleared** (P61, register OFFICE-27, 31 December 2026). A file saved before this repair can make Excel offer a repair that loses formats and
+- **A saved workbook opens in Excel, also after OK with everything ticked in a view** (P61, register OFFICE-27, 31 December 2026). A file saved before this repair can make Excel offer a repair that loses formats and
   pivot tables: don't take it; open the file here, type into a cell, wait until it is saved and download it again.
   Two views of a sheet never have one name, for the same reason (31 December 2026): a name that is taken, also in other capitals, gets a number behind it, "View1 (2)", as a copy does, and a name over 127 characters is cut. No message says so.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings

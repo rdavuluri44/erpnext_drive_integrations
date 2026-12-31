@@ -4020,9 +4020,10 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `blocks` (see the table) and part `rows` (a hidden row chosen; the colleague's words sent before and after the deletion, each reaching the other late; the undo, when the repair of
   Undo is in the build). **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4056. **To retire:** yes, when a release holds the fix.
 
-### OFFICE-27 Excel refuses a saved file: a cleared column filter in a view, two views of one name, a name too long (31 December 2026; re-apply)
+### OFFICE-27 Excel refuses a saved file: a column without a filter in a view, two views of one name, a name too long (31 December 2026; re-apply)
 
-- **What and why:** a column filtered in a sheet view (also in one's own private view) and cleared again could stay in the view as a column without a filter. Excel LTSC 2021 ends
+- **What and why:** in a sheet view (also in one's own private view), OK with everything ticked on a column that had no filter left that column in the view without a filter. A second OK on the same
+  column took it out again; "Clear", and everything ticked on a filtered column, never left one. Excel LTSC 2021 ends
   itself on such a file and then offers to repair it; after the repair the formats and pivot tables are gone. Proven on 31 December 2026 with Excel itself: the same file with only these empty
   entries (`<columnFilter ...></columnFilter>` in `xl/namedSheetViews`) taken out opens whole. In ONLYOFFICE the file always opens; no cell is lost.
 - **How:** `integrations/onlyoffice/source/20-filters-kept.patch`. A column that filters nothing is not kept when OK is given with everything ticked (OFFICE-2), and none is written into the file
@@ -4042,7 +4043,7 @@ on the pinned image 26 November 2026).
 - **Files saved before the repair** stay refused by Excel until then: open the file here, type into a cell, let it be saved, download it again.
 - **Every workbook the trials save** is looked at (`filter_trial.look_at`): no column without a filter, no column twice in one filter, no two views of a sheet with one name (capitals make no difference), none with a name over 127 characters. A column twice in one filter opens in Excel (tried 31 December 2026): that check is only for tidiness. A column with only its button hidden opens too.
 - **The change record:** the same bytes; a view that waits for its name is recorded with the name it was given. An older script would show two equal names (see above).
-- **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name); the report about the cleared filter is ready, not posted yet.
+- **Upgrade:** **re-apply** (it is part of patch 20). **Tests:** `filter_trial.py`, part `excel`, and the check above in every part. Excel itself is not in the trial. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4058 (two views of one name); the report about the column without a filter is ready, not posted yet.
   **To retire:** yes, when a release passes the part `excel` by itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)

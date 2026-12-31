@@ -228,7 +228,7 @@ index 3dd64ed..919275d 100644
 +	};
 +
  	CT_NsvFilter.prototype.toStream = function (s, tableIds) {
-+		// Changed 31 December 2026 (OFFICE-27): Excel cannot open a file with a columnFilter that holds no filter; a cleared one is such a column.
++		// Changed 31 December 2026 (OFFICE-27): Excel cannot open a file with a columnFilter that holds no filter; OK with everything ticked left one.
 +		// Only the file goes without them, the view itself stays as it is
 +		var columnsFilter = (this.columnsFilter || []).filter(function (elem) {
 +			return elem && elem.filter && !elem.filter.isAllClean();

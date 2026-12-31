@@ -410,7 +410,8 @@ def ticked(v):
 
 
 def cleared(team):
-    """Columns of a view filtered and cleared again, each twice: by "Clear", by OK with everything ticked, and OK on a column that never had a filter."""
+    """Columns of a view filtered and cleared again, each twice: by "Clear", by OK with everything ticked, and OK on a column that never had a filter. At the end that OK once, on a
+    column nobody touched: this one leaves the column without a filter in the untouched editor; a second OK on the same column takes it out again, so only an odd number shows it."""
     def run(browser, name):
         v = Visit(browser, book(views=view_xml(entry(1), *TEAM) if team else None))
         if team:
@@ -434,12 +435,16 @@ def cleared(team):
                         raise RuntimeError('"Select all" could not be ticked')
                 v.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
                 v.rest(4)
-        seen = {'rows': rows(v), 'window': v.window(), 'errors': v.errors[:2]}
+        before = v.js(EMPTY)
+        v.open_filter('E2')
+        v.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
+        v.rest(4)
+        seen = {'empty columns': [before, v.js(EMPTY)], 'rows': rows(v), 'window': v.window(), 'errors': v.errors[:2]}
         v.picture(name)
         seen['file'] = v.saved()
         seen['Excel'] = refused_by_excel(SAVES[v.ident][-1]) if seen['file']['saved'] else 'nothing saved'
         return seen
-    return run, lambda s: (s['Excel'] == '' and s['rows'] == KH and not s['window'] and not s['errors'] and s['file']['H5'] == 'before'
+    return run, lambda s: (s['Excel'] == '' and s['empty columns'] == [0, 0] and s['rows'] == KH and not s['window'] and not s['errors'] and s['file']['H5'] == 'before'
                            and s['file']['views'].get('Team 1' if team else OWN) == ['khaki', 'khan'])
 
 
