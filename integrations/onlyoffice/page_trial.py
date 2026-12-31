@@ -193,6 +193,11 @@ def same_name(browser, name):
     b.rest(2)
     b.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
     b.rest(8)
+    said['seconds'] = 8
+    while len(b.views()) < 2 and said['seconds'] < 30:       # ONLYOFFICE may still hold the first person's view; our page tries again after about 14 s
+        b.rest(2)
+        said['seconds'] += 2
+    b.rest(2)
     said.update(seen(b), first=t.rows(v), second=t.rows(b), views=b.views(), windows=v.window() + b.window())
     b.picture(name)
     b.page.close()
