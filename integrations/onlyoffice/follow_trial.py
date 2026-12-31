@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Do the hidden rows of a filter follow their records? (P61, OFFICE-19, OFFICE-22, OFFICE-23) Made-up workbooks, on GitHub only (`editor-follow-trial.yml`).
 
-    follow_trial.py PART GROUND     PART: one, two, more, stay, left, near, large; GROUND: ours (all must be right) or untouched (the faults must show)
+    follow_trial.py PART GROUND     PART: one, two, more, stay, rows, left, near, large; GROUND: ours (all must be right) or untouched (the faults must show)
 
 Records 1 to 8 have the towns y x y x y x y x, so the filter "y" shows 1, 3, 5, 7 and "x" shows 2, 4, 6, 8. '-' is an empty row.
 The right-click menu does not open in a browser without a screen: the functions behind its items are called instead.
@@ -378,29 +378,73 @@ def by_hand(ask):
     ask(PUTS_BACK + 'and in the file', saved(), '2 4 6')
 
 
+def stands(word, *people):
+    """The row a word of column F stands in, for each of them."""
+    return [x.f.evaluate("(w)=>{const s=Asc.editor.getJsApi().GetActiveSheet();return [...Array(20).keys()].map(r=>r+1).filter(r=>s.GetRange('F'+r).GetValue()===w).join(' ')}", word) for x in people]
+
+
+def in_file(*words):
+    s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
+    return [' '.join(str(r) for r in range(1, 21) if s.cell(r, 6).value == w) for w in words]
+
+
+def crossing(first, back):
+    """A chooses the rows of records 1 to 7, of which 1, 3, 5 and 7 show, and deletes entire rows. B's words cross that on their way.
+    first: 'B' - B's words are sent before the deletion and reach A after it; 'A' - the deletion is sent first and reaches B after the typing.
+    A cell in the chosen rows cannot be typed in while the other's step is under way (it is locked), so that word is there before."""
+    def steps(ask):
+        a, b = two('View1', None)
+        CLOSED.extend((a, b))
+        a.only('C1', 'y')
+        b.type('F5', 'middle')
+        ask('a word beside record 4, before', stands('middle', a, b), ['5', '5'])
+        late = a if first == 'B' else b
+        late.deaf = True
+        if first == 'A':
+            a.at('A2:A8', ENTIRE)
+        b.type('F1', 'above')
+        b.type('F10', 'under')
+        if first == 'B':
+            a.at('A2:A8', ENTIRE)
+        ask('A has deleted, before anything arrives: A, column F', stands('middle', a), ['3'])
+        ask('something was held back', late.hear() > 0, True)
+        ask('B has records 2 4 6 8', b.seen(last=5), '2 4 6 8')
+        ask('A sees none of them', a.seen(last=5), '')
+        for word, row in (('above', '1'), ('middle', '3'), ('under', '6')):
+            ask(f'the word {word}: A and B', stands(word, a, b), [row, row])
+        b.type('F12', 'later')
+        ask('B types once more: A and B', stands('later', a, b), ['12', '12'])
+        if back:
+            a.undo()
+            ask('A takes the deletion back: A', a.seen(), '1 3 5 7')
+            ask('B', b.seen(), '1 2 3 4 5 6 7 8')
+            for word, row in (('above', '1'), ('middle', '5'), ('under', '10'), ('later', '16')):
+                ask(f'the word {word}: A and B', stands(word, a, b), [row, row])
+        ask('saved: the numbers', saved(), '1 2 3 4 5 6 7 8' if back else '2 4 6 8 - - - -')
+        ask('saved: the words', in_file('above', 'middle', 'under', 'later'), ['1', '5', '10', '16'] if back else ['1', '3', '6', '12'])
+    return steps
+
+
 def unsent(ask):
     """A chooses a row that A's own filter hides: nothing goes. B's next word must stand in the same row for both."""
     a, b = two('View1', None)
     CLOSED.extend((a, b))
 
-    def rows(word):
-        return [x.f.evaluate("(w)=>{const s=Asc.editor.getJsApi().GetActiveSheet();return [...Array(14).keys()].map(r=>r+1).filter(r=>s.GetRange('F'+r).GetValue()===w).join(' ')}", word) for x in (a, b)]
     a.only('C1', 'y')
     a.at('A5', ENTIRE)
     ask('row 5, which is hidden, chosen, Delete > Entire row: A', a.seen(), '1 3 5 7')
     ask('B', b.seen(), '1 2 3 4 5 6 7 8')
     b.type('F9', 'one')
-    ask('B types in F9: its row for A and for B', rows('one'), ['9', '9'])
+    ask('B types in F9: its row for A and for B', stands('one', a, b), ['9', '9'])
     a.type('F2', 'mine')
     b.type('F10', 'two')
-    ask('A has typed too, B types in F10', rows('two'), ['10', '10'])
+    ask('A has typed too, B types in F10', stands('two', a, b), ['10', '10'])
     a.at('A4:A6', ENTIRE)
     ask('rows 4 to 6 chosen, two of them show: A', a.seen(last=7), '1 7')
     b.type('F12', 'three')
-    ask('B types in F12', rows('three'), ['12', '12'])
+    ask('B types in F12', stands('three', a, b), ['12', '12'])
     saved()
-    s = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0]
-    ask('in the file', [r for w in ('one', 'two', 'three') for r in range(1, 15) if s.cell(r, 6).value == w], [7, 8, 12])
+    ask('in the file', in_file('one', 'two', 'three'), ['7', '8', '12'])
 
 
 def total(ask):
@@ -677,7 +721,8 @@ PARTS = {
              'named': named},
     'left': {'buttons off and on': buttons, 'a filter for a view that is gone': gone_view(False), 'a filter cleared in a view that is gone': gone_view(True),
              'a range over the table, keys': over('keys'), 'a range over the table, mouse': over('mouse')},
-    'unsent': {'a hidden row chosen': unsent},
+    'rows': {'a hidden row chosen': unsent, "B's words sent first": crossing('B', False), "A's deletion sent first": crossing('A', False),
+             **({} if PUTS_BACK else {"B's words sent first, undo": crossing('B', True), "A's deletion sent first, undo": crossing('A', True)})},
     'near': {'Delete key': near('B4:B6 chosen, Delete key', keys(('B4:B6', 'Delete'))),
              'cut': near('A4:C6 cut, pasted at E12', keys(('A4:C6', 'Control+x'), ('E12', 'Control+v'))),
              'paste over': near('B2:B4 copied (two rows show), pasted over from B6', keys(('B2:B4', 'Control+c'), ('B6', 'Control+v'))),
