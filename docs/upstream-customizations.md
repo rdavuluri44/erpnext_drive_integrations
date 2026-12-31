@@ -4164,15 +4164,13 @@ on the pinned image 26 November 2026).
      number of a day, for the reader too. A year stays as it is.
   3. A macro writes into a heading cell: the table's list of columns does not hear of it.
 
-  Beside it, seen by the reader only: a list whose headings are dates or amounts is made a table, and "Jan-26" becomes the bare number of the day. The file opens.
+  Beside it, seen by the reader only: a list whose headings are dates or amounts is made a table, and "Jan-26" becomes the bare number of the day. The file opens. Not part of this patch: formulas that read such a heading change with it.
 - **Cause (ONLYOFFICE's own):** `_setColorStyleTable` (`cell/model/autofilters.js`) writes the headings with `setValue` and turns the result into a text afterwards, and only when the table has a style.
 - **How:** `integrations/onlyoffice/source/47-heading-filled.patch`: headings and the total row's words are written as the text they are, with or without a style, and one that is right already is left alone.
   And a net for everything else, also for files that are so already (`headingsForFile`, called by `cell/model/Serialize.js`): while a file is written, a heading that is not right becomes a text and its column
   gets that name: a text as it is, without what a format of the cell adds; a number, a date or a formula as it shows. An empty heading, or one that says the same as another, gets the column's name, or that
   with a number. Formulas and slicers that name the column go along. Afterwards the page is as it was, also when the writing stops with an error.
-- **The change record:** no new kind. A heading is sent as a text cell, as before after a rename; a list with such headings made a table sends one rename more for each. A page with the script of before reads it.
-  A list made a table: the table is made as before, then every heading that showed something else than the bare number behind it gets the text it showed, as if the person had renamed it (`addAutoFilter`).
-  How a date shows depends on each person's language, so the word itself goes to the others.
+- **The change record:** no new kind. A heading is sent as a text cell, as before after a rename. A page with the script of before reads it.
 - **Tests:** `copy_trial.py`, parts `headings` (columns put in, a heading emptied or pasted over, the heading row off and on, Undo and Redo; with a style, without one, one without a name) and `headings-text`
   (years, months, amounts, a formula, two equal headings, two lines, a text format, macros, slicers, files that are wrong already, a write that stops halfway, two people). `filter_trial.headings_unlike` looks at every workbook that any trial gets back.
 - **Upgrade:** **re-apply**. **Upstream:** to be reported. **To retire:** yes, when a release passes both parts by itself.
