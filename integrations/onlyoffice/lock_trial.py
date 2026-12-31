@@ -197,8 +197,9 @@ def lists_in_file(data):
     return [((place(x)[1] or place(x)[2]) if place(x) else '?', html.unescape(source(x)[1]) if source(x) else '?') for x in found]
 
 
-def crossed(first, kind, step, act, put_in, right, soon):
-    """`step`: what B does and then takes back; `act`: what A does at the same moment. `right`: what stands at the end, when both have got their wish."""
+def crossed(first, kind, step, act, put_in, right, soon, stays=False):
+    """`step`: what B does and then takes back; `act`: what A does at the same moment. `right`: what stands at the end, when both have got their wish.
+    `stays`: A's step moves only some columns of B's lines, so these are not whole any more: B's second try is refused too, and `right` is what stands then."""
     def steps(people, ask, tell):
         book(kind)
         a, b = people(), people('B')
@@ -235,9 +236,16 @@ def crossed(first, kind, step, act, put_in, right, soon):
             ask('A does it again', tried(), True)
             a.p.wait_for_timeout(5000)
         if not back:
+            was = [who.read() for who in (a, b)]
             b.undo()
             b.p.wait_for_timeout(6000)
-            ask('the second time nothing is refused', b.told(), [])
+            if stays:
+                ask('the second time it is said once', b.told(), [U.SOMEONE])
+                ask('and nothing changes on either page', [who.read() for who in (a, b)], was)
+            else:
+                ask('the second time nothing is refused', b.told(), [])
+        elif stays:
+            ask('B is refused', back, False)
         for who in (a, b):
             ask('at the end: ' + who.who, who.grid(), right)
         people.close(ask)
@@ -951,21 +959,30 @@ def the_cases():
             r = 1 + [row[0] for row in p.grid()].index(record)
             p.call('A%d' % r, ROW_ABOVE) if kind == 'table' else p.call('A%d:C%d' % (r, r), U.insert('down'))
         return act
+    whole = lambda p: p.call('4:4', U.insert('insrow'))
     for kind in ('table', 'plain'):
         for first in 'AB':
+            # a row of the table, or cells pushed down: above B's whole rows it moves three of their columns only
+            stays = first == 'A'
             for turn in (1, 2):
-                for where, at, right in (('above', '3', '1 2 - 3 4 5 6 7 8'), ('below', '7', '1 2 3 4 5 6 - 7 8')):
+                for where, at, right in (('above', '3', '1 2 - 3 4 - - 5 6 7 8' if stays else '1 2 - 3 4 5 6 7 8'), ('below', '7', '1 2 3 4 5 6 - 7 8')):
                     yield 'two rows taken back, a row %s: %s, %s first, %d' % (where, kind, first, turn), crossed(
-                        first, kind, rows, above(kind, at), records('1 2 3 4 - - 5 6 7 8'), records(right), records(start))
-            for where, at, right in (('above', '3', '1 2 - 3 4 5 6 7 8'), ('below', '8', '1 2 3 4 5 6 7 - 8')):
+                        first, kind, rows, above(kind, at), records('1 2 3 4 - - 5 6 7 8'), records(right), records(start), stays and where == 'above')
+            for where, at, right in (('above', '3', '1 2 - 3 4 7 8' if stays else '1 2 - 3 4 5 6 7 8'), ('below', '8', '1 2 3 4 5 6 7 - 8')):
                 yield 'two deleted rows come back, a row %s: %s, %s first' % (where, kind, first), crossed(
-                    first, kind, gone, above(kind, at), records('1 2 3 4 7 8'), records(right), records(start))
+                    first, kind, gone, above(kind, at), records('1 2 3 4 7 8'), records(right), records(start), stays and where == 'above')
+            yield 'two rows taken back, a whole row above: %s, %s first' % (kind, first), crossed(
+                first, kind, rows, whole, records('1 2 3 4 - - 5 6 7 8'), records('1 2 - 3 4 5 6 7 8'), records(start))
+            yield 'two deleted rows come back, a whole row above: %s, %s first' % (kind, first), crossed(
+                first, kind, gone, whole, records('1 2 3 4 7 8'), records('1 2 - 3 4 5 6 7 8'), records(start))
     wide = [[r[0], '', '', *r[1:4]] for r in records(start)]
     moved = records(start)
     moved[3] = ['', *moved[3][:5]]
+    torn = [list(row) for row in wide]
+    torn[3] = ['', *wide[3][:5]]
     for first in 'AB':
         yield 'two columns taken back, cells moved right in them: %s first' % first, crossed(
-            first, 'plain', lambda p: p.call('B:C', U.insert('inscol')), lambda p: p.call('A4', U.insert('right')), wide, moved, records(start))
+            first, 'plain', lambda p: p.call('B:C', U.insert('inscol')), lambda p: p.call('A4', U.insert('right')), wide, torn if first == 'A' else moved, records(start), first == 'A')
     yield 'one person: no lock', alone
     for kind in ('one sheet', 'two sheets'):
         for where, code in (('1:1', U.insert('insrow')), ('2:3', U.delete('delrow')), ('5:5', U.delete('delrow')), ('12:12', U.delete('delrow')), ('15:15', U.delete('delrow'))):

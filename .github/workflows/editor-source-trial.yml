@@ -23,7 +23,7 @@ jobs:
       whole: ${{ steps.parts.outputs.whole }}
     steps:
       # The whole round, or, for a push whose commit message says so, some parts: [only rules shift] or, not on the untouched image, [only ours rules shift].
-      # [image hidden asked]: the whole round with ours, and on the untouched image only these parts, because it has answered the others before.
+      # [image hidden asked]: on the untouched image only these parts, because it has answered the others before; with ours the whole round, or what [only ...] says.
       - id: parts
         env:
           SAID: ${{ github.event.head_commit.message }}
@@ -45,7 +45,7 @@ jobs:
                   pairs = [p for p in pairs if {p[1], *p[1].split('+')} & set(wanted)]
               assert pairs, 'no such part'
           asked = re.search(r'\[image ([a-z0-9 -]+)\]', os.environ['SAID'])
-          if asked and not only:
+          if asked:
               assert set(asked[1].split()) <= {part for way, part in pairs if way == 'image'}, 'no such part'
               pairs = [(way, part) for way, part in pairs if way == 'ours' or part in asked[1].split()]
           print('matrix=' + json.dumps({'include': [{'way': w, 'part': p} for w, p in pairs]}))
@@ -98,6 +98,7 @@ jobs:
           node $D/sides.js "$RUNNER_TEMP/sdkjs"
           node $D/twice.js "$RUNNER_TEMP/sdkjs"
           node $D/cutback.js "$RUNNER_TEMP/sdkjs"
+          node $D/pressed-again.js "$RUNNER_TEMP/sdkjs"
           node $D/blocks.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/between.js "$RUNNER_TEMP/sdkjs"
           node $D/several.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER"
