@@ -30,6 +30,17 @@ const make = () => {
 		co.Undo();
 		return p.out;
 	};
+	// pressed while somebody else holds the cells: no lock is given. True: the step can be tried again; false: it is given up for good
+	p.denied = () => {
+		const ask = co.askUndoLocks, n = co.CoHistory.OwnRanges.length;
+		co.askUndoLocks = (locks, callback) => callback(false);
+		try {
+			if (p.undo().length) throw new Error('an undo without its locks has sent something');
+		} finally {
+			co.askUndoLocks = ask;
+		}
+		return co.CoHistory.OwnRanges.length === n;
+	};
 	return p;
 };
 const val = (S, s, where, text) => {

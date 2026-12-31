@@ -29,6 +29,8 @@ Account: `rdavuluri44`.
 | 2026-12-29 | [ONLYOFFICE/DocumentServer#4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051) | Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named | P61 | waiting | 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4054](https://github.com/ONLYOFFICE/DocumentServer/issues/4054) | A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4056](https://github.com/ONLYOFFICE/DocumentServer/issues/4056) | After deleting rows under a filter, another user's next edit appears in the wrong row, on 10.1.0.7 also in the saved file (our correction OFFICE-26) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7 |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4065](https://github.com/ONLYOFFICE/DocumentServer/issues/4065) | A conditional formatting rule keeps a range whose rows were all deleted, so the rows that move up are coloured; our undo puts the range back exactly, the fault itself is left as it is until the patch for coloured rules | P61 | waiting | 2026-12-31: posted; no existing report found (searched "conditional formatting" in titles, and with delete, rows, range, shift); Excel 2021 tried with the same steps: right |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#4066](https://github.com/ONLYOFFICE/DocumentServer/issues/4066) | Deleting a cell with "Shift cells left" moves its part of a conditional formatting rule to the column on the left; our undo puts the rule back exactly, the fault itself is left as it is until the patch for coloured rules | P61 | waiting | 2026-12-31: posted; no existing report found (searched "conditional formatting" in titles, and with delete, rows, range, shift); Excel 2021 tried with the same steps: right |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4053](https://github.com/ONLYOFFICE/DocumentServer/issues/4053) | Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68 | P61 | waiting | 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4055](https://github.com/ONLYOFFICE/DocumentServer/issues/4055) | Deleting or inserting a table row in a filtered table leaves the wrong rows visible; Reapply hides more (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched delete table row filter, reapply filter hidden rows, filtered table delete row) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4058](https://github.com/ONLYOFFICE/DocumentServer/issues/4058) | Two sheet views of one sheet can get the same name, by a rename or by two people at once, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0. A duplicated view with a name of 127 characters is in it by the code only |
@@ -170,6 +172,18 @@ Register: OFFICE-22.
 Register: OFFICE-26.
 
 - 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7
+
+### ONLYOFFICE/DocumentServer#4065: A conditional formatting rule keeps a range whose rows were all deleted, so the rows that move up are coloured; our undo puts the range back exactly, the fault itself is left as it is until the patch for coloured rules
+
+Register: OFFICE-24.
+
+- 2026-12-31: posted; no existing report found (searched "conditional formatting" in titles, and with delete, rows, range, shift); Excel 2021 tried with the same steps: right
+
+### ONLYOFFICE/DocumentServer#4066: Deleting a cell with "Shift cells left" moves its part of a conditional formatting rule to the column on the left; our undo puts the rule back exactly, the fault itself is left as it is until the patch for coloured rules
+
+Register: OFFICE-24.
+
+- 2026-12-31: posted; no existing report found (searched "conditional formatting" in titles, and with delete, rows, range, shift); Excel 2021 tried with the same steps: right
 
 ### ONLYOFFICE/DocumentServer#4053: Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68
 

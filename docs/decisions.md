@@ -28,13 +28,13 @@ discussion that led to a decision is not repeated here.
 
 - **Decided (owner, 31 December 2026):** "build the editor patch": one patch for each release of the editor, made at the cause in ONLYOFFICE's source, not one workaround for each menu item.
 - **What:** the hidden marks of a filter move with the records at the four places where cells move; "Reapply" also shows; a new row is seen by everybody in the view; the table's Delete > Row
-  deletes only the rows that show; rows that a filter keeps are not counted as deleted, so a colleague's text stays beside its record; every block of rows chosen is locked before it is deleted.
+  deletes only the rows that show; the hidden rows keep their lists and notes (OFFICE-38); rows that a filter keeps are not counted as deleted, so a colleague's text stays beside its record; every block of rows chosen is locked before it is deleted.
 - **Why there:** every way to move a record (menu, macro, undo, a colleague, the server) goes through these four places. **Alternative:** give the filter again after each command: it would
   also hide a row just added or a value just typed, for a colleague too, and needs a change at every command.
 - **Unchanged:** a typed value that no longer matches leaves its row until the filter is given again.
 - **On a site:** server and browsers change together, with no file open, every tab loaded again. **Way back:** the script of before, in the same way.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site.
-- **Where:** `integrations/onlyoffice/source/`, `follow_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-22, OFFICE-23 and OFFICE-26.
+- **Where:** `integrations/onlyoffice/source/`, `follow_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-22, OFFICE-23, OFFICE-26 and OFFICE-38.
 
 ### Undo takes back one's own step with two people in the file, or says that it can't (owner, 31 December 2026, P61)
 
@@ -49,9 +49,14 @@ discussion that led to a decision is not repeated here.
 - **An undo asks for the same locks as an ordinary step,** all or none, before it changes anything. **Why:** without them an undo and a colleague's step on its way could cross and leave the pages
   with different rows. **Alternative, not taken:** refuse the undo of table rows whenever others are in the file; it stays the way back if the locks refuse too often.
 - **A kind of change without a known lock is refused** while others are in the file. **Why:** a refusal without need can be put right by hand; a wrong or half result is not noticed.
+- **An undo that would cut a formula, a name, a print area, a protected range or a sparkline is refused** (register OFFICE-24): cells put in sideways or downward over a part of it. **Why:** taking them out again leaves a sum with
+  fewer cells, and nobody notices. **Alternative, not taken:** put each of them back from a note of its own.
 - **The second of two requests steps back in the browser,** also for ordinary steps. **Alternative, not taken:** compare places on the server; the server's program is not changed by this patch.
 - **The source of a drop-down list is repaired in a patch of its own** (`42-lists-follow.patch`, register OFFICE-30), and the two are released together only. **Why:** it is ONLYOFFICE's fault without any undo, and it can
   be dropped alone when they repair it; without it an undo of lists would sometimes end with a wrong source.
+- **After a colleague's whole rows or columns, the noted state of a list goes along with them before the undo puts it back** (register OFFICE-30). **Why:** refusing was safe, but on a sheet with a list nearly every undo of rows was
+  refused as soon as somebody else had put in or deleted a row. Single cells moved, lines right beside or inside one's own, a changed list, and deleted rows or columns that only the noted list has still refuse (a colleague's undo of such a deletion can't be told from new rows). **Alternative, not taken:** following every kind of move; it can't
+  always be told where the list belongs then.
 - **Each reference in the text of a list or condition is judged alone and written the way most of its cells need it** (register OFFICE-30, with the table of cases). **Why:** one decision for the whole text left `F10<$A$5` on the old
   cell when row 5 was deleted, because `F10` is not fixed; and following the reference of the first cell alone turned the whole list into `#REF!`. **Alternatives, not taken:** a list for each different text (it would tear lists
   apart), and the way of ONLYOFFICE's coming release (`#REF!` for all cells as soon as the first one loses its source). An undo that can't be certain about such a source is refused.
@@ -69,6 +74,8 @@ discussion that led to a decision is not repeated here.
 - **Why at the cause:** the text is what the window shows and the file keeps. **Alternative, not taken:** write the text anew only when saving; the window would still show the old cell, and the server saves without a browser.
 - **One rule stays one:** where cells move under a part of it, its formula is right for all cells but the few at the edge. **Alternative, not taken now:** cut the rule in two there, as Excel does; much more to change and to try.
 - **Only by a majority:** a relative formula is written for what more than half of the rule's cells look at; without a majority it does what the untouched editor does. **Alternative, not taken:** leave the text unchanged there; right for fewer cells in the random test.
+- **Undo with others in the file is strict here:** a step that reaches a rule with a formula goes back only when nobody has moved cells since on that rule's sheets. **Alternative, tried and dropped:** counting back exactly what the text
+  would be; it went wrong without a word in three cases of random trials, and a refused undo is safe while a wrong one isn't.
 - **Not repaired:** files already saved with a wrong rule; nothing in them says which cell was meant.
 - **On a site:** with the rest of the script: no file open, every tab loaded anew. **Way back:** the script of before.
 - **Where:** `integrations/onlyoffice/source/45-rules-follow.patch`, `undo_trial.py rule`; guide `docs/guides/office-editor.md`; register OFFICE-28.

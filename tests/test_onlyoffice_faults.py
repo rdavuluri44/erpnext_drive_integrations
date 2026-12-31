@@ -190,7 +190,7 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_is_the_trials_own(self):
         for (script, part), number in faults.CASES.items():
             path = ROOT / 'integrations/onlyoffice' / script
-            if script in (faults.UNDO, faults.LOCK) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
+            if script in (faults.UNDO, faults.LOCK, faults.HIDDEN) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
                 continue
             tree = ast.parse(path.read_text(encoding='utf-8'))
             named = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
@@ -206,7 +206,8 @@ class VerdictTests(unittest.TestCase):
             path = ROOT / 'integrations/onlyoffice' / script
             if path.is_file():                                  # the trials of OFFICE-22 to 24 come with their own patches
                 words = {n.value for n in ast.walk(ast.parse(path.read_text(encoding='utf-8'))) if isinstance(n, ast.Constant)}
-                for word in (part, *cases):
+                parts = [w for case in cases for w in case.split(': ')] if script == faults.HIDDEN else cases      # its cases are a step and a thing looked at
+                for word in (part, *parts):
                     self.assertIn(word, words, f'{entry}: {script}')
 
 

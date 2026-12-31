@@ -3919,6 +3919,20 @@ on the pinned image 26 November 2026).
 - **The change record:** same form; one record for each block of rows.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `stay`. **Upstream:** a report is ready, not posted yet. **To retire:** yes, when a release holds the fix.
 
+### OFFICE-38 Hidden rows keep their drop-down lists and notes when the visible rows are deleted (31 December 2026; re-apply)
+
+- **What and why:** a filtered list, rows chosen across it, Delete > Entire row. Only the rows that show are deleted, as it should be. But the hidden rows that stay lost their notes and comments, a
+  drop-down list lost as many cells as rows had been chosen, and a chart below went up by all chosen rows instead of the deleted ones. One person alone is enough. Seen on ONLYOFFICE's own image 10.0.0.169:
+  rows 3 to 11 chosen, 4, 7 and 10 hidden, a list on D2:D13: it kept 3 cells instead of 6, the notes on rows 4 and 7 were gone, and the chart stood 3 rows too high. The saved file has the same.
+- **Cause (ONLYOFFICE's own):** `WorksheetView.changeWorksheet` (delete rows) moves comments, watched cells, lists and drawings by everything that was chosen, and only `removeRows` leaves the hidden rows out.
+  Right already, because they move with each block that is deleted: coloured rules, merged cells, links, protected ranges, the print area, names and formulas.
+- **How:** `integrations/onlyoffice/source/18-hidden-rows-keep-theirs.patch`: the blocks that will really go are worked out first; each one is deleted together with what stands on it, from the last one up.
+  The drawings follow block by block.
+- **The change record:** same form; the changes of comments and lists stand beside the block they belong to.
+- **Not reached by it:** rows of a table (OFFICE-23 has done it there for comments and lists; drawings don't move with table rows), and a macro that names cells: it deletes hidden rows too, as asked.
+- **Upgrade:** **re-apply**. **Tests:** `hidden_rows_trial.py` (one person: before, deleted, taken back, done again; twelve things each time, in the saved file), `model_trial/blocks.js`.
+  Excel LTSC 2021 deletes the same rows and keeps the list, the notes, the rule and the chart's place as ours does. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4068. **To retire:** yes, when a release holds the fix.
+
 ### OFFICE-24 Undo takes back the person's own step with two people in the file (31 December 2026; re-apply)
 
 - **What and why:** in fast co-editing, Ctrl+Z after a colleague's change could write over the colleague's cells, put rows back in the wrong place, bring back only a part, or do nothing
@@ -3956,11 +3970,40 @@ on the pinned image 26 November 2026).
 - **Each kind of change has its lock by name:** that of the ordinary step, for links, drop-down lists, coloured rules, comments, names, pictures and charts as well, and for the arrow that a sort leaves in a heading. For a kind that is not listed, or a lock without a
   sheet or a place, the undo is refused while others are in the file, and the step is given up so that the ones before it can be undone. A lock without a sheet stopped the **other** person's page (a fault of ours in
   a build that was never released; found by the trial).
+- **The rule for what it asks for** stands in the source beside it (`getUndoLocks`): what an ordinary step with the same changes asks for, nothing beyond it; a colleague's lock is in the way only where the server says so too;
+  a change whose place is not known refuses. Two faults of ours against it, in builds that were never released, found by `lock_trial.py asked`: deleted rows with a height of their own came back only while no
+  colleague was typing anywhere on the sheet, and a new chart could not be taken back with others in the file, because its print settings don't say which chart they belong to. Such a part now goes along with the drawing of the same step. With several drawings the step itself has to show which of them holds it; otherwise the undo is refused. The undo of a list inside a drawing, such as those of a chart, is a change of another form that names its object itself: it was not known here, so no chart could be taken back at all with others in the file.
+- **Open: a chart and a picture pasted in one step** can't be taken back while others are in the file. It is refused with the notice, and nothing changes. A part of one of them names no drawing, and it is not
+  known yet which part. To be looked at with the next change of `42-lists-follow` (OFFICE-30). Two charts in one step, or one picture alone, are taken back.
+- **An undo starts when the page may save,** so two undos never ask at the same moment: the second waits, and both are taken back.
+- **Cells put in, where a formula, a name, a print area, a protected range or a sparkline is covered only in part by the cells that would go again:** the undo is refused. Taking such cells out cuts the area
+  (`SUM(C9:C17)` became `SUM(C9:C12)`), in the untouched editor too. Whole rows and columns are not concerned. The same for cells cut to another sheet, when the way back covers the whole width of
+  such an area and reaches beyond one end of it.
+- **A part of a coloured rule whose cells are all deleted** stays where it stands, in the untouched editor (its own fault, https://github.com/ONLYOFFICE/DocumentServer/issues/4065, left as it is here; the later patch for coloured rules, OFFICE-28, takes the range off as Excel does). The step now notes it, so that the undo puts it back and does not push it down.
+- **A step can take out several blocks of rows** (the visible rows of a filtered list), and ONLYOFFICE moves rules, merged cells and links once for each block. The step's notes are joined for each of them: the undo puts it back
+  to where it stood before the first block. In builds of ours that were never released every block's note was put back, the last one won, and a rule on C2:C20 came back as C2:C15. A rule that went away as a whole after
+  another block, and whose formula looks at cells, refuses the undo: its formula has moved with the first block already. So does a merged area or a link that cut cells took along and that the same step then deleted.
+- **A coloured rule that lost its first or last row, where a colleague has moved cells inside it since:** refused as well; where the lost row belongs is not certain any more.
+- **A coloured rule, and a cell in it deleted sideways:** ONLYOFFICE gives the rule of the deleted cell to the cell beside it (its own fault, https://github.com/ONLYOFFICE/DocumentServer/issues/4066, left as it is here; with OFFICE-28 the cell beside it is no longer coloured, but the cell that moves into the gap isn't either, where Excel keeps the rule whole). The undo puts the rule's cells back exactly as they were noted; without
+  this it stayed one column too far left in that row, in a build of ours that was never released.
 - **Two requests at the same moment:** ONLYOFFICE's server compares only the ids of locks, so it gives both people the same cells, for ordinary steps too. Its answer lists all locks of the file. Whoever finds another
   person's lock on the same place in it has come second and steps back; the first one never sees the second's. Changed in `cell/model/CollaborativeEditing.js` (`onCallbackAskLock`) and `common/docscoapi.js` (`_onGetLock`).
   The second one's locks stay with it until its next save, but allow it nothing: a second try before that asks again (`isLockedByMe`). For that moment the first one can be refused on the same cells too, and when the
   lock of a drawing goes back, the second one may briefly not see the first one's mark on it; its next request is still refused.
-- **A drop-down list (validation) that only went along with rows or columns** goes back with them, with its source: exactly as noted before the step, or the undo is refused (OFFICE-30). One of several ranges deleted whole is taken out of the list's cells also when the others stand still
+- **The last check, before anything is sent** (`CUndoTrace.CheckCopy`): all changes of the undo are done on a copy of the areas that stand on cells (merged cells, links, coloured rules), with the editor's own
+  code for moving them. What the undo puts back has to stand exactly where it is expected, a change has to find what it changes, a merged area or a link that the undo puts there or
+  changes may not lie on another one of its kind, such a merged area not on a table, and an area made since may not grow. Areas that the undo doesn't touch are not compared with each other: a file that came in with two
+  of them on the same cells stays as it is and can still be undone in. Otherwise the undo is refused, so a case nobody has thought of ends with a refusal. It refuses, for example, when a colleague has unmerged the cells since, or has deleted the row that was the
+  edge of a rule beside mine. Two undos in a row on one merged area left two areas on top of each other in a version that was never released; found in review. Lists have their own check (OFFICE-30).
+  - Refused although it could come back, and safe: a row in the middle of a coloured rule deleted, and a colleague has deleted the rule or made it smaller since; a row of a merged area deleted, then the rest of it cut
+    away, and both taken back one after the other (the second is refused).
+  - On the copy: merged cells, links and coloured rules, each with its place; tables only as places that merged cells may not touch.
+  - Not on the copy, each with its own check where its change is made: drop-down lists (the state noted before the step, OFFICE-30), notes, names, formulas, filters, tables, and pictures, shapes and charts.
+  - **Tests:** `model_trial/several.js` does several undos in a row with a colleague in between, on two sheets, also of cells cut within a sheet and to the other one. What a
+    colleague typed into cells that had been cut there goes back with those cells. After each undo it compares, on both people's pages and for one who opens the file later: values, merged cells,
+    links, coloured rules, notes, sums (also those that look at the other sheet) and names. The notes move with the editor's own code there. In `several.js` and `between.js` undo is also pressed once while no lock is given, before the colleague's step arrives: nothing changes, and the next press works as if the first had not been. Not compared in it: lists (`lists.js`), filters, tables and drawings (the trials in
+    the browser: `undo_trial.py`, `lock_trial.py`).
+- **A drop-down list (validation) that only went along with rows or columns** goes back with them, with its source: as noted before the step, moved along by whole rows or columns of others since; otherwise the undo is refused (OFFICE-30). One of several ranges deleted whole is taken out of the list's cells also when the others stand still
   (`CDataValidation.prototype.shift`, a fault of theirs: the list then stood on cells it never had).
 - **A colleague's change that throws an error on the copy** refuses the undo and leaves nothing behind: recording, an open transaction, the mark "not sent" and the lock on calculating are put back
   (`Workbook.prototype.transformFormulasByChanges`). Otherwise what the person types next would be neither recorded nor sent.
@@ -3971,7 +4014,7 @@ on the pinned image 26 November 2026).
 - **Limits:** a colleague's newer value is never replaced by an older one, so such an undo is refused. An older server beside newer tabs was not tried. `common/collaborativeHistory.js` is shared
   with the text and slide editors; only the spreadsheet script is built and put in place, so nothing changes there, and those editors were **not tested** with it.
 - **Tests:** `undo_trial.py` in the real editor (`.github/workflows/editor-source-trial.yml`): the cases of the issue on the untouched image (wrong) and with the repair; tables, 5,000 rows, saving and opening
-  again, redo; `lock_trial.py locks` (an undo and a colleague's step that cross, in both orders) and `lock_trial.py asked` (two requests at the same moment, a word far from the rows, links, a chart, late answers, a lost line, drop-down lists), `lock_trial.py fault` (the server never hears of the undo's request: the named cases must go wrong) and `lock_trial.py count` (how often an undo is refused while a colleague types); people at random, compared with a model of the sheet; the notice; one person with the published script; comments and what a colleague puts into new cells (`notes`); 2,499 blocks (`speed`).
+  again, redo; `lock_trial.py locks` (an undo and a colleague's step that cross, in both orders) and `lock_trial.py asked` (two requests at the same moment, a word far from the rows, links, charts, a picture and a shape put in, pasted, moved and deleted, the visible rows of a filtered table, late answers, a lost line, drop-down lists, also as the saved file has them), `lock_trial.py fault` (the server never hears of the undo's request: the named cases must go wrong) and `lock_trial.py count` (how often an undo is refused while a colleague types); people at random, compared with a model of the sheet; the notice; one person with the published script; comments and what a colleague puts into new cells (`notes`); 2,499 blocks (`speed`).
   `stress_trial.py` no longer lists a sort taken back with two people as known.
 - **Upgrade:** **re-apply** with the other patches; first run `undo_trial.py cases` on the untouched new version. **Upstream:** a text for the issue above is ready, not posted yet.
   **To retire:** yes, when a release passes `undo_trial.py` by itself.
@@ -3985,8 +4028,10 @@ on the pinned image 26 November 2026).
   GitHub check proves that first, each time, and then builds the same with our patches.
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
-- **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27),
+- **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `18-hidden-rows-keep-theirs` (OFFICE-38), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27),
   `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `44-sign-stays` (OFFICE-34), `45-rules-follow` (OFFICE-28), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+- **`40-undo-own-step` and `38-copy-keeps-to-itself` only together.** To work out formulas, the undo repeats a step on a copy of the workbook. Without 38 that also reaches the page itself: the notes on the sheet
+  moved twice for the person who took the step back, and moved even when the undo was refused. Found by `model_trial/several.js` on a source without 38. A test holds that both are among the patches.
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
   built files are put there only for a version meant for a site (`build_cell.py pack`), and not before `10-filter-follows` is among the patches (OFFICE-19). `tools/prepare_runtime.py` refuses
   a revision without them, built without that patch, with another checksum, made for another image than the stack's, or with a file that does not belong there; `use.py` refuses such a file too and runs with `python3 -I`.
@@ -4080,9 +4125,22 @@ on the pinned image 26 November 2026).
   **Known limit:** Excel cuts the rule in two there; ours is wrong for the few cells at the edge: with a row put in at 3, A2 and A3; two rows at 50, A49 to A51. Compared with what Excel LTSC 2021 saves, nine cases.
   Cells cut and pasted over a side of what a few rows look at cut that side off for these rows only, as in a cell's formula; the rule keeps what most rows look at.
 - **A rule with several places** loses the one whose cells are deleted; ONLYOFFICE left it, over the cells that came there.
+- **Single cells deleted, the rest shifted left or up** (DocumentServer issue 4066): where the deleted cells are as wide (or high) as the rule, it stays whole, and the cell that comes into the gap gets it. ONLYOFFICE gave the
+  deleted cell's part to the cell beside it. Compared with Excel LTSC 2021: a rule on C2:C9 with C5 deleted, on C2:D9 with C5 and with C5:D5, on C2:F5 with D3 deleted upward, and two cells put in to the right. The first or last
+  cell of the rule is treated in the same way; that was not looked at in Excel.
+- **A difference from Excel that stays:** a cell put in below a coloured one is coloured in Excel. In ONLYOFFICE it isn't, before and after this patch.
 - **Also put right on the way:** a copied sheet shared its rules with the first one, so a row put in on one moved the rules of both. Each has its own now.
 - **The change record keeps its bytes;** each person's editor shifts the formula by itself. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
 - **Undo (OFFICE-24):** a deleted rule, or a rule's old formula, is no longer brought back when cells have moved since: it would point to the wrong cell. The undo is refused.
+  With a colleague in the file, a step that reaches a rule with a formula is taken back only when nobody has put in, deleted, cut or moved cells since on a sheet of that rule: its own and those it looks at (`CUndoTrace.AreRulesSure`, asked
+  before anything is worked out; a name, a table or `#REF!` in the formula counts as every sheet). Why so strict: the text depends on which cells the rule has at that moment. Counting it back exactly was tried and went wrong
+  without a word in three cases of random trials. A cut that took a part of an area a rule looks at isn't taken back either, also when nobody has done anything since. Rules without a formula are not touched by this, and one person alone
+  in the file takes back everything.
+- **Time:** 5,000 rows, every other row deleted in one step (2,499 blocks), in node on a quiet machine. 50 rules that look into their own row (`$B2>1`): 1.9 s and the undo 2.5 s; 50 that compare with the next row (`$B2=$B3`): 2.5 s and
+  3.1 s; 20 of these: 1.1 s and 1.9 s; without this patch 0.6 s and 1.2 s for 50. The cells are not counted where more than half of them surely look as far as before (`_isMostlyKept`); the result is the same. A rule that compares with
+  another sheet is still counted at each block.
+- **Goes with `49-cut-names-the-sheet`:** cells cut to another sheet take along every formula that looks at them, also an area with the sheet's name in front (`Sheet1!$B10:$C10`). A rule counts its cells in the same way. Without 49
+  the text of such an area stays as it is.
 - **Limits:** a file already saved with the wrong cell cannot be mended by us: it does not say which cell was meant. A rule made by one person at the very moment another one moves cells is not covered, as with a validation.
   Where no way of looking has a majority (few rows, or every row cut to another length), the rule is right for a part of its cells only: look at it then. The same at the very edge of the sheet, where an area
   goes round to the other end and no text can say it. When two people move cells at the same instant, their pages can choose differently until the file is opened again.
@@ -4090,7 +4148,7 @@ on the pinned image 26 November 2026).
   When a part of a rule's cells is pasted over, ONLYOFFICE makes the rule smaller and leaves a relative formula as it was (not changed here).
 - **Tests:** `undo_trial.py rule` in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image. `source/rule_oracle.js` (in the build, without a
   browser): 20,000 random rules and moves; ONLYOFFICE's own function moves the formula of each cell by itself, and the rule must say what more than half of them say, else what the untouched editor says.
-- **Tests without a browser:** `model_trial/rules.js`, as `lists.js` for OFFICE-30: what every cell of every rule looks at before a step and after its undo, on both pages and for one who opens the file late.
+- **Tests without a browser:** `model_trial/rule-cells.js`: single cells put in or deleted, against what Excel has. `model_trial/rules.js`, as `lists.js` for OFFICE-30: what every cell of every rule looks at before a step and after its undo, on both pages and for one who opens the file late.
 - **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** a text is ready, not posted yet. **To retire:** yes, when a release passes that part by itself.
 
 ### OFFICE-30 A drop-down list looks at the wrong cells after rows or columns were deleted (31 December 2026; re-apply)
@@ -4124,12 +4182,18 @@ on the pinned image 26 November 2026).
 - **One person's undo and redo** put back the exact text, also after `#REF!`.
 - **An own undo with two people puts back what was noted; nothing is worked out.** Every step notes the whole state (cells and both texts) of each list whose cells or sources it reaches, also when
   the text stays as it is: with F10:F14 `$C10` and three of the five source cells deleted, the text still says `$C10`, but the rows coming back would have moved it to `$C13`. The undo writes exactly that state back when nobody has
-  touched the list, its cells or what it looks at since. In every other case it is refused, also where a colleague only put in a row above, or added a list that the undo would have to move, put another list on cells that the undo would give theirs back, or renamed or deleted the sheet or name a deleted list looks at.
+  touched the list, its cells or what it looks at since. When a colleague has
+  only put in or deleted whole rows or columns since, away from those of the step, the noted state first goes along with these, with the editor's own code for moving a list; the list that stands there has to be exactly where the
+  state after the step gets to the same way. In every other case it is refused: rows or columns right beside or inside those of the step, rows or columns deleted that
+  only the noted list has with its cells or its source (a list deleted, cleared or cleared in part), single cells moved, the list itself changed, or where a colleague added a list that the undo would have to move, put another list on cells that the undo would give theirs back, or renamed or deleted the sheet or name a deleted list looks at.
   A sort moves what the cells hold, not the cells: with a list or its source in the sorted block it can be undone with two people, which was refused before. The person's own later steps are taken back first and count as gone.
   The notes stay on the page that made the step. The undo itself sends a record for each list the step reached, so it holds more records than before; their form is ONLYOFFICE's own.
+- **A colleague who deletes rows and takes that back:** nothing in what the page receives says that it is an undo, it looks like new rows. A list that stands gets its cells and its source back with a change of its own, and that is
+  seen. A list that no longer stands gets nothing, so the noted state would have lost the row for good. That is why deletions of its own rows and columns are refused. The last check on a copy (OFFICE-24) can't see it: it would compare
+  the list with the same state worked out from the same changes.
 - **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
 - **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew. Where a file already has two lists on one cell, an undo with two people that reaches these cells is always refused.
-- **Tests without a browser:** `integrations/onlyoffice/model_trial/` loads ONLYOFFICE's own model from the patched source into node. `lists.js` compares the source of every cell before a step and after its undo (both pages, one who
+- **Tests without a browser:** `integrations/onlyoffice/model_trial/` loads ONLYOFFICE's own model from the patched source into node. `locks.js` holds what an undo asks for against the lock of a colleague, `drawings.js` does the same for charts made by the editor's own code, shapes and pictures, `sides.js` and `twice.js` look at the cells of a coloured rule after cells came or went beside it or in it, `cutback.js` at sums over cells that were cut to another sheet. `blocks.js` takes several blocks of rows, and any other mix of steps, out and back at random, and compares values, rules, merged cells, links and lists with a count of its own. `lists-since.js` takes a step back after a colleague's whole rows or columns, some of them taken back by the colleague, and compares every cell of every list with a result counted without the editor's code. `lists.js` compares the source of every cell before a step and after its undo (both pages, one who
   opens the file late, and the list as the editor writes it), with fixed cases and random rounds; `between.js` tries what a colleague does in between; `throws.js` a step that throws on the copy. They run in the build of `editor-source-trial.yml`
   and are the first thing to run on a new version of ONLYOFFICE. They don't show the page, the server or a saved xlsx.
 - **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, two undos in a row, most of the source cells lost while the text stays, saved and opened again, on the untouched image and with ours.
@@ -4157,7 +4221,8 @@ on the pinned image 26 November 2026).
   (`WriteComment` in `Serialize.js` writes the place from `coords`, which is not brought up to date there). `copy_trial.py` says it as a note. Seen with two people in the file; one person alone
   is not tried. When a whole sheet row is deleted or put in, by one person, the saved place is right (tried on the untouched 10.0.0.1, 10.0.5.68 and 10.1.0.7).
 - **Tests:** `copy_trial.py` (`editor-source-trial.yml`, parts `copies` and `copies-undo`): a table row or column deleted while the other person types formulas with the table's name, in both orders; the own
-  Undo, made and refused; what both see, formulas typed after it, the range of the name, two comments, the saved file. A table made from cells without a heading row, then the other person's Undo of emptied formulas.
+  Undo, made and refused; what both see, formulas typed after it, the range of the name, two comments, the saved file. A table made from cells without a heading row, then
+  the other person's Undo of emptied formulas on another sheet that look at those cells. (With formulas on the same sheet the Undo is refused, and nothing is tried on a copy.)
 - **Upgrade:** **re-apply**; look again for places that ask `bUndoChanges` or `bRedoChanges` and reach `Asc.editor.wb`. **Upstream:** not reported yet. **To retire:** yes, when their copy tells itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
@@ -4189,6 +4254,9 @@ on the pinned image 26 November 2026).
 | Something is pasted over the first cells of a drop-down list or condition, or it is taken away from them (`CDataValidations.clear`): its text is not written anew for the cell that is the first one now, so a source without `$` is off for the cells that keep it | only read in the code |
 | A drop-down list is cut to a place that overlaps its old one (`_moveDataValidation` empties the new place first): cells lose the list | only read in the code |
 | Rows are deleted while hidden rows between them stay: drop-down lists below move by the whole range instead of by the rows that went | only read in the code |
+| A table's heading is given another word, and before that is sent a colleague's new column left of the table comes in: the word goes out with the old column number (`UndoRedoData_AutoFilter.applyCollaborative` moves `activeCells`, not `nRow` and `nCol`). In the colleague's page and in the saved file the column next to it gets the name: headings No, Name, City, but the table's columns No, City, Town. The change of a total row is sent the same way | seen, in the untouched image and in our build alike (`copy_trial.py`, part `renamed`, branch `p61/editor-heading-trial`); a row put in above and the total row only read in the code |
+| A renamed heading that comes in from a colleague is moved along with one's own unsent rows and columns (`UndoRedoAutoFilters.UndoRedo` writes `nRow` and `nCol` into the record itself, and asks the real workbook also when it works on a copy). If it were tried on a copy first, it would be moved twice | only read in the code; it does not happen today, because one's own unsent changes are passed over there (OFFICE-33). Tried in both orders with a row and a column: the name lands right. Look again when that is repaired |
+| A renamed or new heading is tried on a copy of the workbook (`autofilters._getColumnName`): the copy takes its own language's word for "Column", not the one in the record. Only the copy's own headings differ | only read in the code |
 
 None of them is reported to ONLYOFFICE yet.
 

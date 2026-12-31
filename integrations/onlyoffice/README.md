@@ -345,7 +345,7 @@ ONLYOFFICE's error window and ends the editing; it is never dropped.
 the headings on top; and a renamed table keeps the filters of every sheet view (register OFFICE-21).
 
 `source/` holds our changes to ONLYOFFICE's own source (AGPL v3; every changed place says so, with the date): `10-filter-follows.patch` (register OFFICE-22, with OFFICE-19),
-`15-hidden-rows-stay.patch` (register OFFICE-23) and `17-only-removed-rows.patch` (register OFFICE-26). `follow_trial.py` tries them, and shows the faults on the untouched editor (`editor-source-trial.yml`).
+`15-hidden-rows-stay.patch` (register OFFICE-23), `17-only-removed-rows.patch` (register OFFICE-26) and `18-hidden-rows-keep-theirs.patch` (register OFFICE-38). `follow_trial.py` and `hidden_rows_trial.py` try them, and show the faults on the untouched editor (`editor-source-trial.yml`).
 
 `stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
 
@@ -361,6 +361,7 @@ at random, each undo compared with a model of the sheet. Its last line is `RESUL
 `source/45-rules-follow.patch`: when cells move, the text of a rule's formula moves with them. `undo_trial.py rule` asks each person's window, the saved file and that file opened again.
 A relative formula is written for what more than half of the rule's cells look at; without a majority it does what the untouched editor does. `node source/rule_oracle.js SDKJS` tries that with
 20,000 random moves, without a browser (SDKJS: ONLYOFFICE's source with our patches; the build job runs it).
+With others in the file, a step that reaches a rule with a formula is taken back only when nobody has moved cells since on that rule's sheets. `model_trial/rules.js` tries that, `model_trial/rule-cells.js` single cells put in or deleted.
 
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 

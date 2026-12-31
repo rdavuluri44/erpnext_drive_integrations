@@ -69,7 +69,7 @@ function way(f, r, c) {
 		const b = e.getBBox0(), all = [b.r1 === 0 && b.r2 === N - 1, b.c1 === 0 && b.c2 === M - 1];
 		const row = (x, t) => all[0] || b.isAbsRow(t) ? '$' + x : (x - r + 2 * N) % N, cl = (x, t) => all[1] || b.isAbsCol(t) ? '$' + x : (x - c + 2 * M) % M;
 		const s = e.type === T.cellsRange3D ? e.wsFrom : e.type === T.cell3D ? e.getWS() : one;
-		return [s.getId(), row(b.r1, b.refType1), cl(b.c1, b.refType1), row(b.r2, b.refType2), cl(b.c2, b.refType2)].join(' ');
+		return [s.getId(), ...[row(b.r1, b.refType1), row(b.r2, b.refType2)].sort(), ...[cl(b.c1, b.refType1), cl(b.c2, b.refType2)].sort()].join(' ');
 	}).join(' | ');
 }
 const first = ranges => [Math.min(...ranges.map(x => x.r1)), Math.min(...ranges.map(x => x.c1))];

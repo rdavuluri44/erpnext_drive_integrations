@@ -1,5 +1,5 @@
 diff --git a/cell/model/DataValidation.js b/cell/model/DataValidation.js
-index 00dbb38..1c627e7 100644
+index 00dbb38..db5519f 100644
 --- a/cell/model/DataValidation.js
 +++ b/cell/model/DataValidation.js
 @@ -60,7 +60,8 @@
@@ -310,7 +310,7 @@ index 00dbb38..1c627e7 100644
  		}
  	};
  	CDataFormula.prototype.getValue = function (ws, returnRaw, local, offset) {
-@@ -315,6 +575,282 @@
+@@ -315,6 +575,311 @@
  			this.formula2._init(ws, null, doNotBuildDependencies);
  		}
  	};
@@ -570,6 +570,35 @@ index 00dbb38..1c627e7 100644
 +		return res;
 +	};
 +	/**
++	 * Changed by Unformat, 2026-12-31: a noted state goes along with whole rows or columns as the live one does, see CDataValidations.shift
++	 * @param ws - its sheet
++	 * @param {{}} line - see CUndoTrace.GetLineChange
++	 * @returns {?CDataValidation} null: all of its cells are gone
++	 */
++	CDataValidation.prototype.goWithLine = function (ws, line) {
++		const isRow = line.isRow, isAdd = line.isAdd, last = line.at + line.n - 1, count = isAdd ? line.n : -line.n;
++		const box = isRow ? new Asc.Range(0, line.at, AscCommon.gc_nMaxCol0, last) : new Asc.Range(line.at, 0, last, AscCommon.gc_nMaxRow0);
++		const options = isAdd ? Asc.c_oAscInsertOptions : Asc.c_oAscDeleteOptions, isHere = line.s === ws.getId();
++		const type = isAdd ? (isRow ? options.InsertRows : options.InsertColumns) : (isRow ? options.DeleteRows : options.DeleteColumns);
++		const data = {type: AscCommon.c_oNotifyType.Shift, sheetId: line.s, sheetIdTo: undefined, bbox: box, isTableCreated: false,
++			offset: isRow ? new AscCommon.CellBase(count, 0) : new AscCommon.CellBase(0, count)};
++		const from = this.clone(), ranges = isHere ? from.shift(isAdd, type, box) : null;
++		if (-1 === ranges) {
++			return null;
++		}
++		const res = from.clone();
++		if (!isAdd && ranges) {
++			res.ranges = ranges;
++			res.goToFirstCell(ws, from, type, box);
++		}
++		res.follow(ws, data);
++		if (isAdd && ranges) {
++			res.ranges = ranges;
++		}
++		res.stopListening();
++		return res;
++	};
++	/**
 +	 * Changed by Unformat, 2026-12-31: it is replaced or deleted, so its formulas do not go along with cells any more
 +	 */
 +	CDataValidation.prototype.stopListening = function () {
@@ -593,7 +622,7 @@ index 00dbb38..1c627e7 100644
  	CDataValidation.prototype._buildDependencies = function (ws, doNotBuildDependencies) {
  		if (this.formula1 && this.formula1._formula) {
  			this.formula1._formula.buildDependencies();
-@@ -1031,6 +1567,15 @@
+@@ -1031,6 +1596,15 @@
  	};
  	CDataValidation.prototype.shift = function (bInsert, type, updateRange) {
  
@@ -609,7 +638,7 @@ index 00dbb38..1c627e7 100644
  		var _setDiff = function (_range) {
  			var _newRanges, offset, tempRange, intersection, otherPart, diff;
  
-@@ -1041,14 +1586,9 @@
+@@ -1041,14 +1615,9 @@
  					if (intersection) {
  						diff = updateRange.r2 - updateRange.r1 + 1;
  
@@ -626,7 +655,7 @@ index 00dbb38..1c627e7 100644
  
  					}
  					break;
-@@ -1058,14 +1598,9 @@
+@@ -1058,14 +1627,9 @@
  					intersection = tempRange.intersection(_range);
  					if (intersection) {
  						diff = updateRange.c2 - updateRange.c1 + 1;
@@ -644,7 +673,7 @@ index 00dbb38..1c627e7 100644
  					}
  					break;
  			}
-@@ -1300,42 +1835,6 @@
+@@ -1300,42 +1864,6 @@
  		return false;
  	};
  
@@ -687,7 +716,7 @@ index 00dbb38..1c627e7 100644
  	CDataValidation.prototype.calculateOffset = function (ws, activeCell) {
  		if (!this.ranges) {
  			return null;
-@@ -1399,6 +1898,9 @@
+@@ -1399,6 +1927,9 @@
  			} else if (isUpdate) {
  				var to = this.elems[i].clone();
  				to.ranges = isUpdate;
@@ -697,7 +726,7 @@ index 00dbb38..1c627e7 100644
  				this.change(ws, this.elems[i], to, addToHistory);
  			}
  		}
-@@ -1406,6 +1908,10 @@
+@@ -1406,6 +1937,10 @@
  
  	CDataValidations.prototype.add = function (ws, val, addToHistory) {
  		this.elems.push(val);
@@ -708,7 +737,7 @@ index 00dbb38..1c627e7 100644
  		if (addToHistory) {
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationAdd, ws.getId(), null,
  				new AscCommonExcel.UndoRedoData_DataValidation(val.Id, null, val));
-@@ -1417,9 +1923,11 @@
+@@ -1417,9 +1952,11 @@
  			return;
  		}
  		to.Id = from.Id;
@@ -720,7 +749,7 @@ index 00dbb38..1c627e7 100644
  			}
  		}
  		if (addToHistory) {
-@@ -1429,6 +1937,11 @@
+@@ -1429,6 +1966,11 @@
  			data.after = to.clone();
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationChange, ws.getId(), null, data);
  		}
@@ -732,7 +761,7 @@ index 00dbb38..1c627e7 100644
  	};
  
  	CDataValidations.prototype.delete = function (ws, id, addToHistory) {
-@@ -1446,6 +1959,9 @@
+@@ -1446,6 +1988,9 @@
  			History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_DataValidationDelete, ws.getId(), null, data);
  		}
  
@@ -742,7 +771,7 @@ index 00dbb38..1c627e7 100644
  		return deleteElem;
  	};
  
-@@ -1857,6 +2373,11 @@
+@@ -1857,6 +2402,11 @@
  			if (changedRanges) {
  				var newDataValidation = this.elems[i].clone();
  				newDataValidation.ranges = changedRanges;
@@ -818,8 +847,227 @@ index 04b48d1..17224db 100644
  			}
  		} else if (AscCH.historyitem_Worksheet_DataValidationDelete === Type) {
  			if (bUndo) {
+diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
+index 427969c..b73eb1c 100644
+--- a/cell/model/UndoTrace.js
++++ b/cell/model/UndoTrace.js
+@@ -2351,8 +2351,9 @@
+ 	};
+ 	/**
+ 	 * Each validation that the step has reached - its cells or what it looks at - as it was before the step. Its state was noted then, and exactly
+-	 * that is put back: nothing is worked out here. It holds as long as nobody has touched the validation, its cells or what it looks at since;
+-	 * otherwise the step is not taken back
++	 * that is put back: nothing is worked out here. It holds as long as nobody has touched the validation, its cells or what it looks at since.
++	 * Where others have only inserted or taken out whole rows or columns, away from those of the step, the noted state goes along with them first.
++	 * Otherwise the step is not taken back
+ 	 * @param {number} start - the first change of the step
+ 	 * @param {?[]} attached - the local items of the history, see Workbook.SerializeHistory
+ 	 * @returns {?[]} the changes, or null: not with certainty
+@@ -2397,20 +2398,20 @@
+ 			t.Blocker = change || null;
+ 			return null;
+ 		};
+-		let theirs = this.GetZonesSince(), entries = Array.from(states.entries());
++		let theirs = this.GetZonesSince(), lines = null, entries = Array.from(states.entries());
+ 		for (let i = 0; i < entries.length; ++i) {
+ 			let id = entries[i][0], state = entries[i][1], ws = wb.getWorksheetById(state.s), live = ws && ws.getDataValidationById(id);
+ 			if (this.CheckTime())
+ 				return null;
+ 			if (!ws || added.has(id) || (!live && !state.isDeleted))
+ 				continue;						// of the step itself, or deleted by somebody since
+-			if (!state.before || (live && (!state.after || getState(live.data) !== getState(state.after))))
++			if (!state.before || (live && !state.after))
+ 				return refuse();
++			let before = state.before, isMoved = !!live && getState(live.data) !== getState(state.after);
+ 			let other = this.Later.filter(function (later) {
+ 				return later.seq >= t.End && later.seq < t.Count && isValidation(later.change) && id === later.change.oData.id && !later.change.IsReverted();
+ 			})[0];
+-			if (other)
+-				return refuse(other.change);
++			isMoved = isMoved || !!other;
+ 			if (theirs.length > 0) {
+ 				// in between it can have stood elsewhere: rows put in and others deleted in one step
+ 				let reach = [];
+@@ -2420,16 +2421,22 @@
+ 				let touched = theirs.filter(function (step) {
+ 					return isReached(reach, step.zones, step.line);
+ 				})[0];
+-				if (touched)
+-					return refuse(touched.change);
++				isMoved = isMoved || !!touched;
++				other = other || touched;
+ 			}
+-			let renamed = !live && this.GetRenamed(state.before);
++			if (isMoved) {
++				lines = lines || this.GetLinesSince();
++				before = lines && this.GetGoneAlong(state, id, ws, live, lines);
++				if (!before)
++					return refuse(other && other.change);
++			}
++			let renamed = !live && this.GetRenamed(before);
+ 			if (renamed)
+ 				return refuse(renamed);
+ 			// cells of a list that was cleared or made smaller: has somebody put another one there since?
+ 			if (ws.dataValidations && ws.dataValidations.elems.some(function (other) {
+ 				return !states.has(other.Id) && !added.has(other.Id) && other.ranges && other.ranges.some(function (range) {
+-					return state.before.ranges.some(function (own) {
++					return before.ranges.some(function (own) {
+ 						return range.isIntersect(own);
+ 					});
+ 				});
+@@ -2437,7 +2444,7 @@
+ 				return refuse();
+ 			res.push(new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoWorksheet,
+ 				live ? CH.historyitem_Worksheet_DataValidationChange : CH.historyitem_Worksheet_DataValidationAdd, state.s, null,
+-				new AscCommonExcel.UndoRedoData_DataValidation(id, null, state.before.clone()), false));
++				new AscCommonExcel.UndoRedoData_DataValidation(id, null, before.clone()), false));
+ 		}
+ 		// one without a note that the opposite changes would move: somebody has put it in since
+ 		let opposite = this.Steps.filter(function (step) {
+@@ -2456,6 +2463,74 @@
+ 			return refuse();
+ 		return this.CheckTime() ? null : res;
+ 	};
++	/**
++	 * The state of a validation before the step as it would be now if the step had never been made
++	 * @param {[]} lines - see GetLinesSince
++	 * @returns {?{}} null: somebody has done something else to it, or it would have gone away
++	 */
++	CUndoTrace.prototype.GetGoneAlong = function (state, id, ws, live, lines) {
++		let t = this;
++		if (!lines.length || this.Later.some(function (later) {
++			return later.seq >= t.End && later.seq < t.Count && isValidation(later.change) && id === later.change.oData.id && !later.change.IsReverted() &&
++				!t.IsGoneAlong(later.seq);
++		}))
++			return null;
++		// Somebody can delete lines and take that back: nothing says so here, it looks like new lines. What the standing one loses and gets back
++		// is a change of its own; what only the noted one loses would stay lost
++		let before = state.before, now = live ? state.after : null, isKnown = lines.every(function (line) {
++			if (!line.before.isAdd && getTaken(before, ws, line.before) !== (now ? getTaken(now, ws, line.after) : getTaken(before, ws, null)))
++				return false;
++			before = before.goWithLine(ws, line.before);
++			now = now && now.goWithLine(ws, line.after);
++			return !!before && (!live || !!now);
++		});
++		// the one that stands there has to be exactly where the state after the step has got to
++		return !isKnown || (live && getState(now) !== getState(live.data)) ? null : before;
++	};
++	/**
++	 * The whole rows and columns of others since the step, each at two places: after - where it would be with the step and nothing of the later own ones,
++	 * before - without the step as well. They are counted back through the own rows and columns that stood at that moment
++	 * @returns {?[]} null: others have done something else that moves cells, or right beside or inside what the step has put in or taken out
++	 */
++	CUndoTrace.prototype.GetLinesSince = function () {
++		let own = [], res = [], t = this;
++		let copy = function (line) {
++			return line && {s: line.s, isRow: line.isRow, isAdd: line.isAdd, at: line.at, n: line.n};
++		};
++		let isKnown = this.Steps.every(function (step) {
++			if (step.seq < t.Start || step.seq >= t.Count || step.zones.places)
++				return true;			// a sort moves what the cells hold: no list and no reference goes along
++			let change = step.change, full = t.GetLineChange(change), line = full && 0 === full.b1 && INF === full.b2 ? copy(full) : null;
++			let last = own[own.length - 1];
++			if (step.seq >= t.End && change.IsReverted()) {
++				if (!change.ReverseOf) {
++					own.push({change: change, line: line, isStep: false});
++					return true;
++				}
++				if (!last || last.isStep || last.change !== change.ReverseOf || !last.line !== !line || (line && (last.line.s !== line.s || last.line.isRow !== line.isRow ||
++					last.line.isAdd === line.isAdd || last.line.at !== line.at || last.line.n !== line.n)))
++					return false;
++				own.pop();
++				return true;
++			}
++			if (step.seq < t.End) {
++				own.push({change: change, line: line, isStep: true});
++				return true;
++			}
++			if (!line)
++				return false;
++			let places = {after: copy(line), before: line};
++			for (let i = own.length - 1; i >= 0; --i) {
++				if (!passLine(line, own[i]))
++					return false;
++				if (!own[i].isStep)
++					places.after = copy(line);
++			}
++			res.push(places);
++			return true;
++		});
++		return isKnown ? res : null;
++	};
+ 	/**
+ 	 * Has a sheet or a name in the formulas of a deleted validation got another name since, or gone away? One that still stands shows it itself
+ 	 * @returns {?{}} the change
+@@ -2812,6 +2887,57 @@
+ 			});
+ 		});
+ 	}
++	/**
++	 * How many of the deleted rows or columns a validation has: with its cells, and with each area that its formulas look at
++	 * @param {?{}} line - null: as if none of them were its own
++	 * @returns {string}
++	 */
++	function getTaken(validation, ws, line) {
++		let count = validation.ranges.length, cells = [], res = [];
++		validation.getReach(ws).forEach(function (area, index) {
++			let from = 0, to = -1;
++			if (line && area.sheet === line.s) {
++				from = Math.max(line.at, line.isRow ? area.r1 : area.c1);
++				to = Math.min(line.at + line.n - 1, line.isRow ? area.r2 : area.c2);
++			}
++			if (index >= count)
++				res.push(Math.max(0, to - from + 1));
++			else if (from <= to)
++				cells.push({from: from, to: to});
++		});
++		// its own cells can stand side by side: each line counts once
++		let sum = 0, last = -1;
++		cells.sort(function (a, b) {
++			return a.from - b.from;
++		}).forEach(function (part) {
++			sum += Math.max(0, part.to - Math.max(part.from, last + 1) + 1);
++			last = Math.max(last, part.to);
++		});
++		return [sum].concat(res).join();
++	}
++	/**
++	 * Somebody's whole rows or columns, made after an own step: where they would be without it. The own ones go along with them
++	 * @param {{}} line - of the other one, changed here
++	 * @param {{}} own - {change, line}; its line is changed here too
++	 * @returns {boolean} false: they touch each other, or the own step has moved cells in another way
++	 */
++	function passLine(line, own) {
++		let mine = own.line, data = own.change.oData;
++		if (!mine)
++			return own.change.nSheetId !== line.s && !(data && data.sheetIdTo === line.s);
++		if (mine.s !== line.s || mine.isRow !== line.isRow)
++			return true;
++		// where the own ones stand, or the gap that they have left: between two lines
++		let from = mine.at, to = mine.isAdd ? mine.at + mine.n : mine.at, end = line.isAdd ? line.at : line.at + line.n;
++		if (end < from) {
++			mine.at += line.isAdd ? line.n : -line.n;
++			return true;
++		}
++		if (line.at <= to)
++			return false;
++		line.at += mine.isAdd ? -mine.n : mine.n;
++		return true;
++	}
+ 	// its cells and its formulas
+ 	function getState(validation) {
+ 		return (validation.ranges || []).map(function (range) {
+@@ -3125,7 +3251,7 @@
+ 			if (1 === drawings.size || (drawing && drawings.has(drawing.Get_Id())))
+ 				return;
+ 			isKnown = false;
+-			note.reason = note.reason || drawings.size + " drawings";
++			note.reason = note.reason || drawings.size + " drawings, a part of kind " + (object.getObjectType ? object.getObjectType() : "?");
+ 		});
+ 		sheets.forEach(function (sheet, id) {
+ 			if (sheet.isWhole) {
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 0a188e9..3edcca3 100644
+index 6a183a4..159d8ce 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -2325,6 +2325,8 @@
@@ -831,7 +1079,7 @@ index 0a188e9..3edcca3 100644
  			var sheetContainer = this.sheetListeners[sheetId];
  			if (sheetContainer) {
  				var bboxShift;
-@@ -4895,6 +4897,22 @@
+@@ -4969,6 +4971,22 @@
  	 * @param {[]} others
  	 * @param {number} [opt_until] - when this time is over it stops, and nothing is rewritten
  	 */

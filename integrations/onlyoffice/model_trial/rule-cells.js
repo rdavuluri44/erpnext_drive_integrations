@@ -1,0 +1,29 @@
+// Single cells put in or deleted at a coloured rule, against what Excel LTSC 2021 has (C2 deleted: our own reading); and a rule whose source is cut to another sheet (P61, OFFICE-28). node rule-cells.js TREE
+const make = () => { for (const k of Object.keys(require.cache)) delete require.cache[k]; return require('./workbook.js')(process.argv[2]); };
+const cells = t => { const o = new Set(); t.split(',').forEach(x => { const [a, b = a] = x.trim().split(':'), p = v => [v.charCodeAt(0), +v.slice(1)], [c1, r1] = p(a), [c2, r2] = p(b); for (let c = c1; c <= c2; c++) for (let r = r1; r <= r2; r++) o.add(String.fromCharCode(c) + r); }); return [...o].sort().join(); };
+let bad = 0;
+for (const [rule, box, way, right] of [['C2:C9', 'C5:C5', 'left', 'C2:C9'], ['C2:C9', 'C2:C2', 'left', 'C2:C9'], ['C2:D9', 'C5:C5', 'left', 'C2:D4,C6:D9,C5'], ['C2:D9', 'C5:D5', 'left', 'C2:D9'], ['C2:F5', 'D3:D3', 'up', 'C2:F2,C3:C5,E3:F5,D3:D4'],
+	['C2:C9', 'C5:C5', 'right', 'C2:C4,C6:C9,D5'], ['C2:D9', 'C5:C5', 'right', 'C2:D4,C6:D9,D5:E5'], ['C2:F5', 'D3:D3', 'down', 'C2:F2,C3:C5,E3:F5,D3:D6']]) {
+	const {X, A, sheets: [s], at, start, step} = make(), v = new X.CConditionalFormattingRule(), f = new X.CFormulaCF();
+	v.ranges = [at(rule)]; f.Text = '$A2>1'; v.type = A.ECfType.expression; v.aRuleElements.push(f); v.id = 'x'; s.addCFRule(v); start();
+	const B = at(box);
+	step(() => way === 'left' ? s._shiftCellsLeft(B) : way === 'up' ? s._shiftCellsUp(B) : way === 'right' ? s._shiftCellsRight(B) : s._shiftCellsBottom(B));
+	const all = Object.values(s.aConditionalFormattingRules || {}), got = all.map(r => r.ranges.map(x => x.getName()).join()).join(' + '), isRight = got && cells(got.replace(/ \+ /g, ',')) === cells(right);
+	const isKnown = way === 'down';                          // a difference that stays, see the register
+	if (!isRight && !isKnown) bad++;
+	console.log(isRight ? 'as Excel' : isKnown ? 'known   ' : 'OTHER   ', rule, 'delete/insert', box, way, '->', got || 'no rule', all.map(r => r.aRuleElements[0].Text).join(), isRight ? '' : '  Excel: ' + right);
+}
+const T = require('./pages.js')(process.argv[2]);
+// the rule says what most of its cells look at; an area with a sheet's name goes along only with patch 49
+const with49 = require('fs').readFileSync(process.argv[2] + '/cell/model/FormulaObjects/parserFormula.js', 'utf8').includes("the sheet's name goes along in every formula");
+if (with49) for (const text of ['SUM(Sheet1!$B10:$C10)>1', 'SUM($B10:$C10)>1', 'Sheet1!$B10>1']) for (const [from, to] of [[11, 13], [9, 11]]) {
+	const [A, B] = [0, 1].map(T.make);
+	for (const p of [A, B]) { const {X, A: a, sheets: [s]} = p.S, v = new X.CConditionalFormattingRule(), f = new X.CFormulaCF(); v.ranges = [p.S.at('F10:F14')]; f.Text = text; v.type = a.ECfType.expression; v.aRuleElements.push(f); v.id = 'r'; s.addCFRule(v); p.S.start(); }
+	const say = p => Object.values(p.S.sheets[0].aConditionalFormattingRules).map(r => r.ranges.map(x => x.getName()).join() + ' ' + r.aRuleElements[0].Text).join(';');
+	A.get(B.act(() => { const R = B.S.A.Range, b = new R(1, from, 2, to); B.S.sheets[0]._moveRange(b, b.clone(), false, B.S.sheets[1]); }));
+	const one = say(B), two = say(A), u = B.undo(); A.get(u);
+	if (one !== 'F10:F14 ' + (text.includes('!') ? text.replace('Sheet1', 'Sheet2') : text.replace('$B', 'Sheet2!$B')) || one !== two || !u.length || say(B) !== say(A) || say(B) !== 'F10:F14 ' + text) bad++;
+	console.log(text, 'rows', from + 1, to + 1, '->', one, one === two ? '' : 'OTHER PAGE ' + two, '| undo', u.length ? say(B) : 'refused', say(A) === say(B));
+}
+console.log(bad ? bad + ' WRONG' : 'all right');
+process.exit(bad ? 1 : 0);

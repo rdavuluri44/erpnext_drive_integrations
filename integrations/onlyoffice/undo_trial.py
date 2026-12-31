@@ -273,8 +273,10 @@ class Person:
         self.js('()=>{Asc.editor.%s}' % code)
 
     def clip(self, where, what, sheet=0):
-        """cut, copy or paste: the event that the browser sends for the keys, with a clipboard of our own (a browser without a screen has none)."""
-        self.go(where, sheet)
+        """cut, copy or paste: the event that the browser sends for the keys, with a clipboard of our own (a browser without a screen has none).
+        Without `where`: what is chosen, such as drawings."""
+        if where:
+            self.go(where, sheet)
         self.js("""(what)=>{Asc.editor.asc_enableKeyEvents(true);if(what!=='paste')window.held=new DataTransfer();
             document.dispatchEvent(new ClipboardEvent(what,{clipboardData:window.held,bubbles:true,cancelable:true}))}""", what)
         self.p.wait_for_timeout(700)

@@ -65,7 +65,7 @@ const count = {right: 0, refused: 0, WRONG: 0, threw: 0}, by = {};
 let shown = 0;
 // theirs: the colleague's step, as it stands after mine; alone: the same on a page where I did nothing
 const round = (what, all, mine, theirs, alone, when = mine.length) => {
-	const kind = (what || mine.map(o => o.kind + (o.kind === 'line' ? (o.row ? ' rows ' : ' columns ') + (o.add ? 'in' : 'out') : '')).join(', ')) + (theirs ? (when < mine.length ? ' + theirs between' : ' + theirs') : '');
+	const kind = (what || mine.map(o => o.kind + (o.kind === 'line' ? (o.row ? ' rows ' : ' columns ') + (o.add ? 'in' : 'out') : '')).join(', ')) + (theirs ? (when < mine.length ? ' + theirs between' : ' + theirs') + (theirs.isBack ? ', taken back' : '') : '');
 	const b = by[kind] = by[kind] || {right: 0, refused: 0, WRONG: 0};
 	try {
 		const [A, B, late, only] = [0, 1, 2, 3].map(T.make);
@@ -73,7 +73,12 @@ const round = (what, all, mine, theirs, alone, when = mine.length) => {
 		const sent = [], pass = (to, s) => { sent.push(...s); to.get(s); }, states = [page(B)], text = [say(B)];
 		mine.forEach((o, i) => {
 			pass(A, B.act(() => go(B, o))); states.push(page(B)); text.push(say(B));
-			if (theirs && i + 1 === when) { pass(B, A.act(() => go(A, theirs))); only.act(() => go(only, alone)); text.push(say(B)); }
+			if (theirs && i + 1 === when) {
+				pass(B, A.act(() => go(A, theirs)));
+				text.push(say(B));
+				const back = theirs.isBack ? A.undo() : [];              // the colleague takes it back
+				if (back.length) { pass(B, back); text.push(say(B)); } else only.act(() => go(only, alone));
+			}
 		});
 		let res = 'right', want = states[mine.length];
 		for (let i = mine.length - 1; i >= 0; i--) {
@@ -97,13 +102,23 @@ const round = (what, all, mine, theirs, alone, when = mine.length) => {
 };
 const row = (at, n, add, s = 0) => ({kind: 'line', row: true, at, n, add, s}), one = (where, ...f) => [{s: 0, where: [where], f}];
 const far = row(200, 1, true);
-for (const theirs of [null, far]) {
+for (const theirs of [null, far, {...row(4, 1, false), isBack: true}]) {
+	for (const r of [1, 4, 8]) round(`C${r + 1} deleted, shifted left`, one('C2:C9', '$C2'), [{kind: 'left', s: 0, r1: r, r2: r, c1: 2, c2: 2}], theirs, theirs);
+	round('C5:D5 deleted, shifted left', one('C2:D9', '$C2'), [{kind: 'left', s: 0, r1: 4, r2: 4, c1: 2, c2: 3}], theirs, theirs);
 	round('$C23, a row in at 15', one('F10:F28', '$C23'), [row(14, 1, true)], theirs, theirs);
 	round('$C23, two rows in', one('F10:F28', '$C23'), [row(14, 1, true), row(14, 1, true)], theirs, theirs);
 	round('three of five gone on the other sheet', one('F10:F14', 'Sheet2!$C10'), [row(11, 3, false, 1)], theirs, theirs);
 	round('three of five gone, three rows below', one('F10:F14', '$C13'), [row(14, 3, false)], theirs, theirs);
 	round('A10:A12 cut to H10', one('F10:F14', '$H10'), [{kind: 'cut', s: 0, to: 0, c1: 0, c2: 0, r1: 9, r2: 11, dr: 0, dc: 7}], theirs, theirs);
 }
+// the rows that are gone have no vote while the colleague deletes a row in the middle of what the others look at
+round('five rows of the rule deleted, a row of its source by the colleague', one('L6:L14', 'Sheet2!B9'), [row(8, 5, false)], row(9, 1, false, 1), row(9, 1, false, 1));
+round('the last row of its source deleted, a row through the rule by the colleague', one('L7:M12', 'Sheet2!$K$8:$K$12'), [row(11, 5, false, 1)], {...row(8, 1, false), isBack: true}, row(8, 1, false));
+round('a part of its source cut away, cells in on the other sheet', one('S11:T19', '$C$9:$C$13'), [{kind: 'cut', s: 0, to: 0, r1: 7, r2: 9, c1: 1, c2: 2, dr: -4, dc: 7}, {kind: 'down', s: 1, r1: 11, r2: 13, c1: 1, c2: 2}]);
+// two people, the source on the other sheet: what the colleague does there, at the rule, and on both
+for (const [what, theirs] of [['puts a row in far below the source', row(200, 1, true, 1)], ['puts a row in above the source', row(1, 1, true, 1)], ['deletes a row in the source', row(9, 1, false, 1)], ['puts a row in above the rule', row(1, 1, true, 0)]])
+	for (const isBack of [false, true]) for (const [name, mine] of [['a row of the rule out', row(8, 1, false)], ['a row of the source out', row(10, 1, false, 1)], ['a row in at the rule', row(8, 1, true)]])
+		round(`source on the other sheet, ${name}, the colleague ${what}`, one('L6:L14', 'Sheet2!$B$7:$B$12'), [mine], {...theirs, isBack}, theirs);
 for (let k = 0; k < +rounds; k++) {
 	const all = [];
 	for (let n = 1 + rnd(3); n > 0; n--) {
@@ -128,7 +143,7 @@ for (let k = 0; k < +rounds; k++) {
 	if (rnd(3) && mine.every(o => o.kind === 'line' && o.row)) {
 		const s = rnd(3) ? 0 : 1;
 		let at = rnd(45), isPlain = true;
-		theirs = row(at, 1, rnd(2) > 0, s);
+		theirs = {...row(at, 1, rnd(2) > 0, s), isBack: !rnd(3)};
 		for (const o of mine.slice(0, when).reverse()) if (o.s === s) {
 			if (o.add) { if (at >= o.at - 1 && at <= o.at + o.n) isPlain = false; else if (at > o.at) at -= o.n; } else { if (Math.abs(at - o.at) <= 1) isPlain = false; else if (at > o.at) at += o.n; }
 		}
