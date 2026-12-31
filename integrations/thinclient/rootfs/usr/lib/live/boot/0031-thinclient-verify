@@ -147,7 +147,7 @@ Tc_stop ()
 	_TC_WHY="${1:+${1} }${2}"
 	( Tc_log "Start refused: ${_TC_WHY}"; Tc_note "${_TC_WHY}" ) < /dev/null > /dev/null 2>&1 &
 	sleep 120
-	poweroff -f
+	poweroff -n -f
 }
 
 # A release stick: any of its marks (see above), or tc_release=1 on the start line.

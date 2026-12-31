@@ -151,7 +151,7 @@ class StartUpImage(unittest.TestCase):
         self.assertIn('tc-verify-slot check', text)
         self.assertIn('trial= tries=0', text)                       # a refused trial gives way at once
         self.assertIn('slot="${_TC_OTHER}"', text)                  # a refused good slot gives way to a checked one
-        self.assertIn('poweroff -f', text)                          # neither: no start, no shell
+        self.assertIn('poweroff -n -f', text)                          # neither: no start, no shell
         self.assertNotIn('panic', text)
 
     def test_release_marks_and_unsafe_start_options(self):
@@ -288,7 +288,7 @@ class StartUpImage(unittest.TestCase):
         stop = text[text.index('Tc_stop ()'):]
         stop = stop[:stop.index('\n}\n')]
         self.assertIn('sleep 120', stop)
-        self.assertLess(stop.index('sleep 120'), stop.index('poweroff -f'))
+        self.assertLess(stop.index('sleep 120'), stop.index('poweroff -n -f'))
         self.assertNotIn('Write the stick again', text)
         line = 'boot=live verify-checksums toram tc_route=desktop live-media-path=/live tc_data=1A2B tc_slot=A'
         out, env = self.run_check(line, bad=('live', 'live-b'))

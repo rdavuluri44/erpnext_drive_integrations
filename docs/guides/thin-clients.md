@@ -864,7 +864,8 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   - **The screen** is cleared and shows only: "This PC did not start and will switch off. Turn it on again. If it
     happens again, ask your administrator." The PC switches itself off after two minutes, as before. The checks are
     as strict as before. The sentence comes first; the log line and the note are written after it, on their own, so a
-    stick that does not answer while they are written never keeps the screen blank or the PC on.
+    stick that does not answer while they are written never keeps the screen blank or the PC on. The switch-off
+    itself (`poweroff -n -f`) does not wait to write the disks out, because the note syncs its own line.
   - **The reason** goes to the kernel log (and a serial console named on the start line) and into a note for the
     administrator: one line beside the boot state, `EFI/debian/start-refused.txt` on the stick's TC_EFI (an office
     desktop: `TC_DATA/start-refused.txt`), overwritten each time. The start-up image cleans the line itself: tabs and
