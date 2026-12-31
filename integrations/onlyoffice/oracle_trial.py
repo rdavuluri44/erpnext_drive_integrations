@@ -5,10 +5,12 @@
     oracle_trial.py two OUT FIRST BOOKS     two people: what both see after the step and after A's own Undo, and what A's page sent; the editor that is started now; writes down everything that is seen after each step
                                             with the folder of another build in OTHER_KIT, B's page runs that one
                                             at the end of a book a third person opens it (with OTHER_KIT: on that build): it is made from the changes that the server has kept
+    oracle_trial.py books FIRST BOOKS       only makes the books and counts what is in them
     oracle_trial.py compare ONE OTHER       the same steps on two builds: every difference, and how many rounds were alike. One kind is known and only counted, see known()
 
 A book has 12 sheets, each with a filtered table and random formulas around it; every sheet is one round: delete, Undo, Redo, and for half of
-them Undo again. The same number gives the same book and the same steps on every build. With two people the editor has no Redo: that step must
+them Undo again. From book 500 on also columns that were filled down in two or more goes (each its own shared formula in the file) and array formulas over several cells.
+The same number gives the same book and the same steps on every build. With two people the editor has no Redo: that step must
 change nothing, so the saved file shows what the Undos have left.
 """
 import base64
@@ -94,7 +96,74 @@ def make(seed):
         p['cells'][letter(left) + str(top + rows + 3)] = '=SUM(%s%d:%s%d)' % (letter(left), top + 1, letter(left), top + rows)
     p['far'] = {letter(1 + n) + str(k + 1): formula(own) for k in range(r.randint(0, 6))}
     p['named'] = own + '$%s$%d:$%s$%d' % (letter(left), r.randint(1, top + rows), letter(left), top + rows + r.randint(0, 3))
+    p['goes'], p['arrays'] = [], []
+    if seed // SHEETS >= 500:
+        more(p, random.Random('more %d' % seed), n, right)
     return p
+
+
+def more(p, r, n, right):
+    """Formulas filled down in several goes, and arrays over several cells. Drawn apart, so the older books stay as they were."""
+    top, left, rows, last = p['top'], p['left'], p['rows'], p['top'] + p['rows']
+    no = letter(left)
+
+    def pieces(column):
+        """The rows of the records in two or three goes; sometimes one cell between two of them was typed by itself."""
+        cuts = sorted(r.sample(range(2, rows - 1), 2 if rows > 8 and r.random() < .4 else 1))
+        cuts = [x for i, x in enumerate(cuts) if not i or x - cuts[i - 1] > 2]
+        ends, begin = cuts + [rows], 0
+        for end in ends:
+            if end - begin > 1:
+                p['goes'].append((column, top + 1 + begin, top + end))
+            begin = end + (1 if end < rows and rows - end > 2 and r.random() < .4 else 0)
+    if r.random() < .7:
+        move, by = r.choice([-1, 0, 0, 0, 1, 2]), r.choice(['=%s{0}*2' % no, '=$%s{0}*2' % no, '=SUM(%s$%d:%s{0})' % (no, top + 1, no), '=$%s$%d+%s{0}' % (no, top + 1, no),
+                                                           "='%s'!%s{0}+1" % (p['name'], no)])
+        for k in range(rows):
+            p['cells'][letter(right + 6) + str(top + 1 + k)] = by.format(top + 1 + k + (max(move, 0) if '$%d:' % (top + 1) in by else move))
+        pieces(letter(right + 6))
+    if p['inside'] in ('cell', 'above', 'fixed') and r.random() < .5:
+        pieces(letter(left + 3))
+    own = "'%s'!" % p['name']
+
+    def text(high, sheet=''):
+        a = r.randint(top + 1, max(top + 1, last - high + 1))
+        return r.choice(['=%s%s%d:%s%d*2' % (sheet, no, a, no, a + high - 1), '=%s$%s$%d:$%s$%d+1' % (sheet, no, a, no, a + high - 1), '=SUM(%s%s%d:%s%d)' % (sheet, no, a, no, last),
+                         '=%s[No]*2' % p['table'], '=%s%s%d:%s%d+Sum_%d' % (sheet, no, a, no, a + high - 1, n)])
+    side = letter(right + 5)
+    if r.random() < .5:                                   # below the table's rows, beside its columns
+        high = r.randint(2, 4)
+        p['arrays'].append((p['name'], '%s%d:%s%d' % (side, last + 2, side, last + 1 + high), text(high)))
+    if 'array' not in p['extra'] and r.random() < (.5 if p['command'] == 'row' else .15):      # beside the records; whole rows cannot go out of the middle of an array
+        high = r.randint(2, min(5, rows))
+        a = r.randint(top + 1, last - high + 1)
+        p['arrays'].append((p['name'], '%s%d:%s%d' % (side, a, side, a + high - 1), text(high)))
+    if r.random() < .4:                                   # under the table: it moves with the rows
+        a = r.randint(top + 1, last)
+        p['arrays'].append((p['name'], '%s%d:%s%d' % (no, last + 9, letter(left + 2), last + 9), '=%s%d:%s%d&"-"' % (no, a, letter(left + 2), a)))
+    if r.random() < .4:                                   # on the other sheet
+        high = r.randint(2, 4)
+        p['arrays'].append(('Far', '%s10:%s%d' % (letter(1 + n), letter(1 + n), 9 + high), text(high, own)))
+    p['extra'] = p['extra'] + ['two goes'] * bool(p['goes']) + ['arrays'] * bool(p['arrays'])
+
+
+def share(data, plans):
+    """Writes the goes into the file as the shared formulas that a filled-down column has there: the library cannot."""
+    old, out = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
+        for x in old.namelist():
+            text = old.read(x)
+            found = re.fullmatch(r'xl/worksheets/sheet(\d+)\.xml', x)
+            if found and int(found[1]) <= len(plans):
+                text = text.decode()
+                for k, (column, a, b) in enumerate(plans[int(found[1]) - 1]['goes']):
+                    for at in range(a, b + 1):
+                        text, n = re.subn(r'(<c r="%s%d"[^>]*>)<f>([^<]*)</f>' % (column, at), lambda m: m[1] + (f'<f t="shared" ref="{column}{a}:{column}{b}" si="{k}">{m[2]}</f>' if at == a else f'<f t="shared" si="{k}"/>'), text)
+                        if n != 1:
+                            raise SystemExit('no formula to share in %s, %s%d' % (x, column, at))
+                text = text.encode()
+            z.writestr(x, text)
+    return out.getvalue()
 
 
 OTHER = os.environ.get('OTHER_KIT')
@@ -147,9 +216,12 @@ def book(number):
     s = b.create_sheet('Far')
     for at, what in far.items():
         s[at] = what
+    for p in plans:
+        for sheet, ref, what in p['arrays']:
+            b[sheet][ref.split(':')[0]] = ArrayFormula(ref, what)
     out = io.BytesIO()
     b.save(out)
-    t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+    t.FILE.update(data=share(out.getvalue(), plans), version=t.FILE['version'] + 1)
     return plans
 
 
@@ -435,6 +507,15 @@ def compare(one, other):
         left = [k[0] for k in said if k[1] == 'Undo, A' and said[k[0], 'Undo, sent']['seen'] and said[k]['seen'] != said[k[0], 'before, A']['seen']]
         if left:                                          # not a matter of this comparison, but nobody should miss it
             print('%s: undone with two people, and not as before: %s' % (way, left[:20]))
+        # did the steps really go back? A refusal gives the same on both builds, and that alone would say nothing
+        tail, went = ', A' if any(k[1] == 'step, A' for k in said) else '', {}
+        for k, x in said.items():
+            before, undone = said.get((k[0], 'before' + tail)), said.get((k[0], 'Undo' + tail))
+            if k[1] == 'step' + tail and before and undone and x['seen'] != before['seen']:
+                back = 'back as before' if undone['seen'] == before['seen'] else 'stayed as it was' if undone['seen'] == x['seen'] else 'ELSE'
+                for kind in ['all'] + [e for e in x['extra'] if e in ('two goes', 'arrays')]:
+                    went.setdefault(kind, Counter())[back] += 1
+        print('%s: Undo after a step that changed something: %s' % (way, {k: dict(v) for k, v in went.items()}))
     print('KNOWN, only in what the Undo sends, everything else as today: %d %s' % (sum(harmless.values()), dict(harmless)))
     print('RESULT %d rounds and files, %d steps that changed something, %d not alike, %d errors on the new build' % (len(rounds), moved, len(wrong), len(errors)))
     for kind, n in kinds.most_common(20):
@@ -450,6 +531,10 @@ def compare(one, other):
 if __name__ == '__main__':
     if sys.argv[1] == 'compare':
         sys.exit(compare(*sys.argv[2:4]))
+    if sys.argv[1] == 'books':
+        plans = [p for number in range(int(sys.argv[2]), int(sys.argv[2]) + int(sys.argv[3])) for p in book(number)]
+        print('%d sheets; %d with two goes, %d with arrays over several cells' % (len(plans), sum(bool(p['goes']) for p in plans), sum(bool(p['arrays']) for p in plans)))
+        sys.exit(not (any(p['goes'] for p in plans) and any(p['arrays'] for p in plans)))
     from playwright.sync_api import sync_playwright
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), t.Host).serve_forever, daemon=True).start()
     with sync_playwright() as play:

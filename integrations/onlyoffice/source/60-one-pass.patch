@@ -148,10 +148,10 @@ index d576fd7..f651a1e 100644
  	}
 diff --git a/cell/model/ShiftRun.js b/cell/model/ShiftRun.js
 new file mode 100644
-index 0000000..936da45
+index 0000000..1abf2f5
 --- /dev/null
 +++ b/cell/model/ShiftRun.js
-@@ -0,0 +1,533 @@
+@@ -0,0 +1,555 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -526,23 +526,40 @@ index 0000000..936da45
 +	 * It goes on otherwise than expected: what was brought to its last place goes to where it is after the blocks that have moved
 +	 */
 +	CShiftRun.prototype.Stop = function () {
-+		let t = this, next = this.next;
++		let t = this;
 +		this.graph.shiftRun = null;
 +		AscCommonExcel.executeInR1C1Mode(false, function () {
 +			t.done.forEach(function (item) {
-+				if (!item || !item.parsed.isInDependencies || 0 === item.undo.length)
-+					return;
-+				let parsed = item.parsed, parent = parsed.parent;
-+				parsed.removeDependencies();
-+				t.TakeBack(parsed, item.undo);
-+				t.Apply(parsed, t.Count(parsed, item.from, next - 1));
-+				let text = parsed.assemble(true);
-+				parent.onFormulaEvent(AscCommon.c_oNotifyParentType.ChangeFormula, {notifyData: {type: c_oNotifyType.Shift, sheetId: t.sheetId}, assemble: text, formula: parsed});
-+				parsed.setFormulaString(text);
-+				parsed.buildDependencies();
++				t.Settle(item) && item.parsed.buildDependencies();
 +			});
 +		});
 +		this.Close();
++	};
++	/**
++	 * Brings a formula from its last place to where it is after the blocks that have moved; its references are no longer noted then
++	 * @returns {boolean} false: it is there already
++	 */
++	CShiftRun.prototype.Settle = function (item) {
++		if (!item || !item.parsed.isInDependencies || 0 === item.undo.length)
++			return false;
++		let parsed = item.parsed;
++		parsed.removeDependencies();
++		this.TakeBack(parsed, item.undo);
++		this.Apply(parsed, this.Count(parsed, item.from, this.next - 1));
++		let text = parsed.assemble(true);
++		parsed.parent.onFormulaEvent(AscCommon.c_oNotifyParentType.ChangeFormula, {notifyData: {type: c_oNotifyType.Shift, sheetId: this.sheetId}, assemble: text, formula: parsed});
++		parsed.setFormulaString(text);
++		return true;
++	};
++	/**
++	 * A formula that takes part up to here only (see Workbook._forwardTransformationFormula): the blocks that follow do not concern it
++	 */
++	CShiftRun.prototype.Leave = function (parsed) {
++		let t = this;
++		AscCommonExcel.executeInR1C1Mode(false, function () {
++			t.Settle(t.done.get(parsed.getListenerId()));
++		});
++		delete this.changed[parsed.getListenerId()];
 +	};
 +
 +	/**
@@ -630,6 +647,11 @@ index 0000000..936da45
 +		if (this.run && index >= this.last)
 +			this.End();
 +	};
++	/** Call before a formula stops taking part between two changes */
++	CShiftRuns.prototype.Leave = function (parsed) {
++		if (this.run)
++			this.run.Leave(parsed);
++	};
 +	CShiftRuns.prototype.End = function () {
 +		if (this.run) {
 +			this.run.End();
@@ -686,7 +708,7 @@ index 0000000..936da45
 +	window['AscCommonExcel'].CShiftRuns = CShiftRuns;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index fa8bb1f..3d4f98d 100644
+index fa82047..2f2b1da 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -649,6 +649,7 @@
@@ -769,9 +791,9 @@ index fa8bb1f..3d4f98d 100644
  				for (var listenerId in listeners) {
  					listeners[listenerId].notify(notifyData);
  				}
-@@ -4969,6 +5007,11 @@
- 				}
- 			}
+@@ -4986,6 +5024,11 @@
+ 				addAt(leaving, ftFormula.elem.LeaveAt, ftFormula.parsed);
+ 			});
  			//apply useful theirs changes
 +			// Changed by Unformat, 2026-12-31: several blocks in one step
 +			let shiftRuns = new AscCommonExcel.CShiftRuns(wbSnapshot, changes.length, function (index) {
@@ -781,9 +803,13 @@ index fa8bb1f..3d4f98d 100644
  			for (i = 0; i < changes.length; ++i) {
  				// Changed by Unformat, 2026-12-31: an undo has only so much time
  				if (opt_until && Date.now() > opt_until) {
-@@ -4976,8 +5019,11 @@
- 					break;
- 				}
+@@ -4996,11 +5039,15 @@
+ 					parsed.buildDependencies();
+ 				});
+ 				(leaving.get(i) || []).forEach(function(parsed) {
++					shiftRuns.Leave(parsed);
+ 					parsed.removeDependencies();
+ 				});
  				elem = changes[i];
 +				shiftRuns.Before(i);
  				elem.oClass.Redo(elem.nActionType, elem.oData, elem.nSheetId, wbSnapshot);
@@ -793,7 +819,7 @@ index fa8bb1f..3d4f98d 100644
  			//assemble
  			for (i = 0; i < formulas.length; ++i) {
  				ftFormula = formulas[i];
-@@ -5153,9 +5199,15 @@
+@@ -5176,9 +5223,15 @@
  			var changesMine = [].concat.apply([], oThis.aCollaborativeActions);
  			oThis._forwardTransformation(oThis.snapshot, changesMine, aUndoRedoElems);
  			oThis.cleanCollaborativeFilterObj();
@@ -809,7 +835,7 @@ index fa8bb1f..3d4f98d 100644
  				if ((null != item.oClass || (item.oData && typeof item.oData.sChangedObjectId === "string")) && null != item.nActionType) {
  					if (window["NATIVE_EDITOR_ENJINE"] === true && window["native"]["CheckNextChange"]) {
  						if (!window["native"]["CheckNextChange"]())
-@@ -5181,7 +5233,9 @@
+@@ -5204,7 +5257,9 @@
  
  					}
  				}
@@ -819,7 +845,7 @@ index fa8bb1f..3d4f98d 100644
  			AscFonts.IsCheckSymbols = false;
  
  			var oFontMap = this._generateFontMap();
-@@ -8607,10 +8661,33 @@
+@@ -8630,10 +8685,33 @@
  	};
  	Worksheet.prototype.removeRows=function(start, stop, bExcludeHiddenRows){
  		var removeRowsArr = bExcludeHiddenRows ? this._getNoHiddenRowsArr(start, stop) : [{start: start, stop: stop}];
@@ -856,7 +882,7 @@ index fa8bb1f..3d4f98d 100644
  	};
  	Worksheet.prototype._getNoHiddenRowsArr=function(start, stop){
  		var res = [];
-@@ -11221,6 +11298,12 @@
+@@ -11244,6 +11322,12 @@
  		return res;
  	};
  	Worksheet.prototype.renameDependencyNodes = function(offset, oBBox){
@@ -869,7 +895,7 @@ index fa8bb1f..3d4f98d 100644
  		return this.workbook.dependencyFormulas.shift(this.Id, oBBox, offset);
  	};
  	Worksheet.prototype.getAllCol = function(){
-@@ -27928,6 +28011,7 @@
+@@ -27951,6 +28035,7 @@
  	window['AscCommonExcel'].checkFormulaContainCell = checkFormulaContainCell;
  	window['AscCommonExcel'].Range = Range;
  	window['AscCommonExcel'].DefName = DefName;
