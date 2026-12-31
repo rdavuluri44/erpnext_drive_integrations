@@ -1647,6 +1647,77 @@ class Run:
             self.sh('systemctl stop tc-test-flash 2>/dev/null; true')
             self.pc('end')
 
+    def case_lock_end_wait(self):
+        """lock-2-endwait: the session's idle end with a kiosk whose sway is slow to exit (60 s, tcend_pc.slowstop).
+        While the end waits for the kiosk: the lock's status and "now" (the menu's Lock) are each answered within 3 s,
+        status says the session is ending, and "now" keeps nothing for later. Then the next person's session (a new
+        session id, not idle, named by the stand-in profile service once the kiosk started again) starts unlocked and
+        stays unlocked."""
+        sc = self.screens()
+        outs = sorted([o for o in sc['outputs'] if o['active']], key=lambda o: (o['rect']['x'], o['rect']['y']))
+        self.need(len(outs) >= 2, 'not two screens')
+        self.desk_home()
+        self.pc('lockprep', 'work', timeout=120)
+        self.pc('slowstop', '60')
+        try:
+            self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 99999}))
+            stopping = False
+            for _ in range(20):
+                time.sleep(1)
+                if self.sh('systemctl is-active thinclient-kiosk || true').strip().endswith('deactivating'):
+                    stopping = True
+                    break
+            self.need(stopping, 'the kiosk did not go into its (slow) stop')
+
+            def timed(verb):
+                got = self.sh('python3 -c "import subprocess, time; t = time.monotonic(); r = subprocess.run([\'timeout\', '
+                              f'\'20\', \'thinclient-lock\', \'call\', \'{verb}\'], capture_output=True, text=True); '
+                              'print(round(time.monotonic() - t, 2), (r.stdout.strip() or r.stderr.strip())[-200:])"'
+                              ).strip().splitlines()[-1]
+                secs, _, answer = got.partition(' ')
+                self.note(f'{verb} while the session ends: {answer} in {secs} s')
+                try:
+                    return float(secs), answer
+                except ValueError:
+                    return 99.0, answer
+            t_status, status = timed('status')
+            t_now, now = timed('now')
+            t_status2, status2 = timed('status')
+            self.check(t_status < 3 and '"ending": true' in status, f'status not answered at once with the end: '
+                                                                      f'{status} in {t_status} s')
+            self.check(t_now < 3 and '"locked": true' in now, f'"now" not answered at once: {now} in {t_now} s')
+            self.check(t_status2 < 3, f'status after "now" took {t_status2} s')
+            # the next person: a new session, not idle, from when the kiosk has started again
+            self.sh("python3 -c \"import json; json.dump({'session_id': 'e' * 32, 'user': 'next@example.com', "
+                    "'profile': 'work'}, open('/run/tc-test/ctl-current.json', 'w'))\"")
+            self.pc('presence', json.dumps({'signed_in': True, 'idle_seconds': 0}))
+            for _ in range(90):
+                time.sleep(1)
+                state = self.sh('systemctl show -p ActiveState -p SubState --value thinclient-kiosk | tr "\\n" " "'
+                                ).strip()
+                if state.startswith('active running'):
+                    break
+            self.note('the kiosk after the end: ' + state)
+            time.sleep(25)                      # past ENDING_SECONDS after the end came back
+            later = []
+            for _ in range(5):
+                st = self.sh('thinclient-lock call status 2>&1 | tail -1').strip()
+                sc = self.screens()
+                later.append((st, [(o['name'], o['shows']) for o in sc['outputs'] if o['active']]))
+                time.sleep(2)
+            self.note('the next session: ' + json.dumps(later[:2] + later[-1:]))
+            self.check(all('"locked": false' in st for st, _ in later), 'the next session was locked')
+            self.check(not [x for _st, shown in later for x in shown if str(x[1]).startswith('thinclient-lock')],
+                       'a screen showed the lock in the next session')
+            jl = self.sh('journalctl -b -u thinclient-lock --no-pager -o short-monotonic | tail -n 6 || true')
+            self.note('the lock: ' + json.dumps(jl[-600:]))
+        finally:
+            for command in (('slowstop', '0'), ('presence', '{}')):
+                try:
+                    self.pc(*command)
+                except Exception as e:      # noqa: BLE001
+                    self.note(f'cleanup {command[0]}: {e}')
+
     def case_lock_stuckstop(self):
         """lock-2-stuckstop: locked, then the session's idle end with a kiosk that does not end even when killed (its
         sway slow to exit, TimeoutStopSec 600 s, and a process in its unit that no signal ends: tcend_pc.stuck). The
@@ -2069,7 +2140,8 @@ CASES = {'top-row': lambda r: r.case_top_row(), 'scales-1.25': lambda r: r.case_
          'kiosk-restart-locked': lambda r: r.case_kiosk_restart_locked(),
          'lock-2-stuckstop': lambda r: r.case_lock_stuckstop(),
          'lock-2-guestflash': lambda r: r.case_lock_guest_flash(10),
-         'lock-2-guestflash-base': lambda r: r.case_lock_guest_flash(3)}
+         'lock-2-guestflash-base': lambda r: r.case_lock_guest_flash(3),
+         'lock-2-endwait': lambda r: r.case_lock_end_wait()}
 DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5': Run.case_scales,
         'small': Run.case_small, 'zoomed': Run.case_zoomed, 'both': Run.case_both, '1': Run.case_open_file,
         '2-save': Run.case_save, '2-print': Run.case_print, '3': Run.case_clicks_behind, '5': Run.case_reopen,
@@ -2082,13 +2154,13 @@ DOCS = {'top-row': Run.case_top_row, 'scales-1.25': Run.case_scales, 'scales-1.5
         'lock-2-unlockkey': Run.case_lock_unlock_keys, 'kiosk-restart': Run.case_kiosk_restart,
         'lockpage-keys': Run.case_lockpage_keys, 'kiosk-restart-locked': Run.case_kiosk_restart_locked,
         'lock-2-stuckstop': Run.case_lock_stuckstop, 'lock-2-guestflash': Run.case_lock_guest_flash,
-        'lock-2-guestflash-base': Run.case_lock_guest_flash}
+        'lock-2-guestflash-base': Run.case_lock_guest_flash, 'lock-2-endwait': Run.case_lock_end_wait}
 NAMES = {'8': '8 (stand-in unlock; real unlock untried)',
          'zoomed': 'zoomed (the Desk at 125 % zoom, its report without a show)'}
 ORDER = ['top-row', 'scales-1.25', 'scales-1.5', 'small', 'zoomed', 'both', '1', '2-save', '2-print', '3', '5', '7',
          '8', '9', '10', '12', 'lock-2', 'lock-2-personal', 'lock-2-plug', 'lock-2-flash', 'lock-2-bar', 'lock-2-stall', 'lock-2-endstall', 'lock-2-restart',
          'lock-2-slowstop', 'lock-2-cutstop', 'lock-2-unlockkey', 'lockpage-keys', 'kiosk-restart',
-         'kiosk-restart-locked', 'lock-2-stuckstop', 'lock-2-guestflash-base', 'lock-2-guestflash', 'lock-2-end']     # lock-2*: a PC up with heads=2
+         'kiosk-restart-locked', 'lock-2-stuckstop', 'lock-2-guestflash-base', 'lock-2-guestflash', 'lock-2-endwait', 'lock-2-end']     # lock-2*: a PC up with heads=2
 NOT_HERE = {'4': 'Save as over an existing file: not written yet', '6': '"Leave site?" and permissions: not written yet',
             '11': 'a support view needs the support service: not written yet', '13': 'several desks: not written yet'}
 
