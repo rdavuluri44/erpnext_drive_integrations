@@ -688,6 +688,9 @@ var named = sheet(), three = person(named, { unnamed: 1e9, undeleted: function (
 setTimeout(function () { named.views[0].name = 'My look'; }, 8000);
 var early = sheet(), four = person(early, { unnamed: 1e9 }); four.asc_applyAutoFilter();
 setTimeout(function () { early.views[0].name = 'My look'; }, 1500);
+/* another person's view has the same name, so the editor puts a number behind ours while it waits for its own name */
+var numbered = sheet(), five = person(numbered, { unnamed: 1500 }); five.asc_applyAutoFilter();
+setTimeout(function () { numbered.views[0].name = 'View1 (2)'; }, 1000);
 /* two people of one name in a file, the second comes later; the same person in two windows */
 var people = [], asPerson = function (id) { return makeNameMark({ SSE: { getCollection: function () { return people; } } }, { id: id, fullname: 'Asha' }); };
 var enters = function (id, name) { people.push({ get: function (k) { return k === 'username' ? name : id; } }); };
@@ -701,7 +704,7 @@ setTimeout(function () { out.marks = [asPerson('u-1')(), asPerson('u-2')(), asPe
   out.back = twins.views.filter(function (v) { return v.active; })[0].name;
   people = []; enters('u-1', 'Asha'); enters('u-1', 'Asha'); out.alone = asPerson('u-1')(); }, 11000);
 setTimeout(function () { out.theirs = [theirs.names(), his.asked || '', theirs.deleted, one.applied]; out.same = [same.names(), same.deleted, two.applied]; out.pair = [pair.names().sort(), asha.applied, ravi.applied];
-  out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
+  out.numbered = [numbered.names(), numbered.deleted, five.applied]; out.named = [named.names(), named.deleted]; out.early = [early.names(), early.deleted, early.views[0].asked, four.applied]; document.title = JSON.stringify(out); }, 26000);
 </script>"""
 
 
@@ -727,6 +730,9 @@ class NeverTheWrongView(unittest.TestCase):
     def test_a_view_the_person_named_stays_and_keeps_its_name(self):
         self.assertEqual(self.result["named"], [["My look"], []])
         self.assertEqual(self.result["early"], [["My look"], [], "Private - Asha", []])
+
+    def test_a_number_behind_the_name_is_not_a_name_the_person_gave(self):
+        self.assertEqual(self.result["numbered"], [["Private - Asha"], [], ["Private - Asha"]])
 
     def test_two_people_of_one_name_never_share_a_view(self):
         first, second, again = self.result["marks"]

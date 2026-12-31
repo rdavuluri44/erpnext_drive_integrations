@@ -1,8 +1,16 @@
 diff --git a/cell/model/NamedSheetViews.js b/cell/model/NamedSheetViews.js
-index 3dd64ed..2ced697 100644
+index 3dd64ed..5663ee6 100644
 --- a/cell/model/NamedSheetViews.js
 +++ b/cell/model/NamedSheetViews.js
-@@ -251,6 +251,11 @@
+@@ -146,6 +146,7 @@
+ 		this.nsvFilters = [];
+ 		//this.extLst
+ 		this.name = null;
++		this.askedName = null; // the name it was given, while another view has it
+ 		this.id = AscCommon.CreateGUID();
+ 
+ 		this.ws = null;
+@@ -251,6 +252,11 @@
  		for (var i = 0; i < this.nsvFilters.length; ++i) {
  			this.nsvFilters[i].initPostOpen(tableIds);
  		}
@@ -14,7 +22,120 @@ index 3dd64ed..2ced697 100644
  		if (!this.ws) {
  			this.setWS(ws);
  		}
-@@ -364,11 +369,32 @@
+@@ -295,10 +301,20 @@
+ 					return;
+ 				}
+ 
++				// Changed 31 December 2026 (OFFICE-27): never a name that another view of the sheet has
++				val = getFreeSheetViewName(val, t.ws.aNamedSheetViews.filter(function (view) {
++					return view !== t;
++				}).map(function (view) {
++					return String(view.name).toLowerCase();
++				}));
++				if (t.name === val) {
++					return;
++				}
++
+ 				History.Create_NewPoint();
+ 				History.StartTransaction();
+ 
+-				var oldVal = t.name;
++				var oldVal = t.askedName || t.name;
+ 				t.setName(val);
+ 
+ 				History.Add(AscCommonExcel.g_oUndoRedoNamedSheetViews, AscCH.historyitem_NamedSheetView_SetName,
+@@ -313,8 +329,50 @@
+ 
+ 	CT_NamedSheetView.prototype.setName = function (val) {
+ 		this.name = val;
++		this.askedName = null;
++		if (this.ws) {
++			this.ws.checkNamedSheetViewNames();
++		}
+ 	};
+ 
++	// Changed 31 December 2026 (OFFICE-27): Excel cannot open a file with two views of one name on a sheet, and "View1" and "view1" are one name to it.
++	// The name asked for, or the next free one; "taken" holds names in small letters
++	function getFreeSheetViewName(name, taken) {
++		var res = name, counter = 2;
++		while (-1 !== taken.indexOf(String(res).toLowerCase())) {
++			res = name + " (" + counter + ")";
++			counter++;
++		}
++		return res;
++	}
++
++	// Two people can give one name at the same moment, and every page holds the views in an order of its own. So the names follow from the views' numbers alone,
++	// which are the same everywhere: the lowest number (views of the file first) keeps the name, the others get the next free one as long as it is taken
++	function checkSheetViewNames(views) {
++		var taken = [], others = [];
++		views.slice().sort(function (a, b) {
++			var inFileA = -1 === a.Id.indexOf("_"), inFileB = -1 === b.Id.indexOf("_");
++			if (inFileA !== inFileB) {
++				return inFileA ? -1 : 1;
++			}
++			return a.Id.length - b.Id.length || (a.Id < b.Id ? -1 : 1);
++		}).forEach(function (view) {
++			var asked = view.askedName || view.name;
++			if (-1 === taken.indexOf(String(asked).toLowerCase())) {
++				taken.push(String(asked).toLowerCase());
++				view.name = asked;
++				view.askedName = null;
++			} else {
++				view.askedName = asked;
++				others.push(view);
++			}
++		});
++		others.forEach(function (view) {
++			view.name = getFreeSheetViewName(view.askedName, taken);
++			taken.push(view.name.toLowerCase());
++		});
++	}
++
+ 
+ 	CT_NamedSheetView.prototype.asc_getIsActive = function () {
+ 		return this._isActive;
+@@ -326,13 +384,10 @@
+ 			return;
+ 		}
+ 
+-		var mapNames = [], isContains, name = this.name;
+-		for (var i = 0; i < ws.aNamedSheetViews.length; i++) {
+-			if (name && name === ws.aNamedSheetViews[i].name) {
+-				isContains = true;
+-			}
+-			mapNames[ws.aNamedSheetViews[i].name] = 1;
+-		}
++		// Changed 31 December 2026 (OFFICE-27): "View1" and "view1" are one name
++		var name = this.name, taken = ws.aNamedSheetViews.map(function (view) {
++			return String(view.name).toLowerCase();
++		});
+ 
+ 		var baseName, counter;
+ 		if (!name) {
+@@ -340,18 +395,13 @@
+ 
+ 			baseName = name;
+ 			counter = 1;
+-			while (mapNames[baseName + counter]) {
++			while (-1 !== taken.indexOf((baseName + counter).toLowerCase())) {
+ 				counter++;
+ 			}
+ 			name = baseName + counter;
+-		} else if (isContains) {
++		} else {
+ 			//this is done when creating duplicate
+-			baseName = name + " ";
+-			counter = 2;
+-			while (mapNames[baseName + "(" + counter + ")"]) {
+-				counter++;
+-			}
+-			name = baseName + "(" + counter + ")";
++			name = getFreeSheetViewName(name, taken);
+ 		}
+ 
+ 		return name;
+@@ -364,11 +414,32 @@
  	CT_NamedSheetView.prototype.addFilter = function (filter) {
  		var nsvFilter = new CT_NsvFilter();
  		nsvFilter.init(filter);
@@ -48,7 +169,7 @@ index 3dd64ed..2ced697 100644
  	CT_NamedSheetView.prototype.deleteFilter = function (filter) {
  		if (!this.nsvFilters || !this.nsvFilters.length || !filter) {
  			return;
-@@ -402,9 +428,21 @@
+@@ -402,9 +473,21 @@
  		}
  		for (var i = 0; i < this.nsvFilters.length; i++) {
  			if (this.nsvFilters[i].tableId === val) {
@@ -70,7 +191,16 @@ index 3dd64ed..2ced697 100644
  		return null;
  	};
  
-@@ -436,7 +474,19 @@
+@@ -420,7 +503,7 @@
+ 			}
+ 		}
+ 
+-		writer.WriteString2(this.name);
++		writer.WriteString2(this.askedName || this.name);
+ 		writer.WriteString2(this.id);
+ 	};
+ 
+@@ -436,7 +519,19 @@
  		return this;
  	}
  
@@ -90,7 +220,7 @@ index 3dd64ed..2ced697 100644
  		s.WriteUChar(AscCommon.g_nodeAttributeStart);
  		s._WriteString2(0, this.filterId);
  		if (null !== this.ref) {
-@@ -612,6 +662,7 @@
+@@ -612,6 +707,7 @@
  			}
  		}
  		if (this.sortRules) {
@@ -98,7 +228,7 @@ index 3dd64ed..2ced697 100644
  			for (i = 0; i < this.sortRules.length; ++i) {
  				res.sortRules[i] = this.sortRules[i].clone();
  			}
-@@ -679,7 +730,7 @@
+@@ -679,7 +775,7 @@
  		if (this.columnsFilter && this.columnsFilter.length) {
  			for (var i = 0; i < this.columnsFilter.length; i++) {
  				var _filterColumn = this.columnsFilter[i] && this.columnsFilter[i].filter;
@@ -107,6 +237,14 @@ index 3dd64ed..2ced697 100644
  					res = true;
  					break;
  				}
+@@ -1136,6 +1232,7 @@
+ 	prot["asc_setIsActive"] = prot.asc_setIsActive;
+ 	prot["asc_getIsLock"] = prot.asc_getIsLock;
+ 
++	window['AscCommonExcel'].checkSheetViewNames = checkSheetViewNames;
+ 	window["Asc"]["CT_NamedSheetView"] = window['Asc'].CT_NamedSheetView = CT_NamedSheetView;
+ 	window["Asc"]["CT_NsvFilter"] = window['Asc'].CT_NsvFilter = CT_NsvFilter;
+ 	window["Asc"]["CT_ColumnFilter"] = window['Asc'].CT_ColumnFilter = CT_ColumnFilter;
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
 index 05d622d..ba268ee 100644
 --- a/cell/model/UndoRedo.js
@@ -121,10 +259,18 @@ index 05d622d..ba268ee 100644
  				break;
  			}
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 18ef9ef..6a0d0c6 100644
+index 18ef9ef..a2f42ac 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
-@@ -13535,6 +13535,18 @@
+@@ -7713,6 +7713,7 @@
+ 		this.aSlicers.forEach(function(slicer){
+ 			slicer && slicer.initPostOpenZip(pivotCaches);
+ 		});
++		this.checkNamedSheetViewNames();
+ 	};
+ 	Worksheet.prototype._getValuesForConditionalFormatting = function(ranges, numbers) {
+ 		var res = [];
+@@ -13535,6 +13536,18 @@
  		this.workbook.handlers && this.workbook.handlers.trigger("asc_onChangeActiveNamedSheetView");
  	};
  
@@ -143,6 +289,29 @@ index 18ef9ef..6a0d0c6 100644
  	Worksheet.prototype.getNvsFilterByTableName = function (val, opt_name, viewId) {
  		var activeNamedSheetViewId;
  		if (viewId) {
+@@ -13611,6 +13624,7 @@
+ 				namedSheetViews.splice(index - diff, 1);
+ 				diff++;
+ 			}
++			this.checkNamedSheetViewNames();
+ 		}
+ 	};
+ 
+@@ -13621,6 +13635,14 @@
+ 			AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_SheetViewAdd, this.getId(), null,
+ 				new AscCommonExcel.UndoRedoData_BinaryWrapper(sheetView));
+ 		}
++		this.checkNamedSheetViewNames();
++	};
++
++	// Changed 31 December 2026 (OFFICE-27): no two views of one name
++	Worksheet.prototype.checkNamedSheetViewNames = function () {
++		if (AscCommonExcel.checkSheetViewNames) {
++			AscCommonExcel.checkSheetViewNames(this.aNamedSheetViews);
++		}
+ 	};
+ 
+ 	Worksheet.prototype.getNamedSheetViews = function () {
 diff --git a/cell/model/WorkbookElems.js b/cell/model/WorkbookElems.js
 index 6221305..0845d3c 100644
 --- a/cell/model/WorkbookElems.js

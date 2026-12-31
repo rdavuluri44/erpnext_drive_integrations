@@ -120,8 +120,8 @@ def book(kind='table', views=None):
 
 
 def refused_by_excel(data):
-    """What in a saved workbook's sheet views Excel does not take (register OFFICE-27), or an empty text. A column without a filter ends Excel LTSC 2021, seen with Excel itself on
-    31 December 2026; a column twice in one filter and one name for two views of a sheet are watched as well."""
+    """What in a saved workbook's sheet views Excel does not take (register OFFICE-27), or an empty text. Tried with Excel LTSC 2021 itself on 31 December 2026:
+    a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals; a column twice in one filter opens and is watched for tidiness."""
     wrong = []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for part in z.namelist():
@@ -130,7 +130,7 @@ def refused_by_excel(data):
             tree = ElementTree.fromstring(z.read(part))
             for elem in tree.iter():
                 elem.tag = elem.tag.split('}')[-1]
-            names = [view.get('name') for view in tree.iter('namedSheetView')]
+            names = [str(view.get('name')).lower() for view in tree.iter('namedSheetView')]
             wrong += [f'{part}: two views named {name}' for name in sorted({n for n in names if names.count(n) > 1})]
             for view in tree.iter('namedSheetView'):
                 for one in view.iter('nsvFilter'):
@@ -443,6 +443,98 @@ def empty_ones_stored(browser, name):
     v.write('H5', 'before')
     seen = {'before': refused_by_excel(FILES[v.ident])[:60], 'window': v.window(), 'errors': v.errors[:2], 'file': v.saved()}
     seen['Excel'] = refused_by_excel(SAVES[v.ident][-1]) if seen['file']['saved'] else 'nothing saved'
+    return seen
+
+
+def names_in(data):
+    """The names of the sheet's views as the saved file holds them, in its order."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return [n for part in z.namelist() if re.fullmatch(r'xl/namedSheetViews/[^/]+\.xml', part) for n in re.findall(r'<namedSheetView [^>]*?name="([^"]*)"', z.read(part).decode('utf-8'))]
+
+
+def names(v):
+    return sorted(n.removesuffix(' *') for n in v.views())
+
+
+NEW_VIEW = 'Asc.editor.asc_addNamedSheetView(null,true)'
+RENAME = "Asc.editor.asc_getNamedSheetViews().find(v=>v.asc_getName()==='%s').asc_setName('%s')"
+
+
+def same_moment(views, one, two):
+    """Two people do something with the views at the very same moment, before either page hears of the other; then the second one undoes it and does it again."""
+    def run(browser, name):
+        a = Visit(browser, book(views=views))
+        b = Visit(browser, None, a.ident, who='Second')
+        at = a.js('()=>Date.now()+1500')
+        for v, what in ((a, one), (b, two)):
+            v.js('(at)=>{setTimeout(()=>{%s},at-Date.now())}' % what, at)
+        a.rest(9)
+        seen = {'names': [names(a), names(b)], 'in': [[n for n in v.views() if n.endswith(' *')] for v in (a, b)]}
+        for step in ('Undo', 'Redo'):
+            b.js('()=>{Asc.editor.asc_%s()}' % step, wait=7)
+            seen['after ' + step] = [names(a), names(b)]
+        c = Visit(browser, None, a.ident, who='Third')              # joins later: the changes are played to this page in the server's order
+        seen['the one who joined'] = names(c)
+        a.write('H5', 'before')
+        a.rest(4)
+        seen['at the end'] = [names(a), names(b)]
+        seen['windows'], seen['errors'] = a.window() + b.window(), (a.errors + b.errors + c.errors)[:2]
+        b.picture(name)
+        c.page.close()
+        b.page.close()
+        seen['file'] = a.saved()
+        saved = SAVES[a.ident][-1] if seen['file']['saved'] else None
+        seen['names in the file'], seen['Excel'] = sorted(names_in(saved)) if saved else None, refused_by_excel(saved) if saved else 'nothing saved'
+        return seen
+
+    def right(s, want):
+        pairs = [s['names'], s['after Undo'], s['after Redo'], s['at the end']]
+        return (s['names'][0] == want and all(x == y and len({n.lower() for n in x}) == len(x) for x, y in pairs) and s['the one who joined'] == s['after Redo'][0]
+                and s['names in the file'] == s['at the end'][0] and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['errors'])
+    return run, right
+
+
+def two_new_views():
+    run, right = same_moment(None, NEW_VIEW, NEW_VIEW)
+    return run, lambda s: right(s, ['View1', 'View1 (2)']) and s['in'][0] != s['in'][1] and len(s['in'][0]) == len(s['in'][1]) == 1
+
+
+def two_renames():
+    run, right = same_moment(view_xml('', 'Alpha', 'Beta'), RENAME % ('Alpha', 'Same'), RENAME % ('Beta', 'same'))
+    return run, lambda s: right(s, ['Same', 'same (2)'])
+
+
+def name_taken(browser, name):
+    """One person: a name that is taken, also in other capitals; undone and done again; the same name in other capitals for the view itself; a new view after that."""
+    v = Visit(browser, book(views=view_xml('', 'Alpha', 'Beta')))
+    seen = {}
+    for step, code in (('renamed to ALPHA', RENAME % ('Beta', 'ALPHA')), ('undone', 'Asc.editor.asc_Undo()'), ('done again', 'Asc.editor.asc_Redo()'), ('a new view', NEW_VIEW),
+                       ('its own name in small letters', RENAME % ('View1', 'view1')), ('one more', NEW_VIEW)):
+        v.js('()=>{%s}' % code, wait=4)
+        seen[step] = names(v)
+    v.write('H5', 'before')
+    seen['window'], seen['errors'] = v.window(), v.errors[:2]
+    v.picture(name)
+    seen['file'] = v.saved()
+    saved = SAVES[v.ident][-1] if seen['file']['saved'] else None
+    seen['names in the file'], seen['Excel'] = sorted(names_in(saved)) if saved else None, refused_by_excel(saved) if saved else 'nothing saved'
+    return seen
+
+
+def right_names(s):
+    taken = ['ALPHA (2)', 'Alpha']
+    return (s['renamed to ALPHA'] == s['done again'] == taken and s['undone'] == ['Alpha', 'Beta'] and s['a new view'] == [*taken, 'View1'] and s['its own name in small letters'] == [*taken, 'view1']
+            and s['one more'] == [*taken, 'View2', 'view1'] == s['names in the file'] and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors'])
+
+
+def names_stored(browser, name):
+    """A file that already has views of one name: the first keeps it, and the next save puts the others right."""
+    v = Visit(browser, book(views=view_xml('', 'Old', 'Old', 'old', 'Other')))
+    seen = {'before': refused_by_excel(FILES[v.ident]), 'names': names(v)}
+    v.write('H5', 'before')
+    seen['window'], seen['errors'], seen['file'] = v.window(), v.errors[:2], v.saved()
+    saved = SAVES[v.ident][-1] if seen['file']['saved'] else None
+    seen['names in the file'], seen['Excel'] = names_in(saved) if saved else None, refused_by_excel(saved) if saved else 'nothing saved'
     return seen
 
 
@@ -859,6 +951,11 @@ OURS = {
         'columns filtered and cleared, a view made by hand': cleared(True),
         'a file that holds columns without a filter, one cell typed': (empty_ones_stored, lambda s: s['before'] and s['Excel'] == '' and s['file']['H5'] == 'before' and len(s['file']['views']) == 20
                                                                         and not s['window'] and not s['errors']),
+        'two people make a view at the same moment': two_new_views(),
+        'two people give one name at the same moment': two_renames(),
+        'a view renamed to a name that is taken': (name_taken, right_names),
+        'a file that has views of one name, one cell typed': (names_stored, lambda s: 'two views named old' in s['before'] and s['names in the file'] == ['Old', 'Old (2)', 'old (3)', 'Other']
+                                                               and s['names'] == sorted(s['names in the file']) and s['Excel'] == '' and s['file']['H5'] == 'before' and not s['window'] and not s['errors']),
     },
 }
 STOPPED = lambda s: (ERROR in s['window'] and s['window'].count(ERROR) == 1 == s['logged'] and not s['typed on the screen']
