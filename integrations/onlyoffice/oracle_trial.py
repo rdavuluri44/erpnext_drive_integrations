@@ -3,6 +3,7 @@
 
     oracle_trial.py run OUT FIRST BOOKS     one person
     oracle_trial.py two OUT FIRST BOOKS     two people: what both see after the step and after A's own Undo, and what A's page sent; the editor that is started now; writes down everything that is seen after each step
+                                            with the folder of another build in OTHER_KIT, B's page runs that one
     oracle_trial.py compare ONE OTHER       the same steps on two builds: every difference, and how many rounds were alike
 
 A book has 12 sheets, each with a filtered table and random formulas around it; every sheet is one round: delete, Undo, Redo, and for half of
@@ -10,6 +11,7 @@ them Undo again. The same number gives the same book and the same steps on every
 """
 import io
 import json
+import os
 import random
 import re
 import sys
@@ -91,6 +93,9 @@ def make(seed):
     return p
 
 
+OTHER = os.environ.get('OTHER_KIT')
+
+
 def book(number):
     b = openpyxl.Workbook()
     b.remove(b.active)
@@ -160,6 +165,8 @@ def in_file(data):
         said[s.title + ' hidden'] = str(sorted(k for k, x in s.row_dimensions.items() if x.hidden))
     said['names'] = str(sorted((k, x.attr_text) for k, x in b.defined_names.items()))
     z = zipfile.ZipFile(io.BytesIO(data))
+    # formulas that are marked to be worked out each time: the editor decides it while it reads the text, so by what names and cells hold at that moment
+    said['marked'] = str({x: re.findall(r'<c r="([A-Z]+\d+)"[^>]*><f[^>]* ca="(?:1|true)"', z.read(x).decode()) for x in sorted(z.namelist()) if x.startswith('xl/worksheets/sheet')})
     said['charts'] = str([re.findall(r'<c:f>([^<]*)', z.read(x).decode()) for x in sorted(z.namelist()) if re.search(r'charts/chart\d+\.xml$', x)])
     return said
 
@@ -185,7 +192,9 @@ def two(out, first, books):
     with open(out, 'w', encoding='utf-8') as f:
         for number in range(first, first + books):
             plans, began = book(number), time.time()
-            a, b = Teller('A'), Teller('B')
+            a, b = Teller('A'), Teller('B', OTHER)
+            if OTHER and sorted(set(b.given)) != ['sdk-all-min.js', 'sdk-all.js']:
+                raise SystemExit(f"B's page did not take the other build: {b.given}")
             for n, p in enumerate(plans):
                 for x in (b, a):
                     x.p.bring_to_front()
@@ -194,7 +203,7 @@ def two(out, first, books):
                 area = f"{letter(p['left'])}{p['chosen'][0]}:{letter(p['left'])}{p['chosen'][1]}"
                 a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", area)
                 do = {'row': "()=>{Asc.editor.asc_deleteCellsInTable('%s',Asc.c_oAscDeleteOptions.DeleteRows)}" % p['table'], 'entire': t.ENTIRE, 'up': t.UP}[p['command']]
-                for what, code in (('before', None), ('step', do), ('Undo', '()=>{Asc.editor.asc_Undo()}')):
+                for what, code in (('before', None), ('step', do), ('Undo', '()=>{Asc.editor.asc_Undo()}'), ('Redo', '()=>{Asc.editor.asc_Redo()}')):
                     a.told.clear()
                     if code:
                         a.f.evaluate(code)
