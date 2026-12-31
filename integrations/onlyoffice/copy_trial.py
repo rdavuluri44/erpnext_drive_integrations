@@ -45,7 +45,7 @@ NOTICE = "()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMess
 
 class Person(t.Person):
     """slow: this page's own wish to save waits on its way to the server."""
-    slow, held, sent = False, (), 0
+    slow, held, sent, unanswered, answers = False, (), 0, False, ()
 
     def line(self, page):
         server = page.connect_to_server()
@@ -53,6 +53,8 @@ class Person(t.Person):
         def heard(message):
             if self.deaf and isinstance(message, str) and '"saveChanges"' in message:
                 self.late.append(lambda: page.send(message))
+            elif self.unanswered and isinstance(message, str) and '"unSaveLock"' in message:
+                self.answers = [*self.answers, lambda: page.send(message)]
             else:
                 page.send(message)
         server.on_message(heard)
@@ -81,6 +83,14 @@ class Person(t.Person):
                 break
             self.p.wait_for_timeout(50)
         return held > 0 and self.sent > before
+
+    def answered(self):
+        """The server's word that this page's change is saved comes in only now."""
+        self.unanswered, held, self.answers = False, self.answers, ()
+        for say in held:
+            say()
+        self.p.wait_for_timeout(6000)
+        return len(held)
 
     def read(self, sheet, cells, how='GetValue'):
         return self.f.evaluate("([n,c,h])=>{const s=Asc.editor.getJsApi().GetSheet(n);return c.map(c=>String(s.GetRange(c)[h]()))}", [sheet, list(cells), how])
@@ -320,9 +330,10 @@ def renamed(change, what, first, old=None):
 COLUMN = '()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertColumns)}'
 
 
-def agreed(ask, a, b, tables, formulas, free):
+def agreed(ask, a, b, tables, formulas, free, new=None):
     """Both pages and the saved file: tables: name -> (range, headings); formulas: (sheet, cell) -> (text, what it shows); free: the sheet, a free cell and
-    the column that a formula typed now by A names."""
+    the column that a formula typed now by A names; new: the place in `Data` of a column
+    whose name the editor finds: the heading's cell is empty or has it."""
     heads = {name: [f'{openpyxl.utils.get_column_letter(c)}{row}' for c in range(first, last + 1)]
              for name, (ref, _) in tables.items() for first, row, last, _ in (openpyxl.utils.range_boundaries(ref),)}
     for who, x in (('A', a), ('B', b)):
@@ -336,9 +347,19 @@ def agreed(ask, a, b, tables, formulas, free):
     for who, x in (('A', a), ('B', b)):
         ask(f'one typed now by A: {who}', x.read(sheet, [cell]), ['108'])
     t.saved()
+    if new is not None and os.environ.get('KEEP'):
+        open(os.environ['KEEP'], 'wb').write(t.FILE['data'])
     book = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))
     for name, (ref, words) in tables.items():
         one = book['Sheet'].tables[name]
+        if name == 'Data' and new is not None:
+            own, inside = one.tableColumns[new].name, book['Sheet'][heads[name][new]].value
+            ask('saved: the new column has a name of its own', own not in (None, '', 'No', 'Name', 'Town', 'City'), True)
+            ask('NOTE saved: its name, and what stands in the cell of its heading', (own, inside), None)
+            ask('saved: that cell is empty or has the name', inside in (None, '', own), True)
+            ask('saved: the other columns', [c.name for i, c in enumerate(one.tableColumns) if i != new], [w for i, w in enumerate(words) if i != new])
+            ask('saved: the other headings', [book['Sheet'][c].value for i, c in enumerate(heads[name]) if i != new], [w for i, w in enumerate(words) if i != new])
+            continue
         ask(f'saved: the range of {name}', one.ref, ref)
         ask(f'saved: the columns of {name}', [c.name for c in one.tableColumns], words)
         ask(f'saved: the headings of {name} in the cells', [book['Sheet'][c].value for c in heads[name]], words)
@@ -359,9 +380,8 @@ def at_the_heading(ask):
     b.type('D4', 'City')
     ask('the column was on its way', b.hear() > 0, True)
     ask('the word was on its way', b.arrive() > 0, True)
-    new = a.read('Sheet', ['D4'])[0]                          # the editor finds the name of the new column
-    ask('the new column has a name of its own', new not in ('', 'No', 'Name', 'Town', 'City'), True)
-    agreed(ask, a, b, {'Data': ('B4:E13', ['No', 'Name', new, 'City'])}, {('Sheet', 'I20'): ('=COUNTA(Data[City])', '8')}, ('Sheet', 'I25', 'City'))
+    new = a.read('Sheet', ['D4'])[0]
+    agreed(ask, a, b, {'Data': ('B4:E13', ['No', 'Name', new, 'City'])}, {('Sheet', 'I20'): ('=COUNTA(Data[City])', '8')}, ('Sheet', 'I25', 'City'), new=2)
 
 
 def side_by_side(ask):
@@ -398,17 +418,22 @@ def not_open(ask):
 
 
 def undone_at_once(ask):
-    """B's word is sent after A's column has come in, and B takes it back at that moment. Made or refused, but the same everywhere."""
+    """B's word is sent after A's column has come in, and B takes it back while the server's answer to it is still on its way (held here): the editor passes
+    over an Undo while it saves, in the untouched script as well. The next Undo, after the answer, is made or refused, and it is the same everywhere."""
     listed()
     a, b = Person('A'), Person('B')
     t.CLOSED.extend((a, b))
     b.js(NOTICE, wait=200)
-    b.slow = True
+    b.slow = b.unanswered = True
     b.type('D4', 'City')
     a.at('A1', COLUMN)
     a.p.wait_for_timeout(6000)
     b.p.bring_to_front()
     ask('the word has just left', b.arrive_just_now(), True)
+    b.undo()
+    ask('an answer of the server was held', b.answered() > 0, True)
+    ask('nothing is taken back, nothing is said', (b.read('Sheet', ['E4']), a.read('Sheet', ['E4']), b.f.evaluate('()=>NOTICE')), (['City'], ['City'], []))
+    b.p.bring_to_front()
     b.undo()
     b.p.wait_for_timeout(8000)
     notice = b.f.evaluate('()=>NOTICE')
@@ -417,24 +442,55 @@ def undone_at_once(ask):
     agreed(ask, a, b, {'Data': ('C4:E13', ['No', 'Name', name])}, {('Sheet', 'I20'): (f'=COUNTA(Data[{name}])', '8')}, ('Sheet', 'I25', name))
 
 
-def moved(put, chosen, first, sums, then):
-    """One person. A formula names the first column of a table; the table goes so far that this column stands outside its old place. Does the formula still
-    hear of it? first, sums: where the column's heading and the formula stand afterwards; then: 'number' or 'word'."""
+NAMED = {'H21': '=SUM(Data[No])', 'H22': '=COUNTIF(Data[Name],"name3")', 'H23': '=COUNTIF(Data[Town],"y")', 'H24': '=ROWS(Data)'}
+
+
+def moved(put, chosen, right, down):
+    """One person. Formulas name the three columns of a table, and the table goes `right` or `down` by so many. Do they still look at its cells? At once, when
+    the file is opened again, and when a number in the table changes after that."""
     def steps(ask):
         listed()
         a = Person('A')
         t.CLOSED.append(a)
-        a.type('H21', '=SUM(Data[No])')
+        for cell, formula in NAMED.items():
+            a.type(cell, formula)
+        ask('before', a.read('Sheet', NAMED), ['36', '1', '4', '8'])
         a.at(chosen, put)
-        ask('the formula has gone along', (a.read('Sheet', [sums], 'GetFormula'), a.read('Sheet', [sums])), (['=SUM(Data[No])'], ['36']))
-        column, row = first[0], int(first[1:])
-        a.type(*((f'{column}{row + 1}', '101') if then == 'number' else (first, 'Key')))
-        text, shown = ('=SUM(Data[No])', '136') if then == 'number' else ('=SUM(Data[Key])', '36')
-        ask('the formula', a.read('Sheet', [sums], 'GetFormula'), [text])
-        ask('what it shows', a.read('Sheet', [sums]), [shown])
+        at = lambda cell: openpyxl.utils.get_column_letter(openpyxl.utils.column_index_from_string(cell[0]) + right) + str(int(cell[1:]) + down)
+        there = [at(cell) for cell in NAMED]
+        ask('after it', a.read('Sheet', there), ['36', '1', '4', '8'])
         t.saved()
-        file = lambda only: openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only)['Sheet'][sums].value
-        ask('saved: the formula, what it shows', (file(False), str(file(True))), (text, shown))
+        file = lambda only: [openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only)['Sheet'][cell].value for cell in there]
+        ask('saved: what they show', [str(x) for x in file(True)], ['36', '1', '4', '8'])
+        a = Person('A')
+        t.CLOSED.append(a)
+        ask('opened again', a.read('Sheet', there), ['36', '1', '4', '8'])
+        a.type(at('B5'), '101')
+        ask('the first number is 101 now', a.read('Sheet', there), ['136', '1', '4', '8'])
+        ask('the formulas', a.read('Sheet', there, 'GetFormula'), list(NAMED.values()))
+        t.saved()
+        ask('saved: the formulas', file(False), list(NAMED.values()))
+    return steps
+
+
+def moved_and_renamed(inside):
+    """One person: a column put in, then the table's first heading gets another word. inside: the column goes in between, before the ones the formulas name."""
+    def steps(ask):
+        listed()
+        a = Person('A')
+        t.CLOSED.append(a)
+        for cell, formula in NAMED.items():
+            a.type(cell, formula)
+        ask('before', a.read('Sheet', NAMED), ['36', '1', '4', '8'])
+        a.at('C1' if inside else 'A1', COLUMN)
+        a.type('B4' if inside else 'C4', 'Key')
+        there, texts = ['I21', 'I22', 'I23', 'I24'], ['=SUM(Data[Key])', *list(NAMED.values())[1:]]
+        ask('the formulas', a.read('Sheet', there, 'GetFormula'), texts)
+        ask('what they show', a.read('Sheet', there), ['36', '1', '4', '8'])
+        t.saved()
+        for only, right in ((False, texts), (True, ['36', '1', '4', '8'])):
+            s = openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only)['Sheet']
+            ask('saved: ' + ('what they show' if only else 'the formulas'), [str(s[cell].value) for cell in there], right)
     return steps
 
 
@@ -479,9 +535,10 @@ t.PARTS.update({
                 'a heading gets another word, a column put in before the table, undo as soon as the word is sent': undone_at_once},
     'renamed-old': {f'a heading gets another word, a {what} put in before the table and there first, {words}': renamed('heading', what, what, old)
                     for what in ('row', 'column') for old, words in (('A', 'the page that gets the word is on the script of before'),)},
-    'moved': {'a column put in before the table, a number in its first column changes': moved(COLUMN, 'A1', 'C4', 'I21', 'number'),
-              'a column put in before the table, its first heading gets another word': moved(COLUMN, 'A1', 'C4', 'I21', 'word'),
-              'ten rows put in above the table, a number changes': moved(t.ROW, 'A1:A10', 'B14', 'H31', 'number')},
+    'moved': {'one column put in before the table': moved(COLUMN, 'A1', 1, 0), 'three columns put in before the table': moved(COLUMN, 'A1:C1', 3, 0),
+              'one row put in above the table': moved(t.ROW, 'A1', 0, 1), 'ten rows put in above the table': moved(t.ROW, 'A1:A10', 0, 10),
+              'one column put in before the table, its first heading gets another word': moved_and_renamed(False),
+              'one column put in inside the table, its first heading gets another word': moved_and_renamed(True)},
     'counted': {'the heading row spelled out, or not': counted, 'a new table in the saved file': new_table},
     'copies': {'a table row deleted while the other types, the deletion first': at_once('row', 'A'), 'a table row deleted while the other types, the typing first': at_once('row', 'B'),
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),
