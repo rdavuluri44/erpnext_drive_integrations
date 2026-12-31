@@ -35,7 +35,8 @@ class Pipe:
         self.proc = subprocess.Popen(
             [binary, '--headless=new', '--no-sandbox', '--remote-debugging-pipe', f'--user-data-dir={self.profile}',
              '--no-first-run', '--window-size=1024,768', 'about:blank'],
-            preexec_fn=fds, pass_fds=(to_r, from_w), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # 3 and 4 kept open in the child too: the closing of other descriptors comes after preexec_fn
+            preexec_fn=fds, pass_fds=(3, 4, to_r, from_w), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         os.close(to_r)
         os.close(from_w)
         self.buf, self.next_id, self.events, self.session = b'', 0, [], None

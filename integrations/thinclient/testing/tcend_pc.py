@@ -725,7 +725,7 @@ def kids():
             continue
         if fields[0] == b'Z':
             continue
-        procs.append({'pid': int(name), 'start': int(fields[19]), 'cgroup': cgroup, 'args': args[:160]})
+        procs.append({'pid': int(name), 'start': int(fields[19]), 'cgroup': cgroup, 'args': args[:600]})
     unit = run(['systemctl', 'show', '-p', 'ControlGroup', '-p', 'MainPID', '-p', 'ActiveState',
                 'thinclient-kiosk']).stdout.split()
     return out({'procs': procs, 'kiosk': dict(x.split('=', 1) for x in unit if '=' in x),
@@ -869,8 +869,124 @@ def screens():
                 'windows': wins})
 
 
+SAMPLES = '/run/tc-test/samples.jsonl'
+
+
+def sample(seconds):
+    """TEST ONLY (run as a transient unit): every 0.2 s for `seconds`, what each output shows and the visible windows'
+    app ids, with this PC's monotonic time (the journal's short-monotonic clock), one JSON line each; a sway that is
+    not there (the kiosk restarting) is a line with no outputs."""
+    end = time.monotonic() + float(seconds)
+    with open(SAMPLES, 'w') as f:
+        while time.monotonic() < end:
+            t = round(time.monotonic(), 2)
+            try:
+                outs = json.loads(run(['swaymsg', '-r', '-t', 'get_outputs'], env=SWAY).stdout or '[]')
+                tree = json.loads(run(['swaymsg', '-r', '-t', 'get_tree'], env=SWAY).stdout or '{}')
+            except ValueError:
+                outs, tree = [], {}
+            shown, stack = [], [tree]
+            while stack:
+                node = stack.pop()
+                if node.get('pid') and node.get('visible'):
+                    shown.append(node.get('app_id') or '')
+                stack += (node.get('nodes') or []) + (node.get('floating_nodes') or [])
+            main_pid = run(['systemctl', 'show', '-p', 'MainPID', '--value', 'thinclient-kiosk']).stdout.strip()
+            f.write(json.dumps({'t': t, 'kiosk': main_pid, 'outputs': [(o.get('name'), o.get('current_workspace'))
+                                                                        for o in outs if o.get('active')],
+                                'visible': sorted(shown)}) + '\n')
+            f.flush()
+            time.sleep(0.2)
+
+
+END_PATH = '/usr/local/lib/thinclient/tcpersonal-end'
+
+
+def flash(seconds, path):
+    """TEST ONLY (run as a transient unit): frames every 0.1 s for `seconds` through one sway connection (made again
+    when sway is gone): each output's workspace and focus, the visible windows (user, app id, output, workspace,
+    focus), End's pids and the lock's state file, with this PC's monotonic time; and sway's workspace and window
+    events, each with its time, in the same file (kind "ev")."""
+    import threading
+    import tcb
+    import tcwindow
+    end = time.monotonic() + float(seconds)
+    lock = threading.Lock()
+    f = open(path, 'w')
+
+    def write(obj):
+        with lock:
+            f.write(json.dumps(obj) + '\n')
+            f.flush()
+
+    def events():
+        while time.monotonic() < end:
+            try:
+                ipc = tcwindow.SwayIPC('/run/thinclient-sway/ipc.sock')
+                ipc.request(tcwindow.SUBSCRIBE, json.dumps(['workspace', 'window']))
+                ipc.sock.settimeout(1.0)
+                while time.monotonic() < end:
+                    try:
+                        kind, ev = ipc.receive()
+                    except Exception:       # noqa: BLE001 - a timeout or sway gone: try again
+                        if not os.path.exists('/run/thinclient-sway/ipc.sock'):
+                            break
+                        continue
+                    cur = (ev.get('current') or ev.get('container') or {}) if isinstance(ev, dict) else {}
+                    write({'kind': 'ev', 't': round(time.monotonic(), 3), 'type': kind & 0x7f,
+                           'change': ev.get('change') if isinstance(ev, dict) else None, 'name': cur.get('name'),
+                           'app_id': cur.get('app_id'), 'output': cur.get('output')})
+            except Exception:               # noqa: BLE001
+                time.sleep(0.2)
+    threading.Thread(target=events, daemon=True).start()
+    uid = pwd.getpwnam('kiosk').pw_uid
+    ipc = None
+    while time.monotonic() < end:
+        t = round(time.monotonic(), 3)
+        try:
+            if ipc is None:
+                ipc = tcwindow.SwayIPC('/run/thinclient-sway/ipc.sock')
+            outs = ipc.request(tcwindow.GET_OUTPUTS)
+            tree = ipc.request(tcwindow.GET_TREE)
+        except Exception:                   # noqa: BLE001 - sway not there
+            ipc, outs, tree = None, [], {}
+        shown = []
+
+        def visit(node, output, ws):
+            if node.get('type') == 'output':
+                output = node.get('name')
+            if node.get('type') == 'workspace':
+                ws = node.get('name')
+            if node.get('pid') and node.get('visible'):
+                shown.append((tcb.user_of(node['pid']), node.get('app_id') or '', output, ws,
+                              bool(node.get('focused'))))
+            for c in (node.get('nodes') or []) + (node.get('floating_nodes') or []):
+                visit(c, output, ws)
+        if isinstance(tree, dict):
+            visit(tree, None, None)
+        ends = []
+        for name in os.listdir('/proc'):
+            if name.isdigit():
+                try:
+                    if os.stat(f'/proc/{name}').st_uid == uid and END_PATH.encode() in open(
+                            f'/proc/{name}/cmdline', 'rb').read().split(b'\0')[:2]:
+                        ends.append(int(name))
+                except OSError:
+                    pass
+        write({'kind': 'frame', 't': t, 'locked': os.path.exists('/run/thinclient/locked'), 'end': ends,
+               'outputs': [(o.get('name'), o.get('current_workspace'), bool(o.get('focused')))
+                           for o in (outs if isinstance(outs, list) else []) if o.get('active')],
+               'shown': shown})
+        time.sleep(max(0.0, 0.1 - (time.monotonic() - t)))
+    f.close()
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ''
+    if cmd == 'sample':
+        return sample(argv[2])
+    if cmd == 'flash':
+        return flash(argv[2], argv[3])
     if cmd == 'begin':
         return begin(argv[2:])
     if cmd == 'end':
