@@ -262,28 +262,35 @@ out += [len(service._lost({A!r}, set())), len(frappe.db.sql("select 1 from `tabS
     said = site(f'''
 import types
 from erpnext_drive_integrations.portal import sso
-from frappe.sessions import delete_session
+from frappe.sessions import delete_session, hash_sid
 ours = frappe.local.db
 frappe.connect()
 other, frappe.local.db = frappe.local.db, ours
 frappe.set_user("Administrator")
+table = frappe.qb.DocType("Sessions")
 out = []
 for what in ("used", "deleted"):
-    frappe.db.sql("insert into `tabSessions` (sid, user, sessiondata, lastupdate, status) values (%s, %s, '{{}}', now(), 'Active')", ("trial-" + what, {A!r}))
+    raw = "trial-" + what
+    row = table.sid == hash_sid(raw)       # as Frappe keeps it
+    look = frappe.qb.from_(table).select(table.user).where(row)
+    frappe.qb.into(table).columns(table.sid, table.user, table.sessiondata, table.lastupdate, table.status).insert(hash_sid(raw), {A!r}, "{{}}", frappe.utils.now(), "Active").run()
     frappe.db.commit()
-    frappe.db.sql("select sid from `tabSessions`")       # what this call sees from now on
-    other.sql("update `tabSessions` set lastupdate=now() + interval 1 second where sid='trial-used'" if what == "used" else "delete from `tabSessions` where sid='trial-deleted'")
+    seen = len(look.run())       # and this call goes on seeing it so
+    other.sql(str(frappe.qb.update(table).set(table.lastupdate, frappe.utils.add_to_date(None, seconds=5, as_string=True)).where(row) if what == "used" else frappe.qb.from_(table).delete().where(row)))
+    hit = other.sql("select row_count()")[0][0]
     other.commit()
     tried = []
-    def logout(row="trial-" + what):
-        tried.append(row)
-        delete_session(sid_hash=row, user={A!r}, reason="trial")
+    def logout(raw=raw):
+        tried.append(raw)
+        delete_session(raw, user={A!r}, reason="trial")
     frappe.local.login_manager = types.SimpleNamespace(logout=logout)
     sso.end_session_here()
-    out.append([what, len(tried), frappe.db.sql("select count(*) from `tabSessions` where sid=%s", ("trial-" + what,))[0][0]])
+    other.commit()
+    out.append([what, seen, hit, len(tried), len(other.sql(str(look)))])
 other.close()''')
-    print('    which, how often tried, rows left:', said)
-    check('refused by the database once, then done', said[0] == ['used', 2, 0] and said[1][2] == 0, said)
+    print('    which, seen before, changed by the other, how often tried, left:', said)
+    check('used by another call: refused by the database once, then done', said[0] == ['used', 1, 1, 2, 0], said)
+    check('deleted by another call: gone all the same', said[1][:3] == ['deleted', 1, 1] and said[1][4] == 0, said)
 
     print('The end of a copy')
     site('frappe.db.sql("update `tabUnsaved Form` set at=at-7*86400-5")\nout = 1')
