@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Where does the time go when many separate table rows are deleted at once (P61, OFFICE-23)? Made-up workbooks, a throwaway editor on this machine.
+
+    pace_trial.py MAPS KIND/COMMAND/BLOCKS[/profile] ...     MAPS: the folder with the source maps of the build, or -
+        KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none); COMMAND row or entire
+"""
+import bisect
+import collections
+import json
+import re
+import sys
+import threading
+import time
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import follow_trial as t
+
+DIGIT = {c: n for n, c in enumerate('ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/')}
+
+
+class Map:
+    """A source map: from a place in the built script to a line of the source."""
+    def __init__(self, path):
+        data = json.loads(path.read_text(encoding='utf-8'))
+        self.files, self.text, self.lines = data['sources'], [(c or '').split('\n') for c in data['sourcesContent']], []
+        file = line = column = 0
+        for part in data['mappings'].split(';'):
+            at, row = 0, []
+            for piece in part.split(',') if part else ():
+                numbers, value, shift = [], 0, 0
+                for c in piece:
+                    d = DIGIT[c]
+                    value += (d & 31) << shift
+                    if d & 32:
+                        shift += 5
+                    else:
+                        numbers.append(-(value >> 1) if value & 1 else value >> 1)
+                        value = shift = 0
+                at += numbers[0]
+                if len(numbers) > 3:
+                    file, line, column = file + numbers[1], line + numbers[2], column + numbers[3]
+                    row.append((at, file, line))
+            self.lines.append(row)
+
+    def find(self, line, column):
+        row = self.lines[line] if 0 <= line < len(self.lines) else []
+        n = bisect.bisect_right(row, (column, 1 << 40, 0)) - 1
+        if n < 0:
+            return '?'
+        _, file, at = row[n]
+        said = re.sub(r'\s+', ' ', self.text[file][at]).strip()
+        return f"{self.files[file].split('/')[-1]}:{at + 1} {said[:80]}"
+
+
+def spent(profile, maps, who):
+    """Own time and time with everything called from it, by function of the source."""
+    nodes = {n['id']: n for n in profile['nodes']}
+    mine = collections.Counter()
+    for node, us in zip(profile['samples'], profile['timeDeltas']):
+        mine[node] += us
+    names = {}
+    for key, n in nodes.items():
+        f = n['callFrame']
+        script = f['url'].split('/')[-1].split('?')[0]
+        names[key] = maps[script].find(f['lineNumber'], f['columnNumber']) if script in maps else f"{f['functionName'] or '-'} {script}"
+    parent = {c: n['id'] for n in profile['nodes'] for c in n.get('children', ())}
+    own, whole = collections.Counter(), collections.Counter()
+    for key, us in mine.items():
+        own[names[key]] += us
+        seen, at = set(), key
+        while at is not None:
+            if names[at] not in seen:
+                seen.add(names[at])
+                whole[names[at]] += us
+            at = parent.get(at)
+    for title, table, count in (('own time', own, 30), ('with all it calls', whole, 70)):
+        print(f'    {who}, {title}, ms:', flush=True)
+        for name, us in table.most_common(count):
+            if us > 20000:
+                print(f'      {us / 1000:8.0f}  {name}')
+
+
+def one(kind, command, blocks, maps, look):
+    t.book(kind, rows=5000)
+    a, b = t.Person('A'), t.Person('B')
+    a.only('C1', 'y')
+    b.p.wait_for_timeout(3000)
+    a.p.bring_to_front()
+    a.go(f'A4:A{2 * blocks + 2}')
+    people, tools = (('A', a), ('B', b)), []
+    for _, x in people:
+        x.js(t.BUSY, wait=200)
+        if look:
+            tool = x.p.context.new_cdp_session(x.p)
+            tool.send('Profiler.enable')
+            tool.send('Profiler.setSamplingInterval', {'interval': 1000})
+            tool.send('Profiler.start')
+            tools.append(tool)
+    began = time.time()
+    a.f.evaluate({'row': t.DELETE, 'entire': t.ENTIRE}[command])
+    has = []
+    for _, x in people:
+        while x.f.evaluate(f"()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('A{5002 - blocks}').GetValue()") != '' and time.time() < began + 300:
+            x.p.wait_for_timeout(200)
+        has.append(time.time() - began)
+    for _ in range(40):
+        was = [x.f.evaluate('()=>window.BUSY') for _, x in people]
+        a.p.wait_for_timeout(5000)
+        now = [x.f.evaluate('()=>window.BUSY') for _, x in people]
+        if was == now:
+            break
+    print('PACE %s, %s, %d blocks: busy A %.2f s, B %.2f s; shown at A after %.1f s, at B after %.1f s%s' % (
+        kind, command, blocks, now[0] / 1000, now[1] / 1000, *has, ' (with a profile)' if look else ''), flush=True)
+    for (who, _), tool in zip(people, tools):
+        spent(tool.send('Profiler.stop')['profile'], maps, who)
+    for _, x in people:
+        x.close()
+    for c in t.browser.contexts:
+        c.close()
+
+
+if __name__ == '__main__':
+    from playwright.sync_api import sync_playwright
+    maps = {} if sys.argv[1] == '-' else {p.name[:-4]: Map(p) for p in Path(sys.argv[1]).glob('*.map')}
+    threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), t.Host).serve_forever, daemon=True).start()
+    with sync_playwright() as play:
+        t.browser = play.chromium.launch()
+        for case in sys.argv[2:]:
+            kind, command, blocks, *look = case.split('/')
+            one(kind, command, int(blocks), maps, bool(look))
