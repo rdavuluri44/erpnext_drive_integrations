@@ -163,49 +163,57 @@ def undone(what, spoilt):
 
 
 def headed(pushed):
-    """B makes a table of A2:B5, which has no heading row: the editor puts one in, and the cells go down by one. Then A's Undo of an emptied cell, whose
-    formulas looked at them: the table is made once more on the copy only. pushed: something stands in the row below, and goes down too."""
+    """On the sheet `Sheet` B makes a table of A2:B5, which has no heading row: the editor puts one in, and the cells go down by one. Then A's Undo of emptied
+    cells on the sheet `Sums`, whose formulas looked at them: the table is made once more on the copy only. (With the formulas on the same sheet the Undo is
+    refused, and nothing is tried on a copy.) pushed: something stands in the row below, and goes down too."""
     def steps(ask):
-        b = openpyxl.Workbook()
-        s = b.active
+        book = openpyxl.Workbook()
+        s = book.active
         s.title = 'Sheet'
         for r in range(2, 7 if pushed else 6):
             s[f'A{r}'], s[f'B{r}'] = r - 1, 'name%d' % r
-        formulas = {'D10': '=A2', 'D11': '=SUM(A2:A5)', **({'D12': '=A6'} if pushed else {})}
-        for cell, formula in formulas.items():
-            s[cell] = formula
         for cell in ('B3', 'A5', *(['A6'] if pushed else [])):
             s[cell].comment = Comment('note', 'Somebody')
+        formulas = {'D10': '=Sheet!A2', 'D11': '=SUM(Sheet!A2:A5)', **({'D12': '=Sheet!A6'} if pushed else {})}
+        sums = book.create_sheet('Sums')
+        for cell, formula in formulas.items():
+            sums[cell] = formula
         out = io.BytesIO()
-        b.save(out)
+        book.save(out)
         t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
         a, b = Person('A'), Person('B')
         t.CLOSED.extend((a, b))
         a.js(NOTICE, wait=200)
+        a.js('()=>{Asc.editor.asc_showWorksheet(1)}')
+        read = lambda x, sheet, cells, how: x.f.evaluate("([n,c,h])=>{const s=Asc.editor.getJsApi().GetSheet(n);return c.map(c=>s.GetRange(c)[h]())}", [sheet, list(cells), how])
+        shows = lambda x, sheet, cells: ' '.join(str(v) for v in read(x, sheet, cells, 'GetValue')).strip()
         notes = ('A4', 'A5', 'A6', 'A7', 'A8', 'B3', 'B4', 'B5', 'B6')
-        places = lambda x: x.f.evaluate("(c)=>{const s=Asc.editor.getJsApi().GetActiveSheet();return c.filter(c=>s.GetRange(c).GetComment()).join(' ')}", list(notes))
-        shown, texts, stand = ('1 10 5', ['=A3', '=SUM(A3:A6)', '=A7'], 'A6 A7 B4') if pushed else ('1 10', ['=A3', '=SUM(A3:A6)'], 'A6 B4')
-        ask('before', (a.shows(formulas), places(a)), (shown, 'A5 A6 B3' if pushed else 'A5 B3'))
+        places = lambda x: x.f.evaluate("(c)=>{const s=Asc.editor.getJsApi().GetSheet('Sheet');return c.filter(c=>s.GetRange(c).GetComment()).join(' ')}", list(notes))
+        shown, texts, stand = '1 10', ['=Sheet!A3', '=SUM(Sheet!A3:A6)'], 'A6 B4'
+        if pushed:
+            shown, texts, stand = '1 10 5', [*texts, '=Sheet!A7'], 'A6 A7 B4'
+        ask('before', (shows(a, 'Sums', formulas), places(a)), (shown, 'A5 A6 B3' if pushed else 'A5 B3'))
         a.at('D10:D12', '()=>{Asc.editor.asc_emptyCells(Asc.c_oAscCleanOptions.Text)}')
         a.p.wait_for_timeout(4000)
-        ask('emptied', b.shows(formulas).strip(), '')
+        ask('emptied', shows(b, 'Sums', formulas), '')
         b.at('A2:B5', "()=>{const o=Asc.editor.asc_getAddFormatTableOptions('A2:B5');o.asc_setIsTitle(false);Asc.editor.asc_addAutoFilter('TableStyleMedium2',o)}")
         b.p.wait_for_timeout(4000)
         for who, x in (('A', a), ('B', b)):
-            ask(f'the table is made, the cells have gone down: {who}', x.shows(['A3', 'A6']), '1 4')
+            ask(f'the table is made, the cells have gone down: {who}', shows(x, 'Sheet', ['A3', 'A6']), '1 4')
             ask(f'where the comments are: {who}', places(x), stand)
         a.p.bring_to_front()
         a.undo()
         a.p.wait_for_timeout(5000)
         ask('the Undo is made', a.f.evaluate('()=>NOTICE'), [])
         for who, x in (('A', a), ('B', b)):
-            ask(f'the formulas are back: {who}', x.texts(formulas), texts)
-            ask(f'what they show: {who}', x.shows(formulas), shown)
+            ask(f'the formulas are back: {who}', read(x, 'Sums', formulas, 'GetFormula'), texts)
+            ask(f'what they show: {who}', shows(x, 'Sums', formulas), shown)
             ask(f'where the comments are, after the Undo: {who}', places(x), stand)
         t.saved()
-        s = openpyxl.load_workbook(io.BytesIO(t.FILE['data'])).worksheets[0]
-        ask('saved: the formulas', [s[c].value for c in formulas], texts)
-        ask('saved: the table', [x.ref for x in s.tables.values()], ['A2:B6'])
+        saved = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))
+        s = saved['Sheet']
+        ask('saved: the formulas', [saved['Sums'][c].value for c in formulas], texts)
+        ask('saved: the table', [x.ref.replace('$', '') for x in s.tables.values()], ['A2:B6'])
         ask('NOTE saved: where the comments are, and where they belong', (' '.join(c for c in notes if s[c].comment), stand), None)
     return steps
 

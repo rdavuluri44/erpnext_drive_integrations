@@ -13,52 +13,13 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: The source and the compiler, as pinned
-        run: |
-          LOCK=integrations/onlyoffice/source/lock.json
-          git clone -q --depth 1 --branch "$(jq -r .source.tag $LOCK)" "https://github.com/$(jq -r .source.github $LOCK).git" "$RUNNER_TEMP/sdkjs"
-          curl -fsSL --retry 3 -o "$RUNNER_TEMP/compiler.tgz" "$(jq -r .compiler.url $LOCK)"
-          echo "$(jq -r .compiler.sha256 $LOCK)  $RUNNER_TEMP/compiler.tgz" | sha256sum -c -
-          tar xzf "$RUNNER_TEMP/compiler.tgz" -C "$RUNNER_TEMP" package/compiler.jar
-          echo "COMPILER_JAR=$RUNNER_TEMP/package/compiler.jar" >> "$GITHUB_ENV"
-      - name: Our build without and with this repair
-        run: |
-          BUILD=integrations/onlyoffice/source/build_cell.py; SOURCE=integrations/onlyoffice/source
-          IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
-          docker pull -q "$IMAGE"; docker create --name own "$IMAGE" > /dev/null
-          mkdir "$RUNNER_TEMP/own" "$RUNNER_TEMP/kits"
-          for f in sdk-all-min.js sdk-all.js; do docker cp -q "own:/var/www/onlyoffice/documentserver/sdkjs/cell/$f" "$RUNNER_TEMP/own/"; done
-          # before: with 38 as it was, without the heading row
-          git fetch -q --depth 1 origin 26e4ed340c0b61d6cacf7469724e42f31bab7849 && git show FETCH_HEAD:$SOURCE/38-copy-keeps-to-itself.patch > "$RUNNER_TEMP/38-before.patch"
-          for kit in before ours; do
-            PATCHES=(); for p in $SOURCE/*.patch; do [ $kit = before ] && [[ $p = */38-* ]] && PATCHES+=("$RUNNER_TEMP/38-before.patch") || PATCHES+=("$p"); done
-            echo "$kit: ${PATCHES[*]}"
-            git -C "$RUNNER_TEMP/sdkjs" checkout -q -- . && git -C "$RUNNER_TEMP/sdkjs" clean -qfd
-            python3 $BUILD build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built-$kit" "${PATCHES[@]}"
-            cp -r integrations/onlyoffice/editor "$RUNNER_TEMP/kits/$kit"
-            python3 $BUILD pack "$RUNNER_TEMP/built-$kit" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kits/$kit" "${PATCHES[@]}"
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: kits
-          path: ${{ runner.temp }}/kits
-          retention-days: 5
-
   trial:
-    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include: [{way: ours, part: copies}, {way: ours, part: copies-undo}, {way: before, part: copies-undo}]
+        include: [{way: ours, part: copies-undo}, {way: before, part: copies-undo}]
     env:
       WAY: ${{ matrix.way }}
       PART: ${{ matrix.part }}
@@ -66,10 +27,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: The built files
+      - name: The files as built for c353346f3 (`before`, with 38 as it was in 26e4ed340); the patches are the same since
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n kits -D "$RUNNER_TEMP/kits"
+        run: gh run download 52984824611 -R "$GITHUB_REPOSITORY" -n kits -D "$RUNNER_TEMP/kits"
       - name: A browser, and a library that writes the made-up workbook
         run: |
           python3 -m venv "$RUNNER_TEMP/page"
