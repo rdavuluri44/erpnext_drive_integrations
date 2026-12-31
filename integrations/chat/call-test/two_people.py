@@ -376,6 +376,10 @@ def main():
     try:
         if not until(lambda: ask('GET', '/_matrix/client/versions')[0] == 200, 90):
             raise SystemExit('the chat server does not answer')
+        for name, path in ((WEB, '/config.json'), (SECOND, '/config.json'), (SERVER, '/_matrix/client/versions'), (CALLS, '/livekit/jwt/healthz'), (CALLS, '/livekit/sfu/')):
+            answers = lambda: run('curl', '-s', '-o', '/dev/null', '-w', '%{http_code}', '--cacert', WORK / 'ca.pem', 'https://' + name + path, check=False)
+            if not until(lambda: answers() == '200', 30):
+                raise SystemExit('nothing answers at %s%s (%s)' % (name, path, answers()))
         asha, ravi, meera = (person(values, name) for name in ('asha.k', 'ravi.m', 'meera.s'))
         # As the business system's bot makes its rooms: everybody in the room may be in its call.
         site = ask('POST', '/_matrix/client/v3/createRoom', {
@@ -399,7 +403,8 @@ def main():
                     context.pages[0].screenshot(path=str(OUT / ('last-%d.png' % number)))
                 browser.close()
     finally:
-        for name in ('synapse', 'call', 'call-auth'):
+        print(run('docker', 'ps', '-a', '--format', '{{.Names}} {{.Status}}', check=False))
+        for name in ('synapse', 'call', 'call-auth', 'proxy'):
             lines = [line for line in run('docker', 'logs', name, check=False).splitlines() if name != 'synapse' or (re.search(r' - ERROR | - WARNING |/rtc/', line) and 'logcontext' not in line and 'log context' not in line)]
             print('\n--- %s ---\n%s' % (name, '\n'.join(re.sub(r'eyJ[\w.-]+', '<ticket>', line)[:260] for line in lines[-40:])), flush=True)
     print('\n%s' % ('all good' if not failed else 'FAILED: ' + '; '.join(failed)))
