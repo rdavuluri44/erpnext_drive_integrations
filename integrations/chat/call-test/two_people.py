@@ -378,6 +378,9 @@ def more_calls(one, two, site, direct):
     check('both end', until(gone, 20), look())
 
     print('\n7. A person calls while the second one is in another call', flush=True)
+    # The chat server takes one event in two seconds from a person, with thirty in reserve. This trial has used the first person's up by now, and her leaving a call would be refused.
+    rest = lambda: clock[0].wait_for_timeout(45000)
+    rest()
     two.room('North site')
     check('the first person calls', one.room('North site') is None and one.press('Video call') and one.in_call(), one.errors[-3:])
     line = two.page.locator('.mx_RoomView_MessageList').get_by_role('button', name='Join', exact=True)
@@ -409,6 +412,7 @@ def more_calls(one, two, site, direct):
     check('and the second person is in the new call', two.in_call() and until(lambda: two.who['user_id'] in in_the_call(one.who, direct), 20), (in_the_call(one.who, direct), last[0]))
     two.hang_up()
     end()
+    rest()
     check('the new call is over', until(lambda: not in_the_call(one.who, direct), 20), in_the_call(one.who, direct))
     for who in (two, one):
         if who.frame() and who.who['user_id'] in in_the_call(one.who, site):
