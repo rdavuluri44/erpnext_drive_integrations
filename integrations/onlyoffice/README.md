@@ -319,7 +319,7 @@ nothing on another image. `use.py --which` says which build runs. Only the sprea
 
 ## Every file opens, whichever script comes first (register OFFICE-37)
 
-Eight small files of the editors' start build on a part they do not name; when the browser gets them in another order, the file stays grey. `editor/start/` holds
+Ten files of the editors' start build on a part they do not name; when the browser gets them in another order, the file stays grey. `editor/start/` holds
 the image's own files with the missing names added, and `editor/use.py` puts all of them in place, or none.
 
     python3 source/start_files.py make APPS      make them from the image's own web-apps/apps folder

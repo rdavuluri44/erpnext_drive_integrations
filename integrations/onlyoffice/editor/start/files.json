@@ -32,6 +32,14 @@
     "pdfeditor/main/app/view/FormSettings.js": {
       "image": "7ed4f7b7a8790dfddd3cadbe1224de339ca0b086bd3169f5d7dc9052d2a07d0f",
       "ours": "35f6e955210af3104349ee7a6fe5eb76f77c0617d572c9af742198cb03e84eeb"
+    },
+    "documenteditor/main/app/controller/Main.js": {
+      "image": "21b098f24e3542909b0e32600be8b94d8a261e3beddee2ccb21dec47643b948f",
+      "ours": "19bf6cc06ac1383539fcff06f78d31e84f935b69869993389cae6612cab3516b"
+    },
+    "presentationeditor/main/app/controller/Main.js": {
+      "image": "f9c5d2dfe010a1c7ba6da7b48c1b685f2136f64813571edebda2c1f5dd7106de",
+      "ours": "9e0a945d6c0e357e88cc5bd0fea112d9f688e404e39142a0b5fdc48fdd8ceee7"
     }
   }
 }
