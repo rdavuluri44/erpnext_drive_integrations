@@ -476,6 +476,45 @@ def moved(put, chosen, right, down):
     return steps
 
 
+def moved_and_back(ask):
+    """One person: a column put in before the table. Is the sum right again after an Undo, on the page and in the saved file? After Undo and Redo, does it help to
+    open the formula and close it with Enter, or to type it anew?"""
+    listed()
+    a = Person('A')
+    t.CLOSED.append(a)
+    a.type('H21', NAMED['H21'])
+    ask('before', a.read('Sheet', ['H21']), ['36'])
+    a.at('A1', COLUMN)
+    ask('the column is in', a.read('Sheet', ['I21']), ['36'])
+    a.undo()
+    both = lambda x, cell: (x.read('Sheet', [cell], 'GetFormula'), x.read('Sheet', [cell]))
+    ask('Undo', both(a, 'H21'), ([NAMED['H21']], ['36']))
+    t.saved()
+    file = lambda cell: [str(openpyxl.load_workbook(io.BytesIO(t.FILE['data']), data_only=only)['Sheet'][cell].value) for only in (False, True)]
+    ask('saved after the Undo', file('H21'), [NAMED['H21'], '36'])
+    a = Person('A')
+    t.CLOSED.append(a)
+    ask('opened again', both(a, 'H21'), ([NAMED['H21']], ['36']))
+    a.at('A1', COLUMN)
+    ask('the column is in once more', a.read('Sheet', ['I21']), ['36'])
+    a.undo()
+    ask('Undo once more', both(a, 'H21'), ([NAMED['H21']], ['36']))
+    a.redo()
+    ask('Redo', both(a, 'I21'), ([NAMED['H21']], ['36']))
+    a.go('I21')
+    a.p.keyboard.press('F2')
+    a.p.wait_for_timeout(1000)
+    a.p.keyboard.press('Enter')
+    a.p.wait_for_timeout(3000)
+    ask('opened with F2 and closed with Enter', both(a, 'I21'), ([NAMED['H21']], ['36']))
+    a.type('I21', NAMED['H21'])
+    ask('typed anew', both(a, 'I21'), ([NAMED['H21']], ['36']))
+    a.type('C5', '101')
+    ask('the first number is 101 now', a.read('Sheet', ['I21']), ['136'])
+    t.saved()
+    ask('saved', file('I21'), [NAMED['H21'], '136'])
+
+
 def moved_and_renamed(inside):
     """One person: a column put in, then the table's first heading gets another word. inside: the column goes in between, before the ones the formulas name."""
     def steps(ask):
@@ -540,6 +579,7 @@ t.PARTS.update({
                     for what in ('row', 'column') for old, words in (('A', 'the page that gets the word is on the script of before'),)},
     'moved': {'one column put in before the table': moved(COLUMN, 'A1', 1, 0), 'three columns put in before the table': moved(COLUMN, 'A1:C1', 3, 0),
               'one row put in above the table': moved(t.ROW, 'A1', 0, 1), 'ten rows put in above the table': moved(t.ROW, 'A1:A10', 0, 10),
+              'one column put in before the table, Undo, Redo, the formula typed anew': moved_and_back,
               'one column put in before the table, its first heading gets another word': moved_and_renamed(False),
               'one column put in inside the table, its first heading gets another word': moved_and_renamed(True)},
     'counted': {'the heading row spelled out, or not': counted, 'a new table in the saved file': new_table},
