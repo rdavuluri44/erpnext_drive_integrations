@@ -39,7 +39,7 @@ Render the example domain and deploy these public files through the native oCIS 
 | config/app-registry.yaml | Office MIME registry (default app ONLYOFFICE); DOCX/XLSX/PPTX creation enabled, ODF creation disabled |
 | config/csp.yaml | Native Web CSP; only the retained portal origin is included in the example |
 | config/apps.yaml | Native external-app registry |
-| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261224-erp.js` |
+| workspace.js | Serve as `/assets/apps/cloud-workspace/workspace-20261231-versions.js` |
 | mail-picker.js | Serve as `/assets/apps/office-mail-picker/bridge.js` |
 
 The native oCIS Web config and app-registry environment variables must point to these mounted files. Preserve upstream CSP directives when adapting hosts; frame ancestors, WOPI hosts and cross-window message origins must match the intended installation.
@@ -58,7 +58,7 @@ the Desk opens in a new browser tab from the person's click; the page stays wher
 
 Version history (P61, 31 December 2026): the office editor saves first and then says `versions`. The workspace adapter takes that only from the editor in its own page and only while a file is
 open in it, and asks the Desk to show `/f/<id>?details=versions` in Drive's own tab; without the Desk it goes there in the same browser tab. No window is opened. See
-`docs/guides/office-editor.md` and register OFFICE-30.
+`docs/guides/office-editor.md` and register OFFICE-31.
 
 Thin clients (P190, P219): inside the Desk the workspace adapter saves a file the Desk hands over into the person's
 Personal space, folder Downloads (`save-download`), and for the Desk's "Add a file from Drive" lists the person's

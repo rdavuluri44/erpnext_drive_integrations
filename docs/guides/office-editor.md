@@ -242,7 +242,7 @@ saves and recovers stuck files.
   - **Financial year April to March:** ERPNext keeps it in its Fiscal Year records, made with the company; the locale
     does not make company data.
 
-- **Version history never costs anybody their changes, and never opens a window** (owner, 31 December 2026: "build the version history repair"; P61, OFFICE-30). Before, the versions opened in a
+- **Version history never costs anybody their changes, and never opens a window** (owner, 31 December 2026: "build the version history repair"; P61, OFFICE-31). Before, the versions opened in a
   new browser window, which a pop-up blocker stops, and with unsaved changes ONLYOFFICE first asked whether to leave without saving; its OK took every unsaved change back.
   - Saving comes first. Drive is told only when the editor's server has everything the person typed and has written it to Drive, or had nothing newer.
   - What a colleague types in that moment is not waited for; it is saved as always.
@@ -269,7 +269,7 @@ saves and recovers stuck files.
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
 | Version history | start page, `VERSIONS-BEGIN` to `VERSIONS-END`; `workspace.js` (`__ufVersions`); the Desk's `linkOf` and `ask` (`place_holder.html`); `tests/test_editor_versions.py`; tried with the real Drive and editor by `integrations/onlyoffice/versions_trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-30 |
+| Upstream register | OFFICE-1 to OFFICE-31 |
 
 **Settings:**
 

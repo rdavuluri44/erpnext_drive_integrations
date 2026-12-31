@@ -13,7 +13,7 @@ discussion that led to a decision is not repeated here.
 - **When saving fails or takes over a minute:** the person stays in the file with the editor's own signs about saving; no text of ours.
 - **Alternatives, not taken:** a window opened with the click and filled later (still a new window, and empty while saving); ONLYOFFICE's own history view inside the editor (a much
   larger build; Drive's page already shows and restores versions).
-- **Where:** `docs/guides/office-editor.md`, register OFFICE-30.
+- **Where:** `docs/guides/office-editor.md`, register OFFICE-31. Drive's script is now served as `workspace-20261231-versions.js`, so that no browser keeps the old one.
 
 ### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)
 
