@@ -79,6 +79,24 @@ test('a page that has gone takes its boxes with it, the ones that wait too', asy
   shown[1].end(0); await wait(10);
 });
 
+test("a person's own act: our window asks for the front before the box is brought, once for what comes together; a page's act asks for nothing", () => {
+  const { boxes } = make(), at = asked;
+  boxes.bring();
+  assert.deepEqual([asked - at, passed], [0, 0], 'without a box the window itself is brought (app.js)');
+  enabled = false;
+  boxes.bring(); boxes.bring();
+  assert.deepEqual([asked - at, passed], [1, 1], 'a second wish at once would take the front from the box again');
+  const page = make().boxes;
+  enabled = false;
+  page.front();
+  assert.deepEqual([asked - at, passed], [1, 1]);
+  const small = make().boxes;
+  enabled = false; away = true;
+  small.bring();
+  assert.deepEqual([asked - at, passed, back], [1, 0, 1], 'a window that was put away comes back with its box');
+  enabled = true;
+});
+
 test('the open box is brought to the front; without one nothing happens', () => {
   const { boxes } = make();
   boxes.front();

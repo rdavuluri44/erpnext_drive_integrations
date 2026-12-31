@@ -63,6 +63,16 @@ class Boxes {
     } catch { /* the window ended meanwhile */ }
   }
 
+  // The same for a person's own act: a second start, the icon, a clicked notification. With another program in front our window asks for the front first, which Windows
+  // allows after such an act: the passing window alone had it for some thousandths of a second, and as it went Windows gave the front back to that program (measured
+  // on 1 January 2027). Without such an act Windows refuses, and that program keeps the front. front() does not ask at all: a page can cause it by itself.
+  bring() {
+    const w = this.app.window();
+    if (!this.open || this.#passing) return;
+    if (!w.isMinimized()) w.focus();
+    this.front();
+  }
+
   // A box that has the front and closes gives it to our window (WM_ACTIVATE, with the box as the window before). A file window does so while our window still takes
   // nothing (it is disabled), so Windows passes the front on to whatever program lies behind, and only then lets our window take part again (WM_ENABLE). Then we ask for
   // it back. Without that sign another program had the front as the box closed, and it keeps it: nothing is asked.

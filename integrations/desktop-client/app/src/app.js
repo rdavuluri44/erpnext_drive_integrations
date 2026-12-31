@@ -373,7 +373,7 @@ class App {
   bring() {
     if (this.state.ending) return;
     const w = this.window;
-    if (this.boxes.open) { this.boxes.front(); return; }
+    if (this.boxes.open) { this.boxes.bring(); return; }
     if (w.isMinimized()) w.restore();
     w.show();
     this.fit();
