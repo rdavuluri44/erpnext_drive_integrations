@@ -4070,7 +4070,8 @@ on the pinned image 26 November 2026).
 - **Its own file,** so that it can be dropped alone when ONLYOFFICE repairs it. `40-undo-own-step.patch` must not be released without it: undone lists would go wrong.
 - **Limits:** a file saved with a wrong source before this repair keeps it; set the list's source anew.
 - **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, saved and opened again, on the untouched image and with ours.
-- **Upgrade:** **re-apply**; first run `sources` on the untouched new version. **To retire:** yes, when a release passes it by itself.
+- **Upgrade:** **re-apply**; first run `sources` on the untouched new version. **To retire:** probably soon: on 31 December 2026 ONLYOFFICE's test images 10.0.5.68 and 10.1.0.7 offered the right cells to one
+  person after rows and after a column were deleted, 10.0.0 did not (`report_lists.py`, branch `p61/editor-report-lists`). Their undo, and two people, were not tried there. Not reported to them, as it looks repaired.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 

@@ -17,6 +17,7 @@ import subprocess
 import sys
 import threading
 import time
+import zipfile
 from http.server import ThreadingHTTPServer
 
 import openpyxl
@@ -182,6 +183,15 @@ def in_file():
             return [[str('' if sheet.cell(r, c).value is None else sheet.cell(r, c).value) for c in range(1, 7)] for r in range(1, 15)]
         time.sleep(1)
     raise RuntimeError('nothing was saved')
+
+
+def lists_in_file(data):
+    """The lists of the first sheet as the file has them: in its own place, or in the part for newer programs, which openpyxl passes over."""
+    xml = zipfile.ZipFile(io.BytesIO(data)).read('xl/worksheets/sheet1.xml').decode()
+    found = re.findall(r'<(?:x14:)?dataValidation\b.*?</(?:x14:)?dataValidation>', xml, re.S)
+    place = lambda x: re.search(r'sqref="([^"]*)"|<xm:sqref>(.*?)</xm:sqref>', x)
+    source = lambda x: re.search(r'<(?:x14:)?formula1>(?:<xm:f>)?(.*?)<', x)
+    return [((place(x)[1] or place(x)[2]) if place(x) else '?', source(x)[1].lstrip('=') if source(x) else '?') for x in found]
 
 
 def crossed(first, kind, step, act, put_in, right, soon):
@@ -538,8 +548,7 @@ def sourced(text, wanted, moves, both):
         look('moved again', after)
         people.close(ask)
         in_file()
-        sheet = openpyxl.load_workbook(io.BytesIO(U.FILE['saved'])).worksheets[0]
-        ask('in the file', [(str(v.sqref), v.formula1.lstrip('=')) for v in sheet.data_validations.dataValidation], [(wanted[0] + ':' + wanted[1], wanted[2])])
+        ask('in the file', lists_in_file(U.FILE['saved']), [(wanted[0] + ':' + wanted[1], wanted[2])])
         U.FILE.update(data=U.FILE['saved'], version=U.FILE['version'] + 1, saved=None)
         again = people()
         ask('opened again', again.js(SOURCES), after)
