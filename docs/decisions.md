@@ -63,6 +63,8 @@ discussion that led to a decision is not repeated here.
 - **An undo asks for the same locks as an ordinary step,** all or none, before it changes anything. **Why:** without them an undo and a colleague's step on its way could cross and leave the pages
   with different rows. **Alternative, not taken:** refuse the undo of table rows whenever others are in the file; it stays the way back if the locks refuse too often.
 - **A kind of change without a known lock is refused** while others are in the file. **Why:** a refusal without need can be put right by hand; a wrong or half result is not noticed.
+- **An undo that would cut a formula, a name, a print area, a protected range or a sparkline is refused** (register OFFICE-24): cells put in sideways or downward over a part of it. **Why:** taking them out again leaves a sum with
+  fewer cells, and nobody notices. **Alternative, not taken:** put each of them back from a note of its own.
 - **The second of two requests steps back in the browser,** also for ordinary steps. **Alternative, not taken:** compare places on the server; the server's program is not changed by this patch.
 - **The source of a drop-down list is repaired in a patch of its own** (`42-lists-follow.patch`, register OFFICE-30), and the two are released together only. **Why:** it is ONLYOFFICE's fault without any undo, and it can
   be dropped alone when they repair it; without it an undo of lists would sometimes end with a wrong source.

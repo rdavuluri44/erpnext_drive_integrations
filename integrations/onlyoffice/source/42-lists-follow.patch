@@ -819,7 +819,7 @@ index 04b48d1..17224db 100644
  		} else if (AscCH.historyitem_Worksheet_DataValidationDelete === Type) {
  			if (bUndo) {
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 0a188e9..3edcca3 100644
+index 9ffac4c..935893c 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -2325,6 +2325,8 @@
@@ -831,7 +831,7 @@ index 0a188e9..3edcca3 100644
  			var sheetContainer = this.sheetListeners[sheetId];
  			if (sheetContainer) {
  				var bboxShift;
-@@ -4895,6 +4897,22 @@
+@@ -4898,6 +4900,22 @@
  	 * @param {[]} others
  	 * @param {number} [opt_until] - when this time is over it stops, and nothing is rewritten
  	 */

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['p61/editor-patch-a', 'p61/editor-patch-joined', 'p198/**', main]
-    paths: &paths ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/*.py', 'integrations/onlyoffice/failed_lists_trial.json', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/filter-view-check.json', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json']
+    paths: &paths ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/*.py', 'integrations/onlyoffice/model_trial/**', 'integrations/onlyoffice/failed_lists_trial.json', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/filter-view-check.json', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json']
   pull_request:
     paths: *paths
 permissions:
@@ -76,6 +76,17 @@ jobs:
           name: cell-built
           path: ${{ runner.temp }}/kit
           retention-days: 5
+      # Without a browser, on the source with our patches: fixed cases, and other random rounds in each run. After the upload, so that the trials go on when it is red.
+      - name: The undo in the editor's model, with drop-down lists and what it asks for while a colleague types
+        run: |
+          D=integrations/onlyoffice/model_trial
+          node $D/throws.js "$RUNNER_TEMP/sdkjs"
+          node $D/locks.js "$RUNNER_TEMP/sdkjs"
+          node $D/sides.js "$RUNNER_TEMP/sdkjs"
+          node $D/twice.js "$RUNNER_TEMP/sdkjs"
+          node $D/cutback.js "$RUNNER_TEMP/sdkjs"
+          node $D/between.js "$RUNNER_TEMP/sdkjs"
+          node $D/lists.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
 
   # The swap in the real image, without a browser: stopped at any moment, started again, and an image that is not ours to change.
   swap:
