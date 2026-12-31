@@ -34,6 +34,7 @@ SECOND = 'second-' + WEB
 SYNAPSE = 'http://127.0.0.1:8008'
 ASKED = '.mx_Dialog,.mx_AppPermission'         # Element's windows, and its question before a foreign widget
 failed = []
+clock = []       # an empty page of the browser: waiting on it lets the news of the other pages (a new frame, a request) come in
 last = ['']      # why the last try inside until() did not work
 
 
@@ -82,7 +83,10 @@ def until(test, seconds, step=0.5):
                 return value
         except Exception as error:
             last[0] = str(error)[:700]
-        time.sleep(step)
+        if clock:
+            clock[0].wait_for_timeout(step * 1000)
+        else:
+            time.sleep(step)
     return None
 
 
@@ -411,10 +415,12 @@ def main():
             browser = driver.chromium.launch(channel='chrome', headless=True, args=[
                 '--no-sandbox', '--ignore-certificate-errors', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
                 '--autoplay-policy=no-user-gesture-required'])
+            clock.append(browser.new_context().new_page())
             try:
                 tried(browser, asha, ravi, site, direct, len(sys.argv) < 3)
             finally:
-                for number, context in enumerate(browser.contexts):
+                clock.clear()
+                for number, context in enumerate(browser.contexts[1:]):
                     context.pages[0].screenshot(path=str(OUT / ('last-%d.png' % number)))
                 browser.close()
     finally:
