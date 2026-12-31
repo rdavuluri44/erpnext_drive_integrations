@@ -463,8 +463,8 @@ class InsideTheDesk(unittest.TestCase):
         # P138: with an expired sign-in, Drive answered our requests with a password challenge.
         self.assertIn("const ASKED={'X-Requested-With':'XMLHttpRequest'};", DRIVE)
         # P219 added the Desk's "Add a file from Drive" calls, P275 the Open dialog's recent files, P268 the left
-        # pane's recent files; each Drive call still goes as a script.
-        self.assertEqual(DRIVE.count('headers:{...ASKED,Authorization:'), 5)
+        # pane's recent files; P61 the versions; each Drive call still goes as a script.
+        self.assertEqual(DRIVE.count('headers:{...ASKED,Authorization:'), 6)
         self.assertEqual(DRIVE.count("Authorization:'Bearer '+t"), DRIVE.count("...ASKED,Authorization:'Bearer '+t"))
         self.assertNotIn("headers:{Authorization:", DRIVE)
         self.assertIn("if(t&&!(user.expires_at&&user.expires_at*1000<Date.now()+5000))return t;", DRIVE)

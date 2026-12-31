@@ -10,6 +10,8 @@ It takes the example names (erp, drive, office .example.com) on the runner itsel
 Written with AI assistance (Claude Code).
 """
 import hashlib
+import http.client
+import http.server
 import io
 import json
 import os
@@ -18,6 +20,7 @@ import secrets
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import traceback
 import urllib.parse
@@ -62,6 +65,45 @@ def run(*a, **k):
     return done.stdout
 
 
+class Between(http.server.BaseHTTPRequestHandler):
+    """Between the editor's server and Drive's connector: passes everything on, a written file only after `hold` seconds; the file can be opened meanwhile."""
+    hold, held = 0, 0
+    protocol_version = 'HTTP/1.1'
+
+    def pass_on(self):
+        self.close_connection = True
+        if 'chunked' in self.headers.get('Transfer-Encoding', '').lower():
+            body = b''
+            while size := int(self.rfile.readline().split(b';')[0], 16):
+                body += self.rfile.read(size)
+                self.rfile.readline()
+            self.rfile.readline()
+        else:
+            body = self.rfile.read(int(self.headers.get('Content-Length') or 0))
+        if self.command == 'POST' and self.path.split('?')[0].endswith('/contents'):
+            Between.held += 1
+            time.sleep(Between.hold)
+        there = http.client.HTTPConnection('127.0.0.1', 9310, timeout=120)
+        try:
+            there.request(self.command, self.path, body, {k: v for k, v in self.headers.items() if k.lower() not in ('transfer-encoding', 'content-length', 'connection')})
+            answer = there.getresponse()
+            data = answer.read()
+        except OSError:                          # the connector is gone: no answer, as without us
+            return
+        self.send_response(answer.status)
+        for k, v in answer.getheaders():
+            if k.lower() not in ('transfer-encoding', 'content-length', 'connection', 'date'):
+                self.send_header(k, v)
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Connection', 'close')
+        self.end_headers()
+        self.wfile.write(data)
+    do_GET = do_POST = pass_on
+
+    def log_message(self, *a):
+        pass
+
+
 class Site:
     """Drive, its connector to the editor, and the names, on this computer."""
     def __init__(self):
@@ -103,6 +145,7 @@ class Site:
         self.server = subprocess.Popen([self.ocis, 'server'], env=self.env, stdout=self.log, stderr=self.log)
         d.BASE = DRIVE
         self.wait(lambda: d.call(self.admin, 'GET', '/graph/v1.0/me/drives')[0] == 200, 'Drive did not start')
+        threading.Thread(target=http.server.ThreadingHTTPServer(('0.0.0.0', 9300), Between).serve_forever, daemon=True).start()
         self.connect()
 
     def wait(self, right, what, seconds=150):
@@ -122,7 +165,7 @@ class Site:
         """The connector (WOPI), a program of its own as in the stack; without it the editor can write nothing to Drive."""
         self.connector = subprocess.Popen([self.ocis, 'collaboration', 'server'], stdout=self.log, stderr=self.log, env={
             **self.env, 'COLLABORATION_APP_NAME': 'OnlyOffice', 'COLLABORATION_APP_PRODUCT': 'OnlyOffice', 'COLLABORATION_APP_ADDR': OFFICE,
-            'COLLABORATION_APP_INSECURE': 'true', 'COLLABORATION_WOPI_SRC': 'http://office-collaboration:9300', 'COLLABORATION_HTTP_ADDR': '0.0.0.0:9300',
+            'COLLABORATION_APP_INSECURE': 'true', 'COLLABORATION_WOPI_SRC': 'http://office-collaboration:9300', 'COLLABORATION_HTTP_ADDR': '127.0.0.1:9310',
             'COLLABORATION_GRPC_ADDR': '127.0.0.1:9301', 'COLLABORATION_CS3API_DATAGATEWAY_INSECURE': 'true'})
         self.wait(lambda: b'OnlyOffice' in d.call(self.admin, 'GET', '/app/list')[2], 'the editor is not known to Drive')
         time.sleep(3)
@@ -133,6 +176,8 @@ class Site:
         if not first:
             run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'), '-s', 'stop')
             time.sleep(2)
+        else:       # GitHub's computer can come with an nginx that already runs and holds the addresses; without one this does nothing
+            subprocess.run(['sudo', 'systemctl', 'stop', 'nginx'], stderr=subprocess.DEVNULL)
         run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'))
 
     def cut(self):
@@ -192,6 +237,9 @@ class Person:
         self.page = self.context.new_page()
         self.context.on('page', lambda p: self.windows.append(p.url or 'a window'))
         steps, self.failed = [], []
+        self.page.on('pageerror', lambda e: self.failed.append('error: ' + str(e)[:200]))
+        self.page.on('response', lambda r: self.failed.append(f'{r.status} {r.url[:120]}') if r.status >= 400 and 'office.' in r.url else None)
+        self.page.on('websocket', lambda w: w.on('close', lambda _: self.failed.append('closed ' + w.url[:90])))
         self.page.on('requestfailed', lambda r: self.failed.append(f'{r.url[:90]}: {r.failure}') if r.is_navigation_request() else None)
 
         def desk_answers(route):
@@ -228,7 +276,7 @@ class Person:
             except Exception:
                 pass
             if time.time() > end:
-                raise RuntimeError(f'{what}; frames: ' + str([f.url[:140] for f in self.page.frames]) + '; refused: ' + str(self.failed[-4:]))
+                raise RuntimeError(f'{what}; frames: ' + str([f.url[:140] for f in self.page.frames]) + '; refused: ' + str(self.failed[-12:]))
             self.rest(.3)
 
     def open(self, ident):
@@ -298,12 +346,35 @@ class Person:
         self.editor.click(line)
         return was
 
+    def dismiss(self):
+        self.js("()=>{const b=document.querySelector('.asc-window .btn.primary, .asc-window button.primary');b&&b.click()}")
+        self.rest(1)
+
+    def seconds(self, limit=60):
+        """How long until Drive comes to the front; None: it did not."""
+        begun = time.time()
+        while time.time() - begun < limit:
+            if self.tabs()[0] == ['Drive', True]:
+                return round(time.time() - begun)
+            self.rest(.3)
+        return None
+
+    def back(self):
+        """To the file again, by its tab."""
+        self.page.click('.ph-ftab-name >> nth=1')     # the first is Drive
+        self.until(lambda: self.tabs()[0] == ['Drive', False], 'the file did not come back')
+        self.js("()=>Asc.editor.asc_enableKeyEvents(true)")
+        self.rest(1)
+
     def question(self):
         """What stands in ONLYOFFICE's own windows."""
         try:
             return self.js("()=>[...document.querySelectorAll('.asc-window')].filter(e=>e.getBoundingClientRect().width).map(e=>e.innerText.trim().replace(/\\s+/g,' ')).join(' | ')")
         except Exception:
             return ''
+
+    def status(self):
+        return self.js("()=>(document.querySelector('.statusbar')||{innerText:''}).innerText.replace(/\\s+/g,' ')")
 
     def drive(self):
         """Drive's own page: the Desk's first Drive frame, or the page itself."""
@@ -396,8 +467,7 @@ def not_written(browser, name):
         p.picture(name)
     finally:
         SITE.connect()
-    p.js("()=>{const b=document.querySelector('.asc-window .btn.primary, .asc-window button.primary');b&&b.click()}")
-    p.rest(1)
+    p.dismiss()
     p.write('B9', 'typedlater')
     p.history()
     said['later'] = p.versions(90)
@@ -530,7 +600,7 @@ def line_lost(browser, name):
 
 
 def repeated(browser, name):
-    """The automatic write fails; the connection is back; pressed without any new change: the server repeats that write."""
+    """The automatic write fails; pressed, it fails again; the connection is back; pressed without any new change: the server repeats that write."""
     p = Person(browser)
     p.open(SITE.put(f'{name}.xlsx', t.book()))
     p.type('typedbyasha')
@@ -539,15 +609,19 @@ def repeated(browser, name):
     try:
         p.until(p.question, 'the automatic write did not fail', 330)
         said = {'the editor says': p.question(), 'in the file before': 'typedbyasha' in SITE.words()}
+        p.dismiss()
+        p.press()                                # fails again
+        p.until(p.question, 'the second failure was not told', 30)
+        said.update({'and again': p.question(), 'then': p.tabs()[-1], 'signs': p.status()})
+        p.picture(name + '-again')
+        p.dismiss()
     finally:
         SITE.connect()
-    p.js("()=>{const b=document.querySelector('.asc-window .btn.primary, .asc-window button.primary');b&&b.click()}")
-    p.rest(1)
     begun = time.time()
     p.press()
     said.update(shown(p, name))
     said.update({'seconds': round(time.time() - begun), 'in the file': 'typedbyasha' in SITE.words(),
-                 'status': p.js("()=>(document.querySelector('.statusbar')||{innerText:''}).innerText.replace(/\\s+/g,' ')")})
+                 'status': p.status()})
     return said
 
 
@@ -556,6 +630,105 @@ def outside(browser, name):
     p.open(SITE.put(f'{name}.xlsx', t.book()))
     said = shown(p, name, unsaved=p.history(text='typedbyasha'))
     said.update({'in the file': 'typedbyasha' in SITE.words(), 'where': urllib.parse.urlsplit(p.page.url).path})
+    return said
+
+
+def typed_on(browser, name):
+    """Without the Desk Drive's page is the file's page: somebody who types on while Drive still checks the file is not taken away from it."""
+    p = Person(browser, desk=False)
+    p.open(SITE.put(f'{name}.xlsx', t.book()))
+    p.page.evaluate("()=>{window.TOLD=0;addEventListener('message',e=>{if(e.data&&e.data.type==='versions')window.TOLD++})}")
+    p.type('typedbyasha')
+    p.press()
+    p.until(lambda: p.page.evaluate('window.TOLD'), 'Drive was not told')
+    p.write('B9', 'typedon')
+    p.rest(8)
+    said = {'stays': 'external' in urllib.parse.urlsplit(p.page.url).path, 'still there': [p.cell('B7'), p.cell('B9')], 'windows': p.windows}
+    p.press()
+    said.update({'then': p.versions(), 'in the file': 'typedon' in SITE.words()})
+    p.picture(name)
+    return said
+
+
+def at_once(browser, name):
+    """Ctrl+S and Version history in the same moment, right after typing."""
+    p = Person(browser)
+    p.open(SITE.put(f'{name}.xlsx', t.book()))
+    p.type('typedbyasha')
+    p.page.keyboard.press('Control+s')
+    p.press()
+    said = shown(p, name)
+    said.update({'in the file': 'typedbyasha' in SITE.words()})
+    return said
+
+
+def before(browser, name):
+    """Only looking: a file nobody changed; then one that a colleague changed, who is still there and whose change is in Drive already."""
+    ident = SITE.put(f'{name}.xlsx', t.book())
+    a = Person(browser)
+    a.open(ident)
+    a.press()
+    said = {'nobody changed it': a.seconds()}
+    a.back()
+    a.type('typedbyasha')
+    a.press()
+    said['in the file'] = bool(a.seconds()) and 'typedbyasha' in SITE.words()
+    a.back()
+    b = Person(browser, 'priya')
+    b.open(ident)
+    b.press()
+    said.update({'just come': b.seconds(), 'versions': b.versions(), 'windows': b.windows, 'question': b.question()})
+    b.back()
+    b.press()
+    said['later'] = b.seconds()
+    b.picture(name)
+    return said
+
+
+def colleague_types(browser, name):
+    """The write takes 15 seconds and a colleague types all the time."""
+    ident = SITE.put(f'{name}.xlsx', t.book())
+    a, b = Person(browser), Person(browser, 'priya')
+    a.open(ident)
+    b.open(ident)
+    a.type('typedbyasha')
+    a.saved()
+    Between.hold, early = 15, []
+    try:
+        a.press()
+        for i in range(12):
+            b.write(f'C{i + 5}', f'colleague{i}')
+            early.append([a.tabs()[0], a.question()])
+    finally:
+        Between.hold = 0
+    said = {'while it writes': [early[0], early[-1], len(early)], 'after': a.seconds()}
+    said.update(shown(a, name))
+    said.update({'in the file': 'typedbyasha' in SITE.words(), 'the colleague': [b.question(), b.cell('C16')]})
+    return said
+
+
+def begun_before(browser, name):
+    """The one thing not known: a colleague's write began before this person came and lasts long. What each of them then sees."""
+    ident = SITE.put(f'{name}.xlsx', t.book())
+    a, b = Person(browser), Person(browser, 'priya')
+    a.open(ident)
+    a.type('typedbyasha')
+    a.saved()
+    Between.hold, Between.held = 55, 0
+    try:
+        a.press()
+        a.until(lambda: Between.held, 'nothing was written')
+        begun = time.time()
+        b.open(ident)
+        b.press()
+        said = {'b waits': b.seconds(), 'the write runs': round(time.time() - begun), 'newest in Drive then': 'typedbyasha' in SITE.words(), 'the first person then': a.tabs()[-1]}
+        b.rest(4)
+        said.update({'b sees': re.sub(r'\s+', ' ', b.drive().locator('#app-sidebar').inner_text())[:200], 'question': b.question()})
+        b.picture(name)
+        said['the first person at the end'] = a.seconds(70) is not None
+    finally:
+        Between.hold = 0
+    said.update({'versions': a.versions(), 'windows': a.windows + b.windows, 'in the file': 'typedbyasha' in SITE.words()})
     return said
 
 
@@ -574,12 +747,20 @@ CASES = {
                                                                             and s['tabs'] == [['Drive', True], ['file', False], ['file', False]]),
     'a slow server': (slow, lambda s: fine(s, **{'in the file': True}) and s['while it waits'][-1] == ['file', True]),
     'two people press at once': (together, lambda s: fine(s, **{'in the file': True}) and s['the other'] > 0),
+    'Drive in a tab of its own, typed on while Drive checks the file': (typed_on, lambda s: s['stays'] and s['still there'] == ['typedbyasha', 'typedon'] and not s['windows']
+                                                                       and s['then'] > 0 and s['in the file']),
+    'Ctrl+S and Version history at once': (at_once, lambda s: fine(s, **{'in the file': True})),
+    'only looking, also after a colleague\'s work': (before, lambda s: fine(s, **{'in the file': True}) and s['nobody changed it'] is not None and s['nobody changed it'] < 8
+                                                    and s['just come'] is not None and s['just come'] < 33 and s['later'] is not None and s['later'] < 8),
+    'a slow write while a colleague types all the time': (colleague_types, lambda s: fine(s, **{'in the file': True}) and s['while it writes'] == [[['Drive', False], '']] * 2 + [12]
+                                                          and s['after'] is not None and s['the colleague'] == ['', 'colleague11']),
+    'a colleague\'s long write that began before this person came': (begun_before, lambda s: fine(s, **{'in the file': True}) and s['b waits'] is not None and s['the first person at the end']),
     # these cut something off, so they come last
     'the file cannot be written to Drive': (not_written, lambda s: s['the editor says'] and s['tabs'][-1] == ['file', True] and not s['windows']
                                             and s['still there'] == 'typedbyasha' and s['later'] > 0 and s['in the file'] == [True, True]),
     'the line is lost': (line_lost, lambda s: s['without the line'][-1] == ['file', True] and not s['windows'] and s['still there'] == 'typedbyasha' and s['later'] > 0 and s['in the file']),
     'the automatic write failed before': (repeated, lambda s: fine(s, **{'in the file': True, 'in the file before': False}) and s['the editor says'] and s['seconds'] < 40
-                                          and 'Saving' not in s['status']),
+                                          and 'Saving' not in s['status'] and s['and again'] and s['then'] == ['file', True] and 'Saving' not in s['signs']),
 }
 
 
@@ -592,20 +773,22 @@ def main():
     OUT.mkdir(exist_ok=True)
     SITE = Site()
     SITE.people()
-    failed, before = [], t.in_log()
+    failed, broke, tries, before = [], [], 0, t.in_log()
     with sync_playwright() as play:
         # Playwright switches the blocker off by itself; here it stays on
         browser = play.chromium.launch(channel='chrome', ignore_default_args=['--disable-popup-blocking'])
         print('Chrome', browser.version, flush=True)
         for number, (name, (one, right)) in enumerate(cases.items(), 1):
-            for attempt in (1, 2):               # a page now and then fails to load on a slow runner; a wrong answer is not asked twice
+            for attempt in (1, 2):               # a case that breaks is tried once more, for the log only: the run ends red all the same
+                tries += 1
                 try:
                     said = one(browser, f'versions-{number}-{attempt}')
                     good = bool(right(said))
                     break
                 except Exception:
                     said, good = {'the trial broke': traceback.format_exc()[-1500:]}, False
-                    print(f'broke {name}, attempt {attempt}: ' + str(said['the trial broke'])[-400:], flush=True)
+                    broke.append(name)
+                    print(f'broke {name}, attempt {attempt}: ' + str(said['the trial broke'])[-1400:], flush=True)
                     for i, page in enumerate([page for c in browser.contexts for page in c.pages]):
                         page.screenshot(path=OUT / f'versions-{number}-broke{attempt}-{i}.png')
                 finally:
@@ -619,8 +802,9 @@ def main():
     SITE.log.flush()
     if failed:
         print('Drive said last:\n' + (WORK / 'drive.log').read_text(errors='replace')[-2500:])
-    print('RESULT', 'wrong: ' + '; '.join(failed) if failed else 'all right')
-    return 1 if failed else 0
+    print(f'broke {len(broke)} of {tries}' + (': ' + '; '.join(broke) if broke else ''))
+    print('RESULT', 'wrong: ' + '; '.join(failed) if failed else 'broke, see above' if broke else 'all right')
+    return 1 if failed or broke else 0
 
 
 if __name__ == '__main__':
