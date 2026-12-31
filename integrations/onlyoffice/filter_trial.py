@@ -417,7 +417,7 @@ def cleared(team):
         v.write('H5', 'before')
         v.filter()                                         # this one stays
         for _ in range(2):
-            v.filter(cell='C2', word='P1')
+            v.filter(cell='C2', word='P3')                 # one that the first filter leaves
             v.go('C2')
             v.js("()=>{Asc.editor.asc_clearFilterColumn('C2','Data')}", wait=4)            # what the window's "Clear" calls
             v.filter(cell='F2', word='n0')
