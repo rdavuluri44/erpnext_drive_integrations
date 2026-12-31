@@ -321,16 +321,22 @@ else { let up = false; setInterval(() => { try { if (!up && window.mxMatrixClien
   let was = ''; setInterval(() => { const now = [...(window.ringing || [])].map(s => s.context.state).join(); if (now !== was) { was = now; say('ring', now || 'none') } }, 100) } }""" % DESK
 
 
+def in_from_elsewhere(who, room):
+    """Another device of this person is in the room's call, told by the chat server alone. Gives the server's answer and what ends it."""
+    entry = '/_matrix/client/v3/rooms/%s/state/org.matrix.msc3401.call.member/%s' % (room, urllib.parse.quote('_%s_OTHER_m.call' % who['user_id']))
+    said = ask('PUT', entry, {'application': 'm.call', 'call_id': '', 'scope': 'm.room', 'device_id': 'OTHER', 'expires': 14400000, 'created_ts': int(time.time() * 1000), 'm.call.intent': 'video',
+        'focus_active': {'type': 'livekit', 'focus_selection': 'oldest_membership'}, 'foci_preferred': [{'type': 'livekit', 'livekit_service_url': 'https://%s/livekit/jwt' % CALLS, 'livekit_alias': room}]}, who['access_token'])
+    return said, lambda: ask('PUT', entry, {}, who['access_token'])
+
+
 def announced(one, room, kind):
     """Another device of the first person starts a call in this room, told by the chat server alone. Gives what ends it."""
     me, now = one.who, int(time.time() * 1000)
-    entry = '/_matrix/client/v3/rooms/%s/state/org.matrix.msc3401.call.member/%s' % (room, urllib.parse.quote('_%s_OTHER_m.call' % me['user_id']))
-    status, member = ask('PUT', entry, {'application': 'm.call', 'call_id': '', 'scope': 'm.room', 'device_id': 'OTHER', 'expires': 14400000, 'created_ts': now, 'm.call.intent': 'video',
-        'focus_active': {'type': 'livekit', 'focus_selection': 'oldest_membership'}, 'foci_preferred': [{'type': 'livekit', 'livekit_service_url': 'https://%s/livekit/jwt' % CALLS, 'livekit_alias': room}]}, me['access_token'])
+    (status, member), end = in_from_elsewhere(me, room)
     told, word = ask('PUT', '/_matrix/client/v3/rooms/%s/send/org.matrix.msc4075.rtc.notification/%s' % (room, secrets.token_hex(8)), {'notification_type': kind, 'sender_ts': now, 'lifetime': 60000,
         'm.call.intent': 'video', 'm.mentions': {'user_ids': [], 'room': True}, 'm.relates_to': {'rel_type': 'm.reference', 'event_id': member.get('event_id', '')}}, me['access_token'])
     check('another device of the first person starts a call', status == told == 200, (member, word))
-    return lambda: ask('PUT', entry, {}, me['access_token'])
+    return end
 
 
 def more_calls(one, two, site, direct):
@@ -510,8 +516,18 @@ def before_and_after(launch, one, ravi, direct):
         print('        THE NUMBER ON THE ICON: %r, after a message %r' % (number, desk.icon()), flush=True)
         if drawn:
             check('the number comes without opening Chat', desk.icon() != number, desk.icon())
-        clock[0].wait_for_timeout(200000)
-        print('        after four minutes nothing was touched. COLLEAGUES ARE TOLD:', online(), flush=True)
+        # Measured on 31 December 2026: a Chat that nobody touched is still "online" after four minutes (run 52993063038).
+        opened = time.time()
+        desk.page.click('#ph-status [data-status=chat]')
+        check('Chat opens', desk.hears('chat is in', 0, 60) and until(lambda: desk.front() == ['chat'], 10), desk.told[-5:])
+        clock[0].wait_for_timeout(3000)
+        desk.page.mouse.move(700, 300)
+        desk.page.mouse.click(700, 400)
+        desk.page.click('[data-app-id=erpnext]')
+        for minutes in (1, 4):
+            clock[0].wait_for_timeout(max(0, (opened + minutes * 60 - time.time()) * 1000))
+            print('        CHAT WAS OPENED ONCE, NOW ANOTHER APPLICATION, minute %d. COLLEAGUES ARE TOLD:' % minutes, online(), flush=True)
+        one.shot('8-colleague-sees-left-' + name)
         desk.browser.close()
 
 
@@ -593,6 +609,7 @@ def in_the_desk(one, two, site, direct):
     check('and the second person is in it', two.in_call() and until(lambda: in_the_call(one.who, direct) == both, 20), (in_the_call(one.who, direct), last[0]))
     check('and hears the other', until(lambda: two.arrived()['energy'] > 0, 40), two.arrived())
     two.page.wait_for_timeout(4000)
+    check('and the other hears the second person: the microphone is on', until(lambda: one.arrived()['energy'] > 0, 40), one.arrived())
     check('no picture of the own camera is sent', two.frame().evaluate(SENT) == {'tracks': 0, 'frames': 0}, two.frame().evaluate(SENT))
     check('no box, and no window in Chat', two.box() == [] and 'words' not in two.chat().evaluate(WINDOW), two.box())
     check('the work in the ERP is as it was', order.evaluate('window.same') == 1)
@@ -629,6 +646,15 @@ def in_the_desk(one, two, site, direct):
     since = time.time()
     over(site)
     check('the caller hangs up: the box goes', two.hears('box', since, 15) and two.box() == [], two.box())
+
+    print('\n8. In the Desk: the call is answered on another device', flush=True)
+    calls('Voice call', 'Ravi', 'Asha is calling.')
+    since = time.time()
+    said, leave = in_from_elsewhere(two.who, direct)
+    check('another device of the second person is in the call', said[0] == 200, said)
+    check('the box goes', two.hears('box', since, 15) and two.box() == [], two.box())
+    leave()
+    over(direct)
 
     print('\n8. The Desk is loaded again while it rings', flush=True)
     calls('Voice call', 'Ravi', 'Asha is calling.')
