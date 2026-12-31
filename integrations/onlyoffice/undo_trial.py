@@ -960,6 +960,105 @@ def speed():
     return bad
 
 
+def rest(a, people):
+    """Until no page is busy any more: seconds at work, and the longest time without a break, of each."""
+    was = None
+    for _ in range(90):
+        now = [p.js('()=>window.BUSY') for p in people]
+        if now == was:
+            break
+        was = now
+        a.p.wait_for_timeout(4000)
+    return [[round(x / 1000, 1) for x in n] for n in now]
+
+
+class Profile:
+    """Where the page's time goes: seconds of each function, by itself and with all it calls, with the start of its text (the names are short ones)."""
+    def __init__(self, person):
+        self.c = person.p.context.new_cdp_session(person.p)
+        self.c.send('Profiler.enable')
+        self.c.send('Profiler.setSamplingInterval', {'interval': 2000})
+        self.c.send('Profiler.start')
+
+    def tell(self):
+        got = self.c.send('Profiler.stop')['profile']
+        nodes, up, own = {n['id']: n for n in got['nodes']}, {}, collections.Counter()
+        for n in got['nodes']:
+            up.update({k: n['id'] for k in n.get('children', [])})
+        for n, d in zip(got['samples'], got['timeDeltas']):
+            own[n] += d
+        def key(n):
+            f = nodes[n]['callFrame']
+            return f['functionName'], f['scriptId'], f['lineNumber'], f['columnNumber']
+        alone, whole = collections.Counter(), collections.Counter()
+        for n, d in own.items():
+            alone[key(n)] += d
+            seen, at = set(), n
+            while at is not None:
+                seen.add(key(at))
+                at = up.get(at)
+            for k in seen:
+                whole[k] += d
+        self.c.send('Debugger.enable')
+        texts = {}
+        def start(k):
+            if k[1] == '0':
+                return ''
+            if k[1] not in texts:
+                try:
+                    texts[k[1]] = self.c.send('Debugger.getScriptSource', {'scriptId': k[1]})['scriptSource'].split('\n')
+                except Exception as e:
+                    texts[k[1]] = [str(e)[:80]]
+            lines = texts[k[1]]
+            line = lines[k[2]] if k[2] < len(lines) else ''
+            return line[max(0, k[3] - 45):k[3] + 130]
+        for title, found in (('by itself', alone.most_common(12)), ('with what it calls', whole.most_common(45))):
+            print('      PROFILE, ' + title, flush=True)
+            for k, d in found:
+                if d > 200000:
+                    print('        %6.1f s  %s | %s' % (d / 1e6, k[0] or '-', start(k)), flush=True)
+        self.c.send('Debugger.disable')
+
+
+def formulas():
+    """5,000 records, a filter by one word, all but one of the shown rows (2,499 blocks) deleted in one step, in both ways: which records are
+    left, and how long are both pages at it; with and without a formula beside each record. Then once more with a formula, to see where the time goes."""
+    ways = {'table rows': "()=>{Asc.editor.asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)}",
+            'entire row': '()=>{Asc.editor.asc_deleteCells(Asc.c_oAscDeleteOptions.DeleteRows)}'}
+    bad = []
+    for kind, way, watched in [(k, w, False) for k in ('blocks', 'large', 'large') for w in ways] + [('large', w, True) for w in ways]:
+        title = '%s, %s%s' % ('a formula beside each record' if kind == 'large' else 'no formula', way, ', watched' if watched else '')
+        book(kind=kind)
+        try:
+            a, b = page('A'), page('B')
+        except Stopped as e:
+            UNKNOWN.append(title)
+            print('NOT KNOWN %s: %s' % (title, e), flush=True)
+            continue
+        a.only('C1', 'y')
+        a.p.wait_for_timeout(4000)
+        for p in (a, b):
+            p.js(BUSY)
+        a.go('A4:A5001')
+        a.told()
+        look = Profile(a) if watched else None
+        a.js(ways[way])
+        busy = rest(a, (a, b))
+        if look:
+            look.tell()
+        left = []
+        for p in (a, b):
+            got = p.js("""()=>JSON.stringify(Asc.editor.getJsApi().GetActiveSheet().GetRange('A2:A5001').GetValue())""")
+            left.append([str(x[0]) for x in json.loads(got) if str(x[0]) != ''])
+        print('TIME %-55s A %5.1f (longest %5.1f)  B %5.1f (longest %5.1f)  records left %d, the first %s%s%s' % (
+            title, *busy[0], *busy[1], len(left[0]), ' '.join(left[0][:6]), '' if left[0] == left[1] else '  B HAS OTHERS: %d' % len(left[1]), '  said: %s' % a.told()), flush=True)
+        if left[0] != left[1]:
+            bad.append(title)
+        a.close()
+        b.close()
+    return bad
+
+
 def more(case):
     def ends(person, prop):
         """Records whose last property is this one, and true: 4 is the kind `Bool`."""
@@ -1403,7 +1502,7 @@ if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
     named = sys.argv[1] in ('cases', 'tables', 'attached', 'more', 'notes')
-    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
+    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else formulas() if sys.argv[1] == 'formulas' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
