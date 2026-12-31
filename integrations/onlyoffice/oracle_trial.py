@@ -42,7 +42,7 @@ import follow_trial as t
 SHEETS, ROWS, COLUMNS = 12, 34, 14
 SEEN = """([names,rows,columns])=>{const api=Asc.editor.getJsApi(),o={};for(const n of names){const s=api.GetSheet(n);for(let r=1;r<=rows;r++)for(let c=0;c<columns;c++){
 const x=s.GetRangeByNumber(r-1,c),f=String(x.GetFormula()),v=String(x.GetValue());if(f!==''||v!=='')o[n+'!'+String.fromCharCode(65+c)+r]=f===v?v:f+' -> '+v}
-let h='';for(let r=1;r<=rows;r++)h+=s.GetRange('A'+r).GetHidden()?'#':'.';o[n+' hidden']=h}
+let h='';for(let r=1;r<=rows;r++)h+=s.GetRange('A'+r).GetEntireRow().GetHidden()?'#':'.';o[n+' hidden']=h}
 for(const d of Asc.editor.asc_getDefinedNames(0)||[])o['name '+d.asc_getName()+' '+d.asc_getScope()]=String(d.asc_getRef());return o}"""
 
 
@@ -439,7 +439,12 @@ def compare(one, other):
     print('RESULT %d rounds and files, %d steps that changed something, %d not alike, %d errors on the new build' % (len(rounds), moved, len(wrong), len(errors)))
     for kind, n in kinds.most_common(20):
         print('   ', n, kind)
-    return 1 if wrong or not moved else 0
+    # every table is filtered: pages that never told of a hidden row were asked in the wrong way
+    blind = [way for way, said in (('today', a), ('new', b)) if not any('#' in v for k, x in said.items() if k[1] != 'file' and isinstance(x['seen'], dict)
+                                                                        for n, v in x['seen'].items() if n.endswith(' hidden'))]
+    if blind:
+        print('NO page told of a hidden row: %s' % blind)
+    return 1 if wrong or not moved or blind else 0
 
 
 if __name__ == '__main__':

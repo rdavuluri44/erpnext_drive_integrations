@@ -212,8 +212,9 @@ PUT = """blocks=>{Asc.editor.pluginMethod_SetMacros(JSON.stringify({macrosArray:
   value:"const s=Api.GetActiveSheet();for(let r="+(2*blocks+2)+";r>3;r-=2)s.GetRange('A'+r+':XFD'+r).Insert('down')"}],current:0}))}"""
 
 
+# GetHidden answers only for a whole row: asked of a single cell it always says no
 CELLS = """()=>{const s=Asc.editor.getJsApi().GetActiveSheet(),r=s.GetRange('A1:H5010'),v=r.GetValue(),f=r.GetFormula(),o=[];
-  for(let n=0;n<5010;n++)o.push((s.GetRange('A'+(n+1)).GetHidden()?'hidden ':'')+JSON.stringify([v[n],f[n]]));return o}"""
+  for(let n=0;n<5010;n++)o.push((s.GetRange('A'+(n+1)).GetEntireRow().GetHidden()?'hidden ':'')+JSON.stringify([v[n],f[n]]));return o}"""
 
 
 def saved(version):
@@ -272,6 +273,12 @@ def back(kind, command, blocks, two, maps=None):
         x.js(GONE, wait=200)
     a.js("()=>{window.NOTICE=[];Asc.editor.asc_registerCallback('asc_onInputMessage',(title,text)=>{text&&NOTICE.push([Math.round(performance.now()),text])})}", wait=200)
     start, undone, version = [x.f.evaluate(CELLS) for _, x in people], False, t.FILE['version']
+    # the filter hides every second record, on both pages; a trial that doesn't see that proves nothing about hidden rows
+    for (who, _), rows in zip(people, start):
+        hides = {n for n, row in enumerate(rows, 1) if row.startswith('hidden ')}
+        right = set() if command == 'put' else set(range(3, 5002, 2))
+        print('    %s before the step: %d hidden rows, %s' % (who, len(hides), 'as the filter says' if hides == right else 'NOT AS THE FILTER SAYS'), flush=True)
+        bad += hides != right
     # the last record, 5000, tells when: it stands in row 5001, and in another one after the step
     was, after = [0] * len(people), 5001 + (blocks if command == 'put' else -blocks)
 
