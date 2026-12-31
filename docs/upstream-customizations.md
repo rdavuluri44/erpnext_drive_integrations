@@ -4283,6 +4283,28 @@ on the pinned image 26 November 2026).
 
 Only the last one is reported to ONLYOFFICE.
 
+### OFFICE-37 Ten files of the editors' start name every part they build on (31 December 2026; drop when a release has it)
+
+- **What and why:** a file, mostly the second one, stayed grey and never opened. The browser fetches the parts of ONLYOFFICE's page one by one, and a part runs as soon as those it names are there.
+  Ten files build on a part they do not name: seven that the editors share, one of the PDF editor, and `Main.js` of the text and the presentation editor.
+  When theirs come first, they stop with an error ("extend is not a function") and the editor waits for ever.
+- **When:** when a script that others build on comes after them, which happens when some come from a cache and others over the network. Tried on the untouched image, without anything of ours, on GitHub on
+  31 December 2026: one of the four base parts held back until the others were there, 16 of 16 files did not open; a mixed cache with nothing held back, 2 of 120 (both presentations); with ours 0 of all of them.
+  Where the browser does not trust the site's certificate, the editor's service worker does not run; there 3 of 12 second files did not open. **Not known:** how often people meet it on a site.
+- **How:** `integrations/onlyoffice/editor/start/` holds our copies of those ten files, for all four editors. Each is the image's own with two additions: the missing names at the end of its list, and one line that
+  says it was changed (AGPL v3). `source/start_files.py` has the list, makes them (`make`) and proves that there is nothing else in them (`proves`, also in the tests); `start/files.json` has the checksums.
+- **Taken into use** by the same `use.py`, after the spreadsheet script: all ten or none, with the packed copies for browsers. The image's own stay beside them. A stop half-way is put right at the next start. If one of the
+  ten is not the file we made ours from, none is changed; the spreadsheet script does not depend on them. `use.py --check` says when the image's own run. `tools/prepare_runtime.py` refuses a
+  revision without them, with another checksum, made for another image, or with a file too many.
+- **The browser's cache:** the editor's own service worker keeps the scripts one by one, under a name with the mark of the editor's start; the mark is also in their address and is a new one at each start, to the
+  minute, so browsers fetch ours after a release. A page that is still open can hold some old files and some new
+  ones: tried in Node in all four editors, with a random part of the ten files ours. None failed more often than the image's own, and all ten together never failed, also with each script as the last one. The editor's server still answers under an older address. Only loading the page again gives a person all of ours.
+- **Upgrade:** **drop our files when a release has the entries.** With every new image: 1. does it have ONLYOFFICE's web-apps pull request 3228, or the names in another way? Take those files out of `start_files.py`.
+  2. `start_files.py make` with the new image's own `web-apps/apps` for the rest (not the public source: the image has names and addresses filled in); it stops when a list is not the one it knows. 3. `start_trial.py` on the plain image and on ours.
+- **Tests:** `tests/test_onlyoffice_built_script.py`; `source/swap_trial.sh` in the image; `integrations/onlyoffice/start_trial.py` with all four editors in Chrome.
+- **Upstream:** their issues 3822 (our comment of 31 December 2026) and 3815, web-apps pull request 3228 (not merged; it names five of the files; five more are needed for all four editors).
+  **Workaround to retire:** yes, the whole entry.
+
 ## Stalwart mail
 
 Made against: 1.1.1; re-checked on 1.2.2 and moved to 1.2.3 (P163); moved to 1.2.4 and re-checked on the test site (P254, 14 December 2026); moved to 1.3.1 and re-checked on the test

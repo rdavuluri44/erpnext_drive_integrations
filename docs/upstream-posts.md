@@ -32,6 +32,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4063](https://github.com/ONLYOFFICE/DocumentServer/issues/4063) | A formula typed while another user deletes a row keeps its old references for that user, and sometimes in the saved file (no correction of ours) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4054](https://github.com/ONLYOFFICE/DocumentServer/issues/4054) | A row inserted in a filtered sheet view stays hidden for the other user in the same view when the row above it is hidden (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched insert row filter, insert row sheet view, sheet view co-editing, row hidden co-editing) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4056](https://github.com/ONLYOFFICE/DocumentServer/issues/4056) | After deleting rows under a filter, another user's next edit appears in the wrong row, on 10.1.0.7 also in the saved file (our correction OFFICE-26) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7 |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#3822](https://github.com/ONLYOFFICE/DocumentServer/issues/3822#issuecomment-8257868382) | A second file stays grey when only some of the editor's scripts come from the browser's cache: files that build on a part without naming it. How often on 10.0.0, and which files still lack names with their pull request 3228 (our repair OFFICE-37) | P61 | waiting | 2026-12-31: commented; the issue is open |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4053](https://github.com/ONLYOFFICE/DocumentServer/issues/4053) | Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68 | P61 | waiting | 2026-12-31: posted; no existing report found (searched headerRowCount, table sort header, openpyxl table, sort heading) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4055](https://github.com/ONLYOFFICE/DocumentServer/issues/4055) | Deleting or inserting a table row in a filtered table leaves the wrong rows visible; Reapply hides more (our correction OFFICE-22) | P61 | waiting | 2026-12-31: posted; no existing report found (searched delete table row filter, reapply filter hidden rows, filtered table delete row) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4058](https://github.com/ONLYOFFICE/DocumentServer/issues/4058) | Two sheet views of one sheet can get the same name, by a rename or by two people at once, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0. A duplicated view with a name of 127 characters is in it by the code only |
@@ -39,6 +40,8 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4044](https://github.com/ONLYOFFICE/DocumentServer/issues/4044#issuecomment-8235728868) | Undo after sorting a formatted table does nothing while a second user has the file open: added to another reporter's issue on undo in fast co-editing (no correction of ours) | P61 | waiting | 2026-12-31: commented; the issue had no reply from the maintainers yet |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4062](https://github.com/ONLYOFFICE/DocumentServer/issues/4062) | A data validation with a relative reference becomes #REF! for all its cells when the row its first cell looks at is deleted (our correction OFFICE-30) | P61 | waiting | 2026-12-31: posted; seen on 10.0.5.68 and 10.1.0.7, on 10.0.0.1 wrong in another way; Excel 2021 shows #REF! for the first cell only |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4060](https://github.com/ONLYOFFICE/DocumentServer/issues/4060) | OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, other versions not tried |
+| 2026-12-31 | [ONLYOFFICE/DocumentServer#3815](https://github.com/ONLYOFFICE/DocumentServer/issues/3815) | By another reporter, not our post, watched only: a text document never loads after "Cannot read properties of undefined (reading 'extend')" in TextareaField.js, one of the files we repair (OFFICE-37) | P61 | waiting | 2026-12-31: open since 27 September 2026; watched from today |
+| 2026-12-31 | [ONLYOFFICE/web-apps#3228](https://github.com/ONLYOFFICE/web-apps/pull/3228) | By another author, not our post, watched only: names the missing parts in five of ONLYOFFICE's files. When a release has it, our copies of those files go (OFFICE-37) | P61 | waiting | 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named |
 
 ## Log
 
@@ -191,6 +194,12 @@ Register: OFFICE-26.
 
 - 2026-12-31: posted; seen on 10.0.0, 10.0.5.68 and 10.1.0.7
 
+### ONLYOFFICE/DocumentServer#3822: A second file stays grey when only some of the editor's scripts come from the browser's cache: files that build on a part without naming it. How often on 10.0.0, and which files still lack names with their pull request 3228 (our repair OFFICE-37)
+
+Register: OFFICE-37.
+
+- 2026-12-31: commented; the issue is open
+
 ### ONLYOFFICE/DocumentServer#4053: Sorting a table whose file spells out headerRowCount="1" moves the header row into the data; a record is lost on reopening (our correction OFFICE-20); gone in their test build 10.1.0.7, still in 10.0.5.68
 
 Register: OFFICE-20.
@@ -231,3 +240,15 @@ Register: OFFICE-30.
 Register: OFFICE-27.
 
 - 2026-12-31: posted; seen on 10.0.0, other versions not tried
+
+### ONLYOFFICE/DocumentServer#3815: By another reporter, not our post, watched only: a text document never loads after "Cannot read properties of undefined (reading 'extend')" in TextareaField.js, one of the files we repair (OFFICE-37)
+
+Register: OFFICE-37.
+
+- 2026-12-31: open since 27 September 2026; watched from today
+
+### ONLYOFFICE/web-apps#3228: By another author, not our post, watched only: names the missing parts in five of ONLYOFFICE's files. When a release has it, our copies of those files go (OFFICE-37)
+
+Register: OFFICE-37.
+
+- 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named

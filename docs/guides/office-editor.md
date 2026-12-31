@@ -290,8 +290,9 @@ saves and recovers stuck files.
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
 | The source of a drop-down list | `integrations/onlyoffice/source/42-lists-follow.patch`; tried by `integrations/onlyoffice/lock_trial.py sources` |
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py` and `lock_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
+| Every file opens, whichever script comes first (OFFICE-37) | `integrations/onlyoffice/editor/start/`, made by `integrations/onlyoffice/source/start_files.py`, put in place by `use.py`; tried by `integrations/onlyoffice/start_trial.py` |
 | Version history | start page, `VERSIONS-BEGIN` to `VERSIONS-END`; `workspace.js` (`__ufVersions`); the Desk's `linkOf` and `ask` (`place_holder.html`); `tests/test_editor_versions.py`; tried with the real Drive and editor by `integrations/onlyoffice/versions_trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-35 |
+| Upstream register | OFFICE-1 to OFFICE-35, OFFICE-37 |
 
 **Settings:**
 
