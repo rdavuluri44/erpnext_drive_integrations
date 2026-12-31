@@ -54,6 +54,9 @@ discussion that led to a decision is not repeated here.
 - **The second of two requests steps back in the browser,** also for ordinary steps. **Alternative, not taken:** compare places on the server; the server's program is not changed by this patch.
 - **The source of a drop-down list is repaired in a patch of its own** (`42-lists-follow.patch`, register OFFICE-30), and the two are released together only. **Why:** it is ONLYOFFICE's fault without any undo, and it can
   be dropped alone when they repair it; without it an undo of lists would sometimes end with a wrong source.
+- **After a colleague's whole rows or columns, the noted state of a list goes along with them before the undo puts it back** (register OFFICE-30). **Why:** refusing was safe, but on a sheet with a list nearly every undo of rows was
+  refused as soon as somebody else had put in or deleted a row. Single cells moved, lines right beside or inside one's own, and a changed list still refuse. **Alternative, not taken:** following every kind of move; it can't
+  always be told where the list belongs then.
 - **Each reference in the text of a list or condition is judged alone and written the way most of its cells need it** (register OFFICE-30, with the table of cases). **Why:** one decision for the whole text left `F10<$A$5` on the old
   cell when row 5 was deleted, because `F10` is not fixed; and following the reference of the first cell alone turned the whole list into `#REF!`. **Alternatives, not taken:** a list for each different text (it would tear lists
   apart), and the way of ONLYOFFICE's coming release (`#REF!` for all cells as soon as the first one loses its source). An undo that can't be certain about such a source is refused.
