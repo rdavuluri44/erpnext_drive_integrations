@@ -45,12 +45,13 @@ FAULTS = {
     'OFFICE-28': ("a coloured rule's formula keeps the old cell when cells move", ((UNDO, 'rule'),), ()),
     'OFFICE-29': ('several views deleted at once: wrong ones go', ((FILTER, 'several'),), ()),
     'OFFICE-30': ('a drop-down list looks at the wrong cells after rows or columns were deleted', ((LOCK, 'sources'),), ()),
+    'OFFICE-34': ('a formula is copied and one end passes the other: the $ stays at the wrong end', ((UNDO, 'sign'),), ()),
     'OFFICE-33': ("a copy of the workbook changes the real one's name of a table", ((COPY, 'copies'), (COPY, 'copies-undo')), ()),
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 9, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
-         (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 22, (UNDO, 'rule'): 50, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
+         (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 22, (UNDO, 'rule'): 51, (UNDO, 'sign'): 2, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 38, (LOCK, 'asked'): 28, (LOCK, 'sources'): 42,
          (COPY, 'copies'): 4, (COPY, 'copies-undo'): 3}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.

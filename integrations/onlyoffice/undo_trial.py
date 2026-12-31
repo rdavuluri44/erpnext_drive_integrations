@@ -7,6 +7,7 @@
     undo_trial.py more                  the notice of a refused undo; redo; point 7 of #4044; one person still has the script as published
     undo_trial.py notes                 comments; what a colleague puts into new rows, columns and cells: they are not taken out any more
     undo_trial.py rule                  do the formulas of coloured rules go along when cells move: in the panel, in the saved file, in the file opened again
+    undo_trial.py sign                  a copied formula whose end without $ passes the one with $
     undo_trial.py rulespeed             1,000 coloured rules: how long a row put in, and 2,499 blocks of rows deleted, take. It tells, and is read by a person
     undo_trial.py speed                 2,499 blocks of rows deleted in one step and taken back: how long A, B and the save are at it
     undo_trial.py open                  does a page always get ready: opened many times, with the service worker, without it, and blocked by the browser
@@ -816,6 +817,8 @@ def rule():
                 for n, (act, want) in enumerate(steps):
                     act(last)
                     wait()
+                    for p in both:
+                        p.go('A1')                         # asked for sheet 0, the editor tells about the one that is open
                     ask('after step %d' % (n + 1), [p.js(ALL, len(want)) for p in both], [want] * people)
                 ask('no error', [e for p in both for e in p.errors], [])
                 for p in both:
@@ -825,6 +828,7 @@ def rule():
                 FILE.update(data=FILE['saved'], version=FILE['version'] + 1, saved=None)
                 both.append(page('A'))
                 both[0].p.wait_for_timeout(4000)
+                both[0].go('A1')
                 ask('opened again', both[0].js(ALL, len(want)), want)
         except Stopped as e:
             UNKNOWN.append(name)
@@ -833,6 +837,8 @@ def rule():
         except Exception as e:
             wrong.append({'the trial broke': ('%s: %s' % (type(e).__name__, e))[:900]})
         finally:
+            if wrong and any(p.said for p in both):
+                wrong.append({'refused': [p.said for p in both]})
             for p in both:
                 p.close()
         print('%-5s %s' % ('WRONG' if wrong else 'ok', name), flush=True)
@@ -902,7 +908,8 @@ def rule():
     fruit = moved()
     for people in (1, 2):
         case('a row put in above, the word goes and comes', people, colour, 'rule')
-        case('rows put in above, undone, redone', people, [(do('1:1', insert('insrow')), down), (undo, moved()), (redo, down)])
+        # with two people there is no Redo: the step is done again
+        case('rows put in above, undone, redone', people, [(do('1:1', insert('insrow')), down), (undo, moved()), (redo if people == 1 else do('1:1', insert('insrow')), down)])
         case('rows deleted above, undone, one put in between', people, [(do('2:3', delete('delrow')), up), (undo, moved()), (do('7:7', insert('insrow')), grown)])
         case('the cell it looks at is deleted, and undone', people, cell_gone)
         case('the first row of a rule is deleted, and undone', people, [(do('15:15', delete('delrow')), first), (undo, moved())])
@@ -913,8 +920,8 @@ def rule():
     def one(kind, where, act, want):
         def steps(both, last, wait, ask):
             places, formula = kind.split(' | ')
-            start, after = [[','.join(sorted(places.split())), formula]], [list(want)]
-            for what, step, right in (('before', None, start), ('done', act if callable(act) else do(where, act), after), ('undone', undo, start), ('redone', redo, after)):
+            start, after, first = [[','.join(sorted(places.split())), formula]], [list(want)], act if callable(act) else do(where, act)
+            for what, step, right in (('before', None, start), ('done', first, after), ('undone', undo, start), ('redone', redo if len(both) == 1 else first, after)):
                 if step:
                     step(last)
                     wait()
@@ -928,6 +935,7 @@ def rule():
             FILE.update(data=FILE['saved'], version=FILE['version'] + 1, saved=None)
             both.append(page('A'))
             both[0].p.wait_for_timeout(4000)
+            both[0].go('A1')                               # it can open on the other sheet
             ask('opened again', both[0].js(PLACED), after)
         return steps
     def over(p):
@@ -986,6 +994,13 @@ def rule():
     case('a name it uses is renamed', 1, [(lambda p: p.js("()=>{Asc.editor.asc_editDefinedNames(new Asc.asc_CDefName('Limit','Sheet1!$C$5',null),new Asc.asc_CDefName('Floor','Sheet1!$C$5',null))}"), named)])
     case('a table it uses is renamed', 1, [(do('H31', "asc_changeDisplayNameTable('Data','Fruit')"), [sorted(fruit[0] + ['SUM(Fruit[No])>1']), fruit[1]])], table=True)
     case('the cells it looks at are sorted', 1, [(do('C5:C8', SORT), moved())])
+    def other_writing(p):
+        """R1C1 is only a way of showing: the text of a rule stays as it is written in the file."""
+        p.js('()=>{Asc.editor.asc_setR1C1Mode(true)}')
+        p.js("()=>{Asc.editor.asc_insertCells(Asc.c_oAscInsertOptions.InsertRows)}")
+        p.p.wait_for_timeout(2000)
+        p.js('()=>{Asc.editor.asc_setR1C1Mode(false)}')
+    case('a row put in above while the editor shows R1C1', 1, [(lambda p: (p.go('1:1'), other_writing(p)), down)])
     case('a copy of the sheet, and a row put in there', 1, [(lambda p: p.js("()=>{Asc.editor.asc_copyWorksheet(2,['Copy'])}"), [*moved(), moved()[0]]), (do('1:1', insert('insrow'), 2), [*moved(), down[0]])])
     return bad
 
@@ -1005,6 +1020,37 @@ PLACES = (
 )
 PLACED = """()=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet)[0]||[]).map(r=>[String(r.asc_getLocation()[1]).replace(/[$=]/g,'').split(/[,;]/).sort().join(','),
     String(r.asc_getValue1()).replace(/^=/,'')])"""
+
+
+def sign():
+    """A formula is copied so far that the end without $ passes the one with $ (OFFICE-34). What Excel 2021 writes is right."""
+    bad = []
+    for name, cells, text, there in (('a row passes the row with $', ('L10', 'L6'), '=SUM(A$5:A7)', '=SUM(A3:A$5)'), ('a column passes the column with $', ('L12', 'I12'), '=SUM($B2:D2)', '=SUM(A2:$B2)')):
+        book()
+        a, wrong = page('A'), []
+
+        def ask(what, right):
+            got = a.js('(c)=>c.map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetFormula())', list(cells))
+            if got != right:
+                wrong.append({'at': what, 'got': got, 'right': right})
+        try:
+            a.type(cells[0], text)
+            a.clip(cells[0], 'copy')
+            a.clip(cells[1], 'paste')
+            ask('copied', [text, there])
+            a.type(cells[0], '0')
+            a.clip(cells[1], 'copy')
+            a.clip(cells[0], 'paste')
+            ask('copied back', [text, there])
+            if a.errors:
+                wrong.append({'errors': a.errors})
+        finally:
+            a.close()
+        print('%-5s %s' % ('WRONG' if wrong else 'ok', name), flush=True)
+        for one in wrong:
+            print('      %s' % json.dumps(one), flush=True)
+        bad += [name] if wrong else []
+    return bad
 
 
 def rulespeed():
@@ -1743,7 +1789,7 @@ if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
     named = sys.argv[1] in ('cases', 'tables', 'attached', 'more', 'notes')
-    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else rulespeed() if sys.argv[1] == 'rulespeed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
+    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else sign() if sys.argv[1] == 'sign' else rulespeed() if sys.argv[1] == 'rulespeed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
