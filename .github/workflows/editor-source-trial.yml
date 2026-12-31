@@ -83,9 +83,11 @@ jobs:
           D=integrations/onlyoffice/model_trial
           node $D/throws.js "$RUNNER_TEMP/sdkjs"
           node $D/locks.js "$RUNNER_TEMP/sdkjs"
+          node $D/drawings.js "$RUNNER_TEMP/sdkjs"
           node $D/sides.js "$RUNNER_TEMP/sdkjs"
           node $D/twice.js "$RUNNER_TEMP/sdkjs"
           node $D/cutback.js "$RUNNER_TEMP/sdkjs"
+          node $D/blocks.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/between.js "$RUNNER_TEMP/sdkjs"
           node $D/lists.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
 

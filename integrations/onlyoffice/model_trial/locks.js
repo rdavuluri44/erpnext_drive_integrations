@@ -18,8 +18,8 @@ const undo = (name, does, lock, right) => {
 	p.act(() => does(p));
 	const get = X.getUndoLocks;
 	let locks = null, isFree = null;
-	X.getUndoLocks = reverse => {
-		locks = get(reverse);
+	X.getUndoLocks = (reverse, note) => {
+		locks = get(reverse, note);
 		if (locks) {
 			co.m_arrNeedUnlock = lock ? [theirs(p, ...lock)] : [];
 			isFree = !co.isLockedByOthers(locks.map(l => co.getLockInfo(l.type, l.subType, l.sheet, l.info)));
@@ -42,14 +42,17 @@ undo('deleted rows, the colleague puts in rows', rows(false, 5, 2), ['rows', 0, 
 undo('deleted rows, the colleague has the sheet', rows(false, 5, 2), ['sheet'], 'in the way');
 undo('a word, the colleague types in the same cell', p => p.S.sheets[0].getRange2('B3').setValue('new'), ['cells', 1, 2, 1, 2], 'in the way');
 undo('a word, the colleague types beside it', p => p.S.sheets[0].getRange2('B3').setValue('new'), ['cells', 2, 2, 2, 2], 'goes on');
-const chart = p => {
+const chart = (p, id = 'chart1') => {
 	const it = p.S.w.AscFormat.builder_CreateChart(3000000, 2000000, 'bar', [], ['a'], [[1, 2, 3]], 2, null);
-	it.Id = 'chart1';						// without a server nobody gives it one
+	it.Id = id;						// without a server nobody gives it one
 	it.setBDeleted(false);
 	it.setWorksheet(p.S.sheets[0]);
 };
 const locks = undo('a chart, a word elsewhere', chart, FAR, 'goes on');
 say('a chart asks for itself alone', JSON.stringify((locks || []).map(l => l.info)), '["chart1"]');
 undo('the print settings of a chart alone, without the chart', p => { new p.S.w.AscFormat.CPrintSettings().setHeaderFooter(new p.S.w.AscFormat.CHeaderFooterChart()); }, null, 'no lock is known');
+const print = p => { new p.S.w.AscFormat.CPrintSettings().setHeaderFooter(new p.S.w.AscFormat.CHeaderFooterChart()); };
+undo('a chart with its print settings', p => { chart(p); print(p); }, FAR, 'goes on');
+undo('two charts and print settings that may belong to either', p => { chart(p, 'chart1'); chart(p, 'chart2'); print(p); }, FAR, 'no lock is known');
 console.log(wrong ? wrong + ' WRONG' : 'all right');
 process.exit(wrong ? 1 : 0);
