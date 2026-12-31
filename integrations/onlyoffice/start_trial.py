@@ -7,10 +7,14 @@
     start_trial.py loads ROUNDS SEED
                                 how often a script does not load at all (OFFICE-37): only the openings with a cache, in three ways in turn: the browser's own
                                 cache cleared just before, cleared and five seconds waited, not cleared. Each line says the way, and why a script did not load.
-                                What decides, set down before the count, from all its jobs of one side together: a failure without clearing = a repair is due,
-                                on whichever side it shows; failures only when cleared just before = the trial's own doing; one after the wait and none without
-                                clearing = not decided; none at all = it did not come again, the cause stays open. A script that came too early is another fault.
-                                It counts, for a person to read, and ends with 1 only when nothing could be tried.
+                                It counts, and ends with 1 only when nothing could be tried.
+    start_trial.py decide FOLDER
+                                reads what all those jobs printed (FOLDER/source-ours-loads1/loads.txt and so on), each side together. What decides, set down before the
+                                count: a failure without clearing = a repair is due, on whichever side it shows. One after the wait and none without clearing = not
+                                decided. For the rest each way needs ENOUGH chosen openings, those with some of the scripts in the worker's cache; the others only fill
+                                it and are counted apart. With fewer, or with a file that did not open and said no reason, it is not decided. Then: failures only when
+                                cleared just before = the trial's own doing; none at all = it did not come again, the cause stays open. A script that came too early
+                                is another fault, and its opening no try. Ends with 1 when a repair is due, a side is not decided, or a side is missing.
     start_trial.py others       only this: an empty PDF form to fill in and the phone's view of three files, opened once each
     start_trial.py kit FOLDER   a folder for `faults.py start ours --kit FOLDER`: our files of the start, with the image's own spreadsheet script
 
@@ -21,6 +25,7 @@ import hashlib
 import json
 import lzma
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -32,7 +37,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SEED = 3822
 KEPT, WAITED, JUST = WAYS = 'not cleared', 'cleared, five seconds waited', 'cleared just before'       # Chrome's own cache, before an opening
-MISSING = 'a script did not load'
+MISSING, SILENT = 'a script did not load', 'no error told'
+CHOSEN, FILLING, OTHER = 'chosen', 'filling the cache', 'other'
+ENOUGH = 100        # of each way and side, of 144 planned: a fault of 1 in 30, as it was seen just after clearing, would show in 97 of 100 counts
+COUNT = re.compile(r'^COUNT (.+?); (.+?); (.+?): (\d+)$', re.M)
 LATE = ('component/BaseView', 'component/Window', 'util/utils', 'controller/Desktop')       # what the files of the start build on without naming it
 STARTED = "()=>{const n=window.SSE||window.DE||window.PE||window.PDFE,m=n&&n.getController&&n.getController('LeftMenu');return !document.getElementById('loading-mask')&&!!(m&&m.api)}"
 SCRIPTS = "()=>performance.getEntriesByType('resource').filter(r=>/web-apps/.test(r.name)&&/\\.js(\\?|$)/.test(r.name)).length"
@@ -110,7 +118,7 @@ def opened(p, ident, late=None, seconds=25):
     p.context.remove_listener('requestfailed', missed)
     if late:
         p.page.unroute_all(behavior='ignoreErrors')
-    return {'opened': good, 'scripts': scripts, 'held back': was_held, 'errors': errors[:2], **({'did not load': failed[:8]} if failed else {})}
+    return {'opened': good, 'scripts': scripts, 'held back': was_held, 'errors': errors, **({'did not load': failed} if failed else {})}
 
 
 class Plain:
@@ -132,14 +140,51 @@ def went(said):
     """What came of an opening. 'did not load' alone says nothing: a request of the page before is broken off too."""
     told = ' '.join(said['errors'])
     return 'opened' if said['opened'] else MISSING if 'Script error for' in told or 'Load timeout for' in told or not told and 'did not load' in said else \
-        'a script came too early' if told else 'no error told'
+        'a script came too early' if told else SILENT
+
+
+def scripts_missed(said):
+    """The scripts that did not load, whatever stopped the opening: those the editor named, and those the browser named with its reason."""
+    return list(dict.fromkeys(re.findall(r'Script error for "([^"]+)"', ' '.join(said['errors'])) + said.get('did not load', [])))
 
 
 def decided(kinds):
-    """What the count of one side says; the rule stands at the top of this file."""
-    missing = {way: kinds.get((way, MISSING), 0) for way in WAYS}
-    return ('a repair is due: it happens without clearing' if missing[KEPT] else 'not decided: it happens after the wait too' if missing[WAITED] else
-            "the trial's own doing: only when cleared just before" if missing[JUST] else 'it did not happen, the cause stays open')
+    """What the count of one side says, and whether that settles it; the rule stands at the top of this file."""
+    def number(way, *what, among=(CHOSEN, FILLING, OTHER)):
+        return sum(kinds.get((kind, way, w), 0) for kind in among for w in what)
+    missing, tries, silent = ({way: number(way, MISSING) for way in WAYS}, {way: number(way, 'opened', MISSING, among=(CHOSEN,)) for way in WAYS},
+                              sum(number(way, SILENT) for way in WAYS))
+    few = [way for way in WAYS if tries[way] < ENOUGH]
+    if missing[KEPT]:
+        good, says = False, 'a repair is due: it happens without clearing'
+    elif missing[WAITED]:
+        good, says = False, 'not decided: it happens after the wait too'
+    elif silent:
+        good, says = False, 'not decided: files did not open and said no reason'
+    elif few:
+        good, says = False, f'not decided: fewer than {ENOUGH} chosen openings ' + ' and '.join(few)
+    elif missing[JUST]:
+        good, says = True, "the trial's own doing: only when cleared just before"
+    else:
+        good, says = True, 'it did not come again, the cause stays open'
+    return good, (says + '. A script did not load, of the chosen openings tried: ' + ', '.join(f'{way} {number(way, MISSING, among=(CHOSEN,))} of {tries[way]}' for way in WAYS) +
+                  '; while filling the cache: ' + ', '.join(f"{way} {number(way, MISSING, among=(FILLING,))} of {number(way, 'opened', MISSING, among=(FILLING,))}" for way in WAYS) +
+                  f'. No error told: {silent}')
+
+
+def decide(folder):
+    """All the jobs of the count together, each side for itself."""
+    right = True
+    for side in ('ours', 'image'):
+        said = [file.read_text(encoding='utf-8') for file in sorted(Path(folder).glob(f'source-{side}-loads*/loads.txt'))]
+        kinds = collections.Counter()
+        for text in said:
+            for kind, way, what, number in COUNT.findall(text):
+                kinds[kind, way, what] += int(number)
+        good, says = decided(kinds) if kinds else (False, 'not counted')
+        print(f'DECIDED {side}, {len(said)} jobs: {says}')
+        right = right and good
+    return 0 if right else 1
 
 
 def filled(p, ident, judge, missing=None, clear=None):
@@ -223,12 +268,13 @@ def main(rounds, seed=SEED, count=False):
             browser = play.chromium.launch(channel='chrome', args=['--ignore-certificate-errors-spki-list=' + key])
             print('Chrome', browser.version, flush=True)
 
-        def judge(p, name, said, way=KEPT):
+        def judge(p, name, said, way=KEPT, kind=OTHER):
             nonlocal tried
             tried += 1
-            kinds[way, went(said)] += 1
+            what = went(said)
+            kinds[kind, way, what] += 1
             if not said['opened']:
-                broke.append(name)
+                broke.append(f'{name} ({what}' + ''.join(': ' + ', '.join(m) for m in [scripts_missed(said)] if m) + ')')
                 if p:
                     p.page.screenshot(path=str(v.OUT / f'start-{len(broke)}.png'))
             print('ok   ' if said['opened'] else 'WRONG', name, {'Chrome\'s cache': way, **said}, flush=True)
@@ -247,7 +293,7 @@ def main(rounds, seed=SEED, count=False):
                 name = f'{editor}, ' + (f'all in the cache but {missing} {number}' if missing else f'mixed cache {number}')
                 way = WAYS[index % 3] if count else JUST
                 try:
-                    names = filled(p, ident, lambda said, way: judge(p, name + ', before it', said, way), missing, (lambda: cache.send('Network.clearBrowserCache')) if count else None)
+                    names = filled(p, ident, lambda said, way: judge(p, name + ', before it', said, way, FILLING), missing, (lambda: cache.send('Network.clearBrowserCache')) if count else None)
                     kept = frame(p).evaluate(CACHED, [n for n in names if f'/{missing}.js' not in n] if missing else chance.sample(names, chance.randint(11, 87)))
                     if missing and kept != len(names) - 1:
                         raise RuntimeError(f'{len(names) - kept} scripts taken out, not one')
@@ -259,7 +305,7 @@ def main(rounds, seed=SEED, count=False):
                     lost.append(f'{name}: {str(problem)[:200]}')
                     continue
                 said = opened(p, ident)
-                judge(p, name, {**said, 'in the cache before': kept}, way)
+                judge(p, name, {**said, 'in the cache before': kept}, way, CHOSEN)
                 if not missing and not 0 < kept < said['scripts'] and said['opened']:
                     lost.append(name + ': the cache was not mixed')
             p.context.close()
@@ -267,10 +313,8 @@ def main(rounds, seed=SEED, count=False):
             others(v, play, judge)
     if lost:
         print('could not be tried: ' + '; '.join(lost))
-    for (when, what), number in sorted(kinds.items()):
-        print(f"COUNT Chrome's cache {when}: {what}: {number}")
-    if count:
-        print('DECIDED BY THIS JOB ALONE: ' + decided(kinds))
+    for (kind, way, what), number in sorted(kinds.items()):
+        print(f'COUNT {kind}; {way}; {what}: {number}')
     print(f'RESULT {len(broke)} of {tried} did not open' + (': ' + '; '.join(broke) if broke else ''))
     return (0 if tried else 1) if count else 1 if broke or lost else 0
 
@@ -281,5 +325,7 @@ if __name__ == '__main__':
         kit(sys.argv[2])
     elif sys.argv[1:2] == ['loads'] and len(sys.argv) == 4:
         sys.exit(main(int(sys.argv[2]), int(sys.argv[3]), True))
+    elif sys.argv[1:2] == ['decide'] and len(sys.argv) == 3:
+        sys.exit(decide(sys.argv[2]))
     else:
         sys.exit(main(0 if sys.argv[1:] == ['others'] else int(sys.argv[1]) if sys.argv[1:] else 4))

@@ -178,7 +178,8 @@ class Site:
             time.sleep(2)
         else:       # GitHub's computer can come with an nginx that already runs and holds the addresses; without one this does nothing
             subprocess.run(['sudo', 'systemctl', 'stop', 'nginx'], stderr=subprocess.DEVNULL)
-            subprocess.run(['sudo', 'systemctl', 'mask', '--runtime', 'nginx'], stderr=subprocess.DEVNULL)      # it does not come back by itself
+            if os.environ.get('GITHUB_ACTIONS'):       # it does not come back by itself; on a computer of somebody's own that is not ours to set
+                subprocess.run(['sudo', 'systemctl', 'mask', '--runtime', 'nginx'], stderr=subprocess.DEVNULL)
             for left in range(30, -1, -1):       # and yet the address was taken in two jobs of one run, not known by whom: wait, and then name it
                 holds = subprocess.run(['sudo', 'ss', '-Hltnp', 'sport = :443'], capture_output=True, text=True).stdout.strip()
                 if not holds:

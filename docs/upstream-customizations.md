@@ -4010,8 +4010,8 @@ on the pinned image 26 November 2026).
   beside 200 (about 5,000) are taken back, the latter in about 0.1 seconds in node (0.9 before single cells were searched instead of followed step by step, and all formulas were brought back in one replay); 100 blocks beside 5,000 formulas and 1,000 blocks beside 2,000 are refused at once (seen in node; the trial's part `speed` has the three sizes as cases of its own). Putting the changes in place comes after that. Measured by the trial's
   part `speed` with 5,000 records and 2,499 blocks deleted in one step: undo stops the page for about 2.5 seconds, for the colleague about 2.2. The deletion itself takes about 1.3 seconds; with a
   formula beside each record it takes about 24, and its undo is refused. That time is spent in the deletion of the blocks, not in the undo.
-  These figures are for rows of the table. Whole rows of the sheet are two cases of their own in the part `speed` (not measured yet): taken back, or refused with nothing changed; no page
-  stands still for more than 3 seconds, and the colleague's page is at work for no more than 10 in all.
+  These figures are for rows of the table. Whole rows of the sheet are two cases of their own in the part `speed` (not measured yet): they must come back, a refusal is wrong too; no page
+  stands still for more than 3 seconds, the colleague's page is at work for no more than 10 in all, and what the colleague typed beside them stays, on both pages and in the saved file.
 - **When a colleague has deleted every cell of the step,** nothing is left to undo; that is said too.
 - **What the person sees then,** beside the active cell, for about six seconds or until another cell is chosen: "Can't undo this. Someone changed it since.", or "Can't undo this." when no colleague
   is the reason. It uses the editor's own message for data validation: no window, no click, and the cell stays chosen.
@@ -4395,7 +4395,8 @@ Only the last one is reported to ONLYOFFICE.
   with ours and two untouched (three more could not start): too early 0 of 513 with ours, 8 of 1,028 untouched. Not loaded: 1 of 30 with ours and 0 of 63 untouched when the trial had cleared Chrome's cache just before; 0 of 483 and
   0 of 965 without that. The browser said `net::ERR_ABORTED`: broken off, not why. Too few to say that one side is worse. Most openings without clearing were those that fill the worker's cache; about half of the chosen
   ones were left out, because it had not filled. That clearing causes it is a guess. `start_trial.py loads` now counts three ways in turn (cleared just before, cleared and five seconds waited, not cleared), names way and
-  reason for each opening, and says beforehand what decides: a failure without clearing, on whichever side, means that a repair is due; failures only just after clearing are the trial's own doing. Until then nothing is repaired.
+  reason for each opening, and says beforehand what decides: a failure without clearing, on whichever side, means that a repair is due; failures only just after clearing are the trial's own doing, if each way had at least
+  100 chosen openings on that side; anything else is not decided. The job `count` reads all the counting jobs together. Until then nothing is repaired.
 - **How:** `integrations/onlyoffice/editor/start/` holds our copies of those ten files, for the spreadsheet, text, presentation and PDF editors. Each is the image's own with two additions: the missing names at the end of its list, and one line that
   says it was changed (AGPL v3). `source/start_files.py` has the list, makes them (`make`) and proves that there is nothing else in them (`proves`, also in the tests); `start/files.json` has the checksums.
 - **Taken into use** by the same `use.py`, after the spreadsheet script: all ten or none, with the packed copies for browsers. The image's own stay beside them. A stop half-way is put right at the next start. If one of the

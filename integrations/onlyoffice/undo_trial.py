@@ -902,8 +902,11 @@ def speed():
         """Every name with its cells, tables too, and what stands beside the table: a refused undo must not have touched them."""
         return p.js("""end=>JSON.stringify([Asc.editor.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.All).map(n=>n.asc_getName()+' '+n.asc_getRef()).sort(),
             Asc.editor.getJsApi().GetActiveSheet().GetRange('G1:H'+end).GetFormula()])""", rows + 1)
-    for title, kind, between, must in ((WHOLE, 'blocks', None, False), (WHOLE + ', B types beside them', 'blocks', lambda b: b.type('F3', 'by B'), False),      # it says which
-                                       ('nobody else', 'blocks', None, True), ('B types beside it', 'blocks', lambda b: b.type('F3', 'by B'), True),
+
+    def word(b):
+        b.type('F3', 'by B')
+    for title, kind, between, must in ((WHOLE, 'blocks', None, True), (WHOLE + ', B types beside them', 'blocks', word, True),       # row 3 is above the first deleted one
+                                       ('nobody else', 'blocks', None, True), ('B types beside it', 'blocks', word, True),
                                        ('B puts in a row above', 'blocks', lambda b: b.call('1:1', insert('insrow')), False),
                                        ('each record has a formula beside it', 'large', None, False),
                                        ('50 blocks, 100 formulas beside them', 'large 100 2', None, True),
@@ -954,7 +957,7 @@ def speed():
                 wrong.append('names, tables or formulas are not as before')
             if said and busy[1][1] > .5:
                 wrong.append('the other page stood still for a refused undo')
-            if not said and not back and (not between or must or title.startswith(WHOLE)):
+            if not said and not back and (not between or must):
                 wrong.append('not all back, and nothing said')
             if must and not back:
                 wrong.append('this undo must work')
@@ -962,6 +965,8 @@ def speed():
                 wrong.append('a page stood still for more than %d seconds' % LIMIT)
             if busy[1][0] > WORK:
                 wrong.append('the other page was at work for more than %d seconds' % WORK)
+            if between == word and [p.js("()=>String(Asc.editor.getJsApi().GetActiveSheet().GetRange('F3').GetValue())") for p in (a, b)] != ['by B'] * 2:
+                wrong.append("B's word is not on both pages")
             if between and not must and values(a) != values(b):
                 wrong.append('the two see different cells')
             began = time.time()
@@ -975,6 +980,8 @@ def speed():
                 if back and ([kept.cell(r, 1).value for r in range(2, rows + 2)] != list(range(1, rows + 1)) or
                              ' '.join(str(kept.cell(r, 1).value) for r in range(2, rows + 2) if not kept.row_dimensions[r].hidden) != seen):
                     wrong.append('the server saved something else')
+                if between == word and kept['F3'].value != 'by B':
+                    wrong.append("B's word is not in the saved file")
             else:
                 wrong.append('not saved within ten minutes')
         except Exception as e:
