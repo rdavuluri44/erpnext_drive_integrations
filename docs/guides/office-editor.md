@@ -169,6 +169,7 @@ saves and recovers stuck files.
 - **A filter always follows the records** (owner, 31 December 2026; P61, register OFFICE-22). After table rows are added, deleted, sorted or moved, everybody still sees the rows of their own filter, in
   Default and in every view, whoever did it. A new row stays visible to everybody who is in that view until the filter is given again; who comes into the view later sees it only when it matches. A value typed into a row that no longer matches leaves the row
   there until then. "Reapply" (Data tab) hides what no longer matches and shows what matches again, also a row hidden by hand inside the filter, as giving the filter again always did. Rows in a closed group stay hidden, and rows outside the filter's range are not touched (P61, 31 December 2026).
+- **Hidden records keep what stands on them** (P61, 31 December 2026, register OFFICE-38): when the visible rows of a filtered list are deleted, the hidden rows keep their drop-down lists, notes and comments, and a chart below moves up by the deleted rows only.
 - **Deleting table rows leaves hidden records alone** (owner, 31 December 2026; P61, register OFFICE-23): with rows chosen across a filter, only those that show are deleted, as with "Entire row".
 - **A colleague's text stays beside its record** (owner, 31 December 2026: every fault we find goes into the one patch; P61, register OFFICE-26), also when somebody deletes rows across a filter, or several blocks of rows or columns, at the same moment. Rows in which a colleague is typing are not deleted, whichever block they are in; delete them again when the colleague is done.
   **Known limit:** a macro that shifts cells (not entire rows or columns) is not covered.
@@ -248,7 +249,7 @@ saves and recovers stuck files.
 | Upgrade helper | `tools/refresh_editor_original.py` |
 | The opening and views, tried in the real editor | `integrations/onlyoffice/page_trial.py`, run by `.github/workflows/editor-page-trial.yml`; a file opened again (`tab`) and a lost line (`line`) only when started by hand |
 | Filters in sheet views, headings and renamed tables, tried in the real editor | `integrations/onlyoffice/filter_trial.py`, `table_trial.py`, `rules_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
-| Filters that follow the records, the change in ONLYOFFICE's source and its trial | `integrations/onlyoffice/source/10-filter-follows.patch`, `15-hidden-rows-stay.patch`, `17-only-removed-rows.patch`, `follow_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
+| Filters that follow the records, the change in ONLYOFFICE's source and its trial | `integrations/onlyoffice/source/10-filter-follows.patch`, `15-hidden-rows-stay.patch`, `17-only-removed-rows.patch`, `18-hidden-rows-keep-theirs.patch`, `follow_trial.py`, `hidden_rows_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
 | Date-filter re-check | `tools/onlyoffice_filter_check.py`, record `integrations/onlyoffice/filter-view-check.json` |
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |

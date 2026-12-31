@@ -28,13 +28,13 @@ discussion that led to a decision is not repeated here.
 
 - **Decided (owner, 31 December 2026):** "build the editor patch": one patch for each release of the editor, made at the cause in ONLYOFFICE's source, not one workaround for each menu item.
 - **What:** the hidden marks of a filter move with the records at the four places where cells move; "Reapply" also shows; a new row is seen by everybody in the view; the table's Delete > Row
-  deletes only the rows that show; rows that a filter keeps are not counted as deleted, so a colleague's text stays beside its record; every block of rows chosen is locked before it is deleted.
+  deletes only the rows that show; the hidden rows keep their lists and notes (OFFICE-38); rows that a filter keeps are not counted as deleted, so a colleague's text stays beside its record; every block of rows chosen is locked before it is deleted.
 - **Why there:** every way to move a record (menu, macro, undo, a colleague, the server) goes through these four places. **Alternative:** give the filter again after each command: it would
   also hide a row just added or a value just typed, for a colleague too, and needs a change at every command.
 - **Unchanged:** a typed value that no longer matches leaves its row until the filter is given again.
 - **On a site:** server and browsers change together, with no file open, every tab loaded again. **Way back:** the script of before, in the same way.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site.
-- **Where:** `integrations/onlyoffice/source/`, `follow_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-22, OFFICE-23 and OFFICE-26.
+- **Where:** `integrations/onlyoffice/source/`, `follow_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-22, OFFICE-23, OFFICE-26 and OFFICE-38.
 
 ### Undo takes back one's own step with two people in the file, or says that it can't (owner, 31 December 2026, P61)
 

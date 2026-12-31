@@ -345,7 +345,7 @@ ONLYOFFICE's error window and ends the editing; it is never dropped.
 the headings on top; and a renamed table keeps the filters of every sheet view (register OFFICE-21).
 
 `source/` holds our changes to ONLYOFFICE's own source (AGPL v3; every changed place says so, with the date): `10-filter-follows.patch` (register OFFICE-22, with OFFICE-19),
-`15-hidden-rows-stay.patch` (register OFFICE-23) and `17-only-removed-rows.patch` (register OFFICE-26). `follow_trial.py` tries them, and shows the faults on the untouched editor (`editor-source-trial.yml`).
+`15-hidden-rows-stay.patch` (register OFFICE-23), `17-only-removed-rows.patch` (register OFFICE-26) and `18-hidden-rows-keep-theirs.patch` (register OFFICE-38). `follow_trial.py` and `hidden_rows_trial.py` try them, and show the faults on the untouched editor (`editor-source-trial.yml`).
 
 `stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
 

@@ -71,7 +71,9 @@ const other = (p, o) => {
 	if (o.kind === 'up') { say(false, 'DeleteCellsAndShiftTop'); R.deleteCellsShiftUp(); }
 	if (o.kind === 'left') { say(false, 'DeleteCellsAndShiftLeft'); R.deleteCellsShiftLeft(); }
 };
-const run = (p, o) => o.kind ? other(p, o) : o.excl ? (withLists && p.S.sheets[0].shiftDataValidation(false, p.S.A.c_oAscDeleteOptions.DeleteRows, new p.S.A.Range(0, o.at, p.S.C.gc_nMaxCol0, o.at + o.n - 1), true), p.S.sheets[0].removeRows(o.at, o.at + o.n - 1, true)) : T.line(p, {row: true, ...o});
+// the visible rows go as the window takes them out: from the last block up, each with its lists (OFFICE-38)
+const visible = (p, o) => p.S.sheets[0]._getNoHiddenRowsArr(o.at, o.at + o.n - 1).reverse().forEach(x => T.line(p, {row: true, add: false, at: x.start, n: x.stop - x.start + 1}));
+const run = (p, o) => o.kind ? other(p, o) : o.excl ? visible(p, o) : T.line(p, {row: true, ...o});
 const count = {right: 0, refused: 0, WRONG: 0, threw: 0}, by = {}, why = {};
 let shown = 0;
 const line = t => t.split('\n').slice(1).map(x => x.replace(/((?:[A-Z]\d+,)*[A-Z]\d+)/, m => { const all = m.split(','); return all.length > 3 ? `[${all.length} cells ${all.map(c => +c.slice(1)).sort((a, b) => a - b)[0]}..${all.map(c => +c.slice(1)).sort((a, b) => b - a)[0]}]` : m; })).join('; ');
@@ -125,6 +127,16 @@ for (const [who, theirs, alone] of [['', null, null], [', a colleague\'s row far
 		round('cells of a ' + kind + ' area cut, then taken out there', {items: [area(kind, 13, 14, 8)], hidden: [], isFull: true},
 			[{...cut, r1: 12, r2: 14, c2: 9, dr: 2, dc: -4}, {kind: 'up', r1: 12, r2: 18, c1: 1, c2: 5, to: 0}], null, null);
 	round('all cells of a rule cut, then taken out there', {items: [rule(20, 25, 'TRUE', 8)], hidden: [], isFull: true}, [{...cut, r1: 19, c2: 8}, out(12, 12)], null, null);
+}
+if (withLists) {
+	const p = T.make(), s = p.S.sheets[0], hidden = [4, 6, 9];                  // rows 5, 7 and 10 of a list on D2:D12; 3 to 11 chosen
+	T.val(p.S, s, ['D2:D12'], '"x,y"');
+	hidden.forEach(r => s.setRowHidden(true, r, r));
+	p.S.start();
+	p.act(() => visible(p, {at: 2, n: 9}));
+	const got = s.dataValidations.elems.map(v => boxesOf(v.ranges)).join(' | '), right = 'D2,D3,D4,D5,D6';      // rows 2, 5, 7, 10 and 12 are left
+	console.log(got === right ? 'right  ' : 'WRONG  ', 'a list keeps its hidden rows', got === right ? '' : got + ', right is ' + right);
+	count[got === right ? 'right' : 'WRONG']++;
 }
 for (let k = 0; k < +rounds; k++) {
 	const items = [], used = {};
