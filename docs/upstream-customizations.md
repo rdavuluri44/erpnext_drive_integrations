@@ -4137,7 +4137,7 @@ on the pinned image 26 November 2026).
   Run 52988624927, 31 December 2026: on the untouched image the four cases where the word is sent last are wrong, the other four right; with the repair all eight are right, and
   both cases with an older page. With a row, the untouched image kept the old name Town, and the other person could not use the new one in a formula. The total stood right in the cells on both pages;
   only the table's own label in the file was missing (an empty one in the column to the left, when a column came in).
-- **Upgrade:** **re-apply**. **Upstream:** not reported yet. **To retire:** yes, when a release passes the part `renamed` by itself.
+- **Upgrade:** **re-apply**. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4064. **To retire:** yes, when a release passes the part `renamed` by itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 
@@ -4158,7 +4158,7 @@ on the pinned image 26 November 2026).
 | Something is pasted over the first cells of a drop-down list or condition, or it is taken away from them (`CDataValidations.clear`): its text is not written anew for the cell that is the first one now, so a source without `$` is off for the cells that keep it | only read in the code |
 | A drop-down list is cut to a place that overlaps its old one (`_moveDataValidation` empties the new place first): cells lose the list | only read in the code |
 | Rows are deleted while hidden rows between them stay: drop-down lists below move by the whole range instead of by the rows that went | only read in the code |
-| A table that is made in the editor stands in the saved file as `$A$1:$B$5`, also its filter; Excel writes `A1:B5` | seen, the same in the untouched image and in our build (run 52988624927); whether Excel minds is not known yet |
+| A table that is made in the editor stands in the saved file as `$A$1:$B$5`, also its filter; Excel writes `A1:B5` | seen, the same in the untouched image and in our build (run 52988624927); Excel opened both files on 31 December 2026 without a repair note, table at A1:B5: nothing to report |
 | A renamed heading that comes in from a colleague is moved along with one's own unsent rows and columns (`UndoRedoAutoFilters.UndoRedo` writes `nRow` and `nCol` into the record itself, and asks the real workbook also when it works on a copy). If it were tried on a copy first, it would be moved twice | only read in the code; it does not happen today, because one's own unsent changes are passed over there (OFFICE-33). Tried in both orders with a row and a column: the name lands right. Look again when that is repaired |
 | A renamed or new heading is tried on a copy of the workbook (`autofilters._getColumnName`): the copy takes its own language's word for "Column", not the one in the record. Only the copy's own headings differ | only read in the code |
 
