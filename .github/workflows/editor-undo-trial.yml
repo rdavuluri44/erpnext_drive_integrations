@@ -1,5 +1,5 @@
 # Undo with two made-up people in one made-up workbook (P61): in the editor we pin as it is, and with its spreadsheet script built from
-# ONLYOFFICE's public source and our repairs. File host and browser stand on the runner itself. Nothing private, no server of ours.
+# ONLYOFFICE's public source and our repairs. A push whose message says [some parts] runs the short list only. File host and browser stand on the runner itself. Nothing private, no server of ours.
 name: Editor undo trial
 on:
   push:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [built, joined]               # this repair alone; with all the others, as it will be used
+        way: ${{ fromJSON(contains(github.event.head_commit.message, '[some parts]') && '["joined"]' || '["built", "joined"]') }}               # this repair alone; with all the others, as it will be used
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -56,19 +56,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        way: [joined]
-        part: [cases, attached, tables, more, notes, speed, '1', '2', '3', '4']
-        include:
-          - way: built
-            part: cases
-          - way: built
-            part: tables
-          - way: image
-            part: cases
-          - way: image
-            part: notes
-          - way: image
-            part: speed
+        include: ${{ fromJSON(contains(github.event.head_commit.message, '[some parts]')
+          && '[{"way":"joined", "part":"notes"}, {"way":"joined", "part":"tables"}, {"way":"joined", "part":"1"}]'
+          || '[{"way":"joined", "part":"cases"}, {"way":"joined", "part":"attached"}, {"way":"joined", "part":"tables"}, {"way":"joined", "part":"more"}, {"way":"joined", "part":"notes"}, {"way":"joined", "part":"speed"}, {"way":"joined", "part":"1"}, {"way":"joined", "part":"2"}, {"way":"joined", "part":"3"}, {"way":"joined", "part":"4"}, {"way":"built", "part":"cases"}, {"way":"built", "part":"tables"}, {"way":"image", "part":"cases"}, {"way":"image", "part":"notes"}, {"way":"image", "part":"speed"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,7 +104,7 @@ jobs:
         run: docker exec editor grep -A3 -E 'changesError|undoOwnStep|ERROR' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true
   follow:                                          # the filter trial's parts with an undo by one of two people, with all repairs joined
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[some parts]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
@@ -156,7 +146,7 @@ jobs:
         run: '"$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/follow_trial.py "$PART" ours'
   stress:                                          # the stress trial as it will be: both others' steps in it, a table's rows too, undo by two people, no fault of undo known
     needs: build
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && !contains(github.event.head_commit.message, '[some parts]') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     strategy:

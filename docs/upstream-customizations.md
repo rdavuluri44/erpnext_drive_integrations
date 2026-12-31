@@ -3924,9 +3924,13 @@ on the pinned image 26 November 2026).
 - **A formula that points into them refuses too,** on any sheet: in a cell, a name, a validation, a coloured rule or the target of a link. Otherwise the undo would leave `#REF!` in it without a word. A sum
   across them refuses as well. Where the place cannot be read from the text (`INDIRECT`, `OFFSET`, formulas sorted or copied since, a chart, a sparkline or a pivot table, a rule changed since, a table's name when cells moved
   afterwards), the undo is refused. Moving cells back asks the same.
+- **A colleague's validation or coloured rule, and cells that moved after it:** refused as well. What the editor receives of them is the object it goes on using, so its cells and its formula
+  move along and no longer say where they were.
 - **Columns, and cells put in sideways,** also stay when a colleague has set any filter on that sheet since.
 - **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
-- **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this.". Putting the changes in place comes after that and is measured by the trial's part `speed`.
+- **Time:** looking for the places of one step stops after 1.5 seconds and refuses with "Can't undo this.". Putting the changes in place comes after that. Measured by the trial's
+  part `speed` with 5,000 records and 2,499 blocks deleted in one step: undo stops the page for about 2.5 seconds, for the colleague about 2.2. The deletion itself takes about 1.3 seconds; with a
+  formula beside each record it takes about 24, and its undo is refused. That time is spent in the deletion of the blocks, not in the undo.
 - **When a colleague has deleted every cell of the step,** nothing is left to undo; that is said too.
 - **What the person sees then,** beside the active cell, for about six seconds or until another cell is chosen: "Can't undo this. Someone changed it since.", or "Can't undo this." when no colleague
   is the reason. It uses the editor's own message for data validation: no window, no click, and the cell stays chosen.

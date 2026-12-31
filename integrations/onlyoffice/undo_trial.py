@@ -348,6 +348,10 @@ class Person:
         self.go(where)
         return self.js("()=>{const v=Asc.editor.asc_getDataValidationProps(),f=v&&v.asc_getFormula1&&v.asc_getFormula1();return f?String(f.asc_getValue()):''}")
 
+    def rules(self):
+        """The formula of each coloured rule on the sheet."""
+        return self.js("()=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet)[0]||[]).map(r=>String(r.asc_getValue1()))")
+
     def table(self):
         """Which of the cells A8 to A11 belong to a table."""
         found = []
@@ -384,14 +388,15 @@ def cell(grid, where):
 UNKNOWN = []                                               # what a page that did not open has left untried
 
 
-def page(who, old):
-    """`old`: who has the script as it is published. Such a page has no service worker, and without one ONLYOFFICE's own page does not always
-    start (part `open`: about one in six), so it is tried three times."""
+def page(who, old=''):
+    """`old`: who has the script as it is published. ONLYOFFICE's own page does not always start (part `open`), so each page is tried three
+    times. A page that needed it is told in the log; one that never starts is an answer that is not known."""
     for left in (2, 1, 0):
         try:
             return Person(who, OLD if who in old else None)
-        except Stopped:
-            if not left or who not in old:
+        except Stopped as e:
+            print('      the page of %s did not start, %d more tries: %s' % (who, left, e), flush=True)
+            if not left:
                 raise
 
 
@@ -707,7 +712,7 @@ def none(s, e, m):
 
 
 def notes(case):
-    def used(where, kind, cell_there, act, look, holds=None):
+    def used(where, kind, cell_there, act, look, holds=None, at=None):
         """A puts something in and types in it, B puts something else there, A takes back twice: the word goes, the rest stays and is said."""
         def steps(a, b, wait, ask):
             a.call(where, insert(kind))
@@ -725,7 +730,7 @@ def notes(case):
             a.undo()
             wait()
             now = [p.read() for p in (a, b)]
-            ask('the word is taken back', [cell(g[0], cell_there) for g in now], ['', ''])
+            ask('the word is taken back', [cell(g[0], at or cell_there) for g in now], ['', ''])
             ask('and nothing said', a.told(), [])
             a.undo()
             wait()
@@ -824,12 +829,27 @@ def notes(case):
                       ('colours a cell', lambda b: b.call('D5', 'asc_setCellBackgroundColor(new Asc.asc_CColor(255,0,0))'), '255,0,0'),
                       ('puts a picture', lambda b: b.call('D5', "asc_addImageDrawingObject(['http://files:9000/square.png'])"), ', 1]')):
         case('A puts in a row and types, B %s there, undo twice' % what, 2, used('5:5', 'insrow', 'C5', act, lambda p: p.has('D5'), holds), none)
+    def listed(b):
+        b.call('F20', "asc_setDataValidation((v=>(v.asc_setType(Asc.c_oAscEDataValidationType.List),v.asc_setFormula1(new Asc.CDataFormula('=$C$5')),v))(Asc.editor.asc_getDataValidationProps()))")
+
+    def coloured(b):
+        b.call('F20', "asc_setCF([(r=>(r.asc_setType(Asc.c_oAscCFType.expression),r.asc_setLocation('$F$20'),r.asc_setValue1('=$C$5>0'),r))(new Asc.asc_CConditionalFormattingRule())],[])")
+
+    def above(act):
+        """And then B puts in a row above: what was received of a validation or a rule moves along in the editor's own record."""
+        def both(b):
+            act(b)
+            b.p.wait_for_timeout(4000)
+            b.call('1:1', insert('insrow'))
+        return both
     for what, act, look in (('a formula', lambda b: b.type('F20', '=C5&1'), lambda p: p.formula('F20')),
                             ('a formula on the other sheet', lambda b: b.type('F20', '=Sheet1!C5&1', 1), lambda p: p.formula('F20', 1)),
                             ('a name', lambda b: b.js("()=>{Asc.editor.asc_setDefinedNames(new Asc.asc_CDefName('Mine','Sheet1!$C$5',null))}"), lambda p: p.named()),
-                            ('a validation', lambda b: b.call('F20', "asc_setDataValidation((v=>(v.asc_setType(Asc.c_oAscEDataValidationType.List),v.asc_setFormula1(new Asc.CDataFormula('=$C$5')),v))(Asc.editor.asc_getDataValidationProps()))"),
-                             lambda p: p.validation('F20'))):
+                            ('a validation', listed, lambda p: p.validation('F20')),
+                            ('a coloured rule', coloured, lambda p: p.rules())):
         case('A puts in a row and types, %s of B points to it, undo twice' % what, 2, used('5:5', 'insrow', 'C5', act, look, '5'), none)
+    for what, act, look in (('a validation', listed, lambda p: p.validation('F21')), ('a coloured rule', coloured, lambda p: p.rules())):
+        case('A puts in a row and types, %s of B points to it and B puts in a row above, undo twice' % what, 2, used('5:5', 'insrow', 'C5', above(act), look, '6', 'C6'), none)
     for what, where, kind in (('a column', 'C:C', 'inscol'), ('cells', 'C5:D6', 'down')):
         case('A puts in %s and types, a formula of B points there, undo twice' % what, 2, used(where, kind, 'C5', lambda b: b.type('F20', '=C5&1'), lambda p: p.formula('F20'), '5'), none)
     case('A puts in a column in a table and types, B filters by it, undo twice', 2, used('B:B', 'inscol', 'B2', lambda b: b.only('B1', 'by'), lambda p: p.filtered('B1'), 'in force True: 1.'), none, kind='towns')
@@ -873,7 +893,7 @@ def speed():
         book(kind=kind)
         wrong = []
         try:
-            a, b = Person('A'), Person('B')
+            a, b = page('A'), page('B')
         except Stopped as e:
             UNKNOWN.append(title)
             print('NOT KNOWN %s: %s' % (title, e), flush=True)
