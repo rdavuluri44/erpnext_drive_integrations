@@ -5,7 +5,7 @@
     faults.py --image IMAGE --untouched            another image alone: a new release our build is not made for yet
     faults.py --only OFFICE-20 --only OFFICE-21    some faults
     faults.py start image|ours|image-bare|ours-bare    only starts an editor; bare: without our page and plugin
-    faults.py try image|ours [part ...]            one side, some parts (undo-more: that of undo_trial.py); the answers go to out/faults-....json
+    faults.py try image|ours [part ...]            one side, some parts (undo-more: that of undo_trial.py); the answers go to out/faults-....json; exit code 1, see judged
     faults.py table FILE ...                       the table from such answers
 
 --kit is the folder with our two built files (default: editor/ beside this file). Never where an editor for people runs: the container is made anew.
@@ -50,7 +50,7 @@ FAULTS = {
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 9, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
          (UNDO, 'tables'): 14, (UNDO, 'more'): 5, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
-         (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 38, (LOCK, 'asked'): 28, (LOCK, 'sources'): 44,
+         (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 38, (LOCK, 'asked'): 28, (LOCK, 'sources'): 51,
          (COPY, 'copies'): 4, (COPY, 'copies-undo'): 4}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
 BARE = (FOLLOW, UNDO, LOCK, COPY)
@@ -203,6 +203,44 @@ def verdict(founds, side, entry):
     return ('there', wrong) if wrong else ('not known', open_) if open_ else ('gone', [])
 
 
+def judged(found):
+    """One side's answers: what the untouched image is known for, by register entry, and what nobody may pass over. With our build that is every wrong
+    or missing case; on the untouched image every one that no entry names. A case that is refused as a whole, with nothing changed, is right."""
+    known, bad = {}, []
+    for trial, one in found['said'].items():
+        script, part = trial.split(' ', 1)
+        named = [(entry, cases) for entry, (_, trials, cases) in FAULTS.items() if (script, part) in trials]
+
+        def tell(what, entries):
+            if found['side'] == 'image' and entries:
+                known.setdefault(', '.join(entries), []).append(f'{part}: {what}')
+            else:
+                bad.append(f'{trial}: {what}')
+        for case, x in one['cases'].items():
+            if x not in ('ok', 'refused'):
+                tell(f'{case} ({x})', [entry for entry, cases in named if not cases or case in cases])
+        for what in (SERVER, EXCEL):
+            if what in (one['end'] or ''):
+                tell(what, [entry for entry, _ in named])
+        if not one['end']:
+            bad.append(f'{trial}: the trial did not come to its end')
+        elif len(one['cases']) != CASES.get((script, part)):
+            bad.append(f'{trial}: {len(one["cases"])} cases, not {CASES.get((script, part))}')
+    return known, bad
+
+
+def tell(found):
+    """The last lines of a part, and its exit code: a red case makes the job red."""
+    known, bad = judged(found)
+    for entry, cases in known.items():
+        print(f'\nKNOWN in the untouched image, {entry}:', *cases, sep='\n- ')
+    if bad:
+        print('\nNOT RIGHT:', *bad, sep='\n- ', flush=True)
+    else:
+        print('\nNothing else is wrong.' if known else '\nAll right.', flush=True)
+    return 1 if bad else 0
+
+
 def unnamed(founds):
     """Cases that went wrong or broke with our build and that no fault names: they would be seen nowhere else."""
     bad = []
@@ -250,7 +288,9 @@ def main():
         return table([json.loads(Path(p).read_text(encoding='utf-8')) for p in rest], asked.only)
     side, _, bare = (rest[:1] or [''])[0].partition('-')
     if side in ('image', 'ours') and (what == ['start'] and bare in ('', 'bare') or what == ['try'] and not bare):
-        start(side, asked.image, asked.kit, bool(bare)) if what == ['start'] else attempt(side, asked.image, asked.kit, asked.only, rest[1:])
+        if what == ['try']:
+            return tell(attempt(side, asked.image, asked.kit, asked.only, rest[1:]))
+        start(side, asked.image, asked.kit, bool(bare))
         return 0
     if what:
         parser.error('start image|ours|image-bare|ours-bare, try image|ours, table, or nothing')

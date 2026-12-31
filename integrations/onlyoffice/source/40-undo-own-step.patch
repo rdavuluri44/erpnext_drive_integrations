@@ -21,7 +21,7 @@ index c4cf71d..871f776 100644
          if (lockType === c_oAscLockTypeElem.Object) {
            drawing = g_oTableId.Get_ById(lockElem.Element["rangeOrObjectId"]);
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..f7bbc16 100644
+index 06af40c..2c56c16 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -31,6 +31,8 @@
@@ -253,7 +253,7 @@ index 06af40c..f7bbc16 100644
  		}
  
  		AscCommon.CCollaborativeHistory.prototype.CommuteRelated = function(oClass, oChange, nStartPosition)
-@@ -1073,6 +1235,119 @@
+@@ -1073,6 +1235,118 @@
  			return true;
  		};
  
@@ -344,7 +344,7 @@ index 06af40c..f7bbc16 100644
 +					result.push(item);
 +				});
 +			}
-+			let validations = trace.GetReverseValidations(position, step[0] && step[0].Attached, param && param.snapshot);
++			let validations = trace.GetReverseValidations(position, step[0] && step[0].Attached);
 +			if (!validations)
 +				return null;
 +			validations.forEach(function(item) {
@@ -366,14 +366,13 @@ index 06af40c..f7bbc16 100644
 +				});
 +			}
 +			let isUpdated = this.private_IsUpdated(trace.UpdateFormulas(this.Changes, param && param.snapshot, position, count), trace);
-+			let isFinished = trace.FinishValidations();
-+			return isUpdated && isFinished && !trace.CheckTime() ? result : null;
++			return isUpdated && !trace.CheckTime() ? result : null;
 +		};
 +
  		AscCommon.CCollaborativeHistory.prototype.saveChanges = function(changesToSend)
  		{
  			this.CoEditing.sendChanges(false, true, changesToSend);
-@@ -1089,6 +1364,7 @@
+@@ -1089,6 +1363,7 @@
  			this.Type = c_oAscLockTypes.kLockTypeNone;
  			this.UserId = null;
  			this.Element = element;
@@ -382,7 +381,7 @@ index 06af40c..f7bbc16 100644
  			this.init();
  
 diff --git a/cell/model/DataValidation.js b/cell/model/DataValidation.js
-index 6bb0944..aed3d40 100644
+index 6bb0944..00dbb38 100644
 --- a/cell/model/DataValidation.js
 +++ b/cell/model/DataValidation.js
 @@ -31,6 +31,8 @@
@@ -412,8 +411,37 @@ index 6bb0944..aed3d40 100644
  	}
  
  	CDataFormula.prototype._init = function (ws, locale, doNotBuildDependencies) {
-@@ -89,7 +99,18 @@
+@@ -87,9 +97,47 @@
+ 		}
+ 		return res;
  	};
++	/**
++	 * Changed by Unformat, 2026-12-31: the area of a reference to cells of one sheet, or null (a name, a table, a number, #REF!)
++	 */
++	function getArea(elem) {
++		const types = AscCommonExcel.cElementType;
++		const isPlain = types.cell === elem.type || types.cellsRange === elem.type || types.cell3D === elem.type;
++		const isRange3D = types.cellsRange3D === elem.type && elem.isSingleSheet();
++		const box = (isPlain || isRange3D) && elem.isValid() && elem.getBBox0();
++		if (!box) {
++			return null;
++		}
++		const isAllRows = 0 === box.r1 && AscCommon.gc_nMaxRow0 === box.r2, isAllCols = 0 === box.c1 && AscCommon.gc_nMaxCol0 === box.c2;
++		return {sheet: isPlain ? elem.getWsId() : elem.wsFrom.getId(), isPlain: isPlain,
++			rows: [{at: box.r1, isAbs: isAllRows || box.isAbsRow(box.refType1)}, {at: box.r2, isAbs: isAllRows || box.isAbsRow(box.refType2)}],
++			cols: [{at: box.c1, isAbs: isAllCols || box.isAbsCol(box.refType1)}, {at: box.c2, isAbs: isAllCols || box.isAbsCol(box.refType2)}],
++			isAllRows: isAllRows, isAllCols: isAllCols, box: box};
++	}
++	/**
++	 * Changed by Unformat, 2026-12-31: what the text looks at, see getArea
++	 * @returns {[]}
++	 */
++	CDataFormula.prototype.getAreas = function (ws) {
++		this._init(ws, undefined, true);
++		return this._formula ? this._formula.outStack.map(getArea).filter(function (area) {
++			return !!area;
++		}) : [];
++	};
  	CDataFormula.prototype.onFormulaEvent = function (type, eventData) {
  		if (AscCommon.c_oNotifyParentType.ChangeFormula === type) {
 +			// Changed by Unformat, 2026-12-31: noted for an own undo with others in the file, not sent
@@ -431,7 +459,7 @@ index 6bb0944..aed3d40 100644
  		}
  	};
  	CDataFormula.prototype.getValue = function (ws, returnRaw, local, offset) {
-@@ -259,9 +280,11 @@
+@@ -259,9 +307,11 @@
  		}
  
  		if (this.formula1) {
@@ -443,7 +471,7 @@ index 6bb0944..aed3d40 100644
  			this.formula2._init(ws, null, doNotBuildDependencies);
  		}
  	};
-@@ -1065,8 +1088,9 @@
+@@ -1065,8 +1115,9 @@
  		if (!newRanges.length && bDel) {
  			//delete
  			return -1;
@@ -454,7 +482,50 @@ index 6bb0944..aed3d40 100644
  			return newRanges;
  		}
  	};
-@@ -1336,8 +1360,11 @@
+@@ -1249,6 +1300,42 @@
+ 		return false;
+ 	};
+ 
++	/**
++	 * Changed by Unformat, 2026-12-31: the cell for which the text of a validation with these cells is written
++	 */
++	function getFirstCell(ws, ranges) {
++		const first = CDataValidation.prototype.calculateOffset.call({ranges: ranges}, ws, new AscCommon.CellBase(0, 0));
++		return first && new AscCommon.CellBase(-first.row, -first.col);
++	}
++	/**
++	 * Changed by Unformat, 2026-12-31: its cells, and what its formulas look at for all of them
++	 * @returns {[]}
++	 */
++	CDataValidation.prototype.getReach = function (ws) {
++		if (!this.ranges || !this.ranges.length) {
++			return [];
++		}
++		const first = getFirstCell(ws, this.ranges), res = this.ranges.map(function (range) {
++			return {sheet: ws.getId(), r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2, isAllRows: false, isAllCols: false};
++		});
++		const rows = Math.max.apply(null, res.map(function (range) {
++			return range.r2;
++		})) - first.row, cols = Math.max.apply(null, res.map(function (range) {
++			return range.c2;
++		})) - first.col;
++		const getEnds = function (corners, more) {
++			return {from: Math.min(corners[0].at, corners[1].at), to: Math.max.apply(null, corners.map(function (corner) {
++				return corner.at + (corner.isAbs ? 0 : more);
++			}))};
++		};
++		[this.formula1, this.formula2].forEach(function (formula) {
++			formula && null !== formula.text && formula.getAreas(ws).forEach(function (area) {
++				const row = getEnds(area.rows, rows), col = getEnds(area.cols, cols);
++				res.push({sheet: area.sheet, r1: row.from, c1: col.from, r2: row.to, c2: col.to, isAllRows: area.isAllRows, isAllCols: area.isAllCols});
++			});
++		});
++		return res;
++	};
+ 	CDataValidation.prototype.calculateOffset = function (ws, activeCell) {
+ 		if (!this.ranges) {
+ 			return null;
+@@ -1336,8 +1423,11 @@
  			}
  		}
  		if (addToHistory) {
@@ -468,7 +539,7 @@ index 6bb0944..aed3d40 100644
  		}
  	};
  
-@@ -1351,8 +1378,9 @@
+@@ -1351,8 +1441,9 @@
  		}
  
  		if (addToHistory && deleteElem) {
@@ -480,7 +551,7 @@ index 6bb0944..aed3d40 100644
  		}
  
  		return deleteElem;
-@@ -1841,6 +1869,7 @@
+@@ -1841,6 +1932,7 @@
  
  	window['AscCommonExcel'] = window['AscCommonExcel'] || {};
  	window['AscCommonExcel'].CDataValidation = CDataValidation;
@@ -928,10 +999,10 @@ index ba268ee..04b48d1 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..f3f3265
+index 0000000..c418259
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,2772 @@
+@@ -0,0 +1,2698 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -1119,7 +1190,6 @@ index 0000000..f3f3265
 +		this.Blocker = null;			// and the change that is in the way, when it is known
 +		this.Formulas = [];
 +		this.Validations = [];			// own changes of a validation, the last one first
-+		this.ValidationTexts = [];		// the formulas of the ones that are put back, and what they are followed with
 +		this.Loose = [];				// changes that have no known place and may have put something at any cell of a sheet
 +		this.Gone = null;				// somebody has taken out what a cell change of the step wrote into
 +		this.IsStill = true;			// no cells came, went or moved after the step
@@ -2859,209 +2929,131 @@ index 0000000..f3f3265
 +		this.Reason = "";
 +		return {r1: rows.first, c1: cols.first, r2: Math.min(rows.last, AscCommon.gc_nMaxRow0), c2: Math.min(cols.last, AscCommon.gc_nMaxCol0)};
 +	};
-+	CUndoTrace.prototype.FollowSpans = function (sheet, ranges, seq) {
-+		let res = [];
-+		for (let i = 0; i < ranges.length; ++i) {
-+			let place = this.FollowSpan(sheet, ranges[i], seq);
-+			if (!place)
-+				return null;
-+			if (!place.isGone)
-+				res.push(new Asc.Range(place.c1, place.r1, place.c2, place.r2));
-+		}
-+		return res;
-+	};
 +	/**
-+	 * Each validation that the step has moved, cut, changed or deleted, as it was before the step, at the place where its cells are now
++	 * Each validation that the step has reached - its cells or what it looks at - as it was before the step. Its state was noted then, and exactly
++	 * that is put back: nothing is worked out here. It holds as long as nobody has touched the validation, its cells or what it looks at since;
++	 * otherwise the step is not taken back
 +	 * @param {number} start - the first change of the step
 +	 * @param {?[]} attached - the local items of the history, see Workbook.SerializeHistory
-+	 * @param snapshot - of the workbook, to rewrite formulas
 +	 * @returns {?[]} the changes, or null: not with certainty
 +	 */
-+	CUndoTrace.prototype.GetReverseValidations = function (start, attached, snapshot) {
++	CUndoTrace.prototype.GetReverseValidations = function (start, attached) {
 +		this.Current = -1;
-+		let first = {}, ids = [], isDeleted = {}, res = [], t = this, wb = window["Asc"]["editor"].wbModel;
-+		this.Validations.forEach(function (item) {
-+			if (!first[item.id])
-+				ids.push(item.id);
-+			first[item.id] = item;			// the list begins with the last one
-+			isDeleted[item.id] = isDeleted[item.id] || CH.historyitem_Worksheet_DataValidationDelete === item.change.nActionType;
-+		});
-+		// only its formula has changed, because cells moved elsewhere: that is not sent
-+		let texts = {};
++		let states = new Map(), res = [], t = this, wb = window["Asc"]["editor"].wbModel, added = new Set();
++		let note = function (data, seq, s, isText) {
++			let state = states.get(data.id), place = 2 * seq + (isText ? 1 : 0);	// a note stands behind the change that was sent before it
++			if (!state) {
++				state = {s: s, from: place, to: place, before: data.before, after: data.after, isDeleted: false};
++				states.set(data.id, state);
++			}
++			if (place < state.from) {
++				state.from = place;
++				state.before = data.before;
++			}
++			if (place >= state.to) {
++				state.to = place;
++				state.after = data.after;
++			}
++			return state;
++		};
++		for (let i = this.Validations.length - 1; i >= 0; --i) {
++			let item = this.Validations[i], state = note(item.change.oData, item.seq, item.s, false);
++			state.isDeleted = state.isDeleted || CH.historyitem_Worksheet_DataValidationDelete === item.change.nActionType;
++		}
 +		(attached || []).forEach(function (elem) {
-+			let item = elem.item, data = item.Data;
-+			if (!wb._isValidationText(item))
-+				return;
-+			texts[data.id] = texts[data.id] || {before: data.before, seq: start + elem.before - 1};
-+			if (first[data.id])
-+				return;
-+			ids.push(data.id);
-+			first[data.id] = {change: {oClass: item.Class, oData: data}, seq: start, id: data.id, s: item.SheetId, after: data.after};
++			if (wb._isValidationText(elem.item))
++				note(elem.item.Data, start + elem.before - 1, elem.item.SheetId, true);
 +		});
++		for (let i = this.Start; i < this.End; ++i) {
++			let change = this.Changes[i];
++			if (change && isWorksheet(change) && CH.historyitem_Worksheet_DataValidationAdd === change.nActionType)
++				added.add(change.oData.id);
++		}
++		let refuse = function (change) {
++			t.Reason = "used since";
++			t.Blocker = change || null;
++			return null;
++		};
++		let theirs = this.GetZonesSince(), entries = Array.from(states.entries());
++		for (let i = 0; i < entries.length; ++i) {
++			let id = entries[i][0], state = entries[i][1], ws = wb.getWorksheetById(state.s), live = ws && ws.getDataValidationById(id);
++			if (this.CheckTime())
++				return null;
++			if (!ws || added.has(id) || (!live && !state.isDeleted))
++				continue;						// of the step itself, or deleted by somebody since
++			if (!state.before || (live && (!state.after || getState(live.data) !== getState(state.after))))
++				return refuse();
++			let other = this.Later.filter(function (later) {
++				return later.seq >= t.End && later.seq < t.Count && isValidation(later.change) && id === later.change.oData.id && !later.change.IsReverted();
++			})[0];
++			if (other)
++				return refuse(other.change);
++			let reach = state.before.getReach(ws).concat(live ? state.after.getReach(ws) : []);
++			let touched = theirs.filter(function (step) {
++				return isReached(reach, step.zones, step.line);
++			})[0];
++			if (touched)
++				return refuse(touched.change);
++			res.push(new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoWorksheet,
++				live ? CH.historyitem_Worksheet_DataValidationChange : CH.historyitem_Worksheet_DataValidationAdd, state.s, null,
++				new AscCommonExcel.UndoRedoData_DataValidation(id, null, state.before.clone()), false));
++		}
++		// one without a note that the opposite changes would move: somebody has put it in since
 +		let opposite = this.Steps.filter(function (step) {
 +			return step.seq >= t.Count;
 +		}).map(function (step) {
-+			return step.change;
++			return {zones: getZones(step), line: t.GetLineChange(step.change)};
 +		});
-+		// lines that were only put in can be taken out again without a loss for a formula
-+		let all = this.Steps.filter(function (step) {
-+			return step.seq >= start;
-+		});
-+		let isLossless = all.every(function (step) {
++		if (opposite.length > 0 && wb.aWorksheets.some(function (ws) {
++			return ws.dataValidations && ws.dataValidations.elems.some(function (live) {
++				let reach = !states.has(live.Id) && !added.has(live.Id) && !t.CheckTime() && live.getReach(ws);
++				return reach && opposite.some(function (step) {
++					return isReached(reach, step.zones, step.line);
++				});
++			});
++		}))
++			return refuse();
++		return this.CheckTime() ? null : res;
++	};
++	/**
++	 * Where others have moved cells since the step. Own later steps are taken back already, but were still there for some of these changes:
++	 * so far their places can be off, and the zones are made larger by it
++	 */
++	CUndoTrace.prototype.GetZonesSince = function () {
++		let own = [], res = [], t = this;
++		this.Steps.forEach(function (step) {
++			if (step.seq < t.End || step.seq >= t.Count)
++				return;
 +			let line = t.GetLineChange(step.change);
-+			return (step.seq >= t.End && !step.change.IsReverted()) || step.change.ReverseOf || (line && line.isAdd);
-+		});
-+		all = all.map(function (step) {
-+			return step.change;
-+		});
-+		let isAlone = !this.Steps.some(function (step) {
-+			return step.seq >= t.End && step.seq < t.Count && !step.change.IsReverted();
-+		});
-+		let create = function (type, s, id, validation) {
-+			res.push(new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoWorksheet, type, s, null, new AscCommonExcel.UndoRedoData_DataValidation(id, null, validation), false));
-+		};
-+		for (let i = 0; i < ids.length; ++i) {
-+			let item = first[ids[i]], ws = wb.getWorksheetById(item.s), live = ws && ws.getDataValidationById(item.id);
-+			if (this.CheckTime())
-+				return null;
-+			if (!ws || (!live && !isDeleted[item.id]))
-+				continue;						// deleted by somebody since
-+			let validation = item.change.oData.before.clone(), noted = texts[item.id];
-+			if (noted && noted.seq < item.seq) {
-+				// a part of the step before this change has changed its formulas already: as they were before the step
-+				validation.formula1 = noted.before.formula1 && noted.before.formula1.clone();
-+				validation.formula2 = noted.before.formula2 && noted.before.formula2.clone();
++			if (step.change.IsReverted()) {
++				let index = own.findIndex(function (item) {
++					return item.change === step.change.ReverseOf;
++				});
++				if (-1 !== index)
++					own.splice(index, 1);
++				else
++					line && own.push({change: step.change, line: line});
++				return;
 +			}
-+			// the opposite changes stand where the cells are now: with somebody's lines in between, the text of then can not be put through them
-+			if (item.after && isAlone && [0, 1].every(function (k) {
-+				// the opposite changes bring it back by themselves
-+				let text = getValidationText(item.after, k), before = getValidationText(validation, k);
-+				if (text === before && (null === text || !AscCommonExcel.isRelativeReference(text)))
-+					return true;
-+				let probe = createProbe(item.s, text);
-+				if (snapshot && opposite.length > 0)
-+					wb.transformFormulasByChanges(snapshot, [probe], opposite, t.Until);
-+				return plainText(probe.oData.oNewVal.formula) === plainText(before);
-+			}))
-+				continue;
-+			let was = validation.ranges;
-+			validation.ranges = this.FollowSpans(item.s, was, start - 1);
-+			if (!validation.ranges)
-+				return null;
-+			if (!validation.ranges.length)
-+				continue;
-+			if (!this.IsSameFirst(validation, item.s, was, start - 1))
-+				return null;
-+			for (let k = 0; k < 2; ++k) {
-+				let text = getValidationText(validation, k);
-+				if (null === text || !hasNames(text))
-+					continue;
-+				let probe = createProbe(item.s, text);
-+				if (isLossless) {
-+					// through the step itself, what came after it and its opposite, in the order in which it all happened
-+					if (all.length > 0 && !snapshot)
-+						return null;
-+					if (all.length > 0)
-+						wb.transformFormulasByChanges(snapshot, [probe], all, this.Until);
-+				} else {
-+					this.Formulas.push({change: probe, seq: start - 1});
-+				}
-+				this.ValidationTexts.push({formula: k ? validation.formula2 : validation.formula1, probe: probe});
-+			}
-+			create(live ? CH.historyitem_Worksheet_DataValidationChange : CH.historyitem_Worksheet_DataValidationAdd, item.s, item.id, validation);
-+		}
-+		// the ones that somebody has put in or changed since, or that the step did not reach: they go along with the cells that move now
-+		if (!opposite.length)
-+			return res;
-+		for (let i = 0; i < wb.aWorksheets.length; ++i) {
-+			let ws = wb.aWorksheets[i], s = ws.getId(), elems = ws.dataValidations ? ws.dataValidations.elems : [];
-+			if (!opposite.some(function (change) {
-+				return change.nSheetId === s || (change.oData && change.oData.sheetIdTo === s);
-+			}))
-+				continue;
-+			for (let k = 0; k < elems.length; ++k) {
-+				let live = elems[k];
-+				if (first[live.Id] || !live.ranges)
-+					continue;
-+				let ranges = this.FollowSpans(s, live.ranges, this.Count - 1);
-+				if (!ranges)
-+					return null;
-+				if (!ranges.length) {
-+					this.Reason = "used since";
-+					return null;
-+				}
-+				if (ranges.every(function (range, index) {
-+					return range.isEqual(live.ranges[index]);
-+				}))
-+					continue;
-+				let validation = live.clone();
-+				validation.ranges = ranges;
-+				if (!this.IsSameFirst(validation, s, live.ranges, this.Count - 1))
-+					return null;
-+				for (let n = 0; n < 2; ++n) {
-+					let formula = n ? validation.formula2 : validation.formula1, text = getValidationText(validation, n);
-+					if (null === text || !hasNames(text))
-+						continue;
-+					if (!snapshot)
-+						return null;
-+					let probe = createProbe(s, text);
-+					wb.transformFormulasByChanges(snapshot, [probe], opposite, this.Until);
-+					if (this.CheckTime())
-+						return null;
-+					if (isLost(text, probe.oData.oNewVal.formula)) {
-+						this.Reason = "used since";
-+						return null;
++			let zones = getZones(step).map(function (zone) {
++				let box = {s: zone.s, r1: zone.r1, c1: zone.c1, r2: zone.r2, c2: zone.c2};
++				own.forEach(function (item) {
++					if (item.line.s !== box.s)
++						return;
++					let before = item.line.isAdd ? item.line.n : 0, after = item.line.isAdd ? 0 : item.line.n;
++					if (item.line.isRow) {
++						box.r1 -= before;
++						box.r2 += after;
++					} else {
++						box.c1 -= before;
++						box.c2 += after;
 +					}
-+					formula.text = probe.oData.oNewVal.formula;
-+				}
-+				create(CH.historyitem_Worksheet_DataValidationChange, s, live.Id, validation);
-+			}
-+		}
++				});
++				return box;
++			});
++			res.push({change: step.change, zones: zones, line: line});
++		});
 +		return res;
-+	};
-+	/**
-+	 * A relative reference is written for the first cell of a validation: is that cell still the first one?
-+	 * @param validation - with its ranges as they are to be
-+	 * @param {string} sheet
-+	 * @param {[]} was - its ranges before
-+	 * @param {number} seq
-+	 * @returns {boolean}
-+	 */
-+	CUndoTrace.prototype.IsSameFirst = function (validation, sheet, was, seq) {
-+		let isRelative = [0, 1].some(function (k) {
-+			let text = getValidationText(validation, k);
-+			return null !== text && AscCommonExcel.isRelativeReference(text);
-+		});
-+		if (!isRelative)
-+			return true;
-+		let getFirst = function (ranges) {
-+			return ranges.reduce(function (first, range) {
-+				return {r: Math.min(first.r, range.r1), c: Math.min(first.c, range.c1)};
-+			}, {r: INF, c: INF});
-+		};
-+		let from = getFirst(was), to = getFirst(validation.ranges);
-+		let place = this.FollowSpan(sheet, new Asc.Range(from.c, from.r, from.c, from.r), seq);
-+		if (place && !place.isGone && place.r1 === to.r && place.c1 === to.c)
-+			return true;
-+		this.Reason = "used since";
-+		return false;
-+	};
-+	/**
-+	 * Their formulas have been followed through what others did since
-+	 * @returns {boolean} false: a relative reference has lost the cell that the first one looks at; the others have not
-+	 */
-+	CUndoTrace.prototype.FinishValidations = function () {
-+		let isLostOne = this.ValidationTexts.some(function (item) {
-+			return isLost(item.formula.text, item.probe.oData.oNewVal.formula);
-+		});
-+		if (isLostOne) {
-+			this.Reason = "used since";
-+			return false;
-+		}
-+		this.ValidationTexts.forEach(function (item) {
-+			item.formula.text = item.probe.oData.oNewVal.formula;
-+		});
-+		return true;
 +	};
 +	/**
 +	 * Formulas and names that pointed to what was taken away. Most of them come back by themselves when the cells do (a sum grows again);
@@ -3348,27 +3340,32 @@ index 0000000..f3f3265
 +		return isWorksheet(change) && (CH.historyitem_Worksheet_DataValidationChange === change.nActionType || CH.historyitem_Worksheet_DataValidationDelete === change.nActionType ||
 +			CH.historyitem_Worksheet_DataValidationAdd === change.nActionType);
 +	}
-+	function getValidationText(validation, index) {
-+		let formula = index ? validation.formula2 : validation.formula1;
-+		return formula && null != formula.text ? String(formula.text) : null;
++	// its cells and its formulas
++	function getState(validation) {
++		return (validation.ranges || []).map(function (range) {
++			return range.getName();
++		}).sort().concat([validation.formula1, validation.formula2].map(function (formula) {
++			return formula && null != formula.text ? String(formula.text) : "";
++		})).join("|");
 +	}
-+	function hasNames(text) {
-+		return /[A-Za-z]/.test(text.replace(/"[^"]*"/g, ""));
++	function getZones(step) {
++		let zones = step.zones, box = zones.bbox;
++		return zones.places ? [{s: zones.s, r1: box.r1, c1: box.c1, r2: box.r2, c2: box.c2}] : zones;
 +	}
-+	function isLost(before, after) {
-+		let count = function (text) {
-+			return String(text || "").split("#REF!").length;
-+		};
-+		return AscCommonExcel.isRelativeReference(before) && count(after) > count(before);
-+	}
-+	function plainText(text) {
-+		return String(text || "").replace(/\s/g, "").toUpperCase();
-+	}
-+	function createProbe(sheet, text) {
-+		let value = new AscCommonExcel.UndoRedoData_CellValueData();
-+		value.formula = text;
-+		return new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCell, CH.historyitem_Cell_ChangeValue, sheet, null,
-+			new AscCommonExcel.UndoRedoData_CellSimpleData(0, 0, null, value), false);
++	/**
++	 * @param {[]} reach - see CDataValidation.getReach
++	 * @param {[]} zones - where cells came, went or moved
++	 * @param {?{}} line - see GetLineChange
++	 */
++	function isReached(reach, zones, line) {
++		return reach.some(function (place) {
++			// whole columns stay whole columns when rows come and go
++			if (line && (line.isRow ? place.isAllRows : place.isAllCols))
++				return false;
++			return zones.some(function (zone) {
++				return zone.s === place.sheet && zone.r1 <= place.r2 && place.r1 <= zone.r2 && zone.c1 <= place.c2 && place.c1 <= zone.c2;
++			});
++		});
 +	}
 +	// changes that nobody has to wait for: where somebody stands, and notes of the editor that go along with other changes
 +	const FREE_WORKSHEET = setOf([CH.historyitem_Worksheet_Null, CH.historyitem_Worksheet_SetActiveCell, CH.historyitem_Worksheet_SetTopLeftCell]);
