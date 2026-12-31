@@ -787,6 +787,39 @@ class LockerTest(unittest.TestCase):
             self.assertTrue(calls[0] and calls[0][0].startswith('mode thinclient-lock'), calls[0])     # after the lock command
             self.assertTrue(all(lockd.lock_own(ws) for ws in system.model.shown.values()), (when, system.model.shown))
 
+    def test_a_window_left_on_the_lock_workspace_is_moved_away_at_the_next_lock(self):
+        # live, 31 December 2026 (run A): a Guest pop-up opened while locked stayed on the lock's workspace after the
+        # unlock and was on the screen beside the lock window at the next lock
+        self.system.personal_uid = 2001
+        self.system.views_ = [{'id': 5, 'pid': 1, 'uid': 1000, 'workspace': 'desk'},
+                              {'id': 31, 'pid': 77, 'uid': 2001, 'workspace': 'thinclient-lock'},
+                              {'id': 32, 'pid': 78, 'uid': 1000, 'workspace': 'thinclient-lock-B'}]
+        self.locker.now()
+        self.assertEqual(self.system.sway_cmds[0], lockd.LOCK_SWAY + '; [con_id=31] move container to workspace '
+                         'personal; [con_id=32] move container to workspace desk')
+
+    def test_a_window_opened_while_locked_is_moved_off_the_lock_workspace(self):
+        self.locked_with_window()
+        self.system.personal_uid = 2001
+        self.system.sway_cmds.clear()
+        self.system.views_ = [{'id': 5, 'pid': 1, 'uid': 1000, 'workspace': 'desk'},
+                              {'id': 9, 'pid': 4242, 'uid': 1000, 'workspace': 'thinclient-lock', 'fullscreen': True,
+                               'focused': False},
+                              {'id': 40, 'pid': 77, 'uid': 2001, 'workspace': 'thinclient-lock', 'focused': True}]
+        self.locker.tick()
+        self.assertEqual(self.system.sway_cmds[0], '[con_id=40] move container to workspace personal')
+        self.assertIn('[con_id=9] focus', self.system.sway_cmds[-1])     # the lock window has the keyboard again
+
+    def test_stray_windows_are_only_others_on_the_lock_workspaces(self):
+        views = [{'id': 1, 'pid': 10, 'uid': 5, 'workspace': 'thinclient-lock'},
+                 {'id': 2, 'pid': 11, 'uid': 6, 'workspace': 'thinclient-lock-Virtual-2-2'},
+                 {'id': 3, 'pid': 12, 'uid': 6, 'workspace': 'personal'},
+                 {'id': 4, 'pid': 13, 'uid': 6, 'workspace': 'thinclient-locked'}]
+        stray, command = lockd.stray_sway(views, own_pid=10, personal_uid=6)
+        self.assertEqual([v['id'] for v in stray], [2])
+        self.assertEqual(command, '[con_id=2] move container to workspace personal')
+        self.assertEqual(lockd.stray_sway([], None, None), ([], ''))
+
     def test_the_idle_end_covers_every_monitor_too(self):
         # tick(): past the session's idle end while not locked, the screen goes out of sight before the session ends
         self.system.idle = 60 * 60 + 60

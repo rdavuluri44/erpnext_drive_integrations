@@ -162,6 +162,21 @@ def lock_sway(outputs, workspaces):
     return '; '.join(parts)
 
 
+def stray_sway(views, own_pid=None, personal_uid=None):
+    """Windows that are not the lock's own on one of the lock's workspaces (a window opened while locked lands on the
+    focused workspace, the lock's; one left there from an earlier lock), and the command that moves them away:
+    Personal's to Personal's workspace, every other one to the Desk's. Neither is shown while locked. The lock switches
+    to its workspaces again at every lock, so one left there would show beside the lock window (live, 31 December
+    2026: a Guest pop-up opened while locked stayed on the lock's workspace and was on the screen at the next lock).
+    ([], '') when there is none."""
+    stray = [v for v in views or [] if isinstance(v, dict) and isinstance(v.get('id'), int) and
+             lock_own(v.get('workspace')) and (own_pid is None or v.get('pid') != own_pid)]
+    parts = [f"[con_id={v['id']}] move container to workspace "
+             f"{tcwindow.PERSONAL if personal_uid is not None and v.get('uid') == personal_uid else tcwindow.DESK}"
+             for v in stray]
+    return stray, '; '.join(parts)
+
+
 def cover_sway(outputs, workspaces=()):
     """While locked: the monitors that show something other than the lock's own workspaces (one that came back, sway
     having put its workspaces back on it; one the lock command did not reach), and the command that covers them
@@ -204,6 +219,7 @@ class System:
         self.kiosk = pwd.getpwnam(KIOSK_USER)
         self.profile = tcweb.Client(PROFILE_SOCK)
         self.sway_ = tcwindow.Sway()
+        self.personal_uid = tcwindow.user_uid(tcwindow.PERSONAL_USER)     # Personal's windows are this user's
         self.events = None          # the cover's subscription to sway's events
 
     def presence(self):
@@ -568,6 +584,12 @@ class Locker:
         # ended and checked gone: when its surface goes, sway can give the focus back to the window behind it
         # (Personal), so every monitor is covered again at once (not only at the cover thread's next round).
         command = lock_sway(self.system.outputs(), self.system.workspaces())
+        # a window left on the lock's workspaces (opened during an earlier lock) moved away in the same command, so it
+        # is never shown beside the lock window; the lock window is not there yet
+        stray, away = stray_sway(self.system.views(), None, getattr(self.system, 'personal_uid', None))
+        if away:
+            command += '; ' + away
+            tclock.log(f'lock: {len(stray)} window(s) not the lock\'s were on its workspaces; moved away')
         if not self.system.sway(command):
             tclock.log('lock: sway did not take all of the lock command; covered again each round')
         self._end_away()
@@ -867,6 +889,11 @@ class Locker:
     def _keep_in_front(self):
         now = self.clock()
         views = self.system.views()
+        stray, away = stray_sway(views, self.proc.pid, getattr(self.system, 'personal_uid', None))
+        if away:        # one opened while locked (it lands on the focused workspace, the lock's): moved away at once
+            self.system.sway(away)
+            tclock.log(f'lock: {len(stray)} window(s) not the lock\'s came on its workspaces; moved away')
+            views = [v for v in views if v not in stray]
         mine = [v for v in views if v.get('pid') == self.proc.pid]
         if not mine:
             if self.seen is None:
