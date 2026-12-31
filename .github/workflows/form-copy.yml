@@ -40,7 +40,10 @@ jobs:
           docker exec -d -w /bench/sites erp bash -c '/bench/env/bin/python -m frappe.utils.bench_helper frappe --site new.localhost serve --port 8000 --noreload > /bench/logs/serve.txt 2>&1'
           for _ in $(seq 60); do curl -fsS http://127.0.0.1:8000/api/method/ping >/dev/null 2>&1 && exit 0; sleep 1; done; exit 1
       - name: Who may open a copy, and what it holds
-        run: docker exec -w /bench/sites erp /bench/env/bin/python -u /src/tools/form_copy_trial/server.py
+        run: |
+          for turn in 1 2 3 4 5 6 7 8 9 10; do
+            echo "TURN $turn"; docker exec -w /bench/sites erp /bench/env/bin/python -u /src/tools/form_copy_trial/server.py || exit 1
+          done
       - name: Type, lose, come back, in a browser
         if: ${{ !cancelled() }}
         run: |
