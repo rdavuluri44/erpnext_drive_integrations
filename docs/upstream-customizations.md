@@ -3871,6 +3871,8 @@ on the pinned image 26 November 2026).
      filter was written to the table's (`WorksheetView.js`: once for the keys, once for the mouse).
 - **Server and browsers must run the same script:** same bytes in the change record; point 2 changes what a record does.
 - **Limit:** buttons on taken back with Ctrl+Z and then buttons off taken back too: the view has its filter again, its rows show until it is given once more. By the code.
+- **Seen on the untouched editor (31 December 2026):** point 1, point 2 for a filter that is given (it lands in Default, on the screen and in the file) and point 3 are wrong there. Clearing a filter in a view
+  that is gone was right there too; that half of point 2 is by the code only.
 - **Upgrade:** **re-apply**. **Tests:** `follow_trial.py`, part `left`, a case for each point; `filter_trial.py`, part `made`. **Upstream:** not reported yet. **Workaround to retire:** yes, when ONLYOFFICE clears the marks.
 
 ### OFFICE-20 A table whose file spells out its heading row (31 December 2026; re-apply)
@@ -3920,12 +3922,15 @@ on the pinned image 26 November 2026).
      concerned; a filter beside keeps its rows. A hidden record that goes away gets a normal "show row" change first, so that undo hides it again;
   2. a new sheet row starts without either mark (`_insertRowsBefore`); a colleague in the same view did not see it;
   3. "Reapply" shows the rows that match again, and not only hides the others; rows that a filter beside hides stay hidden;
-  4. OFFICE-19 in the source, in place of `LEFT_CHANGES`.
+  4. OFFICE-19 in the source, in place of `LEFT_CHANGES`;
+  5. rows that an undo puts back: `Worksheet.setRowsPutBack` remembers them, `Workbook.hideRowsPutBack` hides those that their filter hides, once all values are in (`CHistory.UndoRedoEnd`): for
+     each person by his own filter, and in Default. Used only by the repair of Undo (`40-undo-own-step.patch`); without it nothing calls the first and the second does nothing. It only hides, so a row
+     that did not match but showed (a new empty row, a value typed later) comes back hidden for a colleague.
 - **What stays as it is:** a value typed into a row that no longer matches leaves the row where it is until the filter is given again. A new row stays visible to everybody who is in that view until then;
   who comes into the view later gets the rows its filter gives, so an empty new row or such a value is hidden for that person (ONLYOFFICE's own; no record says that a row is new).
 - **The change record:** same form, no new kind. One more "show row" record when a hidden record goes away in Default. **Server and browsers must run the same script:** each moves the marks itself; with
   an older script on one side the rows shown differ (and in Default the file keeps the server's), the cells do not.
-- **Limits:** undoing a deletion made in a view: a record that was hidden in Default only comes back visible there until that filter is given again. Two filtered tables side by side: a row both hide is
+- **Limits:** without the repair of Undo, undoing a deletion made in a view: a record that was hidden in Default only comes back visible there until that filter is given again. Two filtered tables side by side: a row both hide is
   given to one or the other by its values. Putting a filter on a table beside another filtered one still shows rows the other hides (ONLYOFFICE's own); "Reapply" on the other puts it right.
 - **Upgrade:** **re-apply** (the patch must fit the new tag; then the trial). **Tests:** `follow_trial.py` (`editor-follow-trial.yml`): on the untouched editor the faults must show, on ours all must be right.
   **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4055 and https://github.com/ONLYOFFICE/DocumentServer/issues/4054. **To retire:** yes, when a release holds the fix.

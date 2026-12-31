@@ -22,6 +22,13 @@ class SourcePatches(unittest.TestCase):
         self.assertNotIn('UndoRedo.js', FOLLOW)           # no new kind of change record
         self.assertNotIn('Serialize.js', FOLLOW)
 
+    def test_rows_an_undo_puts_back_are_judged_once_at_the_end(self):
+        # 40-undo-own-step.patch calls these two names when it is there
+        self.assertEqual(1, FOLLOW.count('Worksheet.prototype.setRowsPutBack = '))
+        self.assertEqual(1, FOLLOW.count('Workbook.prototype.hideRowsPutBack = '))
+        self.assertEqual(1, FOLLOW.count('+\tt.workbook.hideRowsPutBack();'))
+        self.assertEqual(3, len(re.findall(r'\n\+[^\n]*this\._moveRowsPutBack\(', FOLLOW)))
+
     def test_the_table_asks_what_the_sheet_asks(self):
         self.assertIn('bIsExcludeHiddenRows(arn', STAY)
         self.assertIn('_getNoHiddenRowsArr(', STAY)

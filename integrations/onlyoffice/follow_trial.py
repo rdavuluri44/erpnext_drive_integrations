@@ -16,12 +16,15 @@ import time
 import urllib.request
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import openpyxl
 from openpyxl.chart import BarChart, Reference
 from openpyxl.worksheet.filters import AutoFilter
 from openpyxl.worksheet.table import Table
 
+# with the repair of Undo in the build (40-), an undo also puts the hidden marks right for everybody else; without it that is only told
+PUTS_BACK = '' if list((Path(__file__).parent / 'source').glob('40-*.patch')) else 'NOTE '
 RUN, FILE = 'k%d-' % time.time(), {'data': b'', 'version': 1}
 PAGE = """<body style="margin:0;height:100vh"><div id="e"></div><script src="http://localhost:8080/web-apps/apps/api/documents/api.js"></script><script>
 new DocsAPI.DocEditor("e",{documentType:"cell",width:"100%%",height:"100%%",document:{fileType:"xlsx",key:"%s",title:"book.xlsx",url:"http://office-collaboration:9000/book.xlsx"},
@@ -320,14 +323,30 @@ def stays(view, chosen, shown, kept, kind='table'):
 
 def stays_for_two(ask):
     a, b = two('View1', 'View2')
+    CLOSED.extend((a, b))
     a.only('C1', 'y')
     b.only('C1', 'x')
     a.at('A4:A6', DELETE)
     ask('A deletes 3 to 5: A', a.seen(last=7), '1 7')
     ask('B, who sees record 4, keeps it', b.seen(last=7), '2 4 6 8')
     a.undo()
-    ask('NOTE one undo with two people: A', a.seen(), '1 3 5 7')
-    ask('NOTE one undo with two people: B', b.seen(), '2 4 6 8')
+    ask(PUTS_BACK + 'one undo with two people: A', a.seen(), '1 3 5 7')
+    ask(PUTS_BACK + 'one undo with two people: B', b.seen(), '2 4 6 8')
+    ask(PUTS_BACK + 'and in the file', saved(), '1 2 3 4 5 6 7 8')
+
+
+def back_in_default(ask):
+    a, b = two('View1', None)
+    CLOSED.extend((a, b))
+    a.only('C1', 'x')
+    b.only('C1', 'y')
+    a.at('A5', DELETE)
+    ask('A, in a view, deletes record 4, which Default hides: A', a.seen(last=8), '2 6 8')
+    ask('B in Default', b.seen(last=8), '1 3 5 7')
+    a.undo()
+    ask(PUTS_BACK + 'undo: A', a.seen(), '2 4 6 8')
+    ask(PUTS_BACK + 'undo: B in Default', b.seen(), '1 3 5 7')
+    ask(PUTS_BACK + 'and in the file', saved(), '1 3 5 7')
 
 
 def total(ask):
@@ -598,7 +617,7 @@ PARTS = {
              'one beside': one_beside, 'under': under, 'sort': sorted_by_other, 'sheet row': sheet_row},
     'stay': {'in Default': stays(False, 'A4:A6', '1 7 - -', '1 2 4 6 7 8 - -'), 'in a view': stays(True, 'A4:A6', '1 7 - -', '1 2 4 6 7 8 - -'),
              'the last one that shows': stays(False, 'A8:A9', '1 3 5 -', '1 2 3 4 5 6 8 -'),
-             'all that show': stays(True, 'A2:A9', '- - - -', '2 4 6 8 - - - -'), 'two people': stays_for_two, 'total': total, 'pointed': pointed,
+             'all that show': stays(True, 'A2:A9', '- - - -', '2 4 6 8 - - - -'), 'two people': stays_for_two, 'hidden in Default': back_in_default, 'total': total, 'pointed': pointed,
              'named': named},
     'left': {'buttons off and on': buttons, 'a filter for a view that is gone': gone_view(False), 'a filter cleared in a view that is gone': gone_view(True),
              'a range over the table, keys': over('keys'), 'a range over the table, mouse': over('mouse')},
