@@ -2,10 +2,11 @@
 """The mail server's own filter for files in mails (P17): one small service beside the mail server.
 
 The mail server hands every mail to it at the end of DATA (milter protocol; `mail_files.py` arranges that) and acts on
-its answer. It does five things, each with its own switch in the ERP (File Link Settings):
+its answer. It does six things, each with its own switch in the ERP (File Link Settings):
 
 * **a mail that arrives:** its files go to the ERP's store, and the mail server's script puts a link in the place of
   each (the archive's copy is made first, so the original stays as it came);
+* **an arriving mail with a program or script** is refused when the ERP finds one, also in a zip (part of the first switch);
 * **a mail one of us sends with files as links:** the recipient's own lines come into the mail;
 * **a mail one of us sends with a file attached** is refused: one switch for mails to outsiders, one for mails to colleagues;
 * **a link that opens for our own people only, in a mail to an outsider**, is refused unless the app has asked;
@@ -56,6 +57,7 @@ import urllib.request
 PORT = 7360
 API = '/api/method/erpnext_drive_integrations.file_links.'
 PART_BYTES = 4 * 1024 * 1024
+FILES_MAX = 60                  # so many the ERP takes in one hand-over
 MAIL_MAX = 110 * 1024 * 1024    # above it a mail is not looked into
 FRAME_MAX = 4 * 1024 * 1024
 LINES_SECONDS = 10
@@ -79,6 +81,8 @@ FORWARD = re.compile(r'(?i)\s*(?:fwd?|wg|tr|rv)\s*:')
 SWITCHES = ('take_files', 'put_links', 'refuse_files', 'check_inside_links', 'refuse_programs', 'refuse_files_inside', 'inside_mail')
 ATTACHED, ATTACHED_INSIDE = 'attached-files', 'attached-inside Send the file as a link.'     # any mail program shows this sentence
 INSIDE_MAIL = 'internal-mail Write to colleagues in Chat.'
+PROGRAM = "Programs can't be sent to us by email."      # the whole answer: the sender is a stranger, and no app reads a code here
+KIND = re.compile(r'[a-z0-9-]{1,20}')
 INSIDE_SECONDS = 5
 INSIDE_COUNTS = {'refused': 'inside_refused', 'warn': 'inside_sent', 'allowed': 'inside_allowed', 'mixed': 'inside_mixed',
                  'unknown': 'inside_unchecked'}
@@ -86,7 +90,7 @@ NOT_AT_ALL = 0x01 | 0x02 | 0x04 | 0x08 | 0x10 | 0x20 | 0x40 | 0x200     # milter
 REFERENCE, CHECKED, FULL_COPY = 'X-Cloud-Files', 'X-Cloud-Inside-Links', 'X-Cloud-Full-Copy'
 FORWARDED = 'X-Cloud-Forwarded'           # our apps say so of a forward; an answer has the usual In-Reply-To
 DRAFT_FILES = 'X-Cloud-Draft-Files'       # the sender's own list of the files, for the drafts and the sent mail; asks for nothing
-FILES = re.compile(rb'(?i)name[*0-9]*[ \t]*=|disposition:\s*attachment')     # what a mail with an attached file has somewhere
+FILES = re.compile(rb'(?i)name[*0-9]*[ \t]*=|disposition:\s*attachment|content-type:\s*(?:application|x-)')     # what a mail with an attached file has somewhere
 ENDINGS = {'application/pdf': '.pdf', 'image/jpeg': '.jpg', 'image/png': '.png', 'text/plain': '.txt', 'text/csv': '.csv'}
 
 
@@ -96,6 +100,10 @@ class Later(Exception):
 
 class Refused(Exception):
     """Never: the message is the fixed code the app reads."""
+
+
+class Program(Refused):
+    """A program is attached. The message is what kind, for the log and the counts."""
 
 
 class TooSlow(Later):
@@ -220,7 +228,10 @@ class Erp:
         except (OSError, ValueError, http.client.HTTPException) as error:
             slow = isinstance(error, TimeoutError) or isinstance(getattr(error, 'reason', None), TimeoutError)
             raise (TooSlow if slow else Later)(call + ' ' + type(error).__name__) from None
-        found = found.get('message') if isinstance(found, dict) else None
+        return self.told(found.get('message') if isinstance(found, dict) else None, call)
+
+    @staticmethod
+    def told(found, call):
         if not isinstance(found, dict) or not isinstance(found.get('ok'), bool):
             raise Later(call + ' no answer')
         if found['ok']:
@@ -229,6 +240,9 @@ class Erp:
         code = code if CODE.fullmatch(code) else 'refused'
         if code == 'limit':
             raise Left('limit')
+        if found.get('retry') is False and code == 'program':
+            kind = str(found.get('kind') or '')
+            raise Program(kind if KIND.fullmatch(kind) else 'other')
         if found.get('retry') is False:
             raise Refused(code.replace('_', '-'))
         raise Later(call + ' ' + code)
@@ -342,6 +356,10 @@ class Filter:
             changes = own + self.sent(mail, user, ends, gone) if user else self.arrived(mail, ends, gone)
             self.count('changed' if changes else 'passed')
             return changes + [(b'c', b'')]
+        except Program as error:
+            self.count('refused_program')
+            self.count(f'refused_program_{error}')
+            return self.refuse(PROGRAM, f'program {error}')
         except Refused as error:
             return self.refuse(str(error))
         except Gone:
@@ -368,9 +386,9 @@ class Filter:
         say('passed without a look', word)
         return own + [(b'c', b'')]
 
-    def refuse(self, word):
+    def refuse(self, word, log=None):
         self.count('refused')
-        say('refused', word)
+        say('refused', log or word)
         return [(b'y', b'554 5.7.1 ' + word.encode() + b'\0')]
 
     def tried(self, mail):
@@ -406,16 +424,21 @@ class Filter:
         if mail.missing:
             raise Left(mail.missing)
         take = self.on('take_files') and (mail.size > SMALL or bool(FILES.search(piece(mail, 0, mail.size))))
-        found = self.read(mail, 'files' if take else 'light', {'work': 'arrived', 'files': take}, ends, gone)
+        question = {'work': 'arrived', 'files': take, 'look': self.on('refuse_programs'), 'report': not mail.sender}
+        found = self.read(mail, 'files' if take else 'light', question, ends, gone)
         self.notice(found['links'], mail)
+        look = [dict(row, look=True) for row in found.get('look') or []]
         if found['left']:
+            self.store(mail, look, ends, gone)
             self.count('left_' + found['left'])
             return []
-        if not found['files']:
+        if not found['files'] and not look:
             return []
         files = {row['number']: row for row in found['files']}
         changes = []
-        for number, (link, name) in self.store(mail, found['files'], ends, gone).items():
+        for number, (link, name) in self.store(mail, found['files'] + look, ends, gone).items():
+            if number not in files:
+                continue
             row = files[number]
             line = (f'{row["counted"]} <p><a href="{html.escape(link)}">{html.escape(name)}</a> '
                     f'({size_text(row["size"])})</p>')
@@ -425,7 +448,13 @@ class Filter:
         return changes
 
     def store(self, mail, files, ends, gone):
-        """{part number: (address, name)}; a file the ERP does not take stays in the mail."""
+        """{part number: (address, name)}; a file the ERP does not take stays in the mail. Only looked at is a file with `look`."""
+        found = {}
+        for at in range(0, len(files), FILES_MAX):
+            found.update(self.hand_over(mail, files[at:at + FILES_MAX], ends, gone))
+        return found
+
+    def hand_over(self, mail, files, ends, gone):
         upload, listed = secrets.token_hex(16), []
 
         def ask(call, question):
@@ -437,7 +466,7 @@ class Filter:
                 data = piece(mail, row['at'] + start, min(PART_BYTES, row['size'] - start))
                 ask('mail_arrivals.part', {'number': row['number'], 'start': start, 'data': base64.b64encode(data).decode()})
             listed.append({'number': row['number'], 'name': row['name'] or 'file' + ENDINGS.get(row['kind'], ''),
-                           'size': row['size'], 'sha256': row['sha256']})
+                           'size': row['size'], 'sha256': row['sha256'], **({'look': True} if row.get('look') else {})})
         answer = ask('mail_arrivals.finish', {'files': listed, 'from': mail.sender, 'recipients': mail.recipients,
                                               'message_id': message_id(mail)})
         try:

@@ -173,7 +173,16 @@ def name(part):
         found = str(email.header.make_header(email.header.decode_header(found)))
     except (UnicodeError, LookupError, ValueError, TypeError, binascii.Error, email.errors.MessageError):
         found = ''
-    return re.sub(r'[\x00-\x1f\x7f]+', ' ', found).strip()[:NAME_MAX]
+    return _short(found)
+
+
+def _short(value):
+    """On one line and not too long; the ending stays, because it says what the file is."""
+    value = re.sub(r'[\x00-\x1f\x7f]+', ' ', value).strip()
+    stem, dot, end = value.rpartition('.')
+    if len(value) > NAME_MAX and dot and len(end) <= 20:
+        return stem[:NAME_MAX - 1 - len(end)] + '.' + end
+    return value[:NAME_MAX]
 
 
 def is_file(part):
@@ -277,7 +286,56 @@ def _plain(value):
         value = str(email.header.make_header(email.header.decode_header(value or '')))
     except (UnicodeError, LookupError, ValueError, TypeError, email.errors.MessageError):
         value = str(value or '')
-    return re.sub(r'[\x00-\x1f\x7f]+', ' ', value).strip()[:NAME_MAX]
+    return _short(value)
+
+
+LOOK_MAX = 300          # a mail of more files than this is looked at so far
+_PICTURE = (b'\x89PNG\r\n', b'\xff\xd8\xff', b'GIF8')
+
+
+def _a_picture(name, data):
+    """What it is and says it is: most mails have such ones in their text, and nobody need look at them."""
+    return data.startswith(_PICTURE) and (not name or name.lower().endswith(('.png', '.jpg', '.jpeg', '.gif')))
+
+
+def staying(raw, found, taken):
+    """(number, name, kind, bytes) of the parts that stay in this mail and are neither its text nor a plain picture."""
+    out, numbers = [], {part.number for part in taken}
+    for part in found:
+        if part.kind.startswith('multipart/') or part.number in numbers or (part.kind in ('text/plain', 'text/html') and not is_file(part)):
+            continue
+        try:
+            data = content(raw, part)
+        except Odd:
+            continue
+        if data and not _a_picture(name(part), data):
+            out.append((part.number, name(part), part.kind, data))
+    return out
+
+
+def every_file(raw, report):
+    """The same without a number for a mail that stays whole, signed or odd or with another mail in it, whose files count too. `report`: the
+    mail has no sender, as delivery reports have; what such a report brings back is not looked at, or a colleague would never
+    learn that their mail did not arrive."""
+    out = []
+    try:
+        todo = [(email.message_from_bytes(raw, policy=email.policy.compat32), '')]
+        while todo and len(out) < LOOK_MAX:
+            part, above = todo.pop()
+            kind = part.get_content_type().lower()
+            if part.is_multipart():
+                if not (report and above == 'multipart/report' and kind.startswith('message/')):
+                    todo += [(inner, kind) for inner in reversed(part.get_payload())]
+                continue
+            called = _plain(part.get_filename())
+            if not called and part.get_content_disposition() != 'attachment' and kind in ('text/plain', 'text/html'):
+                continue
+            data = part.get_payload(decode=True) or b''
+            if data and not _a_picture(called, data):
+                out.append((None, called, kind, data))
+    except (UnicodeError, LookupError, ValueError, TypeError, RecursionError):
+        pass
+    return out
 
 
 def _new_type(part):

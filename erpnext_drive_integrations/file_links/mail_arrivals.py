@@ -3,8 +3,9 @@ filter (`integrations/mail/filter/`), signed (`mail_calls.py`).
 
 * `part` and `finish`: the filter hands over a mail's files before the mail is delivered. Each is looked at like a file
   a sender uploads (`incoming.check`): a clean one is kept (`kept_files.keep`) and answered with its address; a program,
-  a file with macros or a locked archive is not taken and stays in the mail, as before. A virus refuses the mail. While
-  the scanner does not answer the sender's server tries again.
+  a file with macros or a locked archive is not taken and stays in the mail, as before. A virus refuses the mail, and so does a
+  program (`incoming.program`) while `mail_refuse_programs` is on. While the scanner does not answer the sender's server tries again.
+  Files that stay in their mail whatever they are, as in a signed mail, come with `look`: only for this question, and are not kept.
 * The mail's record is a File Request in the state `Arrived`: sender, Message-ID and all recipients, no subject and no
   text. Nobody was asked for anything, and none of the steps of a request finds it.
 * `beat`: every half minute the filter says that it is there and gets the switches (File Link Settings). It also tells
@@ -55,6 +56,7 @@ def switches():
     found = {name: bool(values[key]) for name, key in SWITCHES.items()}
     if not _domains():      # without our own domains nobody can tell who is outside
         found.update(refuse_files=False, check_inside_links=False, refuse_files_inside=False)
+    found['refuse_programs'] = found['refuse_programs'] and found['take_files']     # by itself it is no reason to look at mails
     found['inside_mail'] = inside_mail.on(values)
     return found
 
@@ -211,11 +213,16 @@ def _finish(question):
 
 
 def _keep(question, files, paths):
-    clean, left = [], []
+    clean, left, programs, refuse = [], [], [], service.settings()['mail_refuse_programs']
     for row in files:
         path, name = paths[row['number']], incoming.clean_name(row.get('name'))
         if incoming.fingerprint(path) != (row.get('sha256'), row.get('size')):
             raise ValueError('file')
+        kind = incoming.program(path, name) if refuse else None
+        if kind:
+            programs.append((kind, path, row['size']))
+        if kind or row.get('look'):
+            continue
         if row['size'] > incoming.ENTRY_MAX:
             left.append(row['number'])
             continue
@@ -224,12 +231,18 @@ def _keep(question, files, paths):
             return {'ok': False, 'code': 'infected', 'retry': False}
         if found.problem == incoming.NOT_SCANNED:
             return dict(mail_calls.BUSY)
-        if found.problem == 'refused_kind' and service.settings()['mail_refuse_programs']:
-            return {'ok': False, 'code': 'program', 'retry': False}
         if found.problem:
             left.append(row['number'])
         else:
             clean.append((row['number'], path, name, found))
+    for _, path, size in programs:          # a virus has its own answer, and it comes first
+        said = incoming.scan(path)[0] if size <= incoming.ENTRY_MAX else incoming.CLEAN
+        if said == incoming.INFECTED:
+            return {'ok': False, 'code': 'infected', 'retry': False}
+        if said == incoming.NOT_SCANNED:
+            return dict(mail_calls.BUSY)
+    if programs:
+        return {'ok': False, 'code': 'program', 'kind': programs[0][0], 'retry': False}
     answers = [{'number': number, 'address': None} for number in left]
     if clean:
         sender = str(question.get('from') or '').strip().lower()

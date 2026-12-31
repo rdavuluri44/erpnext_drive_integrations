@@ -383,6 +383,27 @@ class TheLateLimitAtTheRelease(unittest.TestCase):
                       text.split('[post_model_sync]', 1)[1].split())
 
 
+class ProgramsByMailAtTheRelease(unittest.TestCase):
+    """Programs are not accepted by email (owner, 31 December 2026): a stored 0, the old default, becomes 1, once."""
+
+    PAGE, FIELD = 'File Link Settings', 'mail_refuse_programs'
+
+    def test_the_old_default_changes_and_nothing_else(self):
+        import contextlib
+        import io
+        from erpnext_drive_integrations.operations.patches import programs_by_mail
+        for stored, after, notes in (({self.FIELD: '0', 'mail_take_files': '0'}, {self.FIELD: 1, 'mail_take_files': '0'}, 2),
+                                     ({self.FIELD: '1'}, {self.FIELD: '1'}, 0), ({}, {}, 0)):
+            with fake_site({self.PAGE: dict(stored)}) as site, contextlib.redirect_stdout(io.StringIO()):
+                programs_by_mail.execute()
+                programs_by_mail.execute()
+                self.assertEqual((site.values.get(self.PAGE, {}), len(site.logged)), (after, notes))
+
+    def test_it_runs_in_the_migrate(self):
+        text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
+        self.assertIn('erpnext_drive_integrations.operations.patches.programs_by_mail', text.split('[post_model_sync]', 1)[1].split())
+
+
 class TheClosingAtNoonAtTheRelease(unittest.TestCase):
     """The HR Head is told at noon (owner, 30 December 2026): a stored 20, the old default, becomes 12; anything else stays."""
 

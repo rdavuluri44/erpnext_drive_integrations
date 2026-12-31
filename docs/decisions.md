@@ -4,6 +4,22 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A mail with a program is not accepted (P17; owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.
+- **What:** an arriving mail with a program or script, also inside a zip, is refused at the door; the recipient does not get it. Office files with macros, RAR and 7z archives, archives with a
+  password and encrypted mails stay in the mail. **It replaces** "programs stay in the mail" and the default 0 of `mail_refuse_programs`; it works while `mail_take_files` is on.
+- **Why at the door:** the sender's own server tells the sender. Alternative: a mail from us; with a forged sender it would go to somebody who sent nothing.
+- **A list of its own** (`PROGRAM_KINDS`), a part of the kinds an upload by link refuses. Alternative: that whole list; it has macros, archives, disk images and web pages too, which are to stay.
+- **Chosen with the build:** scripts such as `.py`, `.js` and `.sh` count by their ending, never by a first line `#!`; the names in a locked zip count; a `.url` counts only when it
+  leads to something else than a web page; disk images (`.dmg`, `.iso`) and `.bin` do not count. A signed mail, one with an invitation and one with another mail attached are looked at too.
+  Alternative: leave those out; then any mail with an invitation beside the program would pass.
+- **A virus has its own answer and goes first.** When the scanner or the ERP does not answer, the sender's server tries again.
+- **What it does not see** stands in the guide under "Known limits".
+- **State:** built, not on the test site yet; tried with the filter's own tests, not on a real mail server.
+- **Where:** guide `docs/guides/files-in-mail.md`; SOP `docs/sop/file-links.md`; `erpnext_drive_integrations/file_links/incoming.py`, `mail_arrivals.py`; `integrations/mail/filter/`; patch
+  `operations/patches/programs_by_mail.py`; tests `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`, `tests/test_file_requests.py`. AI-assisted by Claude Code.
+
 ### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".

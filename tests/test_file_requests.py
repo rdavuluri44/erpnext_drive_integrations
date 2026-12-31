@@ -599,6 +599,45 @@ class Files(unittest.TestCase):
         self.assertEqual(self.check(self.zipped('inner.zip'), 'a.zip').problem, 'locked_archive')
         self.assertEqual(self.check(b'PK\x03\x04broken', 'a.zip').problem, 'locked_archive')
 
+    def program(self, content, name='plan.pdf'):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, 'x')
+            Path(path).write_bytes(content)
+            return incoming.program(path, name)
+
+    def test_programs_are_a_part_of_the_refused_kinds(self):
+        self.assertLess(set(incoming.PROGRAM_KINDS), set(incoming.REFUSED_KINDS))
+        self.assertFalse(set(incoming.PROGRAM_KINDS) & set('docm xlsm xla ppam rar 7z zip iso dmg html svg mdb bin website url'.split()))
+
+    def test_what_is_a_program(self):
+        zipped, exe = self.zipped, b'MZ\x90\0\3'
+        locked = bytearray(zipped('a.pdf', 'setup.exe'))
+        for at in (6, locked.index(b'PK\1\2') + 8, locked.rindex(b'PK\1\2') + 8):
+            locked[at] |= 1         # the mark of a password
+        msi = bytearray(self.office('WordDocument'))
+        msi[1024 + 80:1024 + 96] = bytes.fromhex('84100c0000000000c000000000000046')
+        deep = lambda n: zipped('a.zip', content=deep(n - 1)) if n else zipped('a.pdf', content=exe)  # noqa: E731
+        for name, content, kind in (
+                ('a.exe', b'x', 'exe'), ('a.pdf.BAT', b'x', 'bat'), ('a.exe. ', b'x', 'exe'), ('a.pdf', exe, 'content'), ('a.pdf', b'\x7fELF', 'content'),
+                ('a.lnk', b'x', 'lnk'), ('a.doc', bytes(msi), 'msi'), ('a.doc', zipped('a.doc', content=bytes(msi)), 'msi'),
+                ('a.url', b'[InternetShortcut]\r\nURL=file://10.0.0.1/x.exe', 'url'), ('a.zip', zipped('a.pdf', 'b/run.CMD'), 'cmd'),
+                ('a.zip', zipped('x.rar', 'y.docm', 'z.exe'), 'exe'), ('a.zip', bytes(locked), 'exe'), ('a.zip', zipped('a.pdf', content=exe), 'content'),
+                ('a.zip', zipped('a.zip', content=zipped('b.js')), 'js'), ('a.zip', deep(2), 'content'), ('a.dat', zipped('b.ps1'), 'ps1'),
+                ('a.docx', zipped('word/document.xml', 'setup.exe'), 'exe'), ('a.odt', zipped('mimetype', 'Scripts/x.bat'), 'bat')):
+            self.assertEqual(self.program(content, name), kind, (name, kind))
+        for name, content in (
+                ('a.pdf', b'%PDF-1.7'), ('a.txt', b'#!/bin/sh'), ('a.txt', b'MZ Motors, price list'), ('a.docm', b'x'), ('a.rar', b'Rar!\x1a\x07'),
+                ('a.7z', b"7z\xbc\xaf'\x1c"), ('a.iso', b'x'), ('a.html', b'x'), ('a.svg', b'x'), ('a.bin', b'x'), ('a.mdb', b'x'), ('a.txt', b''),
+                ('a.url', b'[InternetShortcut]\r\nURL=https://example.com/a.exe'), ('a.doc', self.office('WordDocument', 'Macros')),
+                ('a.docx', zipped('[Content_Types].xml', 'word/vbaProject.bin', 'word/embeddings/oleObject1.bin')), ('a.zip', b'PK\3\4broken'),
+                ('a.odt', zipped('mimetype', 'Scripts/python/sums.py')), ('a.zip', zipped('a.pdf', 'b.xlsm')), ('a.zip', deep(3))):
+            self.assertIsNone(self.program(content, name), name)
+
+    def test_a_program_in_a_zip_that_says_less_than_it_holds(self):
+        lying = self.deflated(a=b'MZ\x90\0' + bytes(500)).replace((504).to_bytes(4, 'little'), (3).to_bytes(4, 'little'))
+        self.assertIsNone(self.program(lying, 'a.zip'), 'nobody can unpack it either')
+        self.assertEqual(self.check(lying, 'a.zip').problem, 'locked_archive', 'and it is no file we keep')
+
     def test_the_scanner_s_word_is_needed(self):
         found = self.check(b'a VIRUS here')
         self.assertEqual((found.problem, found.detail), ('infected', 'Test-Virus'))

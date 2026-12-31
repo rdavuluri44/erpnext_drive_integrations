@@ -182,6 +182,68 @@ class Arriving(Case):
         self.assertEqual([len(base64.b64decode(q['data'])) for q in self.erp.calls('mail_arrivals.part')],
                          [4 << 20, 4 << 20, len(big) - (8 << 20)])
 
+    def looked(self, sent, **more):
+        """The answer, and the names the ERP is asked about but not given to keep."""
+        self.erp.asked.clear()
+        said, after, added = self.ask(sent, **more)
+        rows = [row for asked in self.erp.calls('mail_arrivals.finish') for row in asked['files']]
+        return said, added, [row['name'] for row in rows if row.get('look')], [row['name'] for row in rows if not row.get('look')]
+
+    def test_a_program_gets_one_sentence_and_the_log_its_kind(self):
+        sent = raw(mail([('Secret plan.exe', b'MZ', 'application/x-msdownload')]))
+        for kind, counted in (('exe', 'exe'), ('a name.exe', 'other')):
+            self.erp.fail = {'mail_arrivals.finish': mail_filter.Program(kind)} if kind == counted else {}
+            if kind != counted:
+                answer = io.BytesIO(json.dumps({'message': {'ok': False, 'code': 'program', 'kind': kind, 'retry': False}}).encode())
+                with mock.patch('urllib.request.urlopen', lambda *a, **k: contextlib.closing(answer)), \
+                        self.assertRaises(mail_filter.Program) as caught:
+                    mail_filter.Erp({'erp': 'http://erp.example', 'key': 'k'}).good('mail_arrivals.finish', {}, 5)
+                self.assertEqual(str(caught.exception), 'other')
+                continue
+            self.assertEqual(self.ask(sent)[0], "554 5.7.1 Programs can't be sent to us by email.")
+            self.assertEqual((self.filter.counts['refused_program'], self.filter.counts['refused_program_exe']), (1, 1))
+        self.assertIn('refused program exe', self.log.getvalue())
+        self.assertNotIn('Secret', self.log.getvalue())
+
+    def test_the_files_of_a_mail_that_stays_whole_are_looked_at(self):
+        tool = ('tool.exe', b'MZ', 'application/octet-stream')
+        outer = mail()
+        outer.add_attachment(mail([tool]))
+        self.assertEqual(self.looked(raw(outer)), ('pass', {}, ['tool.exe'], []), 'a mail in the mail')
+        invited = raw(mail([('invite.ics', b'BEGIN:VCALENDAR', 'text/calendar'), tool]))
+        self.assertEqual(self.looked(invited), ('pass', {}, ['invite.ics', 'tool.exe'], []))
+        odd = written('multipart/mixed; boundary=q', '--q\r\nContent-Type: application/x-y; name=a.exe\r\n\r\nABC\r\n')
+        self.assertEqual(self.looked(odd)[2], ['a.exe'], 'no end mark')
+        many = raw(mail([(f'{n}.dat', b'x%d' % n, 'application/x-y') for n in range(70)]))
+        self.assertEqual(self.looked(many)[2], [f'{n}.dat' for n in range(70)])
+        self.assertEqual([len(q['files']) for q in self.erp.calls('mail_arrivals.finish')], [60, 10])
+
+    def test_what_a_delivery_report_brings_back_is_not_looked_at(self):
+        back = ('--q\r\nContent-Type: message/rfc822\r\n\r\nSubject: s\r\nContent-Type: application/x-y; name=mine.exe\r\n\r\nABC\r\n'
+                '--q\r\nContent-Type: application/x-y; name=beside.exe\r\n\r\nABC\r\n--q--\r\n')
+        report = written('multipart/report; report-type=delivery-status; boundary=q', back)
+        self.assertEqual(self.looked(report, sender='')[2], ['beside.exe'])
+        self.assertEqual(self.looked(report)[2], ['mine.exe', 'beside.exe'], 'a report has no sender')
+
+    def test_a_program_that_would_stay_beside_the_taken_files_is_looked_at(self):
+        made = mail(page='<p>see <img src="cid:logo1"></p>')
+        made.get_payload()[1].add_related(b'MZ', maintype='image', subtype='png', cid='<logo1>', filename='logo.exe')
+        made.add_attachment(PDF, maintype='application', subtype='pdf', filename='a.pdf')
+        said, added, look, taken = self.looked(raw(made))
+        self.assertEqual((said, len(added), look, taken), ('pass', 2, ['logo.exe'], ['a.pdf']))
+        nameless = written('multipart/mixed; boundary=q', '--q\r\nContent-Type: application/x-msdownload\r\n\r\nMZ\r\n--q--\r\n')
+        self.assertEqual(self.looked(nameless)[2], ['file'])
+
+    def test_a_long_name_keeps_its_ending(self):
+        self.assertTrue(self.looked(raw(mail([('x' * 400 + '.bat', b'x', 'application/x-y')])))[3][0].endswith('x.bat'))
+
+    def test_with_the_switch_off_only_files_to_keep_go_to_the_erp(self):
+        self.erp.switches['refuse_programs'] = False
+        self.filter.beat()
+        outer = mail()
+        outer.add_attachment(mail([('tool.exe', b'MZ', 'application/octet-stream')]))
+        self.assertEqual(self.looked(raw(outer)), ('pass', {}, [], []))
+
     def test_mails_that_must_stay_whole(self):
         part = '--q\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nABC\r\n--q--\r\n'
         inner = mail()
@@ -204,7 +266,8 @@ class Arriving(Case):
             said, after, added = self.ask(sent)
             self.assertEqual((said, added), ('pass', {}), name)
             self.assertEqual(after.split(b'\r\n\r\n', 1)[1], sent.split(b'\r\n\r\n', 1)[1], name)
-        self.assertEqual(self.erp.files, {})
+        rows = [row for asked in self.erp.calls('mail_arrivals.finish') for row in asked['files']]
+        self.assertTrue(rows and all(row.get('look') for row in rows), 'looked at, never given to keep')
 
     def test_the_picture_in_the_text_stays_and_a_file_not_taken_too(self):
         made = mail(page='<p>see <img src="cid:logo1"></p>')

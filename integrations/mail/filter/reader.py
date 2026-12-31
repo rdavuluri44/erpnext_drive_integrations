@@ -69,28 +69,38 @@ class Out:
         return begin
 
 
+def looked_at(found, out):
+    """The files that stay in the mail and are only looked at for a program."""
+    return [{'number': n % mime.PARTS_MAX if number is None else number, 'kind': kind, 'name': name, 'size': len(data),
+             'sha256': hashlib.sha256(data).hexdigest(), 'at': out.put(data)} for n, (number, name, kind, data) in enumerate(found)]
+
+
 def arrived(raw, question, out):
-    """{links, left: why the mail stays whole or None, parts, files}."""
+    """{links, left: why the mail stays whole or None, parts, files, look}."""
+    def whole(links, why):
+        look = question['files'] and question.get('look')
+        return {'links': links, 'left': why, 'look': looked_at(mime.every_file(raw, question.get('report')), out) if look else []}
     try:
         found = mime.parts(raw)
         links = digests(mime.text(raw, part) for part in mime.texts(found))
     except mime.Odd:
-        return {'links': digests([raw.decode('latin-1')]), 'left': 'odd'}
+        return whole(digests([raw.decode('latin-1')]), 'odd')
     if not question['files']:
         return {'links': links, 'left': None, 'files': []}
     if mime.whole(found) or mime.sealed_text(raw):
-        return {'links': links, 'left': 'whole'}
+        return whole(links, 'whole')
     files = []
     try:
         # Everything is read once before the first file is written: a mail that is odd in its last part stays whole.
         wanted = [(part, mime.server_size(raw, part)) for part in mime.files(raw, found) if mime.content(raw, part)]
     except mime.Odd:
-        return {'links': links, 'left': 'odd'}
+        return whole(links, 'odd')
+    look = mime.staying(raw, found, [part for part, _ in wanted]) if question.get('look') else []
     for part, size in wanted:
         data = mime.content(raw, part)
         files.append({'number': part.number, 'kind': part.kind, 'name': mime.name(part), 'counted': size, 'size': len(data),
                       'sha256': hashlib.sha256(data).hexdigest(), 'at': out.put(data)})
-    return {'links': links, 'left': None, 'parts': len(found), 'files': files}
+    return {'links': links, 'left': None, 'parts': len(found), 'files': files, 'look': looked_at(look, out)}
 
 
 def sent(raw, question, out):
