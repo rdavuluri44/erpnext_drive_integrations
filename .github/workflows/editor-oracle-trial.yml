@@ -134,6 +134,11 @@ jobs:
           - {way: today, side: ours, part: own/put/2499/undo own/put/26/undo own/put/25/undo}
           # each formula reads the record under it
           - {way: today, side: ours, part: next/entire/2499/undo next/entire/26/undo}
+          # the workbook of round 3665: a filled-down formula came back wrong there
+          - {way: today, side: ours, part: book/305}
+          # a page that stands still with a word that was not sent yet, as on a computer that goes to sleep
+          - {way: today, side: image, part: stand/60/word stand/130/word}
+          - {way: today, side: ours, part: stand/60/word stand/130/word}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -150,7 +155,22 @@ jobs:
       - run: |
           PY="$RUNNER_TEMP/page/bin/python -u"
           $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/${{ matrix.way }}" start ${{ matrix.side }}
-          $PY integrations/onlyoffice/pace_trial.py "$RUNNER_TEMP/maps/${{ matrix.way }}" ${{ matrix.part }}
+          case "${{ matrix.part }}" in
+            book/*)
+              mkdir "$RUNNER_TEMP/seen"
+              $PY integrations/onlyoffice/oracle_trial.py two "$RUNNER_TEMP/seen/book.jsonl" "$(basename "${{ matrix.part }}")" 1
+              # against itself: it says which rounds were undone and are not as before
+              $PY integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/seen" "$RUNNER_TEMP/seen" | tee "$RUNNER_TEMP/said.txt"
+              grep -q '^RESULT' "$RUNNER_TEMP/said.txt"
+              if grep 'not as before' "$RUNNER_TEMP/said.txt"; then exit 1; fi ;;
+            *) $PY integrations/onlyoffice/pace_trial.py "$RUNNER_TEMP/maps/${{ matrix.way }}" ${{ matrix.part }} ;;
+          esac
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && startsWith(matrix.part, 'book/')
+        with:
+          name: seen-book
+          path: ${{ runner.temp }}/seen
+          retention-days: 5
       - name: What the server noted
         if: always()
         run: |
