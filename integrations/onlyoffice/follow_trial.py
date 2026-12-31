@@ -405,11 +405,14 @@ def gone_view(clearing):
         ask('something was held back', a.hear() > 0, True)
         ask('Default for B', b.seen(), rows)
         ask('Default for A, whose view is gone', a.seen(), rows)
+        ask("the window of Default's filter, for B", b.words('keys'), 'x+ y-' if clearing else 'x+ y+')
         a.type('F2', 'one')
         b.type('F4', 'two')
         a.p.wait_for_timeout(4000)
         ask('both can still write, and each sees it', [x.f.evaluate("()=>['F2','F4'].map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetValue()).join(' ')") for x in (a, b)], ['one two'] * 2)
         ask('saved by the server', saved(), rows)
+        kept = openpyxl.load_workbook(io.BytesIO(FILE['data'])).worksheets[0].tables['Data'].autoFilter.filterColumn
+        ask("Default's filter in the file", [c.filters.filter for c in kept if c.filters], [['x']] if clearing else [])
     return steps
 
 
