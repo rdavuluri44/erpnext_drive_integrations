@@ -227,6 +227,28 @@ frappe.db.sql("update `tabUnsaved Form` set content=%s where name=%s", (other, {
     check('saved before any copy of the new page arrived: the old one is gone', answer.status_code == 200 and a.lost() is None, answer.text[-600:])
     a.keep()
 
+    print('An older computer our sign-in has ended, which never loaded a page again')
+    site('frappe.db.sql("delete from `tabUnsaved Form`")\nout = 1')
+    a.keep()
+    newer = Person(A)
+    said = site(f'''
+import os, tempfile, time
+from erpnext_drive_integrations.portal import sso
+frappe.conf["cloud_sso_enforced"] = 1
+sso.STATE_PATH = os.path.join(tempfile.mkdtemp(), "register.db")
+sso.init_state()
+old, new = {a.http.cookies.get("sid")!r}, {newer.http.cookies.get("sid")!r}
+with sso.registry() as db:
+    for sid, browser in ((old, "older"), (new, "newer")):
+        db.execute("INSERT INTO browsers(id, user, created) VALUES(?, ?, ?)", (browser, {A!r}, int(time.time())))
+        db.execute("INSERT INTO sessions(site, hash, browser, oidc_sid, user, created) VALUES(?, ?, ?, ?, ?, ?)", (frappe.local.site, sso.digest(sid), browser, browser, {A!r}, int(time.time())))
+frappe.session.user, frappe.session.sid = {A!r}, new
+out = [len(service._lost({A!r}, set()))]
+with sso.registry() as db:
+    out.append(sso.end_older_computers(db, {A!r}, "newer"))
+out += [len(service._lost({A!r}, set())), len(frappe.db.sql("select 1 from `tabSessions` where user=%s", ({A!r},)))]''')
+    check('not lost while it stands; lost once it is ended, though Frappe still has its session', said[:3] == [0, ['older'], 1] and said[3] >= 2, said)
+
     print('The end of a copy')
     site('frappe.db.sql("update `tabUnsaved Form` set at=at-7*86400-5")\nout = 1')
     check('after seven days: not asked', a.lost() is None)

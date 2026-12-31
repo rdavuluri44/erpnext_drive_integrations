@@ -579,7 +579,7 @@ def the_page_goes(me):
     print('    the browser ended; its page said goodbye:', len(gone) > before, flush=True)
     me.start()
     # The next sign-in ends the older one, as our own sign-in does with an older computer.
-    site(f'frappe.db.set_value("User", {A!r}, "simultaneous_sessions", 1)\nfrappe.clear_cache(user={A!r})\nout = 1')
+    site(f'frappe.db.set_value("User", {A!r}, "simultaneous_sessions", 1)\nfrappe.db.set_single_value("System Settings", "deny_multiple_sessions", 1)\nfrappe.clear_cache()\nout = 1')
     check('a browser that is ended in order keeps it too', copies() == 1, copies())
     me.sign_in(A)
     frame = me.again(was['name'])
@@ -632,10 +632,9 @@ def one_refused(me):
 
     def refuse(route):
         refused.append(1)
-        me.page.unroute('**/*form_copy.api.keep')
         route.fulfill(status=413, body='too large')
     frame = me.new_order()
-    me.page.route('**/*form_copy.api.keep', refuse)
+    me.page.route(KEEP, refuse, times=1)
     me.touch(frame)
     frame.evaluate(FILL, me.tax)
     me.page.keyboard.press('Shift')
