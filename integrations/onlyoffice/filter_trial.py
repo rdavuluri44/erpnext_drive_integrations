@@ -122,7 +122,7 @@ def book(kind='table', views=None):
 def refused_by_excel(data):
     """What in a saved workbook's sheet views Excel does not take (register OFFICE-27), or an empty text. Tried with Excel LTSC 2021 itself on 31 December 2026:
     a column without a filter and two views of one name on a sheet are refused, also when the names differ only in capitals, and a view with a name over 127 characters; a column twice in one filter opens and is watched for tidiness.
-    A table twice in one view (OFFICE-32) was not tried with Excel: it is watched because no file should have it."""
+    A table twice in one view (OFFICE-32) opens in Excel too: its own cases count the entries."""
     wrong = []
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for part in z.namelist():
@@ -135,8 +135,6 @@ def refused_by_excel(data):
             wrong += [f'{part}: a name of {len(name.encode("utf-16-le")) // 2} characters' for name in names if len(name.encode('utf-16-le')) > 254]
             wrong += [f'{part}: two views named {name}' for name in sorted({n for n in names if names.count(n) > 1})]
             for view in tree.iter('namedSheetView'):
-                tables = [one.get('tableId') for one in view.iter('nsvFilter')]
-                wrong += [f'{part}, {view.get("name")}: table {x} twice in one view' for x in sorted({x for x in tables if tables.count(x) > 1})]
                 for one in view.iter('nsvFilter'):
                     columns = [column.get('colId') for column in one.iter('columnFilter')]
                     wrong += [f'{part}, {view.get("name")}: column {c} twice in one filter' for c in sorted({c for c in columns if columns.count(c) > 1})]
