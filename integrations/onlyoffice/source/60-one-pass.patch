@@ -1,8 +1,48 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index b86da0e..14aeea7 100644
+index b86da0e..2cd8a09 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
-@@ -1343,6 +1343,34 @@
+@@ -1047,12 +1047,24 @@
+ 		/**
+ 		 * Undo the last own step. Called when the server lets us save: the changes of all the others are in, and nobody else can send any
+ 		 */
+-		CCollaborativeEditing.prototype.Undo = function () {
++		CCollaborativeEditing.prototype.Undo = function (opt_closeBox) {
+ 			if (true === this.Get_GlobalLock())
+ 				return;
+ 
+ 			let t = this, history = this.CoHistory, workbook = window["Asc"]["editor"].wbModel;
+ 			let range = history.OwnRanges.length > 0 ? history.OwnRanges[history.OwnRanges.length - 1] : null;
++			// Changed by Unformat, 2026-12-31: many blocks of rows take some seconds. The right to save stays with us, so nothing comes in
++			if (range && !opt_closeBox && AscCommonExcel.isSlowStep(history.Changes.slice(range.Position, range.Position + range.Length))) {
++				this.Set_GlobalLock(true);
++				AscCommonExcel.showSlowStep(function (close) {
++					t.Set_GlobalLock(false);
++					if (AscCommon.CollaborativeEditing === t)
++						t.Undo(close);
++					else
++						close();
++				});
++				return;
++			}
+ 			let change = range && history.Changes[range.Position];
+ 			let snapshot = change && change.oData && change.oData.snapshot;
+ 			// nothing is changed yet: only the opposite changes are worked out
+@@ -1072,6 +1084,13 @@
+ 			let count = history.Changes.length;
+ 			// isNever: this step can not be undone at all, and must not stand in the way of the ones before it
+ 			let finish = function (isGiven, isNever) {
++				try {
++					finishStep(isGiven, isNever);
++				} finally {
++					opt_closeBox && opt_closeBox();
++				}
++			};
++			let finishStep = function (isGiven, isNever) {
+ 				if (AscCommon.CollaborativeEditing !== t)
+ 					return;						// another file by now
+ 				let isLate = t.haveOtherChanges() || count !== history.Changes.length || AscCommon.History.Have_Changes();
+@@ -1343,6 +1362,34 @@
  			return isUpdated && isFinished && !trace.CheckTime() ? result : null;
  		};
  
@@ -53,7 +93,7 @@ index 4ce951e..9c80e5c 100644
  		if (this.ca) {
  			this.wb.dependencyFormulas.startListeningVolatile(this);
 diff --git a/cell/model/History.js b/cell/model/History.js
-index 0179446..7fc2561 100644
+index d576fd7..f651a1e 100644
 --- a/cell/model/History.js
 +++ b/cell/model/History.js
 @@ -583,9 +583,12 @@ CHistory.prototype.Undo = function(Options)
@@ -89,9 +129,9 @@ index 0179446..7fc2561 100644
  CHistory.prototype.UndoRedoPrepare = function (oRedoObjectParam, bUndo, bKeepTurn) {
  	if (this.Is_On() && !bKeepTurn) {
  		oRedoObjectParam.bIsOn = true;
-@@ -731,11 +744,16 @@ CHistory.prototype.Clear_Redo = function()
- CHistory.prototype.RedoExecute = function(Point, oRedoObjectParam)
- {
+@@ -734,11 +747,16 @@ CHistory.prototype.RedoExecute = function(Point, oRedoObjectParam)
+ 	this.workbook.isPlainRedo = true;
+ 	try {
  	// Execute all actions in direct order
 +	// Changed by Unformat, 2026-12-31: several blocks in one step
 +	let shiftRuns = this.private_GetShiftRuns(Point, false);
@@ -103,15 +143,15 @@ index 0179446..7fc2561 100644
 +		shiftRuns.After(Index);
  	}
 +	shiftRuns.End();
- 	AscCommon.CollaborativeEditing.Apply_LinkData();
- };
- CHistory.prototype.UndoRedoEnd = function (Point, oRedoObjectParam, bUndo) {
+ 	} finally {
+ 		this.workbook.isPlainRedo = false;
+ 	}
 diff --git a/cell/model/ShiftRun.js b/cell/model/ShiftRun.js
 new file mode 100644
-index 0000000..cc2763a
+index 0000000..936da45
 --- /dev/null
 +++ b/cell/model/ShiftRun.js
-@@ -0,0 +1,481 @@
+@@ -0,0 +1,533 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -233,6 +273,11 @@ index 0000000..cc2763a
 +	 */
 +	CShiftRun.prototype.Move = function (parsed, from) {
 +		let parent = parsed.parent, isCell = parent instanceof AscCommonExcel.CCellWithFormula;
++		if (parent instanceof window['Asc'].CDataFormula) {
++			// lists and conditions for what is typed: block by block, see Shift and Workbook.followValidations
++			this.done.set(parsed.getListenerId(), null);
++			return true;
++		}
 +		let isKnown = isCell || parent instanceof AscCommonExcel.DefName || parent instanceof AscCommonExcel.ForwardTransformationFormula;
 +		if (!isKnown || parsed.getArrayFormulaRef() || parsed.getDynamicRef())
 +			return false;
@@ -450,7 +495,10 @@ index 0000000..cc2763a
 +			});
 +		}
 +		++this.next;
-+		return this.isScan ? this.graph.shift(this.sheetId, bbox, offset, this.done) : {changed: {}, shiftedShared: {}};
++		if (this.isScan)
++			return this.graph.shift(this.sheetId, bbox, offset, this.done);
++		this.wb.followValidations({type: c_oNotifyType.Shift, sheetId: this.sheetId, bbox: bbox, offset: offset});
++		return {changed: {}, shiftedShared: {}};
 +	};
 +	/**
 +	 * All blocks have moved, or the step ends before
@@ -589,12 +637,56 @@ index 0000000..cc2763a
 +		}
 +	};
 +
++	const SLOW_BLOCKS = 300;	// fewer are over before the editor's box would show
++	const BOX_TIME = 600;		// the box comes up after half a second, and only while the page is not busy
++	/**
++	 * To take back or repeat a step with many blocks takes some seconds: then the editor's own box is shown while it works
++	 * @param {[]} changes - of the step, from the history or as they were sent
++	 * @returns {boolean}
++	 */
++	function isSlowStep(changes) {
++		if (window["NATIVE_EDITOR_ENJINE"])
++			return false;
++		let count = 0;
++		changes.forEach(function (change) {
++			let type = change && (change.oClass ? change.nActionType : change.Type);
++			if (change && AscCommonExcel.g_oUndoRedoWorksheet === (change.oClass || change.Class) &&
++				(AscCH.historyitem_Worksheet_ShiftCellsTop === type || AscCH.historyitem_Worksheet_ShiftCellsBottom === type ||
++				AscCH.historyitem_Worksheet_RemoveRows === type || AscCH.historyitem_Worksheet_AddRows === type))
++				++count;
++		});
++		return count >= SLOW_BLOCKS;
++	}
++	/**
++	 * @param {function} action - gets a function that takes the box away; it must be called on every way out
++	 */
++	function showSlowStep(action) {
++		let api = window["Asc"]["editor"], isOpen = true;
++		let close = function () {
++			if (isOpen) {
++				isOpen = false;
++				api.sync_EndAction(Asc.c_oAscAsyncActionType.BlockInteraction, Asc.c_oAscAsyncAction.SlowOperation);
++			}
++		};
++		api.sync_StartAction(Asc.c_oAscAsyncActionType.BlockInteraction, Asc.c_oAscAsyncAction.SlowOperation);
++		setTimeout(function () {
++			try {
++				action(close);
++			} catch (e) {
++				close();
++				throw e;
++			}
++		}, BOX_TIME);
++	}
++
 +	window['AscCommonExcel'] = window['AscCommonExcel'] || {};
++	window['AscCommonExcel'].isSlowStep = isSlowStep;
++	window['AscCommonExcel'].showSlowStep = showSlowStep;
 +	window['AscCommonExcel'].CShiftRun = CShiftRun;
 +	window['AscCommonExcel'].CShiftRuns = CShiftRuns;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 54e40d7..45f5a43 100644
+index 6d54da1..84aa96e 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -649,6 +649,7 @@
@@ -661,8 +753,8 @@ index 54e40d7..45f5a43 100644
 +		_shiftMoveDelete: function(notifyType, sheetId, bbox, offset, sheetIdTo, isTableCreated, opt_done) {
  			var listeners = {};
  			var res = {changed: listeners, shiftedShared: {}};
- 			var sheetContainer = this.sheetListeners[sheetId];
-@@ -2392,6 +2422,14 @@
+ 			// Changed by Unformat, 2026-12-31: the formulas of lists and conditions, for all of their cells
+@@ -2394,6 +2424,14 @@
  				var notifyData = {
  					type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, shiftedShared: res.shiftedShared, isTableCreated: isTableCreated
  				};
@@ -677,7 +769,7 @@ index 54e40d7..45f5a43 100644
  				for (var listenerId in listeners) {
  					listeners[listenerId].notify(notifyData);
  				}
-@@ -4891,6 +4929,11 @@
+@@ -4893,6 +4931,11 @@
  				}
  			}
  			//apply useful theirs changes
@@ -689,7 +781,7 @@ index 54e40d7..45f5a43 100644
  			for (i = 0; i < changes.length; ++i) {
  				// Changed by Unformat, 2026-12-31: an undo has only so much time
  				if (opt_until && Date.now() > opt_until) {
-@@ -4898,8 +4941,11 @@
+@@ -4900,8 +4943,11 @@
  					break;
  				}
  				elem = changes[i];
@@ -701,7 +793,7 @@ index 54e40d7..45f5a43 100644
  			//assemble
  			for (i = 0; i < formulas.length; ++i) {
  				ftFormula = formulas[i];
-@@ -5049,9 +5095,15 @@
+@@ -5067,9 +5113,15 @@
  			var changesMine = [].concat.apply([], oThis.aCollaborativeActions);
  			oThis._forwardTransformation(oThis.snapshot, changesMine, aUndoRedoElems);
  			oThis.cleanCollaborativeFilterObj();
@@ -717,7 +809,7 @@ index 54e40d7..45f5a43 100644
  				if ((null != item.oClass || (item.oData && typeof item.oData.sChangedObjectId === "string")) && null != item.nActionType) {
  					if (window["NATIVE_EDITOR_ENJINE"] === true && window["native"]["CheckNextChange"]) {
  						if (!window["native"]["CheckNextChange"]())
-@@ -5077,7 +5129,9 @@
+@@ -5095,7 +5147,9 @@
  
  					}
  				}
@@ -727,7 +819,7 @@ index 54e40d7..45f5a43 100644
  			AscFonts.IsCheckSymbols = false;
  
  			var oFontMap = this._generateFontMap();
-@@ -8503,10 +8557,33 @@
+@@ -8521,10 +8575,33 @@
  	};
  	Worksheet.prototype.removeRows=function(start, stop, bExcludeHiddenRows){
  		var removeRowsArr = bExcludeHiddenRows ? this._getNoHiddenRowsArr(start, stop) : [{start: start, stop: stop}];
@@ -764,7 +856,7 @@ index 54e40d7..45f5a43 100644
  	};
  	Worksheet.prototype._getNoHiddenRowsArr=function(start, stop){
  		var res = [];
-@@ -11117,6 +11194,12 @@
+@@ -11135,6 +11212,12 @@
  		return res;
  	};
  	Worksheet.prototype.renameDependencyNodes = function(offset, oBBox){
@@ -777,7 +869,7 @@ index 54e40d7..45f5a43 100644
  		return this.workbook.dependencyFormulas.shift(this.Id, oBBox, offset);
  	};
  	Worksheet.prototype.getAllCol = function(){
-@@ -27817,6 +27900,7 @@
+@@ -27835,6 +27918,7 @@
  	window['AscCommonExcel'].checkFormulaContainCell = checkFormulaContainCell;
  	window['AscCommonExcel'].Range = Range;
  	window['AscCommonExcel'].DefName = DefName;
@@ -785,6 +877,49 @@ index 54e40d7..45f5a43 100644
  	window['AscCommonExcel'].DependencyGraph = DependencyGraph;
  	window['AscCommonExcel'].HiddenManager = HiddenManager;
  	window['AscCommonExcel'].CCellWithFormula = CCellWithFormula;
+diff --git a/cell/view/WorkbookView.js b/cell/view/WorkbookView.js
+index a98f487..64aa2f9 100644
+--- a/cell/view/WorkbookView.js
++++ b/cell/view/WorkbookView.js
+@@ -3697,6 +3697,9 @@
+ 	  {
+ 		  if (this.History.Can_Undo())
+ 		  {
++			  // Changed by Unformat, 2026-12-31: many blocks of rows take some seconds
++			  if (this._showSlowStep(this.History.Points[this.History.Index], function () {this.undo(Options);}))
++				  return;
+ 			  this.Api.sendEvent("asc_onBeforeUndoRedo");
+ 			  var oFormulaLocaleInfo = AscCommonExcel.oFormulaLocaleInfo;
+ 			  oFormulaLocaleInfo.Parse = false;
+@@ -3722,7 +3725,28 @@
+ 
+   };
+ 
++  // Changed by Unformat, 2026-12-31
++  /** @returns {boolean} false: it is short, or the box is there already: go on at once */
++  WorkbookView.prototype._showSlowStep = function (point, action) {
++	  if (this.isSlowStep || !point || this.getCellEditMode() || this.Api.isEditVisibleAreaOleEditor || this.Api.isLongAction() || !AscCommonExcel.isSlowStep(point.Items))
++		  return false;
++	  let t = this;
++	  AscCommonExcel.showSlowStep(function (close) {
++		  t.isSlowStep = true;
++		  try {
++			  action.call(t);
++		  } finally {
++			  t.isSlowStep = false;
++			  close();
++		  }
++		  t.restoreFocus();
++	  });
++	  return true;
++  };
++
+   WorkbookView.prototype.redo = function() {
++	  if (this._showSlowStep(this.History.Can_Redo() ? this.History.Points[this.History.Index + 1] : null, this.redo))
++		  return;
+ 	  this.Api.sendEvent("asc_onBeforeUndoRedo");
+ 	  if (this.Api.isEditVisibleAreaOleEditor) {
+ 		  const oOleSize = this.getOleSize();
 diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
 index f482ef3..127b583 100644
 --- a/cell/view/WorksheetView.js

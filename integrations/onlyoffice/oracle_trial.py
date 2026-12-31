@@ -120,6 +120,11 @@ def book(number):
             v = DataValidation(type='list', formula1='$%s$%d:$%s$%d' % (letter(left + 1), top + 1, letter(left + 1), last))
             v.add(f'{letter(left + 2)}{top + 1}:{letter(left + 2)}{last}')
             s.add_data_validation(v)
+            # a list beside the table for each record, and one fixed list of a few cells
+            for c, what in ((right + 7, f'${no.split(":")[0]}'), (right + 8, f'${letter(left)}${top + 1}:${letter(left)}${min(top + 8, last)}')):
+                v = DataValidation(type='list', formula1=what)
+                v.add(f'{letter(c)}{top + 1}:{letter(c)}{last}')
+                s.add_data_validation(v)
         if 'merge' in p['extra']:
             s.merge_cells(f'{letter(left)}{last + 6}:{letter(left + 1)}{last + 7}')
         if 'chart' in p['extra']:
