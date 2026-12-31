@@ -1,5 +1,5 @@
-# Undo with two made-up people in one made-up workbook, in the editor we pin (P61). File host and browser stand on the runner itself.
-# Nothing private, no server of ours.
+# Undo with two made-up people in one made-up workbook (P61): in the editor we pin as it is, and with its spreadsheet script built from
+# ONLYOFFICE's public source and our repairs. File host and browser stand on the runner itself. Nothing private, no server of ours.
 name: Editor undo trial
 on:
   push:
@@ -7,35 +7,75 @@ on:
     paths: ['integrations/onlyoffice/undo_trial.py', 'integrations/onlyoffice/source/**', '.github/workflows/editor-undo-trial.yml']
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: The spreadsheet script from the source at the tag, with the repairs
+        run: |
+          git clone -q --depth 1 --branch v10.0.0.169 https://github.com/ONLYOFFICE/sdkjs.git "$RUNNER_TEMP/sdkjs"
+          [[ "$(git -C "$RUNNER_TEMP/sdkjs" rev-parse HEAD)" == 3679e0375a* ]]
+          mkdir "$RUNNER_TEMP/tool"; cd "$RUNNER_TEMP/tool"; npm init -y > /dev/null
+          npm install --silent --ignore-scripts google-closure-compiler-java@20240317.0.0
+          export COMPILER_JAR="$PWD/node_modules/google-closure-compiler-java/compiler.jar"
+          cd "$GITHUB_WORKSPACE"
+          time python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" integrations/onlyoffice/source/*.patch
+          ls -l "$RUNNER_TEMP/built"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: cell-built
+          path: ${{ runner.temp }}/built
+          retention-days: 5
   trial:
+    needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        part: [cases, '1']
+        way: [built]
+        part: [cases, '1', '2']
+        include:
+          - way: image
+            part: cases
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: The built files
+        if: matrix.way == 'built'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n cell-built -D "$RUNNER_TEMP/built"
       - name: A browser, and a library that writes the made-up workbook
         run: |
           python3 -m venv "$RUNNER_TEMP/page"
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
-      - name: The editor we pin, untouched
+      - name: The editor we pin
+        env:
+          WAY: ${{ matrix.way }}
         run: |
           IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
-          docker run -d --name editor -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true "$IMAGE"
+          mkdir -p "$RUNNER_TEMP/built"
+          START="python3 /opt/cloud/build_cell.py put /opt/built || exit 9"; [ "$WAY" = built ] || START=true
+          docker run -d --name editor -p 8080:80 --add-host files:host-gateway -e JWT_ENABLED=false -e ALLOW_PRIVATE_IP_ADDRESS=true --entrypoint /bin/sh \
+            -v "$PWD/integrations/onlyoffice/source/build_cell.py:/opt/cloud/build_cell.py:ro" -v "$RUNNER_TEMP/built:/opt/built:ro" \
+            "$IMAGE" -c "$START; exec /app/ds/run-document-server.sh"
           LOG=/var/log/onlyoffice/documentserver/docservice/out.log
           for i in $(seq 100); do [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
           for i in $(seq 75); do [ "$(docker exec editor grep -c 'server listening' $LOG)" -ge 2 ] && break; sleep 4; done
-          sleep 10
+          sleep 10; docker exec editor ls -l /var/www/onlyoffice/documentserver/sdkjs/cell
       - name: The trial
         env:
           PART: ${{ matrix.part }}
@@ -44,4 +84,4 @@ jobs:
           "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/undo_trial.py "$@"
       - name: What the server noted
         if: always()
-        run: docker exec editor grep -A3 -E 'changesError|ERROR' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-300 | tail -30 || true
+        run: docker exec editor grep -A3 -E 'changesError|undoOwnStep|ERROR' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true

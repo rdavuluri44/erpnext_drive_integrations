@@ -83,7 +83,7 @@ for(let c=0;c<cols;c++)l.push(String(s.GetRange(String.fromCharCode(65+c)+(r+1))
 class Person:
     def __init__(self, who):
         self.who, self.errors = who, []
-        self.p = browser.new_context(viewport={'width': 1500, 'height': 1000}, permissions=['clipboard-read', 'clipboard-write']).new_page()
+        self.p = browser.new_context(viewport={'width': 1500, 'height': 1400}, permissions=['clipboard-read', 'clipboard-write']).new_page()
         self.p.on('pageerror', lambda e: self.errors.append(str(e)[:200]))
         self.p.goto('http://localhost:9000/' + who)
         self.p.wait_for_function('window.ready', timeout=120000)
@@ -118,11 +118,12 @@ class Person:
 
     def keys(self, where, key, sheet=0):
         self.go(where, sheet)
+        self.js('()=>{Asc.editor.asc_enableKeyEvents(true)}')      # clipboard keys count only while the sheet has the focus
         self.p.keyboard.press(key)
-        self.p.wait_for_timeout(250)
+        self.p.wait_for_timeout(400)
 
     def drag(self, where, to, sheet=0):
-        """The selection pulled by its left border to another place with Ctrl: a copy."""
+        """The selection pulled by its upper border to another place with Ctrl: a copy."""
         spot = '()=>{const c=Asc.editor.asc_getActiveCellCoord();return [c.asc_getX(),c.asc_getY(),c.asc_getWidth(),c.asc_getHeight()]}'
         self.go(to, sheet)
         end = self.js(spot)
@@ -131,13 +132,13 @@ class Person:
         box = self.f.locator('#editor_sdk').bounding_box()
 
         def at(c):
-            return box['x'] + c[0], box['y'] + c[1] + c[3] / 2
+            return box['x'] + c[0] + c[2] / 3, box['y'] + c[1]
         self.p.mouse.move(*at(start))
         self.p.wait_for_timeout(200)
         self.p.keyboard.down('Control')
         self.p.mouse.down()
-        self.p.mouse.move(at(end)[0] + 8, at(end)[1] - 6, steps=8)
-        self.p.mouse.move(at(end)[0] + 6, at(end)[1], steps=3)
+        self.p.mouse.move(at(end)[0], at(end)[1] + 4, steps=8)
+        self.p.mouse.move(at(end)[0], at(end)[1] + 9, steps=3)
         self.p.wait_for_timeout(200)
         self.p.mouse.up()
         self.p.keyboard.up('Control')
