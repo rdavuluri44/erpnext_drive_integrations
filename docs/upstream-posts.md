@@ -48,6 +48,7 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4060](https://github.com/ONLYOFFICE/DocumentServer/issues/4060) | OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, other versions not tried |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#3815](https://github.com/ONLYOFFICE/DocumentServer/issues/3815) | By another reporter, not our post, watched only: a text document never loads after "Cannot read properties of undefined (reading 'extend')" in TextareaField.js, one of the files we repair (OFFICE-37) | P61 | waiting | 2026-12-31: open since 27 September 2026; watched from today |
 | 2026-12-31 | [ONLYOFFICE/web-apps#3228](https://github.com/ONLYOFFICE/web-apps/pull/3228) | By another author, not our post, watched only: names the missing parts in five of ONLYOFFICE's files. When a release has it, our copies of those files go (OFFICE-37) | P61 | waiting | 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4070](https://github.com/ONLYOFFICE/DocumentServer/issues/4070) | A list whose headings are dates or formatted numbers is made a table, and the headings become bare numbers: Jan-26 becomes 46023 (no correction of ours yet) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written |
 
 ## Log
 
@@ -295,3 +296,9 @@ Register: OFFICE-37.
 Register: OFFICE-37.
 
 - 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named
+
+### ONLYOFFICE/DocumentServer#4070: A list whose headings are dates or formatted numbers is made a table, and the headings become bare numbers: Jan-26 becomes 46023 (no correction of ours yet)
+
+Register: OFFICE-39.
+
+- 2027-01-01: posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written

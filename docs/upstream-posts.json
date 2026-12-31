@@ -995,6 +995,29 @@
           "result": "posted; seen on 10.0.0 build 169, newer test builds not tried; Excel 2021 refused each of the saved files in which they differ"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-table-headings-dates",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4070",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "A list whose headings are dates or formatted numbers is made a table, and the headings become bare numbers: Jan-26 becomes 46023 (no correction of ours yet)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-39"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T18:53:47Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written"
+        }
+      ]
     }
   ]
 }
