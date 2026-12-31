@@ -3991,12 +3991,16 @@ on the pinned image 26 November 2026).
   The second one's locks stay with it until its next save, but allow it nothing: a second try before that asks again (`isLockedByMe`). For that moment the first one can be refused on the same cells too, and when the
   lock of a drawing goes back, the second one may briefly not see the first one's mark on it; its next request is still refused.
 - **The last check, before anything is sent** (`CUndoTrace.CheckCopy`): all changes of the undo are done on a copy of the areas that stand on cells (merged cells, links, coloured rules), with the editor's own
-  code for moving them. What the undo puts back has to stand exactly where it is expected, a change has to find what it changes, no two merged areas may lie on each other or on a table, and an area made
-  since may not grow. Otherwise the undo is refused, so a case nobody has thought of ends with a refusal. It refuses, for example, when a colleague has unmerged the cells since, or has deleted the row that was the
+  code for moving them. What the undo puts back has to stand exactly where it is expected, a change has to find what it changes, a merged area or a link that the undo puts there or
+  changes may not lie on another one of its kind, such a merged area not on a table, and an area made since may not grow. Areas that the undo doesn't touch are not compared with each other: a file that came in with two
+  of them on the same cells stays as it is and can still be undone in. Otherwise the undo is refused, so a case nobody has thought of ends with a refusal. It refuses, for example, when a colleague has unmerged the cells since, or has deleted the row that was the
   edge of a rule beside mine. Two undos in a row on one merged area left two areas on top of each other in a version that was never released; found in review. Lists have their own check (OFFICE-30).
+  - Refused although it could come back, and safe: a row in the middle of a coloured rule deleted, and a colleague has deleted the rule or made it smaller since; a row of a merged area deleted, then the rest of it cut
+    away, and both taken back one after the other (the second is refused).
   - On the copy: merged cells, links and coloured rules, each with its place; tables only as places that merged cells may not touch.
   - Not on the copy, each with its own check where its change is made: drop-down lists (the state noted before the step, OFFICE-30), notes, names, formulas, filters, tables, and pictures, shapes and charts.
-  - **Tests:** `model_trial/several.js` does several undos in a row with a colleague in between, on two sheets. After each undo it compares, on both people's pages and for one who opens the file later: values, merged cells,
+  - **Tests:** `model_trial/several.js` does several undos in a row with a colleague in between, on two sheets, also of cells cut within a sheet and to the other one. What a
+    colleague typed into cells that had been cut there goes back with those cells. After each undo it compares, on both people's pages and for one who opens the file later: values, merged cells,
     links, coloured rules, notes, sums (also those that look at the other sheet) and names. The notes move with the editor's own code there. Not compared in it: lists (`lists.js`), filters, tables and drawings (the trials in
     the browser: `undo_trial.py`, `lock_trial.py`).
 - **A drop-down list (validation) that only went along with rows or columns** goes back with them, with its source: exactly as noted before the step, or the undo is refused (OFFICE-30). One of several ranges deleted whole is taken out of the list's cells also when the others stand still
