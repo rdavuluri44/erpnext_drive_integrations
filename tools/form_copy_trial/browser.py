@@ -280,8 +280,8 @@ def lose_and_come_back(me):
           items[0]['rate'] == 90 and items[1]['rate'] == 37 and values['total_taxes_and_charges'] and values['discount_amount'], before)
     me.shot('typed')
     # Prices change meanwhile: a form filled anew by its own scripts would show them.
-    site('frappe.db.sql("update `tabItem Price` set price_list_rate=price_list_rate*2")\nfrappe.db.set_value("Pricing Rule", {"title": "Cement ten percent"}, "discount_percentage", 50)\n'
-         'frappe.clear_cache()\nout = 1')
+    site('frappe.db.sql("update `tabItem Price` set price_list_rate=price_list_rate*2")\nout = 1')
+    price_rule(50)
     me.ended()
     check('nothing is stored as an order', orders() == 0, orders())
 
@@ -306,12 +306,37 @@ def lose_and_come_back(me):
     check('the form as it was left: rows, prices, discount, taxes and sums', *same(before, after))
     check('still unsaved', after['unsaved'] and after['local'] and orders() == 0, after)
     check('one copy, its own again', copies() == 1, copies())
+    price_rule(10)      # ERPNext reads its price rules again at every save; what that does to a form that was never lost: price_rule_at_a_save
     frame.evaluate('() => { cur_frm.save(); }')
     me.form(STORED)
     stored = site('out = frappe.db.sql("select name, net_total, grand_total, docstatus from `tabPurchase Order`", as_dict=True)')
     check('saved once, with the same sums', len(stored) == 1 and abs(stored[0]['grand_total'] - values['grand_total']) < 0.01 and stored[0]['docstatus'] == 0, (stored, values))
     check('the copy is gone', until(lambda: copies() == 0, 10), copies())
     return stored[0]['name']
+
+
+def price_rule(percent):
+    site(f'frappe.db.set_value("Pricing Rule", {{"title": "Cement ten percent"}}, "discount_percentage", {percent})\nfrappe.clear_cache()\nout = 1')
+
+
+def price_rule_at_a_save(me):
+    print('A price rule that changes before the save: a form that was never lost, and one that was', flush=True)
+    site('frappe.db.sql("update `tabItem Price` set price_list_rate=price_list_rate/2")\nout = 1')
+    sums = []
+    for lost in (False, True):
+        frame = me.new_order()
+        was = me.type_order(frame)
+        price_rule(50)
+        if lost:
+            me.ended()
+            me.sign_in(A)
+            frame = me.again(was['name'])
+        frame.evaluate('() => { cur_frm.save(); }')
+        frame = me.form(STORED)
+        sums.append((was['values']['grand_total'], site(f'out = frappe.db.get_value("Purchase Order", {frame.evaluate("() => cur_frm.docname")!r}, "grand_total")')))
+        price_rule(10)
+    print('    typed, saved:', sums, flush=True)
+    check('ERPNext treats both the same', sums[0] == sums[1], sums)
 
 
 def saved_orders(me, name):
@@ -331,7 +356,6 @@ def saved_orders(me, name):
         me.sign_in(A)
         return was
 
-    me.sign_in(A)
     was = change_and_lose('changed once')
     frame = me.again(name)
     check('the changes are back', *same(was, frame.evaluate(SEEN)))
@@ -445,7 +469,7 @@ def main():
         me = Person(browser, tax)
         try:
             saved_orders(me, lose_and_come_back(me))
-            for part in (answer_lost, file_in_a_field, given_up, two_and_large):
+            for part in (price_rule_at_a_save, answer_lost, file_in_a_field, given_up, two_and_large):
                 part(me)
         except Error as error:
             me.shot('stopped')
