@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Does moving what points at deleted rows once give the same as moving it block by block (P61, OFFICE-23)? Made-up workbooks, on GitHub only.
 
-    oracle_trial.py run OUT FIRST BOOKS     the editor that is started now; writes down everything that is seen after each step
+    oracle_trial.py run OUT FIRST BOOKS     one person
+    oracle_trial.py two OUT FIRST BOOKS     two people: what both see after the step and after A's own Undo, and what A's page sent; the editor that is started now; writes down everything that is seen after each step
     oracle_trial.py compare ONE OTHER       the same steps on two builds: every difference, and how many rounds were alike
 
 A book has 12 sheets, each with a filtered table and random formulas around it; every sheet is one round: delete, Undo, Redo, and for half of
@@ -158,6 +159,64 @@ def in_file(data):
     return said
 
 
+class Teller(t.Person):
+    """Notes the changes that this page sends."""
+    def line(self, page):
+        server = page.connect_to_server()
+        self.told = getattr(self, 'told', [])
+        server.on_message(lambda m: page.send(m))
+
+        def said(m):
+            if isinstance(m, str) and '"saveChanges"' in m:
+                try:
+                    self.told.extend(json.loads(json.loads(m[m.index('['):])[1]['changes']))
+                except Exception as e:
+                    self.told.append('not read: ' + str(e)[:100])
+            server.send(m)
+        page.on_message(said)
+
+
+def two(out, first, books):
+    with open(out, 'w', encoding='utf-8') as f:
+        for number in range(first, first + books):
+            plans, began = book(number), time.time()
+            a, b = Teller('A'), Teller('B')
+            for n, p in enumerate(plans):
+                for x in (b, a):
+                    x.p.bring_to_front()
+                    x.f.evaluate('(n)=>{Asc.editor.asc_showWorksheet(n)}', n)
+                    x.p.wait_for_timeout(200)
+                area = f"{letter(p['left'])}{p['chosen'][0]}:{letter(p['left'])}{p['chosen'][1]}"
+                a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", area)
+                do = {'row': "()=>{Asc.editor.asc_deleteCellsInTable('%s',Asc.c_oAscDeleteOptions.DeleteRows)}" % p['table'], 'entire': t.ENTIRE, 'up': t.UP}[p['command']]
+                for what, code in (('before', None), ('step', do), ('Undo', '()=>{Asc.editor.asc_Undo()}')):
+                    a.told.clear()
+                    if code:
+                        a.f.evaluate(code)
+                        a.p.wait_for_timeout(1500)
+                    ask = [[p['name'], 'Far'], ROWS, COLUMNS]
+                    for _ in range(12):
+                        has, sees = a.f.evaluate(SEEN, ask), b.f.evaluate(SEEN, ask)
+                        if has == sees:
+                            break
+                        a.p.wait_for_timeout(500)
+                    for who, seen in (('A', has), ('B', sees), ('sent', a.told[:])):
+                        f.write(json.dumps({'key': number * SHEETS + n, 'what': what + ', ' + who, 'command': p['command'], 'inside': p['inside'], 'extra': p['extra'], 'alike': has == sees, 'seen': seen}, sort_keys=True) + '\n')
+                    f.flush()
+            version = t.FILE['version']
+            a.p.wait_for_timeout(3000)
+            a.close()
+            b.close()
+            for c in t.browser.contexts:
+                c.close()
+            for _ in range(90):
+                if t.FILE['version'] != version:
+                    break
+                time.sleep(1)
+            f.write(json.dumps({'key': 'book %d' % number, 'what': 'file', 'seen': in_file(t.FILE['data']) if t.FILE['version'] != version else 'not saved'}, sort_keys=True) + '\n')
+            print('book %d: done in %.0f s' % (number, time.time() - began), flush=True)
+
+
 def run(out, first, books):
     with open(out, 'w', encoding='utf-8') as f:
         def note(**what):
@@ -214,7 +273,7 @@ def compare(one, other):
     for key in sorted(a.keys() | b.keys(), key=lambda k: (len(k[0]), k)):
         x, y = a.get(key), b.get(key)
         rounds.add(key[0])
-        if key[1] == 'step' and x and a.get((key[0], 'before'), {}).get('seen') != x['seen']:
+        if key[1] in ('step', 'step, B') and x and a.get((key[0], key[1].replace('step', 'before')), {}).get('seen') != x['seen']:
             moved += 1
         if x and y and x['seen'] == y['seen']:
             continue
@@ -231,6 +290,9 @@ def compare(one, other):
         else:
             print('   today %s | new %s' % (str(x and x['seen'])[:300], str(y and y['seen'])[:300]))
     errors = [x for x in b.values() if 'error' in x['what']]
+    for way, said in (('today', a), ('new', b)):
+        apart = sorted(k for k, x in said.items() if x.get('alike') is False and k[1].endswith(', B'))
+        print('%s: A and B do not see the same after %d steps: %s' % (way, len(apart), apart[:20]))
     print('RESULT %d rounds and files, %d steps that changed something, %d not alike, %d errors on the new build' % (len(rounds), moved, len(wrong), len(errors)))
     for kind, n in kinds.most_common(20):
         print('   ', n, kind)
@@ -244,4 +306,4 @@ if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), t.Host).serve_forever, daemon=True).start()
     with sync_playwright() as play:
         t.browser = play.chromium.launch()
-        run(sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))
+        {'run': run, 'two': two}[sys.argv[1]](sys.argv[2], int(sys.argv[3]), int(sys.argv[4]))

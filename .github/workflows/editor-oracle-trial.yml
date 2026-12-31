@@ -8,7 +8,7 @@ permissions:
   contents: read
   actions: read
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: ${{ github.workflow }}-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   build:
@@ -53,7 +53,8 @@ jobs:
       fail-fast: false
       matrix:
         way: [today, new]
-        first: [0, 100, 200]
+        what: [run, two]
+        first: [300, 400]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -71,11 +72,11 @@ jobs:
           PY="$RUNNER_TEMP/page/bin/python -u"
           $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/${{ matrix.way }}" start ours
           mkdir "$RUNNER_TEMP/seen"
-          $PY integrations/onlyoffice/oracle_trial.py run "$RUNNER_TEMP/seen/${{ matrix.first }}.jsonl" ${{ matrix.first }} 25
+          $PY integrations/onlyoffice/oracle_trial.py ${{ matrix.what }} "$RUNNER_TEMP/seen/${{ matrix.first }}.jsonl" ${{ matrix.first }} 25
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: seen-${{ matrix.way }}-${{ matrix.first }}
+          name: seen-${{ matrix.what }}-${{ matrix.way }}-${{ matrix.first }}
           path: ${{ runner.temp }}/seen
           retention-days: 5
 
@@ -84,6 +85,10 @@ jobs:
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [run, two]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,7 +96,7 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for way in today new; do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p "seen-$way-*" -D "$RUNNER_TEMP/$way"; done
+          for way in today new; do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -p "seen-${{ matrix.what }}-$way-*" -D "$RUNNER_TEMP/$way"; done
           python3 -m venv "$RUNNER_TEMP/page"
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt

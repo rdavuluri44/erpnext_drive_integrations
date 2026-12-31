@@ -108,10 +108,10 @@ index 6c55304..aff06f9 100644
  CHistory.prototype.UndoRedoEnd = function (Point, oRedoObjectParam, bUndo) {
 diff --git a/cell/model/ShiftRun.js b/cell/model/ShiftRun.js
 new file mode 100644
-index 0000000..8f512a4
+index 0000000..615d57e
 --- /dev/null
 +++ b/cell/model/ShiftRun.js
-@@ -0,0 +1,473 @@
+@@ -0,0 +1,475 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -435,6 +435,8 @@ index 0000000..8f512a4
 +			this.Stop();
 +			return null;
 +		}
++		// formulas that were put back since the last block are only marked until now; this notes their references, see AddFresh
++		this.graph.buildDependency();
 +		let t = this, fresh = this.fresh;
 +		this.fresh = [];
 +		if (fresh.length > 0) {

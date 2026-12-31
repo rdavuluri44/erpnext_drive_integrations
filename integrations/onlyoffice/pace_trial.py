@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Where does the time go when many separate table rows are deleted at once (P61, OFFICE-23)? Made-up workbooks, a throwaway editor on this machine.
 
-    pace_trial.py MAPS KIND/COMMAND/BLOCKS[/profile|/undo|/alone] ...     MAPS: the folder with the source maps of the build, or -
+    pace_trial.py MAPS KIND/COMMAND/BLOCKS[/profile|/undo|/alone[/profile]] ...     MAPS: the folder with the source maps of the build, or -
         KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none),
         inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row or entire
         undo: with two people, then A takes it back; alone: one person, the step, Undo, Redo
@@ -143,7 +143,7 @@ def one(kind, command, blocks, maps, look):
         c.close()
 
 
-def back(kind, command, blocks, two):
+def back(kind, command, blocks, two, maps=None):
     """The step, Undo, and alone Redo: how long is each person's page busy with each, and are all records there again?"""
     book(kind)
     a = t.Person('A')
@@ -157,6 +157,11 @@ def back(kind, command, blocks, two):
     was, last = [0] * len(people), f"()=>Asc.editor.getJsApi().GetActiveSheet().GetRange('A{5002 - blocks}').GetValue()"
     for what, code, empty in (('the step', {'row': t.DELETE, 'entire': t.ENTIRE}[command], True), ('Undo', '()=>{Asc.editor.asc_Undo()}', False),
                               ('Redo', '()=>{Asc.editor.asc_Redo()}', True))[:2 if two else 3]:
+        if maps:
+            tool = a.p.context.new_cdp_session(a.p)
+            tool.send('Profiler.enable')
+            tool.send('Profiler.setSamplingInterval', {'interval': 1000})
+            tool.send('Profiler.start')
         began, has = time.time(), []
         a.f.evaluate(code)
         for x in people:
@@ -171,6 +176,8 @@ def back(kind, command, blocks, two):
         print('PACE %s, %s, %d blocks, %s: %s: busy %s s; shown after %s s' % (kind, command, blocks, 'two people' if two else 'alone', what,
               ' / '.join('%.2f' % ((n - w) / 1000) for n, w in zip(now, was)), ' / '.join('%.1f' % n for n in has)), flush=True)
         was = now
+        if maps:
+            spent(tool.send('Profiler.stop')['profile'], maps, 'A, ' + what)
     for c in t.browser.contexts:
         c.close()
 
@@ -184,6 +191,6 @@ if __name__ == '__main__':
         for case in sys.argv[2:]:
             kind, command, blocks, *look = case.split('/')
             if look and look[0] != 'profile':
-                back(kind, command, int(blocks), look[0] == 'undo')
+                back(kind, command, int(blocks), look[0] == 'undo', maps if look[1:] else None)
             else:
                 one(kind, command, int(blocks), maps, bool(look))
