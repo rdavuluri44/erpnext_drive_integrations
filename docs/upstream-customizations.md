@@ -4123,6 +4123,17 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply** (part of patch 20). **Tests:** `filter_trial.py`, part `several`: two people, three views in one call in two orders; the right ones go on both pages and in the file. **Upstream:** to
   be reported. **To retire:** yes, when a release passes the part `several` by itself.
 
+### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
+
+| Fault | How we know |
+|---|---|
+| A formula in a cell, `=Sheet2!$B$12`, whose source is cut to Sheet1: it gets the new place but keeps the name Sheet2, so it shows another cell | seen, in the untouched 10.0.0 build 169 script without a browser |
+| Something is pasted over the first cells of a drop-down list or condition, or it is taken away from them (`CDataValidations.clear`): its text is not written anew for the cell that is the first one now, so a source without `$` is off for the cells that keep it | only read in the code |
+| A drop-down list is cut to a place that overlaps its old one (`_moveDataValidation` empties the new place first): cells lose the list | only read in the code |
+| Rows are deleted while hidden rows between them stay: drop-down lists below move by the whole range instead of by the rows that went | only read in the code |
+
+None of them is reported to ONLYOFFICE yet.
+
 ## Stalwart mail
 
 Made against: 1.1.1; re-checked on 1.2.2 and moved to 1.2.3 (P163); moved to 1.2.4 and re-checked on the test site (P254, 14 December 2026); moved to 1.3.1 and re-checked on the test
