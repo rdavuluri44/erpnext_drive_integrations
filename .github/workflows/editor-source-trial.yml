@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['p61/editor-patch-a']
-    paths: ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/source_trial.py', 'integrations/onlyoffice/table_trial.py', 'integrations/onlyoffice/filter_trial.py']
+    paths: ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/source_trial.py', 'integrations/onlyoffice/table_trial.py', 'integrations/onlyoffice/filter_trial.py']
 permissions:
   contents: read
   actions: read
@@ -46,11 +46,13 @@ jobs:
           shopt -s nullglob; PATCHES=(integrations/onlyoffice/source/*.patch); [ ${#PATCHES[@]} -gt 0 ] || exit 0
           export COMPILER_JAR="$RUNNER_TEMP/tool/node_modules/google-closure-compiler-java/compiler.jar"
           python3 integrations/onlyoffice/source/build_cell.py build "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/built" "${PATCHES[@]}"
-          sha256sum "$RUNNER_TEMP"/built/*
+          cp -r integrations/onlyoffice/editor "$RUNNER_TEMP/kit"
+          python3 integrations/onlyoffice/source/build_cell.py pack "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kit" "${PATCHES[@]}"
+          cat "$RUNNER_TEMP/kit/build.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: cell-built
-          path: ${{ runner.temp }}/built
+          path: ${{ runner.temp }}/kit
           retention-days: 5
   trial:
     needs: build
@@ -77,7 +79,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           WAY: ${{ matrix.way }}
-        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "cell-$WAY" -D "$RUNNER_TEMP/built"
+        run: gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n "cell-$WAY" -D "$RUNNER_TEMP/kit"
       - name: A browser, and a library that writes the made-up workbook
         run: |
           python3 -m venv "$RUNNER_TEMP/page"
@@ -90,21 +92,21 @@ jobs:
           PART: ${{ matrix.part }}
         run: |
           IMAGE=$(python3 -c "import json;print(json.load(open('integrations/onlyoffice/filter-view-check.json'))['image'])")
-          docker pull -q "$IMAGE"; mkdir -p "$RUNNER_TEMP/built"
+          docker pull -q "$IMAGE"; mkdir -p "$RUNNER_TEMP/kit"
           DS=/var/www/onlyoffice/documentserver
-          START="python3 /opt/cloud/build_cell.py put /opt/built || exit 9"; [ "$WAY" != image ] || START=true
+          START="python3 /opt/cloud/editor/use.py || exit 9"; [ "$WAY" != image ] || START=true
           PAGE=(-v "$PWD/integrations/onlyoffice/editor-wopi.ejs:$DS/web-apps/apps/api/wopi/editor-wopi.ejs:ro")
           docker run -d --name editor --add-host office-collaboration:172.17.0.1 -p 127.0.0.1:8080:80 \
             -e JWT_ENABLED=false -e WOPI_ENABLED=true -e GENERATE_FONTS=false --entrypoint /bin/sh \
             -v "$PWD/deployment/config/onlyoffice-local-production-linux.json:/etc/onlyoffice/documentserver/local-production-linux.json:ro" \
-            "${PAGE[@]}" -v "$PWD/integrations/onlyoffice/source/build_cell.py:/opt/cloud/build_cell.py:ro" -v "$RUNNER_TEMP/built:/opt/built:ro" \
+            "${PAGE[@]}" -v "$RUNNER_TEMP/kit:/opt/cloud/editor:ro" \
             -v "$PWD/integrations/onlyoffice/plugins/visiblecells:$DS/sdkjs-plugins/visiblecells:ro" \
             "$IMAGE" -c "$START; exec /app/ds/run-document-server.sh"
           up() { docker inspect -f '{{.State.Running}}' editor | grep -q true || { docker logs editor 2>&1 | grep -v '^$' | tail -20; exit 1; }; }
           for i in $(seq 90); do up; [ "$(curl -fs localhost:8080/healthcheck)" = true ] && break; sleep 4; done
           # the image starts its services twice; a file opened in between is closed again
           for i in $(seq 50); do up; [ "$(docker exec editor grep -c 'server listening' /var/log/onlyoffice/documentserver/docservice/out.log)" -ge 2 ] && break; sleep 4; done
-          sleep 15; docker exec editor ls -la $DS/sdkjs/cell
+          sleep 15; docker exec editor ls -la $DS/sdkjs/cell; [ "$WAY" = image ] || docker exec editor python3 /opt/cloud/editor/use.py --which
       - name: Trial
         env:
           PART: ${{ matrix.part }}
