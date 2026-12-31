@@ -4115,6 +4115,8 @@ on the pinned image 26 November 2026).
 - **The change record:** the same bytes.
 - **Not part of it, and not repaired:** a formula typed while somebody else deletes the row or column it looks at can differ between the two. The editor's own step for this
   (`_forwardTransformation`) passes over the changes that are not sent yet. `copy_trial.py`, part `typed`, shows it.
+  And a comment whose cell moved because rows, columns or cells went away beside it: the pages show it in the right place, the saved file has it at the old one, with the untouched editor too
+  (`WriteComment` in `Serialize.js` writes the place from `coords`, which is not kept up). `copy_trial.py` says it as a note.
 - **Tests:** `copy_trial.py` (`editor-source-trial.yml`, parts `copies` and `copies-undo`): a table row or column deleted while the other person types formulas with the table's name, in both orders; the own
   Undo, made and refused; what both see, formulas typed after it, the range of the name, two comments, the saved file.
 - **Upgrade:** **re-apply**. **Upstream:** not reported yet. **To retire:** yes, when their copy tells itself.

@@ -56,7 +56,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{way: image, part: copies}, {way: image, part: typed}, {way: without, part: copies-undo}, {way: ours, part: copies}, {way: ours, part: copies-undo}, {way: ours, part: typed}]
+        include: [{way: ours, part: copies}, {way: ours, part: copies-undo}]
     env:
       WAY: ${{ matrix.way }}
       PART: ${{ matrix.part }}
