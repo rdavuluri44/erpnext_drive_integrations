@@ -24,19 +24,26 @@ BLOCK = SCRIPT[SCRIPT.index('/* P17 (owner, 1 January 2027'):]
 office, zipped = made.office, made.zipped
 
 
-def packed_seven(*names, locked=False):
-    """A 7z whose list is packed with LZMA, as 7-Zip writes it for more than one file."""
+def packed_seven(*names, locked=False, two=False):
+    """A 7z whose list is packed with LZMA or, as newer programs write it, with LZMA2."""
     import lzma
-    text = b'\0' + b''.join((name + '\0').encode('utf-16-le') for name in names)
-    length = bytes([0x80 | len(text) >> 8, len(text) & 255])
-    plain = b'\1' + (b'\x24\x06\xf1\x07\x01' if locked else b'') + b'\5' + bytes([len(names)]) + b'\x11' + length + text + b'\0\0'
-    data = lzma.LZMACompressor(lzma.FORMAT_RAW, filters=[{'id': lzma.FILTER_LZMA1, 'dict_size': 1 << 16, 'lc': 3, 'lp': 0, 'pb': 2}])
-    data = data.compress(plain) + data.flush()
 
     def number(value):
-        return bytes([0x80 | value >> 8, value & 255])
-    head = b'\x17\6\0\1\x09' + number(len(data)) + b'\0\7\x0b\1\0\1\x23\3\1\1\5\x5d\0\0\1\0\x0c' + number(len(plain)) + b'\0\0'
+        return bytes([0x80 | value >> 8, value & 255]) if value < 1 << 14 else bytes([0xE0 | value >> 24]) + (value & 0xFFFFFF).to_bytes(3, 'little')
+    text = b'\0' + b''.join((name + '\0').encode('utf-16-le') for name in names)
+    plain = b'\1' + (b'\x24\x06\xf1\x07\x01' if locked else b'') + b'\5' + number(len(names)) + b'\x11' + number(len(text)) + text + b'\0\0'
+    how = {'id': lzma.FILTER_LZMA2} if two else {'id': lzma.FILTER_LZMA1, 'lc': 3, 'lp': 0, 'pb': 2}
+    data = lzma.LZMACompressor(lzma.FORMAT_RAW, filters=[{**how, 'dict_size': 1 << 20}])
+    data = data.compress(plain) + data.flush()
+    coder = b'\x21\x21\1\x18' if two else b'\x23\3\1\1\5\x5d\0\0\x10\0'
+    head = b'\x17\6\0\1\x09' + number(len(data)) + b'\0\7\x0b\1\0\1' + coder + b'\x0c' + number(len(plain)) + b'\0\0'
     return b"7z\xbc\xaf'\x1c\0\4" + struct.pack('<IQQI', 0, len(data), len(head), zlib.crc32(head)) + data + head
+
+
+def long_list(*more):
+    """Names for a list of several pieces of LZMA2: 64 KB packed is the most in one."""
+    import hashlib
+    return [f'{hashlib.sha256(bytes([n >> 8, n & 255])).hexdigest()}.pdf' for n in range(3000)] + [f'plan {n}.pdf' for n in range(900)] + list(more)
 
 
 CASES = [
@@ -60,7 +67,11 @@ CASES = [
     ('a.zip', zipped('a.url', content=b'URL=file://x/y')), ('a.odt', zipped('mimetype', 'Scripts/python/a.py')), ('a.zip', zipped('a.zip', content=zipped('b.zip', content=zipped('c.exe')))),
     ('a.zip', b'before' + zipped('c.exe')), ('a.zip', zipped(*(f'{n}.txt' for n in range(300)))),
     ('a.7z', packed_seven(*(f'folder {n % 7}/drawing {n}.pdf' for n in range(60)))), ('a.7z', packed_seven(*(f'plan {n}.pdf' for n in range(60)), 'x.exe')),
-    ('a.7z', packed_seven(*(f'plan {n}.pdf' for n in range(60)), locked=True))]
+    ('a.7z', packed_seven(*(f'plan {n}.pdf' for n in range(60)), locked=True)),
+    *(('a.7z', packed_seven(*names, two=True, locked=locked)) for names, locked in (
+        ([f'plan {n}.pdf' for n in range(60)], False), ([f'plan {n}.pdf' for n in range(60)] + ['x.exe'], False), ([f'plan {n}.pdf' for n in range(60)], True),
+        (long_list(), False), (long_list('x.exe'), False))),
+    ('a.7z', packed_seven(*long_list('x.exe')))]
 TABLES, MORE = [None, sorted(file_rule.KINDS), ['program'], [], *([kind] for kind in file_rule.KINDS if kind != 'program')], ['dwg']
 RUN = r'''
 const fs=require('fs'),[,,block,cases]=process.argv,added=[],said=[];let cleared=0;

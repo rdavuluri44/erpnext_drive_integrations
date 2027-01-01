@@ -595,24 +595,29 @@ function older(d,w){const size=1<<u16(d,30);if(size!==512&&size!==4096)return'';
  for(const name of['workbook','book']){const s=stream(name);for(let at=0;at+4<=s.length;){const kind=u16(s,at),n=u16(s,at+2);if(kind===0x2f&&w.has(OFFICE))return OFFICE;if(kind===0x85&&[1,6].includes(s[at+9]))macros=true;if(kind===10||!(kind||n))break;at+=4+n;}}
  if(w.has(OFFICE)){const s=stream('worddocument');if(s.length>=12&&has(s,'\xec\xa5','\xdc\xa5')&&s[11]&1)return OFFICE;if(latin(stream('current user').subarray(12,16))==='\xdf\xc4\xd1\xf3')return OFFICE;}
  return w.has(MACRO)&&(macros||/\x02\0\0\x04\x0c\0\0\0[^]{4}(?!\0{4})[^]{4}/.test(latin(stream('powerpoint document'))))?MACRO:'';}
-/* LZMA, only for the list of a 7z that is packed itself, as 7-Zip writes it */
-function unpack(src,first,length){const lc=first%9,lp=(first/9|0)%5,pb=first/45|0,out=new Uint8Array(length),fresh=n=>new Uint16Array(n).fill(1024);
- let at=5,code=u32be(src,1),range=0xffffffff,n=0,state=0,rep=[0,0,0,0];
- function u32be(b,i){return((b[i]<<24)|(b[i+1]<<16)|(b[i+2]<<8)|b[i+3])>>>0;}
- const more=()=>{if(range<0x1000000){if(at>=src.length+4)throw 0;range=(range<<8)>>>0;code=((code<<8)|(src[at++]||0))>>>0;}};
+/* LZMA and LZMA2, only for the list of a 7z that is packed itself, as 7-Zip writes it. LZMA2 is LZMA in pieces, some of them not packed. */
+function unpack(src,first,length,pieces){const out=new Uint8Array(length),fresh=n=>new Uint16Array(n).fill(1024),lens=()=>({c:fresh(2),low:fresh(128),mid:fresh(128),high:fresh(256)});
+ let lc,lp,pb,at=0,end=src.length,code,range,n=0,zero=0,state,rep,lit,match,isRep,g0,g1,g2,long,slots,spec,align,L,R;
+ const ways=v=>{if(!(v<225))throw 0;lc=v%9;lp=(v/9|0)%5;pb=v/45|0;};
+ const clear=()=>{state=0;rep=[0,0,0,0];lit=fresh(0x300<<(lc+lp));match=fresh(192);isRep=fresh(12);g0=fresh(12);g1=fresh(12);g2=fresh(12);long=fresh(192);slots=fresh(256);spec=fresh(128);align=fresh(16);L=lens();R=lens();};
+ const start=()=>{code=((src[at+1]<<24)|(src[at+2]<<16)|(src[at+3]<<8)|src[at+4])>>>0;range=0xffffffff;at+=5;};
+ const more=()=>{if(range<0x1000000){if(at>=end+4)throw 0;range=(range<<8)>>>0;code=((code<<8)|(at<end?src[at]:0))>>>0;at++;}};
  const bit=(p,i)=>{const b=(range>>>11)*p[i];let r;if(code<b){range=b;p[i]+=(2048-p[i])>>5;r=0;}else{range-=b;code-=b;p[i]-=p[i]>>5;r=1;}more();return r;};
  const tree=(p,bits,from=0)=>{let m=1;for(let i=0;i<bits;i++)m=m<<1|bit(p,from+m);return m-(1<<bits);},back=(p,bits,from)=>{let m=1,v=0;for(let i=0;i<bits;i++){const b=bit(p,from+m);m=m<<1|b;v|=b<<i;}return v;};
- const lit=fresh(0x300<<(lc+lp)),match=fresh(192),isRep=fresh(12),g0=fresh(12),g1=fresh(12),g2=fresh(12),long=fresh(192),slots=fresh(256),spec=fresh(128),align=fresh(16);
- const lens=()=>({c:fresh(2),low:fresh(128),mid:fresh(128),high:fresh(256)}),L=lens(),R=lens(),len=(l,p)=>!bit(l.c,0)?tree(l.low,3,p<<3):!bit(l.c,1)?8+tree(l.mid,3,p<<3):16+tree(l.high,8);
- while(n<length){const p=n&((1<<pb)-1);if(!bit(match,state*16+p)){const before=n?out[n-1]:0,base=0x300*(((n&((1<<lp)-1))<<lc)+(before>>(8-lc)));let m=1;
+ const len=(l,p)=>!bit(l.c,0)?tree(l.low,3,p<<3):!bit(l.c,1)?8+tree(l.mid,3,p<<3):16+tree(l.high,8);
+ const run=stop=>{while(n<stop){const here=n-zero,p=here&((1<<pb)-1);if(!bit(match,state*16+p)){const before=here?out[n-1]:0,base=0x300*(((here&((1<<lp)-1))<<lc)+(before>>(8-lc)));let m=1;
    if(state>=7){let b=out[n-rep[0]-1];while(m<256){const k=b>>7&1;b<<=1;const r=bit(lit,base+((1+k)<<8)+m);m=m<<1|r;if(k!==r)break;}}while(m<256)m=m<<1|bit(lit,base+m);
    out[n++]=m;state=state<4?0:state<10?state-3:state-6;continue;}
-  let size;if(bit(isRep,state)){if(!bit(g0,state)){if(!bit(long,state*16+p)){state=state<7?9:11;if(rep[0]>=n)throw 0;out[n]=out[n-rep[0]-1];n++;continue;}}
+  let size;if(bit(isRep,state)){if(!bit(g0,state)){if(!bit(long,state*16+p)){state=state<7?9:11;if(rep[0]>=here)throw 0;out[n]=out[n-rep[0]-1];n++;continue;}}
    else{let d;if(!bit(g1,state))d=rep[1];else{if(!bit(g2,state))d=rep[2];else{d=rep[3];rep[3]=rep[2];}rep[2]=rep[1];}rep[1]=rep[0];rep[0]=d;}size=len(R,p);state=state<7?8:11;}
   else{rep=[0,rep[0],rep[1],rep[2]];size=len(L,p);state=state<7?7:10;const slot=tree(slots,6,Math.min(size,3)<<6);let d=slot;
    if(slot>=4){const bits=(slot>>1)-1;d=(2|slot&1)<<bits;if(slot<14)d+=back(spec,bits,d-slot);else{let v=0;for(let i=0;i<bits-4;i++){range>>>=1;const b=code>=range?1:0;if(b)code-=range;v=v<<1|b;more();}d=(d+v*16+back(align,4,0))>>>0;}}
-   if(d===0xffffffff)break;rep[0]=d;}
-  if(rep[0]>=n)throw 0;for(size+=2;size-->0&&n<length;n++)out[n]=out[n-rep[0]-1];}
+   if(d===0xffffffff)return;rep[0]=d;}
+  if(rep[0]>=here)throw 0;for(size+=2;size-->0&&n<stop;n++)out[n]=out[n-rep[0]-1];}};
+ if(!pieces){ways(first);clear();start();run(length);return out.subarray(0,n);}
+ for(let next=0;n<length&&next<src.length&&src[next];){const kind=src[next],low=(src[next+1]<<8|src[next+2])+1;
+  if(kind<128){if(kind>2)throw 0;if(kind===1)zero=n;const b=src.subarray(next+3,next+3+Math.min(low,length-n));out.set(b,n);n+=b.length;next+=3+low;continue;}
+  const how=kind>>5&3,packed=(src[next+3]<<8|src[next+4])+1;at=next+5;if(how===3)zero=n;if(how>1)ways(src[at++]);if(how)clear();else if(!lit)throw 0;end=next=at+packed;start();run(Math.min(length,n+((kind&31)<<16)+low));}
  return out.subarray(0,n);}
 function reader(b){let at=0;const r={take(n){if(n<0||at+n>b.length)throw 0;at+=n;return b.subarray(at-n,at);},number(){const first=r.take(1)[0];let v=0;for(let i=0;i<8;i++){if(!(first&(0x80>>i)))return v+(first&(0x7f>>i))*2**(8*i);v+=r.take(1)[0]*2**(8*i);}return v;},
  want(...m){const x=r.take(1)[0];if(!m.includes(x))throw 0;return x;},go(n){at=n;},get at(){return at;}};return r;}
@@ -620,9 +625,9 @@ async function seven(f,w){const h=await part(f,0,32);let size=u64(h,20),list;if(
  for(let i=0;i<3;i++){if(latin(list).includes('\x24\x06\xf1\x07\x01'))return w.has(ARCHIVE)?ARCHIVE:'';if(list[0]!==0x17)break;
   const r=reader(list);r.want(0x17);r.want(6);const place=r.number(),streams=r.number();r.want(9);size=r.number();if(r.want(0,10)===10){r.want(1);r.take(4);r.want(0);}for(const m of[7,11,1,0,1])r.want(m);
   const flags=r.take(1)[0],coder=latin(r.take(flags&15)),set=flags&32?r.take(r.number()):[];r.want(12);const length=r.number();if(streams!==1||flags&0xd0||!(length>0&&length<=LIST)||size>LIST)return'';
-  const data=await part(f,32+place,size);if(coder==='\0')list=data;else if(coder==='\x03\x01\x01'&&set.length===5&&set[0]<225)list=unpack(data,set[0],length);else return'';}
+  const data=await part(f,32+place,size);if(coder==='\0')list=data;else if(coder==='\x03\x01\x01'&&set.length===5&&set[0]<225)list=unpack(data,set[0],length);else if(coder==='\x21')list=unpack(data,0,length,true);else return'';}
  if(list[0]!==1||!w.has(PROGRAM))return'';
- for(let at=list.indexOf(17),seen=0;at>=0&&seen<20;at=list.indexOf(17,at+1)){try{const r=reader(list);r.go(at+1);const n=r.number(),from=r.at;if(n>=5&&n%2&&list[from]===0&&from+n<=list.length&&!list[from+n-1]&&!list[from+n-2]){seen++;if(named(utf16(list.subarray(from+1,from+n)).split('\0').slice(0,5000)))return PROGRAM;}}catch(_){}}
+ for(let at=list.indexOf(17),seen=0,marks=0;at>=0&&seen<20&&marks++<200000;at=list.indexOf(17,at+1)){try{const r=reader(list);r.go(at+1);const n=r.number(),from=r.at;if(n>=5&&n%2&&list[from]===0&&from+n<=list.length&&!list[from+n-1]&&!list[from+n-2]){seen++;if(named(utf16(list.subarray(from+1,from+n)).split('\0').slice(0,5000)))return PROGRAM;}}catch(_){}}
  return'';}
 const named=names=>names.some(n=>{const e=byName(n);return e&&!address(n,e,new Uint8Array());});
 async function rar4(f,w){let bad='';for(let at=7,i=0;i<MOST;i++){const h=await part(f,at,7);if(h.length<7)break;const kind=h[2],flags=u16(h,3),size=u16(h,5);if(kind===0x7b||size<7)break;const r=await part(f,at+7,size-7);
