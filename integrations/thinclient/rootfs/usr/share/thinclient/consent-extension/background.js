@@ -19,6 +19,17 @@ let update = null;
 const restartWaiters = [];
 // P281: a page's asks about the PC's shared Bluetooth (bluetooth.js), answered by the helper in order.
 const btWaiters = [];
+// P422 (owner, 1 January 2027): the phone code way on the sign-in page (phone-signin.js), for the top frame of a page
+// on our own sign-in host only (desk.json's signin_hosts). To the helper: "phone-offered", "phone-typed" {characters,
+// browser}, "phone-end" {end}, "phone-qr" {on}. From it: "phone-offered" {sign_in, unlock, listening} (listening: this
+// PC's Bluetooth works and is on) or {unknown}, "phone-field"
+// {seconds_left} (sent on to those pages), "phone-typed" {wait} (not yet the answer), then {note, number} or {code}.
+// The note and N pass through here unread, to the page that asked, and are kept and logged nowhere.
+const phoneOfferedWaiters = [];
+const phoneTypedWaiters = [];
+const PHONE_CODE = /^[2-9A-HJKMNP-Z]{2}$/;   // the code's 31 characters: 2 to 9, A to Z without I, L and O
+const PHONE_ENDS = ['signed_in', 'other_way', 'failed'];
+let signinHosts = [];
 // 22 December 2026 (owner: "give speaker icon to left of time / with dropdown volume ctrl with zero as mute"): the Desk
 // page's asks about the sound level (content.js passes them on), answered by the helper in order.
 const volumeWaiters = [];
@@ -307,6 +318,18 @@ function connect() {
       if (reply) reply(msg);
       return;
     }
+    if (msg && msg.type === 'phone-offered') {   // P422: the helper's last "offered" answer
+      const reply = phoneOfferedWaiters.shift();
+      if (reply) reply({sign_in: msg.sign_in === true, listening: msg.listening === true});
+      return;
+    }
+    if (msg && msg.type === 'phone-field') { phoneField(msg); return; }   // P422: a start was heard (or is over)
+    if (msg && msg.type === 'phone-typed') {   // P422: the answer to the typed characters
+      if (msg.wait === true) return;           // the helper asks the ERP again; the answer comes later
+      const reply = phoneTypedWaiters.shift();
+      if (reply) reply(phoneAnswer(msg));
+      return;
+    }
     if (msg && msg.type === 'volume') {   // 22 December 2026: the sound level, for the Desk bar's speaker
       const reply = volumeWaiters.shift();
       if (reply) reply({ok: msg.ok === true, available: msg.available === true, level: msg.level});
@@ -352,6 +375,8 @@ function connect() {
     infoWaiters.splice(0).forEach((reply) => reply({retry: true}));   // the page asks again
     restartWaiters.splice(0).forEach((reply) => reply(null));
     btWaiters.splice(0).forEach((reply) => reply(null));
+    phoneOfferedWaiters.splice(0).forEach((reply) => reply(null));   // P422: no answer: exactly today's page
+    phoneTypedWaiters.splice(0).forEach((reply) => reply(null));     // and nobody signed in
     volumeWaiters.splice(0).forEach((reply) => reply(null));
     lockWaiters.splice(0).forEach((reply) => reply({ok: false, error: 'failed'}));
     switchWaiters.splice(0).forEach((reply) => reply({ok: false, error: 'failed'}));
@@ -382,6 +407,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     // P310: an ask from a frame inside the page: the text is drawn in the page's top frame
     btWaiters.push(sender.frameId ? (answer) => { showInTop(sender.tab.id, msg.ask, answer); reply(answer); } : reply);
     port.postMessage({type: 'bluetooth', ask: msg.ask});
+    return true;   // the answer comes later
+  }
+  if (msg && typeof msg.type === 'string' && msg.type.startsWith('phone-')) {   // P422
+    deskReady.then(() => phoneFromPage(msg, sender, reply));
     return true;   // the answer comes later
   }
   if (msg && msg.type === 'web-token') {
@@ -592,7 +621,62 @@ const deskReady = fetch(chrome.runtime.getURL('desk.json')).then((r) => r.json()
   try { deskOrigin = desk ? new URL(desk).origin : ''; } catch (e) { deskOrigin = ''; }
   ownHosts = (d && Array.isArray(d.own_hosts) ? d.own_hosts : [])
     .filter((h) => typeof h === 'string' && /^[a-z0-9.-]{1,253}$/.test(h) && h.includes('.')).slice(0, 60);
+  // P422: our own sign-in hosts (tailnet.signin_hosts), the only pages whose passkey step may be held
+  signinHosts = (d && Array.isArray(d.signin_hosts) ? d.signin_hosts : [])
+    .filter((h) => typeof h === 'string' && /^[a-z0-9.-]{1,253}$/i.test(h) && h.includes('.')).map((h) => h.toLowerCase())
+    .slice(0, 10);
 }).catch(() => {});
+
+// P422: whether a sender is the top frame of a page on our own sign-in host's flow pages (/if/flow/...)
+function phonePage(sender) {
+  if (!sender || sender.frameId !== 0 || !sender.tab) return false;
+  try {
+    const u = new URL(sender.url);
+    return u.protocol === 'https:' && signinHosts.includes(u.hostname.toLowerCase()) && /^\/if\/flow\//.test(u.pathname);
+  } catch (e) {
+    return false;
+  }
+}
+// The helper's answer to typed characters, with only its own fields: {note, number} or {code}; null for anything else.
+function phoneAnswer(msg) {
+  if (typeof msg.note === 'string' && msg.note.length >= 1 && msg.note.length <= 1000 &&
+      typeof msg.number === 'string' && /^[0-9a-f]{16}$/.test(msg.number)) {
+    return {note: msg.note, number: msg.number};
+  }
+  if (typeof msg.code === 'string' && /^[a-z_]{1,32}$/.test(msg.code)) return {code: msg.code};
+  return null;
+}
+// A start heard (seconds_left) or over (none): to the top frame of every tab on our sign-in host's flow pages.
+function phoneField(msg) {
+  const s = msg.seconds_left;
+  const out = {type: 'phone-field', seconds_left: Number.isInteger(s) && s > 0 && s <= 60 ? s : 0};
+  deskReady.then(() => chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
+    if (!phonePage({frameId: 0, tab: t, url: t.url || ''})) return;
+    chrome.tabs.sendMessage(t.id, out, {frameId: 0}, () => void chrome.runtime.lastError);
+  })));
+}
+function phoneFromPage(msg, sender, reply) {
+  if (!phonePage(sender)) { reply(null); return; }     // any other page: exactly as today
+  if (msg.type === 'phone-offered') {
+    if (!port) { reply(null); return; }
+    phoneOfferedWaiters.push((a) => reply(a ? Object.assign({desk}, a) : null));
+    port.postMessage({type: 'phone-offered'});
+    return;
+  }
+  if (msg.type === 'phone-typed') {
+    if (!port || typeof msg.characters !== 'string' || !PHONE_CODE.test(msg.characters) ||
+        typeof msg.browser !== 'string' || !/^[0-9a-f]{32}$/.test(msg.browser)) { reply(null); return; }
+    phoneTypedWaiters.push(reply);
+    port.postMessage({type: 'phone-typed', characters: msg.characters, browser: msg.browser});
+    return;
+  }
+  if (msg.type === 'phone-end' && PHONE_ENDS.includes(msg.end)) {
+    if (port) port.postMessage({type: 'phone-end', end: msg.end});
+  } else if (msg.type === 'phone-qr' && typeof msg.on === 'boolean') {
+    if (port) port.postMessage({type: 'phone-qr', on: msg.on});
+  }
+  reply(null);
+}
 const BLOCKED = 'net::ERR_BLOCKED_BY_ADMINISTRATOR';
 const backs = new Map();
 function withinThree(tabId) {
