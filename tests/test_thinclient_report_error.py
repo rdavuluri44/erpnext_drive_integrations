@@ -933,7 +933,12 @@ class FaultsService(unittest.TestCase):
         self.asked(WORK)
         self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'failed'}])
         self.assertEqual(self.svc.reports.waiting, 0)
-        self.assertEqual(list(self.dir.iterdir()), [], 'nothing written')
+        # c4ac7d500: only its end is kept, for the person at the press (no report, no log, no picture)
+        self.assertEqual([p.name for p in self.dir.iterdir()], ['error-reports.json'], 'no log or picture written')
+        kept = json.loads((self.dir / 'error-reports.json').read_text(encoding='utf-8'))
+        self.assertEqual(kept.get('queue') or [], [], 'no report kept')
+        self.assertEqual([(e['id'], e['state'], e['who']) for e in kept['ends']],
+                         [(RID, 'failed', tcreport.who(WORK, KEY))], 'the end is its own person\'s only')
 
     def test_the_message_and_the_log_lose_the_names(self):
         self.press(desk(message='No leave for person@example.org', names=['Jane Example']))
@@ -1219,7 +1224,7 @@ class ConsentHost(unittest.TestCase):
         """A press whose lines from thinclient-faults are `press`, then report_state answers `states` in turn; what the
         Desk is told, and the answers not asked (past them: no answer). Everything told: self.told."""
         told, states, self.notes = [], iter(states), []
-        with mock.patch.object(self.host, '_faults_lines', return_value=iter(press)), \
+        with mock.patch.object(self.host, '_faults_lines', return_value=(x for x in press)), \
                 mock.patch.object(self.host, 'report_note', side_effect=self.notes.append), \
                 mock.patch.object(self.host, 'report_state', side_effect=lambda rid, path=None: next(states, None)):
             self.host.report_tell(desk(), told.append, sleep=lambda s: None)
