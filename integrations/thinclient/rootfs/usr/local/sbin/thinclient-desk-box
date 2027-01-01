@@ -22,7 +22,10 @@ and writes one word on its standard output when the person answers, hiding itsel
   and right arrows move the mark; Enter or Space presses the marked button; Esc is "Wait". Only a key pressed while the
   box is shown counts: a key already held when it appears does nothing. Keys count only KEYS_AFTER_SECONDS (1 second)
   after the box came up, Esc too: it can come up while the person types (CONTRACT section 9). Keys are read by their
-  place (evdev codes), so the keyboard layout does not matter. A click or a touch on a button presses it, at once.
+  place (evdev codes), so the keyboard layout does not matter. A click or a touch on a button presses it when it goes
+  down: "Wait" at once, "Load again" only when it went down after that first second, as the keys (CONTRACT section 9:
+  the box can come up while the person clicks on a Desk that stands still); one before does nothing, is not kept and
+  goes nowhere else.
 - **Never while locked:** it takes its surface away itself while the screen is locked (tclock, looked at every
   LOCK_LOOK_SECONDS) and does not come back by itself; thinclient-lock also ends this program at the lock.
 - Nothing of a page, an address or a title: the words here are all it shows. The end of the input ends the program.
@@ -78,7 +81,7 @@ SHIFT_MASK = 1
 SCALE_RANGE = (0.5, 3.0)
 INPUT_MAX = 4096
 LOCK_LOOK_SECONDS = 0.1
-KEYS_AFTER_SECONDS = 1.0            # keys count only this long after the box came up (the mouse at once)
+KEYS_AFTER_SECONDS = 1.0            # keys and "Load again"'s click count only this long after the box came up
 
 
 def log(text):
@@ -130,6 +133,12 @@ def hit(x, y, scale):
 def keys_count(shown_at, now):
     """Whether a key counts: only KEYS_AFTER_SECONDS after the box came up (shown_at None: no time known, it counts)."""
     return shown_at is None or now - shown_at >= KEYS_AFTER_SECONDS
+
+
+def click_counts(name, shown_at, now):
+    """Whether a click or a touch that went down on a button now counts: "Wait" at once, "Load again" only after the
+    first second (keys_count)."""
+    return name == 'wait' or (name == 'reload' and keys_count(shown_at, now))
 
 
 def key_action(code, shift, marked):
@@ -395,9 +404,9 @@ class Surface:
                 self.at = (x / 256, y / 256)
             elif opcode == 3 and self.layer is not None:                                # button
                 _serial, _time, button, state = struct.unpack_from('=IIII', payload)
-                if button == LEFT_BUTTON and state == 1:
+                if button == LEFT_BUTTON and state == 1:                   # down (a release does nothing)
                     name = hit(self.at[0], self.at[1], self.scale)
-                    if name:
+                    if name and click_counts(name, self.shown_at, self.clock()):
                         return ('answer', name)
             return None
         if self.touch is not None and obj == self.touch:
@@ -405,7 +414,7 @@ class Surface:
                 _serial, _time, surface_id, _tid, x, y = struct.unpack_from('=IIIiii', payload)
                 if self._ours(surface_id):
                     name = hit(x / 256, y / 256, self.scale)
-                    if name:
+                    if name and click_counts(name, self.shown_at, self.clock()):
                         return ('answer', name)
             return None
         if self.layer is not None and obj == self.layer:

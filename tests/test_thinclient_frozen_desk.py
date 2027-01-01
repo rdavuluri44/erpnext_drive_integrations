@@ -225,7 +225,7 @@ class BoxProgram(unittest.TestCase):
         s.layer = None                                      # hidden: a key does nothing
         self.assertIsNone(press(box_prog.KEY_ESC))
 
-    def test_keys_count_only_after_a_second_the_mouse_at_once(self):
+    def test_keys_count_only_after_a_second_the_mouse_at_once_for_wait_only(self):
         clock = Clock()
         s = box_prog.Surface(sock=None)
         s.clock = clock
@@ -239,8 +239,8 @@ class BoxProgram(unittest.TestCase):
         self.assertEqual(s.marked, 'wait')
         x, y, w, h = box_prog.button_boxes(1.0)['reload']
         s.at = (x + 1, y + 1)
-        self.assertEqual(s.event(6, 3, struct.pack('=IIII', 1, 2, box_prog.LEFT_BUTTON, 1)), ('answer', 'reload'),
-                         'a click at once')
+        self.assertIsNone(s.event(6, 3, struct.pack('=IIII', 1, 2, box_prog.LEFT_BUTTON, 1)),
+                          'Load again: no click in the first second')
         clock.now += 0.9
         self.assertIsNone(press(box_prog.KEY_ESC))
         clock.now += 0.1
@@ -251,6 +251,58 @@ class BoxProgram(unittest.TestCase):
         s.hide()
         s.show(1.0)                                                 # a new box: a new second
         self.assertIsNone(press(box_prog.KEY_ENTER))
+
+    def shown_box(self):
+        clock = Clock()
+        s = box_prog.Surface(sock=None)
+        s.clock = clock
+        s.send = lambda data, fds=(): None
+        s.compositor, s.shell, s.keyboard, s.pointer, s.touch = 3, 4, 5, 6, 7
+        s.show(1.0)
+        return s, clock
+
+    def click(self, s, name, state=1):
+        x, y, w, h = box_prog.button_boxes(1.0)[name]
+        s.at = (x + 1, y + 1)
+        return s.event(6, 3, struct.pack('=IIII', 1, 2, box_prog.LEFT_BUTTON, state))
+
+    def touch(self, s, name, down=True):
+        x, y, w, h = box_prog.button_boxes(1.0)[name]
+        if not down:
+            return s.event(7, 1, struct.pack('=III', 1, 2, 0))          # up
+        return s.event(7, 0, struct.pack('=IIIiii', 1, 2, s.surface, 0, int((x + 1) * 256), int((y + 1) * 256)))
+
+    def test_load_again_takes_a_click_only_after_the_first_second_wait_at_once(self):
+        s, clock = self.shown_box()
+        clock.now += 0.5
+        self.assertIsNone(self.click(s, 'reload'), 'at 0.5 s: nothing')
+        self.assertIsNone(self.click(s, 'reload', state=0))
+        clock.now += 0.7                                            # 1.2 s
+        self.assertEqual(self.click(s, 'reload'), ('answer', 'reload'), 'at 1.2 s: once')
+        self.assertIsNone(self.click(s, 'reload', state=0), 'the release: nothing more')
+        s, clock = self.shown_box()
+        clock.now += 0.2
+        self.assertEqual(self.click(s, 'wait'), ('answer', 'wait'), 'Wait at 0.2 s')
+        s, clock = self.shown_box()
+        clock.now += 0.2
+        self.assertEqual(self.touch(s, 'wait'), ('answer', 'wait'), 'Wait by touch at 0.2 s')
+
+    def test_a_button_down_before_the_second_counts_not_when_it_goes_up_after(self):
+        s, clock = self.shown_box()
+        clock.now += 0.9
+        self.assertIsNone(self.click(s, 'reload'), 'down at 0.9 s')
+        clock.now += 0.2
+        self.assertIsNone(self.click(s, 'reload', state=0), 'up at 1.1 s: nothing')
+        s, clock = self.shown_box()
+        clock.now += 0.9
+        self.assertIsNone(self.touch(s, 'reload'), 'touch down at 0.9 s')
+        clock.now += 0.2
+        self.assertIsNone(self.touch(s, 'reload', down=False), 'touch up at 1.1 s: nothing')
+        clock.now += 0.1
+        self.assertEqual(self.touch(s, 'reload'), ('answer', 'reload'), 'a new touch after the second')
+        self.assertTrue(box_prog.click_counts('wait', 0.0, 0.0))
+        self.assertFalse(box_prog.click_counts('reload', 0.0, 0.99))
+        self.assertTrue(box_prog.click_counts('reload', 0.0, 1.0))
 
     def test_a_click_on_a_button(self):
         boxes = box_prog.button_boxes(1.0)

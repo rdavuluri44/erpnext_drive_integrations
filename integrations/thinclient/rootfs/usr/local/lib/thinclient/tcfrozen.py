@@ -29,7 +29,8 @@ Today's list of 25 December 2026 said Ctrl+` is only the Desk's: the Desk's page
   (above the Desk and the Browser, below the lock window), drawn and clicked while the Desk's page stands still. On the
   thin client only, the Browser comes forward with the box on top, when it is open. "Wait" has the keyboard; Esc is the
   same; Tab moves between the two buttons; Enter or Space presses the one marked. Keys count only 1 second after the
-  box came up, Esc too (it can come up while the person types); the mouse and touch at once. The lock ends the program
+  box came up, Esc too (it can come up while the person types or clicks); "Load again" takes a click or touch only when
+  it went down after that second, "Wait" at once. The lock ends the program
   (thinclient-lock, as it ends Personal's End), and it takes its surface away itself while the screen is locked.
 - **"Load again"** sends the Desk's own tab to a small page of the extension (another page process), without asking
   the page, and loads the Desk's start address there once that page has come (the extension, background.js). No tab

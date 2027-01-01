@@ -1902,8 +1902,10 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
   down sends many ids, and the extension keeps only the newest 64; CONTRACT section 9, 1 January 2027). Time in which
   the PC slept, or in which a message box of the Desk held the page, does not count (a steady clock; the wait is held
   while a box is open).
-- In the box, keys count only 1 second after it came up, Esc too (it can come up while the person types); a click or a
-  touch counts at once.
+- For its first second the box takes no key, Esc too, and "Load again" takes no click or touch either, also not one
+  whose button went down before (the box can come up while the person types or clicks on a Desk that stands still, and
+  one stray click on "Load again" would lose unsaved work); such a click does nothing and goes nowhere else. "Wait"
+  takes the mouse and touch at once (CONTRACT section 9, "The box").
 - The box is the thin client's own (`thinclient-desk-box`, on sway's "top" layer): the Desk's page cannot draw it, and
   it never covers the lock, whose window is full screen above that layer. It is not shown while locked, and
   thinclient-lock ends the program at the lock, as it ends Personal's End.
@@ -1943,8 +1945,8 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
   `SENT_MAX` 64 ids waited for, `SINCE_MAX` 4096 ids kept since the first, `RELOAD_KEEP_SECONDS` 10,
   `RESPAWN_SECONDS` 10).
 - `rootfs/usr/local/sbin/thinclient-desk-box`: the box (the three texts, Wait and Load again; keys by their place: Esc,
-  Tab, Shift+Tab, the left and right arrows, Enter, Space, only after `KEYS_AFTER_SECONDS` 1; a click or a touch at
-  once), as the kiosk user.
+  Tab, Shift+Tab, the left and right arrows, Enter, Space, only after `KEYS_AFTER_SECONDS` 1; a click or a touch on
+  "Wait" at once, on "Load again" only when it went down after that second: `click_counts`), as the kiosk user.
 - `sway/config`: the mode `thinclient-keys` (Ctrl+\`, Ctrl+Shift+\`, plus Alt+F4 and Ctrl+N as everywhere).
   `tcwindow.Sway.keys(on)` sets it or the default mode (the deaf mode, when asked, wins), sends only a change and
   nothing while locked; the watch calls `on_app_key` for the two bindings and `on_focus` when the keyboard moves.
