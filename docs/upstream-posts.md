@@ -26,6 +26,8 @@ Account: `rdavuluri44`.
 | 2026-12-14 | [ONLYOFFICE/onlyoffice.github.io#788](https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788) | Our "Visible cells" spreadsheet plugin (Alt+; selects visible cells; paste and fill into visible rows only), offered to ONLYOFFICE's plugin marketplace; asks upstream about the undocumented multi-area selection and a plugin shortcut API | P253, P272 | answered | 2026-12-16: made the three code changes (commit 025476a on the PR branch; description and title updated) and replied: https://github.com/ONLYOFFICE/onlyoffice.github.io/pull/788#issuecomment-7747170815 ; CLA and publisher name left for the account owner. Later the same day the owner decided to leave the marketplace offer as it is (no further changes or replies from us); our installed plugin keeps its keyboard part and took the ClearContents() fix (P272) |
 | 2026-12-16 | [ONLYOFFICE/DocumentServer#4013](https://github.com/ONLYOFFICE/DocumentServer/issues/4013) | Spreadsheet AutoFilter window with the keyboard: Tab reaches the menu, arrows and Enter work there, C clears the column's filter (our plugin does this until upstream has it) | P272 | waiting | 2026-12-31: maintainer, 16 December: feature request 86193 created |
 | 2026-12-16 | [ONLYOFFICE/web-apps#3241](https://github.com/ONLYOFFICE/web-apps/pull/3241) | Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign | P272 | waiting | 2026-12-16: opened as a draft from the fork; CLA assistant check pending |
+| 2026-12-24 | [ONLYOFFICE/DocumentServer#4041](https://github.com/ONLYOFFICE/DocumentServer/issues/4041) | Spreadsheet AutoFilter merges values that differ only by spaces at the start or end (it trims and ignores capitals), while the pivot table keeps them apart; we asked that both agree (our plugin lists such cells to clean until upstream fixes it) | P275 | answered | 2027-01-01: maintainer, 25 December: Excel does the same, expected behaviour, so no change is to come; our Spaces tool stays |
+| 2026-12-24 | [ONLYOFFICE/DocumentServer#4042](https://github.com/ONLYOFFICE/DocumentServer/issues/4042) | Spreadsheet: a column width change refused by sheet protection or by a co-editor's sheet lock gives no message (a protected range does); we asked for a message in both cases | P275 | answered | 2027-01-01: maintainer, 25 December: co-editing case reproduced, their bug 86586; on a protected sheet the border can't be dragged, so that case could not be reproduced |
 | 2026-12-29 | [ONLYOFFICE/DocumentServer#4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051) | Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named | P61 | waiting | 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68 |
 | 2026-12-31 | [element-hq/element-web#36447](https://github.com/element-hq/element-web/issues/36447) | Element 1.12.38: the ring of a call missed before the first click starts with the next call, and goes on after that call is over (our module ends it) | P140 | waiting | 2026-12-31: posted; no existing report of this cause found (searched incoming call, ringing, ringtone, ring sound, call toast, decline call, AudioContext); near it: #29349, #20832, #30189. When a release mends it, the module's part that ends such a ring goes (CHAT-8) |
 | 2026-12-31 | [element-hq/element-web#36440](https://github.com/element-hq/element-web/issues/36440#issuecomment-8262262407) | Element 1.12.38: the window of an incoming call lies behind a running call, so Decline cannot be clicked; added to another reporter's issue (our module lifts that window) | P140 | waiting | 2026-12-31: commented; the repair is the open pull request #36441. At the first Element release that holds #36441, aboveTheCall in our module goes (CHAT-8) |
@@ -50,12 +52,15 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4060](https://github.com/ONLYOFFICE/DocumentServer/issues/4060) | OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, other versions not tried |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#3815](https://github.com/ONLYOFFICE/DocumentServer/issues/3815) | By another reporter, not our post, watched only: a text document never loads after "Cannot read properties of undefined (reading 'extend')" in TextareaField.js, one of the files we repair (OFFICE-37) | P61 | waiting | 2026-12-31: open since 27 September 2026; watched from today |
 | 2026-12-31 | [ONLYOFFICE/web-apps#3228](https://github.com/ONLYOFFICE/web-apps/pull/3228) | By another author, not our post, watched only: names the missing parts in five of ONLYOFFICE's files. When a release has it, our copies of those files go (OFFICE-37) | P61 | waiting | 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4078](https://github.com/ONLYOFFICE/DocumentServer/issues/4078) | Undoing a delete across a filter leaves cells of an array formula blank on the page (not corrected by us) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169; the saved files had the right values in our tests |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4072](https://github.com/ONLYOFFICE/DocumentServer/issues/4072) | An array formula with rows that a filter hides is cut when the visible rows are deleted, cleared, merged or filled, and two people then see different numbers (our correction OFFICE-42) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 with one and two people; Excel 2021 refuses it |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4074](https://github.com/ONLYOFFICE/DocumentServer/issues/4074) | Cells cut onto a part of a coloured rule are taken out of it; a rule cut to another sheet keeps its old formula there, and stays on the old sheet too (our correction OFFICE-28; the rule that stays on the old sheet isn't corrected) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 with one and two people; compared with Excel LTSC 2021 |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4071](https://github.com/ONLYOFFICE/DocumentServer/issues/4071) | Cells are cut to another sheet, and formulas, names and charts that look at them keep the old sheet's name and show 0 (our correction OFFICE-40) | P61 | waiting | 2027-01-01: posted |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4076](https://github.com/ONLYOFFICE/DocumentServer/issues/4076) | A line break in a table heading is lost when the workbook is opened (new in 10.0, in their converter); after a save Excel shows #REF! in formulas that name the column (not corrected by us) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 and in Excel LTSC 2021; the same with our build; #1683 of 2023 is an earlier fault in the same place |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4075](https://github.com/ONLYOFFICE/DocumentServer/issues/4075) | A drop-down list whose source is a table column (=Data[Town]) is taken and saved as typed, and Excel can't open the workbook (not corrected by us) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169; Excel LTSC 2021 refuses the file that the editor saved |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4073](https://github.com/ONLYOFFICE/DocumentServer/issues/4073) | Who opens a spreadsheet while somebody else edits a cell, a coloured rule, a protected range or the list of views stays locked out of it, although it is free (our correction OFFICE-44) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 only |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4070](https://github.com/ONLYOFFICE/DocumentServer/issues/4070) | A list whose headings are dates or formatted numbers is made a table, and the headings become bare numbers: Jan-26 becomes 46023 (no correction of ours yet) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4077](https://github.com/ONLYOFFICE/DocumentServer/issues/4077) | A table's own total formula stays #REF! after an undo, and comes back into the cell when the total row is switched off and on (not corrected by us) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 with one person alone; not opened in Excel; no existing report found |
 
 ## Log
 
@@ -173,6 +178,16 @@ Next: when ONLYOFFICE ships it, drop scripts/filterkeys.js from the Visible cell
 Register: OFFICE-9.
 
 - 2026-12-16: opened as a draft from the fork; CLA assistant check pending
+
+### ONLYOFFICE/DocumentServer#4041: Spreadsheet AutoFilter merges values that differ only by spaces at the start or end (it trims and ignores capitals), while the pivot table keeps them apart; we asked that both agree (our plugin lists such cells to clean until upstream fixes it)
+
+- 2026-12-24: posted; no existing report found
+- 2027-01-01: maintainer, 25 December: Excel does the same, expected behaviour, so no change is to come; our Spaces tool stays
+
+### ONLYOFFICE/DocumentServer#4042: Spreadsheet: a column width change refused by sheet protection or by a co-editor's sheet lock gives no message (a protected range does); we asked for a message in both cases
+
+- 2026-12-24: posted; no existing report found
+- 2027-01-01: maintainer, 25 December: co-editing case reproduced, their bug 86586; on a protected sheet the border can't be dragged, so that case could not be reproduced
 
 ### ONLYOFFICE/DocumentServer#4051: Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named
 
@@ -316,6 +331,12 @@ Register: OFFICE-37.
 
 - 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named
 
+### ONLYOFFICE/DocumentServer#4078: Undoing a delete across a filter leaves cells of an array formula blank on the page (not corrected by us)
+
+Register: OFFICE-24.
+
+- 2027-01-01: posted; seen on 10.0.0 build 169; the saved files had the right values in our tests
+
 ### ONLYOFFICE/DocumentServer#4072: An array formula with rows that a filter hides is cut when the visible rows are deleted, cleared, merged or filled, and two people then see different numbers (our correction OFFICE-42)
 
 Register: OFFICE-42.
@@ -334,6 +355,10 @@ Register: OFFICE-40.
 
 - 2027-01-01: posted
 
+### ONLYOFFICE/DocumentServer#4076: A line break in a table heading is lost when the workbook is opened (new in 10.0, in their converter); after a save Excel shows #REF! in formulas that name the column (not corrected by us)
+
+- 2027-01-01: posted; seen on 10.0.0 build 169 and in Excel LTSC 2021; the same with our build; #1683 of 2023 is an earlier fault in the same place
+
 ### ONLYOFFICE/DocumentServer#4075: A drop-down list whose source is a table column (=Data[Town]) is taken and saved as typed, and Excel can't open the workbook (not corrected by us)
 
 Register: OFFICE-28.
@@ -351,3 +376,9 @@ Register: OFFICE-44.
 Register: OFFICE-39.
 
 - 2027-01-01: posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written
+
+### ONLYOFFICE/DocumentServer#4077: A table's own total formula stays #REF! after an undo, and comes back into the cell when the total row is switched off and on (not corrected by us)
+
+Register: OFFICE-24.
+
+- 2027-01-01: posted; seen on 10.0.0 build 169 with one person alone; not opened in Excel; no existing report found
