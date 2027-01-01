@@ -36,7 +36,7 @@ STEPS = {
 
 def the_cases():
     """Each case, and how many answers it gives: the page, the message, the file, opened again; with two people one page more."""
-    return {'%s, %s' % (step, said): n for said, n in (('one person', 4), ('two people', 5)) for step in STEPS}
+    return {'%s, %s' % (step, said): n for said, n in (('one person', 4), ('two people', 5)) for step in STEPS} | {'a sum over a table: %s, %s' % (step, said): n for said, n in (('one person', 3), ('two people', 4)) for step in __import__('sum_trial').STEPS}
 
 
 def cells(ref):
@@ -196,6 +196,8 @@ def page():
             except Exception as e:                         # a case that could not be tried says so and does not stop the others
                 print('WRONG %s, tried\n      the trial broke: %s' % (title, str(e)[:600]), flush=True)
                 wrong.append('%s, tried' % title)
+    import sum_trial
+    sum_trial.run(U, ask, wrong, tried)
     U.browser.close()
     wrong += refused_so_far()
     if set(tried) != set(the_cases()):
