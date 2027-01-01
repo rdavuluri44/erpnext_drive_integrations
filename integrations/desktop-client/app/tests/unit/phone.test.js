@@ -155,7 +155,7 @@ test('the answer is lost, but the sign-in service says that the person is in: si
 test('the answer is lost and nobody is in, or nobody can say: the service\'s cookies go first, then "Not signed in"', async t => {
   for (const [name, post] of Object.entries(lostAnswers)) for (const me of [() => [403, '{}'], () => [200, '{"user":{}}'], () => [200, '<html>'], lostAnswers['no connection']]) {
     const it = make(t), order = [];
-    it.post = post; it.me = me; it.cookies = [{ name: 'authentik_session', value: 's', path: '/' }, { name: 'other', value: 's', path: '/if/' }];
+    it.post = post; it.me = me; it.cookies = [{ name: 'authentik_session', value: 's', path: '/' }, { name: core.clientCookie({ sign_in_site: SITE, deskOrigin: 'https://desk.example.com' }).name, value: 'desktop', path: '/' }, { name: 'other', value: 's', path: '/if/' }];
     const send = it.phone.send; it.phone.send = m => { if (m.t === 'phone_end') order.push(it.removed.length, it.phone.state.code); send(m); };
     it.ready(); await it.types('K7');
     it.phone.said({ t: 'phone_note', id: ID, note: NOTE, number: N });

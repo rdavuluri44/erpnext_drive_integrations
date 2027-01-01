@@ -4614,8 +4614,8 @@ def phone_sign_in(wc):
         check(f"{n} with {no}: {end}", typed and ended and ended[0]["end"] == end, (typed, ended, log()[-300:]))
         check("the number and the note only in the body of one request", [f[0] for f in sites.flows] == ["GET", "POST"] and not any(x in str(f[:3]) for f in sites.flows for x in (n, no)), [f[:3] for f in sites.flows])
         if sites.garbles:
-            left = main.run("it.session.cookies.get({ domain: 'sso.example.com' }).then(all => all.length)")
-            check("its answer was lost and nobody is in: nothing of the sign-in service is left in this window", left == 0, left)
+            left = main.run("it.session.cookies.get({ domain: 'sso.example.com' }).then(all => all.map(c => c.name))")
+            check("its answer was lost and nobody is in: nothing of the sign-in service is left in this window, only our own word which program asks", left == ["unformat_client"], left)
             sites.garbles = False
         if end == "failed":
             read = sites.run(page, readable)

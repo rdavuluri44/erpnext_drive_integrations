@@ -12,6 +12,7 @@ const AFTER = 2500;               // after a passkey window closed: the page may
 const ANSWER = 10000;             // for one request
 const WHO = 5000;                 // for the question who is signed in, after an answer that was lost
 const FLOW = '/api/v3/flows/executor/computer-signin/', ME = '/api/v3/core/users/me/';
+const { CLIENT_COOKIE } = require('./core.js');
 const CHARACTERS = /^[2-9A-HJKMNP-Z]{2}$/, STAGE = 'ak-stage-prompt';
 
 const readJson = text => { try { const j = JSON.parse(text); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
@@ -174,10 +175,10 @@ class Phone {
     return [r.status, (await r.text()).slice(0, 256 * 1024)];
   }
 
-  // The sign-in service's own cookies of this window.
+  // The sign-in service's own cookies of this window. Ours stays: it only says which program asks, and the next try needs it.
   async #forget() {
     const { cookies } = this.session(), host = new URL(this.config.sign_in_site).hostname;
-    for (const c of await cookies.get({ domain: host }).catch(() => [])) await cookies.remove(`https://${host}${c.path || '/'}`, c.name).catch(() => {});
+    for (const c of await cookies.get({ domain: host }).catch(() => [])) if (c.name !== CLIENT_COOKIE) await cookies.remove(`https://${host}${c.path || '/'}`, c.name).catch(() => {});
   }
 
   // ---- where the person is -----------------------------------------------------------------------------------------------
