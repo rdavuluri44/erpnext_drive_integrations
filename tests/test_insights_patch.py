@@ -36,11 +36,10 @@ SIDEBAR = """<template>
 \t<router-link v-for="link in links" :to="link.to">
 </template>
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { useStorage } from '@vueuse/core'
+import { useNavLinks } from './nav_links'
 
-const links = ref([
-\t{ to: 'WorkbookList' },
-])
+const links = useNavLinks()
 </script>
 """
 
@@ -81,6 +80,7 @@ class InsightsPatchTests(unittest.TestCase):
         patch.patch(root)
         once = {p: (front / p).read_text() for p in ('session.ts', 'router.ts', 'components/AppSidebar.vue')}
         self.assertIn("import { useRoute } from 'vue-router'", once['components/AppSidebar.vue'])
+        self.assertIn("import { computed } from 'vue'", once['components/AppSidebar.vue'])
         self.assertIn('const route = useRoute()', once['components/AppSidebar.vue'])
         self.assertNotIn('hideSidebar', once['router.ts'])
         self.assertNotIn('getSessionFromCookies', once['session.ts'])
@@ -88,7 +88,7 @@ class InsightsPatchTests(unittest.TestCase):
         self.assertEqual(once, {p: (front / p).read_text() for p in once})
 
     def test_each_changed_sidebar_line_must_exist_once(self):
-        for line in (':to="link.to"', "import { computed, ref } from 'vue'", 'const links = ref(['):
+        for line in (':to="link.to"', "import { useStorage } from '@vueuse/core'", 'const links = useNavLinks()'):
             with self.subTest(line=line):
                 root, _ = tree(sidebar=SIDEBAR.replace(line, '#' + line[1:]))
                 with self.assertRaisesRegex(ValueError, 'sidebar changed'):

@@ -2574,7 +2574,9 @@ Made against: v3.50.3 (`d733108`).
   `deployment/erp/Dockerfile.addon`, in the layer before our app is copied (P306, 20 December 2026: it is rebuilt
   only when the core image or the patch script changes). No compiled bundle is copied.
 - **Upgrade:** **re-apply** on every Insights upgrade; it was rewritten once already for
-  3.15.1 to 3.50.3 (commit `edf508c`). Every line it changes must appear exactly
+  3.15.1 to 3.50.3 (commit `edf508c`). Checked against 3.52.2 (1 January 2027): the links of the sidebar moved to `components/nav_links.ts`, so
+  two of our lines follow others there; the session, the workbook route and the upgrade tour are as before. New there: on a phone a bar with
+  tabs (`MobileTabBar.vue`) stands in place of the sidebar, in a workbook too, because we keep the menu there. Every line it changes must appear exactly
   once upstream, or the build stops (since P91; before, a changed `vue` import line
   left `useRoute` undefined at runtime without a build error). Then open a
   workbook on test.
