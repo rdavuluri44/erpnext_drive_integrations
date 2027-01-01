@@ -77,7 +77,7 @@ ROWS = {
     6: {'height': 40, 'wants': 'whole'},                                         # a fixed height that is too small, and one that is too large
     8: {'height': 300, 'wants': 'whole'},
     10: {'hidden': True, 'wants': 'hidden'},
-    12: {'hidden': True, 'height': 33, 'wants': 'hidden'},
+    12: {'hidden': True, 'height': 33, 'wants': 'hidden'},                       # its own command forgets the fixed height of a hidden row too
     14: {'to': 15, 'wants': 'one'},                                              # merged over two rows
     17: {'turn': 45, 'wants': 'one'},
     19: {'turn': 255, 'wants': 'one'},                                           # letters under each other
@@ -88,7 +88,7 @@ ROWS = {
     29: {'text': '', 'height': 300, 'beside': 'short', 'wants': 'one'},          # a fixed height without such a text: as ONLYOFFICE does it
     31: {'text': LONG * 12, 'wants': 'limit'},
     300: {'wants': 'whole'},                                                     # never on the screen
-    302: {'beside': TALL, 'wants': 'tall'}}
+    302: {'beside': TALL, 'wants': 'seen tall'}}                                 # the editor measures an ordinary cell when it is shown; until then the file has no height
 
 
 def many_rows():
@@ -128,8 +128,17 @@ def special_rows(browser, name):
         else:
             v.picture(name)
         v.write('A1', 'changed')
-        seen[what] = held(file(v))
+        data = file(v)
+        seen[what] = held(data)
         seen['errors'] = seen.get('errors', []) + v.errors[:2]
+        if what == 'fitted':                              # what somebody sees who opens that file
+            v = t.Visit(browser, data)
+            seen['opened again'] = {}
+            for row in (4, 27, 300, 302):
+                v.go(f'A{row}')
+                seen['opened again'][str(row)] = v.js('()=>Asc.editor.asc_getRowHeight()')
+            seen['errors'] += v.errors[:2]
+            v.page.close()
     return {'wrong': judged(seen), **seen}
 
 
@@ -143,12 +152,15 @@ def judged(s):
     for row, how in ROWS.items():
         (height, hidden), want = fitted[str(row)], how['wants']
         ok = {'whole': lambda: near(height, whole), 'tall': lambda: near(height, tall), 'one': lambda: low(height), 'limit': lambda: height is not None and 400 <= height <= 409.5,
-              'hidden': lambda: hidden and ('height' not in how or near(height, how['height']))}[want]()
+              'hidden': lambda: hidden and low(height),
+              'seen tall': lambda: height is None or near(height, tall)}[want]()
         if not ok or hidden != (want == 'hidden'):
             wrong.append(f'{row} ({want}): {height}{", hidden" if hidden else ""}')
         back, was = undone[str(row)], before[str(row)]
         if back[1] != was[1] or (not near(back[0], was[0]) if 'height' in how else row in (4, 31, 300) and not low(back[0])):
             wrong.append(f'{row}, undone: {back}')
+    again = s['opened again']
+    wrong += [f'{row}, opened again: {again[row]}' for row, high in (('4', whole), ('27', tall), ('300', whole), ('302', tall)) if not near(again[row], high)]
     return wrong + ([] if 50 < whole < tall - 30 else [f'the whole text {whole}, the tall cell {tall}: this workbook does not tell them apart'])
 
 
