@@ -345,9 +345,10 @@ class PairingWindow(unittest.TestCase):
     def test_pairing_off_after_every_start_of_bluez(self):
         unit = PAIRABLE_UNIT.read_text(encoding='utf-8')
         for line in ('After=bluetooth.service', 'PartOf=bluetooth.service', 'WantedBy=bluetooth.service',
-                     'Type=oneshot', 'RemainAfterExit=yes',
-                     'ExecStart=/usr/local/sbin/thinclient-bluetooth-on pairable-off'):
+                     'Type=oneshot', 'ExecStart=/usr/local/sbin/thinclient-bluetooth-on pairable-off'):
             self.assertRegex(unit, r'(?m)^' + re.escape(line) + '$')
+        # it ends after each run, so every start of BlueZ (after a crash too) pulls it in and runs it again
+        self.assertNotRegex(unit, r'(?m)^RemainAfterExit=')
 
     @unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash and GNU sed on Linux')
     def test_one_line_under_general_and_the_rest_as_debian_ships_it(self):

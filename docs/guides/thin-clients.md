@@ -775,10 +775,13 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   images with `bluetooth` on; the rest of the file stays as Debian ships it, and the build stops when the line is not
   there exactly once). Pairing that is turned on normally closes again by itself after about a second. The image also
   turns pairing off once after every start of BlueZ (`thinclient-bluetooth-pairable.service`, pulled in by
-  `bluetooth.service` and started again with it; `thinclient-bluetooth-on pairable-off`). Phone sign-in does not pair
+  `bluetooth.service` at each of its starts, after a crash too; a oneshot that ends after each run, so the next start
+  runs it again; `thinclient-bluetooth-on pairable-off`, which looks for adapters for up to 10 seconds and ends with
+  an error when it could not turn pairing off). Phone sign-in does not pair
   (the phone is found over Bluetooth, the rest goes over the internet), so it is not affected. The Bluetooth test run
   checks it: `btpc.sh pairtimeout` turns Pairable on over D-Bus and fails unless it reads off again within 3 seconds,
-  and `btpc.sh restartpairing` starts BlueZ again while pairing is on, after which Pairable must read off
+  and `btpc.sh restartpairing` starts BlueZ again while pairing is on (`btpc.sh killpairing`: BlueZ killed as in a
+  crash, then started), after which the step must have run and ended and Pairable must read off
   (`btpc.sh check restart`; in case r with a passkey prompt open); the phone choice
   is still checked by its QR sheet and `getClientCapabilities()`. Finishing a sign-in with a real, slow phone is a
   separate try. PCs that update get it too: the setting and the unit are in the system image, which every update,

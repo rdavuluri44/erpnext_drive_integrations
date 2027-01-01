@@ -33,7 +33,9 @@
 #           expected). Case r reads prompt, closed and idle around a BlueZ restart with a prompt open; the restart
 #           comes while pairing is on (btpc.sh restartpairing turns it on first), and after it Pairable must read
 #           false too (check restart, 1 January 2027: the image's PairableTimeout = 1 and its pairing-off step after
-#           every BlueZ start). --part checks runs the same restart without a prompt.
+#           every BlueZ start). --part checks runs the same restart without a prompt, and BlueZ killed (as a crash)
+#           with pairing on, then started (btpc.sh killpairing, check restart); each says whether the image's
+#           pairing-off step ran again and ended.
 #           The pairing window (1 January 2027): once the adapter is up, btpc.sh pairtimeout turns Pairable on over
 #           D-Bus and fails unless it reads false again within 3 s; phone sign-in is still offered with that setting:
 #           the QR sheet and getClientCapabilities' hybridTransport in the cases below (finishing it needs a real
@@ -299,7 +301,7 @@ end_readings() {
   $T keys tap:shift; sleep 1
   $T ocr r-desk-use | tee "$WORK/ocr-r-desk-use.txt" | grep -v -E '^\s*$' | head -12
   S "$D check prompt r-before-restart"
-  S "$D restartpairing"; S "$D bt"
+  S "$D restartpairing r-restart"; S "$D bt"
   S "$D check restart r-after-restart"
   $T keys tap:shift; sleep 1
   $T ocr r-desk-use-restarted | tee "$WORK/ocr-r-desk-use-restarted.txt" | grep -v -E '^\s*$' | head -12
@@ -333,7 +335,9 @@ if [ "$PART" = checks ]; then
   S "$D poweroff"; sleep 2; S "$D check idle c1-off"
   S "$D poweron"; sleep 2; S "$D check idle b-on-again"
   say "BlueZ started again while pairing is on (part checks)"
-  S "$D restartpairing"; S "$D check restart checks-restart"
+  S "$D restartpairing checks-restart"; S "$D check restart checks-restart"
+  say "BlueZ killed while pairing is on, then started (part checks)"
+  S "$D killpairing checks-kill"; S "$D check restart checks-kill"
   S "$D mem"
   checks_line
   ending
