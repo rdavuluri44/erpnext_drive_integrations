@@ -9,7 +9,7 @@ taken any more, and one that comes after its noon is marked late. The rules, who
 ## Contents
 
 - `rules.py`: the types of paper, their age, noon and the texts. No Frappe in it.
-- `service.py`: `check` at every save, `cancelled` at a cancellation, `run` every 15 minutes, `is_late(day, entered_at, company=None)` for reports, and who sees the list.
+- `service.py`: `check` at every save, `cancelled` at a cancellation, `run` every 15 minutes, `is_late(day, entered_at, company=None)` for reports, `allow_old_day(doc)` for a correction that has been checked, and who sees the list.
 - `setup.py`: the two marks on the papers, one record for each type, the index of the payments.
 - `doctype/`: Unfinished Paper (the list), Unfinished Paper Type (who sees which type), Unfinished Paper Role (its roles).
 
@@ -26,7 +26,7 @@ Another type of paper is one line in `rules.KINDS`; the next migrate makes its m
 | Setting (Phone App Settings) | Default | Range |
 |---|---|---|
 | `day_closing` | yes | yes or no |
-| `closing_next_working_day` | yes | yes or no |
+| `closing_next_working_day` | no | yes or no |
 | `late_save_max_days` | 5 | 1 to 30 |
 | `attendance_closing_from_hour` | 9 | 5 to 11 |
 | `attendance_closing_head_hour` | 12 | 12 to 23 |

@@ -45,30 +45,47 @@ def _start_of_the_books(doc):
     return (bool(frappe.flags.in_import) or doc.get('is_opening') == 'Yes') and 'System Manager' in frappe.get_roles()
 
 
+def allow_old_day(doc):
+    """The server's word, for this one save, that a wrong day is put right by the role that may, with a reason that is logged: whoever calls this has
+    checked both (the arrival of a goods receipt, P418). A request cannot give it: Frappe takes no `flags` from one."""
+    doc.flags.old_day_allowed = True
+
+
+def _original(doc, kind, before):
+    """The cancelled paper that a corrected copy names, as the database has it. Which one it names stands since its first save."""
+    if before is not None and doc.get('amended_from') != before.get('amended_from'):
+        doc.set('amended_from', before.get('amended_from'))
+    if not doc.get('amended_from'):
+        return None
+    fields = ['docstatus', f'{kind.day} as day', f'{rules.LATE} as late'] + ([f'{kind.party} as party'] if kind.party else [])
+    first = frappe.db.get_value(doc.doctype, doc.amended_from, fields, as_dict=True)
+    return frappe._dict(first, day=getdate(first.day)) if first and first.day else None
+
+
 def check(doc, method=None):
     """`validate` of a paper with a limit, after ERPNext's own: that one may have set the date."""
     kind, now = rules.BY_NAME[doc.doctype], now_datetime()
     if not doc.get(kind.day):
         return
-    day, before = getdate(doc.get(kind.day)), doc.get_doc_before_save()
-    moved = before is None or not before.get(kind.day) or getdate(before.get(kind.day)) != day
-    first = None
-    if before is None and doc.get('amended_from'):
-        first = frappe.db.get_value(doc.doctype, doc.amended_from, [kind.day, rules.LATE], as_dict=True)
-    same_day = bool(first and first[kind.day] and getdate(first[kind.day]) == day)     # a corrected copy that keeps its day is no first entry
-    alone = _by_itself()
-    late = changed = 0
-    if same_day:
-        late, changed = cint(first[rules.LATE]), cint(not alone and is_late(day, now, doc.get('company')))
-    else:
-        changed = cint(before.get(rules.CHANGED)) if before is not None else 0
-        if not moved:
-            late = cint(before.get(rules.LATE))
-        elif not alone:
-            late = cint(is_late(day, now if before is None else before.creation, doc.get('company')))
+    day, before, company = getdate(doc.get(kind.day)), doc.get_doc_before_save(), doc.get('company')
+    was = getdate(before.get(kind.day)) if before is not None and before.get(kind.day) else None
+    moved, first = was != day, _original(doc, kind, before)
+    kept = rules.keeps_its_day(first, day, doc.get(kind.party) if kind.party else None)     # no first entry: at each of its saves and at its submit
+    other = bool(first) and first.day == day and not kept                                   # an old day for somebody else: a new paper
+    alone, right = _by_itself(), bool(doc.flags.get('old_day_allowed'))
+    late, changed = (cint(before.get(rules.LATE)), cint(before.get(rules.CHANGED))) if before is not None else (0, 0)
+    if kept:
+        late, changed = cint(first.late), cint(changed or (not alone and is_late(day, now, company)))
+    elif moved and alone:
+        late = 0
+    elif moved:
+        # It was entered when it was first saved; a day that is put back counts from now.
+        late = cint(is_late(day, now if was is None or day < was else before.creation, company))
+        changed = cint(changed or (right and is_late(day, now, company)))
     doc.set(rules.LATE, late)     # never what the page sent
     doc.set(rules.CHANGED, changed)
-    if alone or same_day or cint(doc.get('is_consolidated')) or not rules.must_be_young(moved, doc.docstatus == 1, kind):
+    # The one bill ERPNext makes of a till's bills carries their day. Its `flags` say so, never the field: a request can send that.
+    if alone or kept or right or doc.flags.get('is_consolidated') or not rules.must_be_young(moved or other, doc.docstatus == 1, kind):
         return
     from erpnext_drive_integrations.custom_hr import late_save, service
     limit = int(setting(late_save.SETTING))
@@ -135,9 +152,7 @@ def run():
         if kind.name in types and cint(types[kind.name]['listed']):
             _saved(lambda: _list(kind, getdate(since), last, now, types[kind.name]['department']))  # noqa: B023
     _saved(lambda: _tell('`state` = %(open)s AND `listed_at` = %(now)s', now, rules.list_text))
-    due = '`state` = %(open)s AND `told_at` IS NULL AND `due_at` <= %(now)s'
-    _saved(lambda: _tell(due, now, rules.noon_text))
-    _saved(lambda: frappe.db.sql(f'UPDATE `tab{rules.PAPER}` SET `told_at` = %(now)s WHERE {due}', {'now': now, 'open': rules.OPEN}))
+    _saved(lambda: _noon(now))
     _saved(_nobody_sees)
 
 
@@ -215,6 +230,13 @@ def _tell(where, now, text):
         rows = frappe.db.sql(f'SELECT `name` FROM `tab{rules.PAPER}` WHERE {where} AND {query(person)} ORDER BY `paper_date`, `paper`', values)
         if rows:
             service.notify(person, text(len(rows)), frappe._dict(doctype=rules.PAPER, name=rows[0][0]))
+
+
+def _noon(now):
+    """What is still open at its noon is told once. The notices and the note that they went are one step, so a failed one is tried again."""
+    due = '`state` = %(open)s AND `told_at` IS NULL AND `due_at` <= %(now)s'
+    _tell(due, now, rules.noon_text)
+    frappe.db.sql(f'UPDATE `tab{rules.PAPER}` SET `told_at` = %(now)s WHERE {due}', {'now': now, 'open': rules.OPEN})
 
 
 def _nobody_sees():

@@ -1383,8 +1383,8 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
 - **How:** hooks only: `validate` and `before_cancel` of Purchase Receipt, Purchase Invoice, Sales Invoice, Payment Entry, Delivery Note and Stock Entry; the read-only fields `custom_entered_late`
   and `custom_changed_late` on them; an index on `posting_date, docstatus` of Payment Entry; `ignore_links_on_delete` for our list. No file of ERPNext is changed.
 - **Relies on:** our `validate` runs after ERPNext's, which sets today's `posting_date` unless `set_posting_time`; `before_cancel` runs inside the save, so the mark is kept; depreciation, deferred income,
-  payroll and the matching of payments write Journal Entries or ledger rows, never one of the six; a job runs as Administrator without a request; `is_consolidated` on a till's bill;
-  `amended_from`; `frappe.desk.reportview.build_match_conditions`; Leave Application's `status` Open.
+  payroll and the matching of payments write Journal Entries or ledger rows, never one of the six; a job runs as Administrator without a request; `flags.is_consolidated`, which only POS Invoice Merge Log gives;
+  `amended_from`; that Frappe takes no `flags` from a request (`RESERVED_KEYWORDS`); `frappe.desk.reportview.build_match_conditions`; Leave Application's `status` Open.
 - **Upgrade:** **re-check:** `tools/new_site/papers.py` ("New site" on GitHub) must pass. Look also for a new job of ERPNext that makes one of the six with an old day for a person.
 - **Tests:** `tools/new_site/papers.py`, `tests/test_day_closing.py`.
 

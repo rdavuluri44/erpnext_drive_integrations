@@ -505,7 +505,7 @@ when a row is missing or differs from the code. What a setting does: its label o
 | `attendance_closing_on_phone` | Phone App Settings (owner) | no | yes or no |
 | `attendance_closing_hr_until` | Phone App Settings | payroll | payroll or limit |
 | `day_closing` | Phone App Settings | yes | yes or no |
-| `closing_next_working_day` | Phone App Settings | yes | yes or no |
+| `closing_next_working_day` | Phone App Settings | no | yes or no |
 | `fence_times` | Phone App Settings (owner) | no | yes or no |
 | `fence_shift_margin_minutes` | Phone App Settings | 30 | 0 to 180 |
 | `fence_keep_days` | Phone App Settings | 45 | 1 to 90 |

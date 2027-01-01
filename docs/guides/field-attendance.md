@@ -479,7 +479,7 @@ the online face checks went, by day and site or one failed check at a time:
 | Phone App Settings | `attendance_closing_head_hour` (the HR Head is told, next day) | 12 | 12 to 23 |
 | Phone App Settings | `attendance_closing_on_phone` (owner; HR may enter a missing day on the key phone) | no | yes, no |
 | Phone App Settings | `attendance_closing_hr_until` (how long HR may enter a missing day; the default is a proposal) | payroll | payroll, limit |
-| Phone App Settings | `closing_next_working_day` (noon waits for the next working day; the default is a proposal) | yes | yes, no |
+| Phone App Settings | `closing_next_working_day` (noon waits for the next working day) | no | yes, no |
 | Field Attendance Exception Settings | `reminder_days` | 3 | 1 to 14 |
 | Field Attendance Exception Settings | `no_location_review_count` | 3 | 1 to 7 |
 | Field Face Settings | `match_line` (owner) | 0.45 | 0.38 to 0.70 |

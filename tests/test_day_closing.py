@@ -31,6 +31,24 @@ class Age(unittest.TestCase):
         self.assertTrue(r.must_be_young(True, False, receipt), 'its first entry counts')
         self.assertEqual(receipt.state, r.WAITING, 'listed as waiting, never as missing')
 
+    def test_a_corrected_copy_stands_for_the_cancelled_paper_it_names(self):
+        first = dict(docstatus=2, day=FRIDAY, party='A')
+        self.assertTrue(r.keeps_its_day(first, FRIDAY, 'A'))
+        for original, day, party in ((None, FRIDAY, 'A'), (dict(first, docstatus=1), FRIDAY, 'A'), (first, SATURDAY, 'A'), (first, FRIDAY, 'B')):
+            self.assertFalse(r.keeps_its_day(original, day, party), (original, day, party))
+        self.assertTrue(r.keeps_its_day(dict(docstatus=2, day=FRIDAY), FRIDAY, None), 'a stock entry has no party')
+
+    def test_nothing_a_request_can_send_opens_the_limit(self):
+        code = (APP / 'day_closing/service.py').read_text(encoding='utf-8')
+        self.assertNotIn("doc.get('is_consolidated')", code)
+        self.assertIn("doc.flags.get('is_consolidated')", code)
+
+    def test_a_wrong_arrival_is_corrected_after_the_limit(self):
+        """The save itself is tried on the real site (tools/new_site/papers.py): refused without the word, taken with it."""
+        code = (APP / 'day_closing/service.py').read_text(encoding='utf-8')
+        self.assertIn('doc.flags.old_day_allowed = True', code)
+        self.assertEqual(code.count('old_day_allowed'), 2, 'nothing else gives the word')
+
     def test_what_has_no_limit(self):
         self.assertFalse(r.BY_NAME['Leave Application'].limited)
         self.assertNotIn('Journal Entry', r.BY_NAME, 'month end, depreciation, deferred income and payroll make these')
@@ -41,6 +59,7 @@ class Noon(unittest.TestCase):
         self.assertEqual(r.settled_by(FRIDAY, 12), datetime(2027, 1, 2, 12))
         self.assertEqual(r.settled_by(SATURDAY, 12, SUNDAYS), datetime(2027, 1, 4, 12), 'Saturday, when Sunday is off')
         self.assertEqual(r.settled_by(SATURDAY, 12), datetime(2027, 1, 3, 12), 'the setting is off, or there is no list')
+        self.assertEqual(app_settings.BY_KEY[closing_rules.NEXT_WORKING_DAY].default, 'no', 'noon of the next day: owner, 30 December 2026')
         off = {FRIDAY + timedelta(days=n) for n in range(30)}
         self.assertEqual(r.settled_by(FRIDAY, 12, off), datetime(2027, 1, 2, 12), 'a list with nothing but days off')
 

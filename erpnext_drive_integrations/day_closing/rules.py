@@ -19,17 +19,18 @@ class Kind(NamedTuple):
     limited: bool = True     # not older than the setting's days
     at_submit: bool = True   # the age counts again when it is submitted; False: its first entry counts alone
     state: str = OPEN        # Waiting: unfinished, but nobody is behind with it
+    party: str = ''          # a corrected copy keeps its old day only for the same one
 
 
 # A goods receipt waits for its inspection: entered in time, it may be submitted at any time (owner, 30 December 2026). A leave has no limit: a day of
 # the past is asked for after an illness. Journal entries stand outside until the owner has decided about month end and payroll.
 KINDS = (
     Kind('Leave Application', 'from_date', limited=False),
-    Kind('Purchase Receipt', 'posting_date', at_submit=False, state=WAITING),
-    Kind('Purchase Invoice', 'posting_date'),
-    Kind('Sales Invoice', 'posting_date'),
-    Kind('Payment Entry', 'posting_date'),
-    Kind('Delivery Note', 'posting_date', listed=False),
+    Kind('Purchase Receipt', 'posting_date', at_submit=False, state=WAITING, party='supplier'),
+    Kind('Purchase Invoice', 'posting_date', party='supplier'),
+    Kind('Sales Invoice', 'posting_date', party='customer'),
+    Kind('Payment Entry', 'posting_date', party='party'),
+    Kind('Delivery Note', 'posting_date', listed=False, party='customer'),
     Kind('Stock Entry', 'posting_date', listed=False),
 )
 BY_NAME = {kind.name: kind for kind in KINDS}
@@ -38,7 +39,7 @@ LIMITED = tuple(kind for kind in KINDS if kind.limited)
 
 
 def settled_by(day, hour, off=()):
-    """Until when the papers of `day` are in time: noon of the next working day."""
+    """Until when the papers of `day` are in time: noon of the next day (owner, 30 December 2026), or of the next one that is not in `off`."""
     from erpnext_drive_integrations.custom_hr.closing_rules import next_working
     return datetime.combine(next_working(day, off), time(hour))
 
@@ -51,6 +52,11 @@ def too_old(day, today, limit):
 def must_be_young(moved, submits, kind):
     """Whether the age counts at this save: at the first entry, when the day is changed, and when it is submitted. Any other save of an old draft passes."""
     return kind.limited and bool(moved or (submits and kind.at_submit))
+
+
+def keeps_its_day(first, day, party):
+    """Whether a corrected copy stands for the cancelled paper it names. `first`: that paper as the database has it (docstatus, day, party), or None."""
+    return bool(first) and first['docstatus'] == 2 and first['day'] == day and (first.get('party') or '') == (party or '')
 
 
 def still_open(paper, last):

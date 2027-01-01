@@ -457,7 +457,7 @@
    "label": "Days a late paper may still be entered or sent from the phone",
    "fieldtype": "Int",
    "default": "5",
-   "description": "Default 5; allowed 1 to 30. Also tasks and site times; an older one is refused; decisions have their own, shorter limits."
+   "description": "Default 5; allowed 1 to 30. Also tasks and site times; an older one is refused; decisions have their own, shorter limits; leave, journal entries, till bills, subcontracting receipts and stock reconciliations have no limit."
   },
   {
    "fieldname": "face_approve_on_phone",
@@ -543,8 +543,8 @@
    "fieldname": "closing_next_working_day",
    "label": "The noon of the next day waits for a working day",
    "fieldtype": "Select",
-   "default": "yes",
-   "description": "Default yes; allowed yes or no. By the company's holiday list, for attendance and papers; no: always the very next day.",
+   "default": "no",
+   "description": "Default no; allowed yes or no. No: always the very next day; yes: by the company's holiday list, for attendance and papers.",
    "options": "yes\nno"
   },
   {

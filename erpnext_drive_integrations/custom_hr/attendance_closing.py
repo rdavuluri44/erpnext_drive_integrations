@@ -61,12 +61,16 @@ def _day_text(day):
 
 
 def days_off(company, *days):
-    """The company's days off around these days, by its holiday list: noon then waits for a working day (P417). None while the setting says the very
-    next day, or without a company."""
+    """The company's days off around these days, by its holiday list, for a noon that waits for a working day (P417). None while that setting is off
+    (noon of the next day: owner, 30 December 2026) or without a company; a list that cannot be read counts as ordinary days and stops nothing."""
     if not company or setting(rules.NEXT_WORKING_DAY) != 'yes':
         return frozenset()
     from erpnext_drive_integrations.thinclient_sessions import free_time
-    return frozenset().union(*(free_time.dates(company, getdate(day)) for day in days))
+    try:
+        return frozenset().union(*(free_time.dates(company, getdate(day)) for day in days))
+    except Exception:  # noqa: BLE001
+        frappe.log_error(title='Day closing: the holiday list could not be read')
+        return frozenset()
 
 
 def _too_old(day):
