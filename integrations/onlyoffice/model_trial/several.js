@@ -165,7 +165,8 @@ const all2 = p => [0, 1].map(n => {
 	Object.values(s.aConditionalFormattingRules || {}).forEach(v => items.push((p.rules.includes(v.id) ? v.id : 'copy') + ' ' + cellsOf(v.ranges.map(box))));
 	s.mergeManager.get(every).all.forEach(e => items.push('merged ' + name(box(e.bbox))));
 	s.hyperlinkManager.get(every).all.forEach(e => items.push('link ' + name(box(e.bbox)) + ' ' + e.data.Hyperlink.split('/').pop()));
-	// a note that lost the place of its window is still shown, but ONLYOFFICE leaves it out when it writes the file (cell/model/Serialize.js, WriteComments)
+	// a note that lost the place of its window is still shown. WriteComments (cell/model/Serialize.js) leaves out a note without one; in the editor itself the note was in the
+	// server's saved file in all six cases of `undo_trial.py noteplace`, with the untouched script too (run 53094051388). Only here, in the model, is it counted apart
 	s.aComments.forEach(v => items.push('note ' + v.sText + ' ' + L(v.nCol) + (v.nRow + 1) + (v.coords && v.coords.isValid() ? '' : ' without its place')));
 	const plain = (t, own) => /#REF!/.test(t) ? '#REF!' : (/!/.test(t) ? '' : 'Sheet' + (own + 1) + '!') + t.replace(/[$']/g, '').replace(/^(.*!)?([A-Z]+\d+):\2$/, '$1$2');
 	p.names.filter(x => x.sheet === n).forEach(x => items.push('name ' + x.id + ' ' + plain(p.S.wb.dependencyFormulas.getDefNameByName(x.id, null).ref, n)));
