@@ -1150,11 +1150,16 @@ Made against: v16.60.2 (`2df0425`).
 - **How:** `outside_access/hooks.py`, `outside_access/door.py`, `outside_access/guards.py`, `custom_hr/account_names.py`, root `hooks.py`.
 - **Relies on:** `auth_hooks` running on every request after keys and tokens; hooks named `*` being asked for every kind of record; `on_trash`,
   `before_rename` and `before_change` (also for `db_set`) running for `*`. The questions for rights and lists going through those two functions as `frappe.share.<name>`,
-  with the account in second and in first place. These places read the table of shares themselves (Frappe 16.63.1, Insights 3.51.0):
+  with the account in second and in first place. These places read the table of shares themselves (checked against Frappe 16.69.1, Insights 3.52.2, Frappe HR 16.62.1):
   - `frappe/utils/user.py`, `build_permissions`: which kinds the Desk names as readable; it opens no record. Closed by the door.
   - `frappe/desk/doctype/event/event.py`, `get_events`: its own SQL for the calendar. Closed by the door.
   - `insights/permissions.py`, `_build_docshare_query`: Insights' own rules. Closed by the door, and by the hooks for `*`, which are asked beside them.
   - `frappe/flow/api/api.py`, and in Insights `api/list_filters.py`, `api/workbooks.py` and the dashboard: with whom something is shared. They give no right. Closed by the door.
+  - `hrms/hr/doctype/employee_onboarding/onboarding_activities.py` (new in Frappe HR 16.62.1), `unshare_with_former_assignee`: finds the read-only share of
+    somebody whose onboarding task went to another person, to delete it. It shows nothing. No part of Frappe HR uses the file yet: it imports
+    `employee_request`, which that version does not contain. Once it is used, `share_with_assignee` gives whoever gets a task a share of the onboarding record
+    without asking for the right to share. For an outside reader that share opens nothing (the two functions above); for people of the company it would. A test
+    fails when a version starts using it.
 
   The test fails when an app gets another such place, or one more in the same file.
 - **Upgrade:** **re-check** (silent). Run `outside_access.check.every_kind` on the test site, and `tests/test_outside_access.py` with `OUTSIDE_APPS`
