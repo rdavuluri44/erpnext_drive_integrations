@@ -87,6 +87,7 @@ for user, role in ((%(head)r, "HR Manager"), (%(payroll)r, "Payroll Manager")):
     make(doctype="User", email=user, first_name=user.split("@")[0], send_welcome_email=0, new_password=%(password)r, roles=[{"role": role}])
 person = make(doctype="Employee", first_name="Marked", employee_name="Marked", company=company, gender="Female", date_of_birth="1990-01-02",
               date_of_joining="2020-01-02", status="Active", pan_number=%(pan)r, uan_number=%(amount)r, esic_card_no=%(amount)r, bank_ac_no=%(amount)r, bank_name="Bank", salary_mode="Bank")
+make(doctype="Version", ref_doctype="Employee", docname=person, data=json.dumps({"changed": [["employee_name", "Called before", "Marked"], ["pan_number", "EARLIER-" + %(pan)r, "x"]]}))
 back = make(doctype="TDS Return", company=company, financial_year=year, quarter="Q4", form_type="24Q", return_type="Original", tan="ABCD12345E", total_amount_paid=%(amount)s,
             deductees=[{"employee": person, "employee_name": "Marked", "pan": %(pan)r, "amount_paid": %(amount)s, "tax_deducted": %(amount)s}])
 paper = make(doctype="Form 16", company=company, financial_year=year, employee=person, employee_name="Marked", pan=%(pan)r, tds_return=back, gross_salary=%(amount)s)
@@ -162,6 +163,12 @@ def look_at(first, user, check, in_the_site, browser):
     check('the administrator reads the name on the employee', answer.status_code == 200 and 'Marked' in answer.text, answer.text[-300:])
     answer = head.http.get(f'{head.web}/api/resource/Employee/{made["Employee"]}', timeout=60)
     check('the HR Head sees them on the employee', PAN in answer.text and AMOUNT in answer.text, answer.text[-600:])
+    form = {'params': {'doctype': 'Employee', 'name': made['Employee']}, 'timeout': 60}
+    answer = first.http.get(f'{first.web}/api/method/frappe.desk.form.load.getdoc', **form)
+    check('the form of the employee: the administrator sees the earlier name, not the earlier PAN', 'Called before' in answer.text and not told(answer),
+          (answer.status_code, answer.text[-600:]))
+    answer = head.http.get(f'{head.web}/api/method/frappe.desk.form.load.getdoc', **form)
+    check('and the HR Head both', 'Called before' in answer.text and 'EARLIER-' + PAN in answer.text, (answer.status_code, answer.text[-600:]))
     EMPLOYEE.append(made['Employee'])
     tick(first, made['Employee'], check, in_the_site)
     doors(first, head, made['Employee'], check)
@@ -227,7 +234,8 @@ def doors(first, head, employee, check):
     answer = first.post(call, no_cache=1, chart=json.dumps(dict(heat, chart_type='Count', document_type='ToDo', value_based_on='')))
     check('a heatmap of ordinary records still works', answer.status_code == 200, (answer.status_code, answer.text[-500:]))
     after = {'doctype': 'Employee', 'value': employee, 'prev': 0}
-    refused('the next employee by PAN', first.post('/api/method/frappe.desk.form.utils.get_next', sort_field='pan_number', **after))
+    answer = first.post('/api/method/frappe.desk.form.utils.get_next', sort_field='pan_number', **after)      # Frappe's own rule since 16.68
+    check('the next employee by PAN: refused to the administrator', answer.status_code == 403, (answer.status_code, answer.text[-500:]))
     answer = first.post('/api/method/frappe.desk.form.utils.get_next', **after)
     check('the next employee still opens', answer.status_code == 200, (answer.status_code, answer.text[-500:]))
     refused('the data of somebody else', first.rest('POST', 'Personal Data Download Request', user=HEAD))

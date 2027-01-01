@@ -172,13 +172,6 @@ class Forms(Doors):
             for about in ('User', 'Access Log', 'Employee'):
                 self.refused(personal_data.guard_about, Row({'doctype': kind, personal_data.SENDS[kind]: about}))
 
-    def test_the_next_record_by_a_hidden_field_tells_no_order(self):
-        module = types.SimpleNamespace(get_next=lambda *a, **k: 'next')
-        with mock.patch.dict('sys.modules', {'frappe.desk.form.utils': module, 'frappe.desk.form': types.SimpleNamespace(utils=module), 'frappe.desk': types.SimpleNamespace()}):
-            self.refused(doors.next_record, 'Employee', 'E-1', 0, sort_field='pan_number')
-            self.assertEqual(self.passes(doors.next_record, 'Employee', 'E-1', 0, sort_field='employee_name'), 'next')
-            self.assertEqual(self.passes(doors.next_record, 'Employee', 'E-1', 0), 'next')
-
     def test_a_chart_asks_for_the_right_and_keeps_nothing_personal(self):
         called, rights = [], []
 

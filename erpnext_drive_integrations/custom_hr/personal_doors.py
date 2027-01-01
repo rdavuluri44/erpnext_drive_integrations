@@ -7,10 +7,10 @@ Levels and rights hold for lists, forms and reports. These places read the whole
   took its example from the last record, whatever it was; it gets none now.
 * **Previews** of a notification or web hook run on the form as it was sent, so the check at saving (`personal_data.guard_about`) never saw it.
 * **Audit Trail** compares two records without asking for a right. A **heatmap** counts past every right, and Frappe keeps the result of
-  a chart for whoever asks next. The **next record** can be asked for by the order of any field. A **workflow**'s condition gets the whole record.
+  a chart for whoever asks next. A **workflow**'s condition gets the whole record.
 * **RQ Job** lists the arguments of every job. A **personal data download** can be asked for in another person's name.
 
-Read in Frappe 16.63.1: look again at every upgrade (docs/upstream-customizations.md, FRAPPE-NEW-SITE).
+Read in Frappe 16.63.1, and what changed up to 16.69.1: look again at every upgrade (docs/upstream-customizations.md, FRAPPE-NEW-SITE).
 """
 import hashlib
 import inspect
@@ -173,16 +173,6 @@ def guard_workflow(doc, method=None):
             any(row.get('condition') for row in doc.get('transitions') or [])
             or any(row.get('evaluate_as_expression') or row.get('update_field') in rules.HIDDEN[about] for row in doc.get('states') or [])):
         _refuse()
-
-
-@frappe.whitelist()
-def next_record(doctype, value, prev, filters=None, sort_order='desc', sort_field='creation'):
-    """In place of `frappe.desk.form.utils.get_next`."""
-    meta = frappe.get_meta(doctype)
-    if meta.has_field(sort_field) and sort_field not in meta.get_permitted_fieldnames(permission_type='read') and not _sees_all():
-        _refuse()
-    from frappe.desk.form import utils
-    return utils.get_next(doctype, value, prev, filters=filters, sort_order=sort_order, sort_field=sort_field)
 
 
 @frappe.whitelist()
