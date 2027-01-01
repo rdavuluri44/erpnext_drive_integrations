@@ -7438,6 +7438,20 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   `report-state` (`waiting`, `sent` with the case, or `failed`); a waiting report is asked again every 5 seconds for a
   minute, then every minute for an hour, and the Desk is told when it changes. `tc-info`'s `can` has `report`; without
   it the Desk sends the case itself, without a picture or a log.
+- **A page inside the Desk that did not open** (the server side's contract, section 24, 1 January 2027), so ordinary
+  people meet the button too: the Desk's page is told `{source: 'thinclient', type: 'frame-failed', origin, code}`
+  through the same `desk-support.js` path, to the Desk's own origin and top frame, in the Desk's own tab of the Desk's
+  window only. `origin` is the address's origin, never its path. `NO_ANSWER`: the frame's load failed
+  (`webNavigation.onErrorOccurred`); `SERVER_ERROR`: the server answered 500 or above, which the frame's own document
+  reads from its answer (`frame-status.js`, `PerformanceNavigationTiming.responseStatus`) and the background checks.
+  Only a frame whose parent is the Desk's top frame; not for a load that was stopped (`net::ERR_ABORTED`) or that the
+  thin client itself refused (`net::ERR_BLOCKED_BY_ADMINISTRATOR`, `net::ERR_BLOCKED_BY_CLIENT`); the same origin and
+  code once in 10 seconds for a tab. **Not as agreed:** on 1 January 2027 the server side named
+  `webRequest.onCompleted` as the source for `SERVER_ERROR`. It is not used, because it would need the extension to
+  watch every site's requests, and P252 allows its `webRequest` the sign-in gateway's return address only. So an
+  answer of 400 or above with an empty body, which Chromium replaces with its own error page (where no script of ours
+  runs; `net::ERR_HTTP_RESPONSE_CODE_FAILURE`), is not told: the server answered, and whether it was 500 or above is
+  not known there. Not checked in a browser. Without any of this nothing breaks.
 
 **Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcreport.py`: `from_desk` (the Desk's message),
 `scrub` (the secrets), `Grey` (the grey rule), `known_names`, `name_words`, `names_form`, `grey_names`, `grey_message`
@@ -7449,7 +7463,7 @@ The thin client draws nothing of its own in this step: its own pages get no butt
 `Service.report` (a press, on its own thread), `last_fault`, `report_log`, the words `report` and `report_state` on its
 socket (at most `WORD_MOST` bytes, 128 KB, for 200 names), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:
 `REPORT_CAPABILITY`, `report_word`, `KNOWN_NAME`, `report_tell`, `report_state`, `IN_MOST` (one message from the extension, 128 KB). `consent-extension/background.js` (`reportShape`,
-`DESK_ONLY`) and `desk-support.js` (`reportShape`, `toDesk`). Limits, as constants in `tcreport` from the server side's
+`DESK_ONLY`, `frameFailed`) and `desk-support.js` (`reportShape`, `toDesk`), `frame-status.js`. Limits, as constants in `tcreport` from the server side's
 contract: `KEPT` 5, `KEPT_SECONDS` 7 days, `LOG_MOST` 256 KB, `PICTURE_MOST` 2 MB, `SIDE_MOST` 8192, `BOXES_MOST` and
 `LABELS_MOST` 32, `MESSAGE_MOST` 300, `NAMES_MOST` 200, `NAME_MOST` 80; our own: `NAME_LEAST` 2, `JOURNAL_LINES` 3000, `LINE_MOST` 1000 characters. Tests:
 `tests/test_thinclient_report_error.py` (also every example of the carried `grey.json`) and

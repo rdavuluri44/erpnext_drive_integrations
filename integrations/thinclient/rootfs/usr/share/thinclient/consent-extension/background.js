@@ -472,6 +472,17 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     deskReady.then(() => reply(deskOrigin && origin === deskOrigin && !sender.frameId ? {desk: true, origin} : null));
     return true;   // the answer comes later
   }
+  if (msg && msg.type === 'frame-status') {
+    // P107 (contract section 24): frame-status.js in a frame the server answered with 500 or above.
+    if (sender.tab && Number.isInteger(msg.status) && msg.status >= 500 && msg.status <= 599) {
+      const tabId = sender.tab.id, frameId = sender.frameId;
+      chrome.webNavigation.getFrame({tabId, frameId}, (f) => {
+        if (chrome.runtime.lastError || !f) return;
+        frameFailed(tabId, frameId, f.parentFrameId, sender.origin || f.url || sender.url, 'SERVER_ERROR');
+      });
+    }
+    return;
+  }
   if (msg && msg.type === 'report') {
     // P107 "Report error": from the Desk's own page and its top frame only, as Get help's messages, then to the helper
     // (which hands it to thinclient-faults). report-taken and report-state come back to the Desk's page only.
@@ -631,6 +642,53 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => {
     if (!shown.has(e.tabId) || !withinThree(e.tabId)) { close(); return; }
     chrome.tabs.goBack(e.tabId, () => { if (chrome.runtime.lastError) close(); });
   }));
+});
+
+// P107 "Report error" (the server side's contract, section 24): when a page directly inside the Desk's page did not
+// open, the Desk's page is told, so a person meets its "Report error" there too: {source: 'thinclient', type:
+// 'frame-failed', origin, code}, the address's origin only, never its path. NO_ANSWER: the frame's load failed
+// (webNavigation); SERVER_ERROR: it was answered with 500 or above (frame-status.js, the document's own answer; a
+// webRequest watch of every site would need a permission this extension does not take, P252). Only a frame whose
+// parent is the top frame, in the Desk's own tab of the Desk's window. Not for a load that was stopped
+// (net::ERR_ABORTED) or that the thin client itself refused (its own blocks). The same origin and code once in
+// FRAME_QUIET for a tab. Without it nothing breaks: the Desk then shows what it shows today.
+const FRAME_CODES = ['SERVER_ERROR', 'NO_ANSWER'];
+// Not told: a stopped load, the thin client's own blocks, and an answer of 400 or above with an empty body (the server
+// did answer, so it is no NO_ANSWER, and whether it was 500 or above is not known here).
+const FRAME_NOT = ['net::ERR_ABORTED', BLOCKED, 'net::ERR_BLOCKED_BY_CLIENT', 'net::ERR_HTTP_RESPONSE_CODE_FAILURE'];
+const FRAME_QUIET = 10000;
+const frameTold = new Map();
+function frameOrigin(url) {
+  let u;
+  try { u = new URL(url); } catch (e) { return ''; }
+  return (u.protocol === 'https:' || u.protocol === 'http:') && u.origin !== 'null' ? u.origin : '';
+}
+function frameFailed(tabId, frameId, parentFrameId, url, code) {
+  if (!Number.isInteger(tabId) || tabId < 0 || frameId === 0 || parentFrameId !== 0 || !FRAME_CODES.includes(code)) return;
+  const origin = frameOrigin(url);
+  if (!origin) return;
+  deskReady.then(() => {
+    if (!deskOrigin) return;
+    chrome.windows.getAll({populate: true}, (all) => {
+      if (chrome.runtime.lastError || !all) return;
+      const deskWin = kioskWindow(all);
+      const tab = deskWin && (deskWin.tabs || []).find((t) => t.id === tabId);
+      const url = tab && (tab.url || '');
+      if (!tab || !(url === deskOrigin || url.startsWith(deskOrigin + '/'))) return;   // the Desk's window and page only
+      const key = tabId + ' ' + origin + ' ' + code;
+      const now = Date.now();
+      if (frameTold.has(key) && now - frameTold.get(key) < FRAME_QUIET) return;
+      frameTold.delete(key);
+      frameTold.set(key, now);
+      if (frameTold.size > 200) frameTold.delete(frameTold.keys().next().value);
+      chrome.tabs.sendMessage(tabId, {type: 'support-to-desk', origin: deskOrigin, message: {type: 'frame-failed', origin, code}},
+        {frameId: 0}, () => void chrome.runtime.lastError);
+    });
+  });
+}
+chrome.webNavigation.onErrorOccurred.addListener((e) => {
+  if (e.frameId === 0 || e.parentFrameId !== 0 || FRAME_NOT.includes(e.error)) return;
+  frameFailed(e.tabId, e.frameId, e.parentFrameId, e.url, 'NO_ANSWER');
 });
 
 // P252 (owner, 14 December 2026): a sign-in left waiting longer than the sign-in gateway's cookie lives (5 minutes)

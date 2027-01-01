@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import threading
@@ -851,6 +852,144 @@ class Extension(unittest.TestCase):
             self.assertIn('d.boxes.length <= MAX_BOXES' if text is support else 'm.boxes.length <= MAX_BOXES', text)
         self.assertEqual(tcreport.BOXES_MOST, 32)
         self.assertNotIn('report-hello', background + support, 'dropped in the contract, version 2')
+
+
+# The background with a fake chrome API: the Desk at DESK, windows and frames as the case says; every error event and
+# frame-status message fed in turn; what was sent to which tab's top frame comes back (contract section 24).
+FRAME_HARNESS = r"""
+const fs = require('fs'); const vm = require('vm');
+const [script, caseJson] = process.argv.slice(1);
+const c = JSON.parse(caseJson);
+const sent = []; const errors = []; const messages = []; let clock = 0;
+const ev = () => ({addListener: () => {}});
+const chrome = {
+  runtime: {onConnect: ev(), connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}),
+            onMessage: {addListener: (f) => messages.push(f)}, getURL: (x) => x, id: 'x', lastError: undefined},
+  tabs: {query: () => {}, sendMessage: (id, m, o, cb) => { sent.push([id, m, o]); if (cb) cb(); }, update: () => {},
+         onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
+  webNavigation: {onErrorOccurred: {addListener: (f) => errors.push(f)}, onCommitted: ev(),
+                  getFrame: (q, cb) => cb(c.frames[String(q.frameId)] || null)},
+  webRequest: {onCompleted: ev()},
+  windows: {onCreated: ev(), getAll: (q, cb) => cb(c.windows), remove: () => {}},
+};
+const desk = Promise.resolve({json: () => ({desk: c.desk})});
+const sandbox = {chrome, fetch: () => desk, setTimeout: (f) => f(), setInterval: () => 0, Map, Set,
+                 Date: {now: () => clock}, URL, console};
+vm.runInNewContext(fs.readFileSync(script, 'utf-8'), sandbox);
+(async () => {
+  for (const e of c.events) {
+    clock = e.at || 0;
+    if (e.error) errors.forEach((f) => f(e.error));
+    if (e.status) messages.forEach((f) => f({type: 'frame-status', status: e.status}, e.sender, () => {}));
+    await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
+  }
+  process.stdout.write(JSON.stringify(sent));
+})();
+"""
+
+# frame-status.js in a fake frame: where it stands, its document's answer; what it tells the background comes back.
+STATUS_HARNESS = r"""
+const fs = require('fs'); const vm = require('vm');
+const [script, caseJson] = process.argv.slice(1);
+const c = JSON.parse(caseJson);
+const told = []; let ready = null;
+const top = {}; const parent = c.where === 'nested' ? {} : top;
+const win = c.where === 'top' ? top : {};
+win.top = top; win.parent = c.where === 'top' ? top : parent;
+const sandbox = {
+  window: win,
+  performance: {getEntriesByType: () => (c.entry ? [c.entry] : [])},
+  document: {addEventListener: (name, f) => { ready = f; }},
+  chrome: {runtime: {sendMessage: (m, cb) => { told.push(m); if (cb) cb(); }, lastError: undefined}},
+};
+vm.runInNewContext(fs.readFileSync(script, 'utf-8'), sandbox);
+if (c.later) { sandbox.performance.getEntriesByType = () => [c.later]; if (ready) ready(); }
+process.stdout.write(JSON.stringify(told));
+"""
+
+DESK = 'https://erp.example.com/app/home'
+KIOSK_WINDOW = {'id': 1, 'type': 'app', 'tabs': [{'id': 10, 'url': DESK}]}
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node is not installed')
+class FrameFailed(unittest.TestCase):
+    """Contract section 24: the Desk's page is told when a page directly inside it did not open."""
+
+    def run_case(self, events, windows=(KIOSK_WINDOW,), frames=None):
+        case = {'desk': DESK, 'events': events, 'windows': list(windows), 'frames': frames or {}}
+        out = subprocess.run(['node', '-e', FRAME_HARNESS, str(EXTENSION / 'background.js'), json.dumps(case)],
+                             capture_output=True, text=True, check=True, timeout=30)
+        return [(tab, m['message'], m['origin'], o) for tab, m, o in json.loads(out.stdout)
+                if m.get('type') == 'support-to-desk']
+
+    @staticmethod
+    def error(error='net::ERR_CONNECTION_REFUSED', frame=5, parent=0, tab=10,
+              url='https://mail.example.com/some/path?who=person@example.org', at=0):
+        return {'at': at, 'error': {'tabId': tab, 'frameId': frame, 'parentFrameId': parent, 'url': url, 'error': error}}
+
+    def test_no_answer_goes_to_the_desks_page_with_the_origin_only(self):
+        self.assertEqual(self.run_case([self.error()]),
+                         [(10, {'type': 'frame-failed', 'origin': 'https://mail.example.com', 'code': 'NO_ANSWER'},
+                           'https://erp.example.com', {'frameId': 0})])
+
+    def test_not_for_a_stopped_load_or_the_thin_clients_own_blocks(self):
+        for error in ('net::ERR_ABORTED', 'net::ERR_BLOCKED_BY_ADMINISTRATOR', 'net::ERR_BLOCKED_BY_CLIENT',
+                      'net::ERR_HTTP_RESPONSE_CODE_FAILURE'):
+            self.assertEqual(self.run_case([self.error(error=error)]), [], error)
+
+    def test_only_a_frame_directly_inside_the_desks_page(self):
+        self.assertEqual(self.run_case([self.error(parent=3)]), [], 'deeper inside')
+        self.assertEqual(self.run_case([self.error(frame=0, parent=-1)]), [], 'the top frame itself')
+        other = {'id': 1, 'type': 'app', 'tabs': [{'id': 10, 'url': 'https://elsewhere.example.com/'}]}
+        self.assertEqual(self.run_case([self.error()], windows=[other]), [], 'not the Desk in that tab')
+        popup = {'id': 2, 'type': 'popup', 'tabs': [{'id': 20, 'url': DESK}]}
+        self.assertEqual(self.run_case([self.error(tab=20)], windows=[KIOSK_WINDOW, popup]), [], 'another window')
+
+    def test_server_error_from_the_frames_own_answer(self):
+        sender = {'tab': {'id': 10}, 'frameId': 5, 'origin': 'https://drive.example.com'}
+        frames = {'5': {'parentFrameId': 0, 'url': 'https://drive.example.com/x'}}
+        self.assertEqual(self.run_case([{'status': 502, 'sender': sender}], frames=frames),
+                         [(10, {'type': 'frame-failed', 'origin': 'https://drive.example.com', 'code': 'SERVER_ERROR'},
+                           'https://erp.example.com', {'frameId': 0})])
+        self.assertEqual(self.run_case([{'status': 404, 'sender': sender}], frames=frames), [], 'below 500')
+        self.assertEqual(self.run_case([{'status': 503, 'sender': sender}],
+                                       frames={'5': {'parentFrameId': 2}}), [], 'deeper inside')
+
+    def test_the_same_once_in_ten_seconds(self):
+        got = self.run_case([self.error(at=0), self.error(at=5000), self.error(at=11000)])
+        self.assertEqual(len(got), 2)
+
+    def test_no_permission_to_watch_other_sites(self):
+        manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))
+        self.assertEqual(manifest['host_permissions'], ['https://*/outpost.goauthentik.io/callback*'], 'P252')
+        [entry] = [cs for cs in manifest['content_scripts'] if 'frame-status.js' in cs['js']]
+        self.assertTrue(entry['all_frames'])
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node is not installed')
+class FrameStatus(unittest.TestCase):
+    def run_case(self, **case):
+        out = subprocess.run(['node', '-e', STATUS_HARNESS, str(EXTENSION / 'frame-status.js'), json.dumps(case)],
+                             capture_output=True, text=True, check=True, timeout=30)
+        return json.loads(out.stdout)
+
+    def test_a_frame_directly_inside_the_top_answered_500_or_above(self):
+        self.assertEqual(self.run_case(where='child', entry={'responseStatus': 503}), [{'type': 'frame-status', 'status': 503}])
+        self.assertEqual(self.run_case(where='child', entry={'responseStatus': 200}), [])
+        self.assertEqual(self.run_case(where='top', entry={'responseStatus': 500}), [], 'the top frame: not its part')
+        self.assertEqual(self.run_case(where='nested', entry={'responseStatus': 500}), [], 'deeper inside')
+        self.assertEqual(self.run_case(where='child', entry={}, later={'responseStatus': 500}),
+                         [{'type': 'frame-status', 'status': 500}], 'read again once the document is there')
+
+
+class DeskSupportFrame(unittest.TestCase):
+    def test_the_desks_page_gets_the_origin_and_the_code_only(self):
+        support = (EXTENSION / 'desk-support.js').read_text(encoding='utf-8')
+        branch = support[support.index("if (m.type === 'frame-failed') {"):]
+        branch = branch[:branch.index('    }')]
+        self.assertIn("{type: 'frame-failed', origin: m.origin, code: m.code}", branch)
+        self.assertIn("FRAME_ORIGIN = /^https?:\\/\\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/", support)
+        self.assertIn("const FRAME_CODES = ['SERVER_ERROR', 'NO_ANSWER'];", support)
 
 
 if __name__ == '__main__':

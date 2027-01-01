@@ -20,6 +20,8 @@
 //   the Desk posts  {source: 'desk', type: 'report', id, kind, page, code, message, all, boxes, message_box, labels}
 //   this script     {source: 'thinclient', type: 'report-taken', id}               the picture is taken
 //   posts back      {source: 'thinclient', type: 'report-state', id, state, case}  sent (with case), waiting or failed
+//   and             {source: 'thinclient', type: 'frame-failed', origin, code}      a page directly inside this one
+//                   did not open (contract section 24): its origin only; code SERVER_ERROR or NO_ANSWER
 //
 // Its shape: everything grey unless `all` is exactly false and there are at most 32 boxes of four numbers (else all
 // grey, never refused); at most 32 labels {text (1 to 40 characters), box}, else none; message_box four numbers or
@@ -37,6 +39,8 @@
   const WORD = /^[a-z][a-z0-9_]{0,31}$/;
   const REPORT_KINDS = ['page_not_open', 'sign_in_failed', 'start_failed', 'other'];   // P107
   const REPORT_STATES = ['sent', 'waiting', 'failed'];
+  const FRAME_CODES = ['SERVER_ERROR', 'NO_ANSWER'];   // P107, contract section 24
+  const FRAME_ORIGIN = /^https?:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/;
 
   const num = (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= MAX_COORD;
   const seqOk = (n) => Number.isSafeInteger(n) && n >= 0;
@@ -90,6 +94,10 @@
     if (m.type === 'report-state') {
       if (typeof m.id !== 'string' || !VIEW.test(m.id) || !REPORT_STATES.includes(m.state)) return null;
       return {type: 'report-state', id: m.id, state: m.state, case: typeof m.case === 'string' ? m.case.slice(0, 32) : ''};
+    }
+    if (m.type === 'frame-failed') {   // P107, contract section 24: the origin only, never a path
+      return typeof m.origin === 'string' && FRAME_ORIGIN.test(m.origin) && FRAME_CODES.includes(m.code)
+        ? {type: 'frame-failed', origin: m.origin, code: m.code} : null;
     }
     if (m.type === 'support-ended') return typeof m.reason === 'string' && WORD.test(m.reason) ? {type: 'support-ended', reason: m.reason} : null;
     return null;
