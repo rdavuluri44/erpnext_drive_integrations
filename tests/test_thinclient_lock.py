@@ -1599,12 +1599,14 @@ class LockerTest(unittest.TestCase):
         self.assertNotIn(self.START, calls)
 
     def test_a_refused_kiosk_start_is_logged_and_asked_once_more(self):
-        for codes, want, said_want in (
-                ([0], 1, []),
-                ([1, 0], 2, ['lock: the kiosk did not start (exit 1); asked once more']),
+        # refused twice: the end says no (end_failure not_started), so the report and the restart follow
+        # (test_a_kiosk_refused_twice_is_reported_and_the_pc_restarts)
+        for codes, want, said_want, ends in (
+                ([0], 1, [], True),
+                ([1, 0], 2, ['lock: the kiosk did not start (exit 1); asked once more'], True),
                 ([1, 5], 2, ['lock: the kiosk did not start (exit 1); asked once more',
-                             'lock: the kiosk did not start again either (exit 5)']),
-                (['timeout', 0], 2, ['lock: the kiosk did not start (TimeoutExpired); asked once more'])):
+                             'lock: the kiosk did not start again either (exit 5)'], False),
+                (['timeout', 0], 2, ['lock: the kiosk did not start (TimeoutExpired); asked once more'], True)):
             system, calls, _run = self.ended_system()
             codes, logged, slept = list(codes), [], []
 
@@ -1619,7 +1621,9 @@ class LockerTest(unittest.TestCase):
             with mock.patch.object(lockd.subprocess, 'run', run), \
                     mock.patch.object(lockd.time, 'sleep', slept.append), \
                     mock.patch.object(lockd.tclock, 'log', logged.append):
-                self.assertTrue(system.end_session('idle', before_restart=lambda: calls.append('cover off')))
+                self.assertEqual(system.end_session('idle', before_restart=lambda: calls.append('cover off')), ends,
+                                 codes)
+            self.assertEqual(system.end_failure, None if ends else 'not_started')
             self.assertEqual(calls.count(self.START), want, codes)
             self.assertEqual(logged, said_want)
             self.assertEqual(slept.count(lockd.KIOSK_START_AGAIN_SECONDS), want - 1)

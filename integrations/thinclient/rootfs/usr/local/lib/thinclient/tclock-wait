@@ -255,7 +255,9 @@ def colour(value):
                          text)
     if found:
         parts = found.groups()
-        return tuple(max(0, min(255, round(float(parts[i]) * (2.55 if parts[i + 1] else 1)))) for i in (0, 2, 4))
+        # as browsers do: a percentage of 255, rounded half up (50% is 127.5, so 128; never banker's rounding)
+        values = [float(parts[i]) * 255 / 100 if parts[i + 1] else float(parts[i]) for i in (0, 2, 4)]
+        return tuple(max(0, min(255, math.floor(v + 0.5))) for v in values)
     if text in NAMED:
         return NAMED[text]
     raise Unsupported(f'colour {text[:20]}')
