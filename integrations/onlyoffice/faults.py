@@ -24,7 +24,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT, DS = HERE.parents[1], '/var/www/onlyoffice/documentserver'
 NAME = 'editor'                      # the trials ask for it by this name
-FILTER, TABLE, FOLLOW, UNDO, RULES, LOCK, COPY, HIDDEN, CUT = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py', 'lock_trial.py', 'copy_trial.py', 'hidden_rows_trial.py', 'cut_trial.py'
+FILTER, TABLE, FOLLOW, UNDO, RULES, LOCK, COPY, HIDDEN, CUT, ARRAY = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py', 'lock_trial.py', 'copy_trial.py', 'hidden_rows_trial.py', 'cut_trial.py', 'array_trial.py'
 # register entry: (the fault in one line, the trials and their parts, the cases that show it; none named = all of them)
 FAULTS = {
     'OFFICE-2': ('a column of a view with nothing inside: the file does not open', ((FILTER, 'view'),), ('a column with nothing inside', 'the same, shown to two people')),
@@ -54,6 +54,7 @@ FAULTS = {
     'OFFICE-38': ('the visible rows of a filtered list deleted: the hidden rows lose their drop-down lists and notes, a chart below moves too far', ((HIDDEN, 'hidden'),),
                   tuple(f'{step}: {what}' for step in ('deleted', 'deleted, taken back and done again') for what in ('drop-down lists', 'notes', 'a chart starts in row'))),
     'OFFICE-40': ('cells cut to another sheet: formulas, names, lists and charts keep the old sheet\'s name and show 0', ((CUT, 'cut-to-sheet'),), ()),
+    'OFFICE-42': ('a part of an array formula is deleted, cleared, filled or moved away: the rest keeps the whole area, two people see other numbers', ((ARRAY, 'arrays'),), ()),
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
 # Faults we know and do not repair yet: always a line of the table, never tried here, no reason for a red round. When the repair joins, its line moves up to FAULTS.
@@ -71,9 +72,9 @@ CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILT
          (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 46, (LOCK, 'asked'): 41, (LOCK, 'sources'): 54,
          (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 16, (COPY, 'renamed-old'): 2, (COPY, 'moved'): 7,
-         (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50}
+         (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50, (ARRAY, 'arrays'): 72}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
-BARE = (FOLLOW, UNDO, LOCK, COPY, HIDDEN, CUT)
+BARE = (FOLLOW, UNDO, LOCK, COPY, HIDDEN, CUT, ARRAY)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
 SERVER = "the server's log has a changesError"
 EXCEL = 'Excel refuses a saved file'          # every workbook a trial gets back is looked at (filter_trial.look_at), whatever the part is about

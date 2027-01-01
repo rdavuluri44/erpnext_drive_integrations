@@ -4108,7 +4108,7 @@ on the pinned image 26 November 2026).
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
 - **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `18-hidden-rows-keep-theirs` (OFFICE-38), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27, 29, 32, 35),
-  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `46-heading-stays` (OFFICE-36), `47-heading-filled` (OFFICE-39), `49-cut-names-the-sheet` (OFFICE-40), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `46-heading-stays` (OFFICE-36), `47-heading-filled` (OFFICE-39), `49-cut-names-the-sheet` (OFFICE-40), `51-arrays-stay-whole` (OFFICE-42), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **`40-undo-own-step` and `38-copy-keeps-to-itself` only together.** To work out formulas, the undo repeats a step on a copy of the workbook. Without 38 that also reaches the page itself: the notes on the sheet
   moved twice for the person who took the step back, and moved even when the undo was refused. Found by `model_trial/several.js` on a source without 38. A test holds that both are among the patches.
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
@@ -4465,7 +4465,32 @@ Only the last one is reported to ONLYOFFICE.
 - **Coloured rules:** what the page colours by follows with this patch. The rule's text, which its window and the saved file show, is OFFICE-28 and not among the patches yet.
 - **Tests:** `cut_trial.py cut-to-sheet` in the editor (`editor-source-trial.yml`): four cuts and a block with its own formulas, one and two people, both pages, undone, the saved file, and that file opened again; and a colleague who types into the pasted cell at that moment.
   1 January 2027: ours right in all 50, the untouched image wrong in 35. When the colleague is typing there already, the cut is refused; when the cut came first, the colleague's typing was not taken. Both pages and the file agree each time. `cutsheet.js` in the build, without a browser.
-- **Upgrade:** **re-apply**; first run `cut-to-sheet` on the untouched new version. ONLYOFFICE said on 17 December 2026 in 3840 that its own part is repaired for a coming version; it was not in the public source at v10.0.0.176. **To retire:** when `cut-to-sheet` is right untouched. **Upstream:** a text is ready, not posted yet.
+- **Upgrade:** **re-apply**; first run `cut-to-sheet` on the untouched new version. ONLYOFFICE said on 17 December 2026 in 3840 that its own part is repaired for a coming version; it was not in the public source at v10.0.0.176. **To retire:** when `cut-to-sheet` is right untouched. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4071 (1 January 2027).
+
+### OFFICE-42 A part of an array formula goes, the rest stays (1 January 2027; re-apply)
+
+- **What and why:** F5:F8 holds the array formula `=A14:A17*2`, and a filter hides row 6. Rows 5 to 8 are chosen and deleted. Only the visible rows go; F6 stays, and still says that the array is F5:F8.
+  The person who deleted sees 30, a colleague 34. The saved file holds the array with its old area, so when it is opened again it writes over three cells that stand below it now. Nothing says so.
+  Seen without a page, in ONLYOFFICE's own source 10.0.0.169 with the functions of its window (`model_trial/array-rows.js`).
+- **What is right:** Excel LTSC 2021 refuses it: "You can't change part of an array" (1 January 2027, `array_trial.py files`, all eight steps). The editor has the same message and uses it when a part is chosen.
+- **Cause (ONLYOFFICE's own):** the window asks about the chosen rows, and the step then leaves out the rows that a filter hides.
+- **Every place looked at:**
+
+  | Place | The editor as it is | With the repair |
+  |---|---|---|
+  | Rows deleted, a filter hides a part of the array | cut | refused |
+  | Rows deleted, all rows of a table and an array beside it: the table keeps its first row | cut, without any hidden row | refused |
+  | Cleared (Delete, clear all, cut), merged or filled over, a filter hides a part of the array | cut | refused |
+  | Cleared, two areas chosen with Ctrl, a part of an array in the first | cut, without any hidden row | refused |
+  | A row or column of a table deleted or put in, an array below or beside the table that is wider or taller than it | cut, without any hidden row | refused |
+  | Shift cells up or down, rows put in | right: hidden rows go along, and a part is refused | as before |
+  | All rows of the array hidden, or the filter goes with its heading row | right | as before |
+
+- **How:** `integrations/onlyoffice/source/51-arrays-stay-whole.patch`: `Worksheet.isArrayFormulaPartlyHidden` looks once over what is chosen; an array of which some rows show and some don't is refused with the editor's message. Rows and columns of a table ask `checkShiftArrayFormulas`, as all others do.
+  Once over, and not once for each visible block: 50,000 rows in 10,000 blocks take about 50 ms.
+- **Left as it is:** macros don't come through the window and are not asked (by the code, not tried); a file that was damaged before is not repaired; the "Series" window does not ask about arrays at all (by the code, not tried); dynamic arrays follow the editor's own rules when they are cleared or filled.
+- **Tests:** `array_trial.py arrays` in the editor (`editor-source-trial.yml`): eight steps, one and two people, both pages, the message, the saved file, and that file opened again. `array-rows.js` in the build: 38 cases, 20 of them right without the patch.
+- **Upgrade:** **re-apply**; first run `arrays` on the untouched new version. **To retire:** when `arrays` is right untouched. **Upstream:** none found on 1 January 2027; a text is being prepared, not posted yet.
 
 ## Stalwart mail
 

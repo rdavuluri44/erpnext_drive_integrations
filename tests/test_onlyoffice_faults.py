@@ -296,7 +296,7 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_is_the_trials_own(self):
         for (script, part), number in faults.CASES.items():
             path = ROOT / 'integrations/onlyoffice' / script
-            if script in (faults.UNDO, faults.LOCK, faults.COPY, faults.HIDDEN, faults.CUT) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
+            if script in (faults.UNDO, faults.LOCK, faults.COPY, faults.HIDDEN, faults.CUT, faults.ARRAY) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
                 continue
             tree = ast.parse(path.read_text(encoding='utf-8'))
             named = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
@@ -310,13 +310,14 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_made_in_loops(self):
         """No page opens here: each case of undo_trial.py is then said to be not known, once. `more` is asked as faults.py asks it, with the published script at hand."""
         # the checks run without the library that writes workbooks; nothing of it is needed for counting, so a stand-in takes its place, here only
-        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py', 'follow_trial.py', 'copy_trial.py', 'cut_trial.py')]
+        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py', 'follow_trial.py', 'copy_trial.py', 'cut_trial.py', 'array_trial.py')]
         library = {'openpyxl', 'openpyxl.worksheet'} | {name for text in texts for name in re.findall(r'^(?:from|import) (openpyxl[\w.]*)', text, re.M)}
         modules = mock.patch.dict(sys.modules, {name: mock.MagicMock() for name in library})
         modules.start()
         self.addCleanup(modules.stop)
-        for name in ('lock_trial', 'undo_trial', 'follow_trial', 'copy_trial', 'cut_trial'):
+        for name in ('lock_trial', 'undo_trial', 'follow_trial', 'copy_trial', 'cut_trial', 'array_trial'):
             sys.modules.pop(name, None)
+        import array_trial
         import copy_trial
         import cut_trial
         import lock_trial
@@ -332,6 +333,8 @@ class VerdictTests(unittest.TestCase):
                 self.assertEqual(len(copy_trial.t.PARTS[part]), number, part)
             elif script == faults.CUT:
                 self.assertEqual(sum(cut_trial.the_cases().values()), number, part)
+            elif script == faults.ARRAY:
+                self.assertEqual(sum(array_trial.the_cases().values()), number, part)
             elif script == faults.UNDO:
                 with mock.patch.object(u, 'page', closed), mock.patch.object(u, 'book'), mock.patch.object(u, 'UNKNOWN', []) as unknown, \
                         mock.patch.object(u, 'OLD', str(ROOT)), mock.patch('builtins.print'):

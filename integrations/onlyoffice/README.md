@@ -356,6 +356,7 @@ the headings on top; and a renamed table keeps the filters of every sheet view (
 `source/` holds our changes to ONLYOFFICE's own source (AGPL v3; every changed place says so, with the date): `10-filter-follows.patch` (register OFFICE-22, with OFFICE-19),
 `15-hidden-rows-stay.patch` (register OFFICE-23), `17-only-removed-rows.patch` (register OFFICE-26) and `18-hidden-rows-keep-theirs.patch` (register OFFICE-38). `follow_trial.py` and `hidden_rows_trial.py` try them, and show the faults on the untouched editor (`editor-source-trial.yml`).
 `49-cut-names-the-sheet.patch` (register OFFICE-40): cells cut to another sheet take their sheet's name along in formulas, names and charts; `cut_trial.py` tries it.
+`51-arrays-stay-whole.patch` (register OFFICE-42): what would change only a part of an array formula is refused, also when a filter hides the other part; `array_trial.py` tries it.
 
 `stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
 

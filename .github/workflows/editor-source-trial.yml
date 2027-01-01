@@ -32,7 +32,7 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet'
+          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet arrays'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault versions start'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           counted = [(way, part) for part in ('loads1', 'loads2', 'loads3') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
@@ -113,6 +113,7 @@ jobs:
           node $D/arrays.js "$RUNNER_TEMP/sdkjs"
           node $D/formulas.js "$RUNNER_TEMP/sdkjs" 25 "$GITHUB_RUN_NUMBER"
           node $D/cutsheet.js "$RUNNER_TEMP/sdkjs"
+          node $D/array-rows.js "$RUNNER_TEMP/sdkjs"
           node $D/blocks.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/between.js "$RUNNER_TEMP/sdkjs"
           node $D/several.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER,43,45,603,611"
