@@ -260,6 +260,7 @@ test('the time ends without a word for who typed nothing, and with one for who t
   it.ready(); it.field();
   it.phone.said({ t: 'phone_closed', id: ID });
   assert.equal(it.phone.state.code, 'rest');
+  it.field();
   await it.types('K7');
   it.phone.said({ t: 'phone_closed', id: ID });
   assert.deepEqual([it.phone.state.code, it.done], ['failed', 0]);
