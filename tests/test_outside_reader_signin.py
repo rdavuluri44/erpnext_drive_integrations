@@ -255,6 +255,7 @@ class Authentik(signin.Authentik):
                     return None, 'authentik: key'
                 context['auth_method_args'] = {'mfa_devices': [key]} if person else {'mfa_devices': [key], 'device': key}
                 context['pending_user'] = key.user
+                http.user = self.held           # what follows the key is a request of its own
             elif stage in t.Login:
                 person = context['pending_user']
                 return types.SimpleNamespace(action='login', client_ip=address, user=person, created=datetime.datetime.fromtimestamp(self.now[0], datetime.timezone.utc),
@@ -435,9 +436,13 @@ class WithoutAName(Authentik):
         laptop, _ = self.both()
         self.held, self.staff.is_authenticated = self.staff, True
         self.assertEqual(self.walk('outside-reader-signin', key=self.t.Device_.create(user=self.staff, aaguid=HELLO)), (None, 'outside_key'))
-        self.assertEqual(self.left, [], 'a key that does not count ends nobody\'s login')
+        self.assertNotIn('session', self.left, 'a key that does not count ends nobody\'s login')
         event, text = self.walk('outside-reader-signin', key=laptop)
         self.assertEqual((event.user.username, text, self.asked), (MEENA, None, None))
+        self.assertEqual(self.left.count('session'), 1, 'the right one ends it')
+        self.held = self.meena()
+        self.assertIsNone(self.walk('outside-reader-signin', key=laptop)[1])
+        self.assertEqual(self.left.count('session'), 1, 'her own goes on')
 
     def test_it_goes_back_to_this_service_only(self):
         laptop, _ = self.both()
