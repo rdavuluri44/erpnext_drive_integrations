@@ -100,19 +100,34 @@ class BluetoothOn(unittest.TestCase):
         now = {'t': 0.0}
         timeouts = []
 
-        def run(*command, timeout=10):              # every call to BlueZ hangs until its own timeout
+        def run(*command, timeout=10):              # every call hangs until its own timeout, systemctl's too
             timeouts.append(timeout)
-            now['t'] += timeout if command[0] != self.mod.SYSTEMCTL else 0
+            now['t'] += timeout
             return (0, '') if command[0] == self.mod.SYSTEMCTL else (1, '')
         self.mod.run = run
 
         def sleep(seconds):
             now['t'] += seconds
         self.assertEqual(self.mod.power_on(sleep=sleep, clock=lambda: now['t']), 'BlueZ did not power the adapter on')
-        self.assertLessEqual(now['t'], self.mod.POWER_LIMIT + 1)
+        total = self.mod.POWER_LIMIT + 1 + self.mod.LAST_LOOK   # the limit from the first call, then one more look
+        self.assertLessEqual(now['t'], total)
+        self.assertEqual(timeouts[-1], self.mod.LAST_LOOK)
         self.assertTrue(all(t <= 10 for t in timeouts))
         unit = UNIT.read_text(encoding='utf-8')
-        self.assertLess(self.mod.POWER_LIMIT + 5, int(re.search(r'(?m)^TimeoutStartSec=(\d+)$', unit).group(1)))
+        self.assertLess(total + 2, int(re.search(r'(?m)^TimeoutStartSec=(\d+)$', unit).group(1)))
+
+    def test_one_more_look_before_saying_it_did_not_power_on(self):
+        looks = {'n': 0}
+
+        def run(*command, timeout=10):
+            if command[0] == self.mod.SYSTEMCTL:
+                return 0, ''
+            if command[-1] == 'show':
+                looks['n'] += 1
+                return 0, 'Controller x\n\tPowered: ' + ('yes' if looks['n'] > self.mod.POWER_TRIES else 'no') + '\n'
+            return 0, ''
+        self.mod.run = run
+        self.assertEqual(self.mod.power_on(sleep=lambda s: None), 'adapter powered on')
 
     def test_leaves_power_to_bluez_when_it_has_not_started(self):
         self.bluez(active=False)
@@ -257,15 +272,41 @@ class BluetoothOn(unittest.TestCase):
         self.assertEqual(lines, [f'hci0: not shown by BlueZ within {self.mod.PAIRABLE_OFF_LIMIT} s; left as it is'])
         self.assertGreaterEqual(now['t'], self.mod.PAIRABLE_OFF_LIMIT)
 
-    def test_pairing_off_says_when_it_cannot(self):
+    def test_pairing_off_says_when_it_cannot_and_ends_with_an_error(self):
         self.adapters('hci0')
         self.busctl({'hci0': 'true'}, set_ok=False)
         self.assertEqual(self.mod.pairable_off(sleep=lambda s: None),
                          ['hci0: pairable after BlueZ started; could not turn it off'])
+        self.busctl({'hci0': 'true'}, set_ok=False)
+        self.assertEqual(self.mod.main(['x', 'pairable-off']), 1)
+
+    def test_pairing_off_not_shown_is_no_error(self):
+        self.adapters('hci0')
+        self.busctl({})
+        self.mod.PAIRABLE_OFF_LIMIT = 0
+        self.assertEqual(self.mod.main(['x', 'pairable-off']), 0)
+
+    def test_pairing_off_looks_again_for_an_adapter_that_comes_later(self):
+        now = {'t': 0.0}
+        self.busctl({'hci0': 'true'})
+
+        def sleep(seconds):
+            now['t'] += seconds
+            if now['t'] >= 2 and not (self.sys / 'class/bluetooth/hci0').exists():
+                self.adapters('hci0')
+        self.assertEqual(self.mod.pairable_off(sleep=sleep, clock=lambda: now['t']),
+                         ['hci0: pairable after BlueZ started; turned off'])
+        self.assertLess(now['t'], self.mod.PAIRABLE_OFF_LIMIT)
 
     def test_pairing_off_without_an_adapter(self):
+        now = {'t': 0.0}
+
+        def sleep(seconds):
+            now['t'] += seconds
+        self.assertEqual(self.mod.pairable_off(sleep=sleep, clock=lambda: now['t']), ['no Bluetooth adapter'])
+        self.assertGreaterEqual(now['t'], self.mod.PAIRABLE_OFF_LIMIT)
+        self.mod.PAIRABLE_OFF_LIMIT = 0
         self.assertEqual(self.mod.main(['x', 'pairable-off']), 0)
-        self.assertEqual(self.mod.pairable_off(), ['no Bluetooth adapter'])
 
     def test_refuses_a_name_that_is_not_a_radio_switch(self):
         self.assertEqual(self.mod.main(['x', '../../etc']), 2)
