@@ -126,7 +126,7 @@ class DocumentsScript(Fixture):
 
     def run_script(self, path, port=None):
         env = {'DOCUMENT_WORKING_PATH': str(path)}
-        with mock.patch.object(virus_scan, 'SCANNER_HOST', '127.0.0.1'), \
+        with mock.patch.object(virus_scan, 'SCANNER_HOST', '127.0.0.1'), mock.patch.object(virus_scan, 'FILE_CHECK', FILE_CHECK), \
                 mock.patch.dict('os.environ', NO_ERP), \
                 mock.patch.object(virus_scan, 'SCANNER_PORT', port or self.clamd.port):
             with mock.patch('sys.stdout', new=__import__('io').StringIO()) as stdout, \

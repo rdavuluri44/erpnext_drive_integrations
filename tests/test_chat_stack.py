@@ -107,8 +107,8 @@ class Configuration(unittest.TestCase):
     def test_no_room_is_ever_encrypted(self):
         import asyncio
         self.assertEqual(self.synapse['modules'], [{'module': 'company_rules.CompanyRules',
-                                                     'config': {'virus_scan': configure.SCANNER}}],
-                         'P273: uploads are scanned unless VIRUS_SCAN is off')
+                                                     'config': {'virus_scan': configure.SCANNER, 'file_rule': True}}],
+                         'P273: uploads are scanned unless VIRUS_SCAN is off; P17: the file rule always')
         self.assertEqual(self.synapse['extra_well_known_client_content'],
                          {'io.element.e2ee': {'default': False, 'force_disable': True}},
                          'chat apps are told not to offer encryption')

@@ -551,6 +551,8 @@ object SignIn {
         "0481f82df58f",
         // 29 Dec 2026 (additive): e47a0cfbdc69, `attendance_closing`, `attendance_closing_enter` and `attendance_closing_late_seen` (P416); no call of the app changed.
         "e47a0cfbdc69",
+        // 1 Jan 2027 (additive): d9a20b57b7c7, `file_rule` is new and `chat_upload` may answer `file_locked` and `file_macros` (P17); no call of the app changed.
+        "d9a20b57b7c7",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

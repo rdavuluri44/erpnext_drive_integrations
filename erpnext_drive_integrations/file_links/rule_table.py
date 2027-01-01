@@ -7,7 +7,7 @@ import ipaddress
 
 import frappe
 
-from erpnext_drive_integrations.file_links import file_rule, incoming, kinds, programs, rules
+from erpnext_drive_integrations.file_links import file_rule, incoming, kinds, programs, quiet, rules
 
 PAGE = 'File Rule'
 ALLOWED, REFUSED = CHOICES = ('Allowed', 'Refused')
@@ -62,6 +62,7 @@ def names_refused(place):
 
 
 @frappe.whitelist(allow_guest=True, methods=['GET'])
+@quiet.call
 def for_servers():
     """{chat: {refused, more}, documents: {refused, more}} for our chat server and documents app (`integrations/mail/filter/file_check.py`).
     They ask the web process straight over the private network. What came through the web server gets nothing: it writes its caller's address

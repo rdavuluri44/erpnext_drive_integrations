@@ -554,6 +554,7 @@ erpnext_drive_integrations.file_archive.api.news
 erpnext_drive_integrations.file_archive.api.seen
 erpnext_drive_integrations.file_archive.api.state
 erpnext_drive_integrations.file_links.api.details
+erpnext_drive_integrations.file_links.api.file_rule
 erpnext_drive_integrations.file_links.api.mine
 erpnext_drive_integrations.file_links.api.places
 erpnext_drive_integrations.file_links.api.record
@@ -569,6 +570,7 @@ erpnext_drive_integrations.file_links.mail_files.state
 erpnext_drive_integrations.file_links.own_people.signed_in
 erpnext_drive_integrations.file_links.public.look
 erpnext_drive_integrations.file_links.request_public.open_link
+erpnext_drive_integrations.file_links.rule_table.for_servers
 erpnext_drive_integrations.form_copy.api.drop
 erpnext_drive_integrations.form_copy.api.keep
 erpnext_drive_integrations.form_copy.api.newest

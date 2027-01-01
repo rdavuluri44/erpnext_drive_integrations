@@ -170,6 +170,7 @@ file_archive.api.state
 file_links.api.chat_file
 file_links.api.chat_link
 file_links.api.chat_upload
+file_links.api.file_rule
 file_links.api.mail_full_copy
 file_links.api.mail_links
 file_links.api.record
@@ -216,6 +217,7 @@ file_links.request_public.decline
 file_links.request_public.finish
 file_links.request_public.open_link
 file_links.request_public.part
+file_links.rule_table.for_servers
 form_copy.api.drop
 form_copy.api.keep
 form_copy.api.newest
