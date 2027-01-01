@@ -272,6 +272,38 @@ class BoxProgram(unittest.TestCase):
             return s.event(7, 1, struct.pack('=III', 1, 2, 0))          # up
         return s.event(7, 0, struct.pack('=IIIiii', 1, 2, s.surface, 0, int((x + 1) * 256), int((y + 1) * 256)))
 
+    @unittest.skipUnless(hasattr(os, 'memfd_create'), 'memfd_create (Linux)')
+    def test_the_second_starts_when_the_first_drawing_is_done(self):
+        s, clock = self.shown_box()
+        s.shm = 8
+        s.configured = box_prog.size(1.0)
+        slow = lambda font, marked, width, height: (   # noqa: E731  a drawing of 0.6 s
+            setattr(clock, 'now', clock.now + 0.6), [b'\0' * width * 4] * height)[1]
+        press = lambda code: s.event(5, 3, struct.pack('=IIII', 1, 2, code, 1))   # noqa: E731
+        shown = s.shown_at
+        with mock.patch.object(box_prog, 'picture', slow):
+            self.assertTrue(s.draw(None))
+        drawn = s.shown_at
+        self.assertAlmostEqual(drawn - shown, 0.6)
+        clock.now = shown + 0.9                                     # 0.3 s after the drawing
+        self.assertIsNone(press(box_prog.KEY_ESC))
+        self.assertIsNone(self.click(s, 'reload'))
+        clock.now = drawn + 1.1
+        with mock.patch.object(box_prog, 'picture', slow):
+            self.assertTrue(s.draw(None))                           # a redraw (the mark moved): the time stays
+        self.assertEqual(s.shown_at, drawn)
+        self.assertEqual(self.click(s, 'reload'), ('answer', 'reload'))
+        self.assertEqual(press(box_prog.KEY_ESC), ('answer', 'wait'))
+
+    def test_before_the_first_drawing_the_time_it_was_asked_for_holds(self):
+        s, clock = self.shown_box()
+        self.assertIsNotNone(s.shown_at, 'never no time: that would let everything through')
+        self.assertFalse(s.drawn)
+        clock.now += 0.5
+        self.assertIsNone(self.click(s, 'reload'))
+        clock.now += 0.5
+        self.assertEqual(self.click(s, 'reload'), ('answer', 'reload'))
+
     def test_load_again_takes_a_click_only_after_the_first_second_wait_at_once(self):
         s, clock = self.shown_box()
         clock.now += 0.5

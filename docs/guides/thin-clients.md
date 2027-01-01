@@ -1905,7 +1905,9 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
 - For its first second the box takes no key, Esc too, and "Load again" takes no click or touch either, also not one
   whose button went down before (the box can come up while the person types or clicks on a Desk that stands still, and
   one stray click on "Load again" would lose unsaved work); such a click does nothing and goes nowhere else. "Wait"
-  takes the mouse and touch at once (CONTRACT section 9, "The box").
+  takes the mouse and touch at once (CONTRACT section 9, "The box"). The second starts when the box's first drawing is
+  on the screen (drawing takes up to about half a second on a large scaled screen), not at later redraws; until that
+  drawing, the time the box was asked for counts.
 - The box is the thin client's own (`thinclient-desk-box`, on sway's "top" layer): the Desk's page cannot draw it, and
   it never covers the lock, whose window is full screen above that layer. It is not shown while locked, and
   thinclient-lock ends the program at the lock, as it ends Personal's End.
