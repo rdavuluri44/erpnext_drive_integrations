@@ -2,6 +2,7 @@
 import ast
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -293,6 +294,21 @@ class VerdictTests(unittest.TestCase):
     def test_the_lines_of_a_trial(self):
         self.assertEqual(faults.read(['ok    one\n', '      {"a": 1}\n', 'WRONG two: x\n', '      {}\n', 'WRONG three\n', '      {"the trial broke": "..."}\n', '  WRONG not a case\n']),
                          {'one': 'ok', 'two: x': 'WRONG', 'three': 'broke'})
+
+    @unittest.skipUnless(shutil.which('bash') and sys.platform != 'win32', 'needs bash')
+    def test_packed_files_of_before_stop_a_site_and_not_a_branch(self):
+        """A branch with newer patches than the packed files has its trials all the same, and its build is red at the end (1 January 2027: a run without a single trial)."""
+        workflow = (ROOT / '.github/workflows/editor-source-trial.yml').read_text(encoding='utf-8')
+        body = workflow.split('        id: kept\n        run: |\n')[1].split('      - uses: actions/upload-artifact')[0]
+        self.assertIn('steps.kept.outputs.wrong', workflow.split('lists-since.js')[1].split('  swap:')[0])
+        for ref, proves, code, said in (('refs/heads/p61/x', 1, 0, 'wrong=yes'), ('refs/heads/p198/v4-ed-x', 1, 0, 'wrong=yes'), ('refs/heads/p61/x', 0, 0, ''),
+                                        ('refs/heads/main', 1, 1, ''), ('refs/heads/p198/v4', 1, 1, ''), ('refs/heads/main', 0, 0, '')):
+            with tempfile.TemporaryDirectory() as folder:
+                out = Path(folder, 'out')
+                out.touch()
+                run = subprocess.run(['bash', '-e', '-c', f'python3() {{ return {proves}; }}\n' + body], cwd=ROOT,
+                                     env={**os.environ, 'GITHUB_REF': ref, 'GITHUB_OUTPUT': str(out), 'RUNNER_TEMP': folder}, capture_output=True)
+                self.assertEqual((run.returncode, out.read_text().strip()), (code, said), (ref, proves))
 
     def test_the_worse_of_two_answers_stays(self):
         self.assertEqual(faults.read(['WRONG one\n', '      {}\n', 'ok    one\n']), {'one': 'WRONG'})

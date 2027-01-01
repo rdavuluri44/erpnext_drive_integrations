@@ -78,13 +78,14 @@ index 20d8343..44e0557 100644
  		{
  			this.CoEditing.sendChanges(false, true, changesToSend);
 diff --git a/cell/model/FormulaObjects/parserFormula.js b/cell/model/FormulaObjects/parserFormula.js
-index 812eefb..5072069 100644
+index 812eefb..4107237 100644
 --- a/cell/model/FormulaObjects/parserFormula.js
 +++ b/cell/model/FormulaObjects/parserFormula.js
-@@ -12004,6 +12004,10 @@ function parserFormula( formula, parent, _ws ) {
+@@ -12004,6 +12004,11 @@ function parserFormula( formula, parent, _ws ) {
  			return;
  		}
  		this.isInDependencies = true;
++		this.ruleAreas = null;	// Changed by Unformat, 2027-01-01: see DependencyGraph.startListeningRange
 +		// Changed by Unformat, 2026-12-31: made while several blocks move
 +		if (this.wb.dependencyFormulas.shiftRun) {
 +			this.wb.dependencyFormulas.shiftRun.AddFresh(this);
@@ -148,10 +149,10 @@ index 601d74f..2d31068 100644
  	}
 diff --git a/cell/model/ShiftRun.js b/cell/model/ShiftRun.js
 new file mode 100644
-index 0000000..1f3aba7
+index 0000000..2102137
 --- /dev/null
 +++ b/cell/model/ShiftRun.js
-@@ -0,0 +1,558 @@
+@@ -0,0 +1,579 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -199,7 +200,8 @@ index 0000000..1f3aba7
 +	 * a filtered table, for example. The blocks move one after the other as always. What points at them is brought to its last place
 +	 * once, before the first block moves, in numbers and with the same arithmetic (Range.forShift), instead of being written again
 +	 * for each block; formulas that name a table hear once, after the last block, that it became longer or shorter.
-+	 * What is not known here (a formula for an area of cells, one formula shared inside the moved columns, a chart, ...) is moved
++	 * A formula of a coloured rule is told at each block, because it stands for many cells, but without a search through the workbook.
++	 * What is not known here (a formula for an area of cells, one formula shared inside the moved columns, ...) is moved
 +	 * block by block, as always; so is what somebody makes while the blocks are moving.
 +	 * @param {AscCommonExcel.Worksheet} ws
 +	 * @param {Asc.Range[]} blocks - in the order in which they move: upwards when taken out, downwards when put in
@@ -224,6 +226,7 @@ index 0000000..1f3aba7
 +		this.fresh = [];	// what was made since the last block moved
 +		this.tables = new Map();	// the tables that became longer or shorter, by name
 +		this.changed = {};	// to be calculated again when all blocks have moved
++		this.rules = new Map();	// the formulas of rules of conditional formatting, by their number as listeners
 +		this.isScan = false;	// is there something that has to be moved block by block?
 +	}
 +
@@ -276,6 +279,10 @@ index 0000000..1f3aba7
 +		if (parent instanceof window['Asc'].CDataFormula) {
 +			// lists and conditions for what is typed: block by block, see Shift and Workbook.followValidations
 +			this.done.set(parsed.getListenerId(), null);
++			return true;
++		}
++		if (parent instanceof AscCommonExcel.CConditionalFormattingFormulaParent) {
++			this.rules.set(parsed.getListenerId(), parsed);	// see TellRules
 +			return true;
 +		}
 +		let isKnown = isCell || parent instanceof AscCommonExcel.DefName || parent instanceof AscCommonExcel.ForwardTransformationFormula;
@@ -494,14 +501,29 @@ index 0000000..1f3aba7
 +				}
 +			});
 +		}
-+		// a rule of conditional formatting that stands on these cells: its formula changes with them, also when it looks at others
-+		if (!this.isScan && this.graph.getRuleListeners(this.sheetId, AscCommonExcel.shiftGetBBox(bbox, false)).length > 0)
-+			this.isScan = true;
 +		++this.next;
 +		if (this.isScan)
 +			return this.graph.shift(this.sheetId, bbox, offset, this.done);
-+		this.wb.followValidations({type: c_oNotifyType.Shift, sheetId: this.sheetId, bbox: bbox, offset: offset});
-+		return {changed: {}, shiftedShared: {}};
++		return this.TellRules(bbox, offset);
++	};
++	/**
++	 * As DependencyGraph._shiftMoveDelete with only the formulas of rules: those with a place they look at, or a cell of the rule, among the cells that move
++	 */
++	CShiftRun.prototype.TellRules = function (bbox, offset) {
++		let sheetId = this.sheetId, area = AscCommonExcel.shiftGetBBox(bbox, false), changed = {}, res = {changed: changed, shiftedShared: {}};
++		this.graph.getRuleListeners(sheetId, area).forEach(function (parsed) {
++			changed[parsed.getListenerId()] = parsed;
++		});
++		this.rules.forEach(function (parsed) {
++			if (parsed.isInDependencies && parsed.ruleAreas && parsed.ruleAreas.some(function (place) {return place.sheetId === sheetId && area.isIntersect(place.bbox);}))
++				changed[parsed.getListenerId()] = parsed;
++		});
++		this.wb.followValidations({type: c_oNotifyType.Shift, sheetId: sheetId, bbox: bbox, offset: offset});
++		let data = {type: c_oNotifyType.Shift, sheetId: sheetId, bbox: bbox, offset: offset, shiftedShared: res.shiftedShared};
++		for (let listenerId in changed) {
++			changed[listenerId].notify(data);
++		}
++		return res;
 +	};
 +	/**
 +	 * All blocks have moved, or the step ends before
@@ -711,7 +733,7 @@ index 0000000..1f3aba7
 +	window['AscCommonExcel'].CShiftRuns = CShiftRuns;
 +})(window);
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 51fc659..3f70f7d 100644
+index 51fc659..4c6a03e 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -650,6 +650,7 @@
@@ -722,7 +744,18 @@ index 51fc659..3f70f7d 100644
  		//defined name
  		this.defNames = {wb: {}, sheet: {}, xlchartIndex: null};
  		this.tableNamePattern = "Table";
-@@ -863,9 +864,48 @@
+@@ -665,6 +666,10 @@
+ 		startListeningRange: function(sheetId, bbox, listener) {
+ 			//todo bbox clone or bbox immutable
+ 			var listenerId = listener.getListenerId();
++			// Changed by Unformat, 2027-01-01: for CShiftRun.TellRules
++			if (listener.parent instanceof AscCommonExcel.CConditionalFormattingFormulaParent) {
++				(listener.ruleAreas = listener.ruleAreas || []).push({sheetId: sheetId, bbox: bbox.clone()});
++			}
+ 			var sheetContainer = this.sheetListeners[sheetId];
+ 			if (!sheetContainer) {
+ 				sheetContainer = {cellMap: {}, areaMap: {}, defName3d: {}, rangesTopFrom: null, rangesTopTo: null, rangesBottomFrom: null, rangesBottomTo: null, cells: null };
+@@ -863,9 +868,48 @@
  			this._shiftMoveDelete(c_oNotifyType.Delete, sheetId, bbox, null);
  			this.addToChangedRange(sheetId, bbox);
  		},
@@ -773,7 +806,7 @@ index 51fc659..3f70f7d 100644
  		},
  		move: function(sheetId, bboxFrom, offset, sheetIdTo, isTableCreated) {
  			this.buildDependency();
-@@ -1409,6 +1449,11 @@
+@@ -1409,6 +1453,11 @@
  			}
  		},
  		changeTableRef: function(table) {
@@ -785,7 +818,7 @@ index 51fc659..3f70f7d 100644
  			var defName = this.getDefNameByName(table.DisplayName, null);
  			if (defName) {
  				this.buildDependency();
-@@ -2367,21 +2412,12 @@
+@@ -2367,21 +2416,12 @@
  				}
  			}
  		},
@@ -810,7 +843,7 @@ index 51fc659..3f70f7d 100644
  			});
  			// Changed by Unformat, 2026-12-31: the formulas of lists and conditions, for all of their cells
  			this.wb.followValidations({type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, isTableCreated: isTableCreated});
-@@ -2424,6 +2460,14 @@
+@@ -2424,6 +2464,14 @@
  			var notifyData = {
  				type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, shiftedShared: res.shiftedShared, isTableCreated: isTableCreated
  			};
@@ -825,7 +858,7 @@ index 51fc659..3f70f7d 100644
  			for (var listenerId in listeners) {
  				listeners[listenerId].notify(notifyData);
  			}
-@@ -5032,6 +5076,11 @@
+@@ -5032,6 +5080,11 @@
  				addAt(leaving, ftFormula.elem.LeaveAt, ftFormula.parsed);
  			});
  			//apply useful theirs changes
@@ -837,7 +870,7 @@ index 51fc659..3f70f7d 100644
  			for (i = 0; i < changes.length; ++i) {
  				// Changed by Unformat, 2026-12-31: an undo has only so much time
  				if (opt_until && Date.now() > opt_until) {
-@@ -5042,11 +5091,15 @@
+@@ -5042,11 +5095,15 @@
  					parsed.buildDependencies();
  				});
  				(leaving.get(i) || []).forEach(function(parsed) {
@@ -853,7 +886,7 @@ index 51fc659..3f70f7d 100644
  			//assemble
  			for (i = 0; i < formulas.length; ++i) {
  				ftFormula = formulas[i];
-@@ -5222,9 +5275,15 @@
+@@ -5222,9 +5279,15 @@
  			var changesMine = [].concat.apply([], oThis.aCollaborativeActions);
  			oThis._forwardTransformation(oThis.snapshot, changesMine, aUndoRedoElems);
  			oThis.cleanCollaborativeFilterObj();
@@ -869,7 +902,7 @@ index 51fc659..3f70f7d 100644
  				if ((null != item.oClass || (item.oData && typeof item.oData.sChangedObjectId === "string")) && null != item.nActionType) {
  					if (window["NATIVE_EDITOR_ENJINE"] === true && window["native"]["CheckNextChange"]) {
  						if (!window["native"]["CheckNextChange"]())
-@@ -5250,7 +5309,9 @@
+@@ -5250,7 +5313,9 @@
  
  					}
  				}
@@ -879,7 +912,7 @@ index 51fc659..3f70f7d 100644
  			AscFonts.IsCheckSymbols = false;
  
  			var oFontMap = this._generateFontMap();
-@@ -8681,10 +8742,33 @@
+@@ -8681,11 +8746,34 @@
  	};
  	Worksheet.prototype.removeRows=function(start, stop, bExcludeHiddenRows){
  		var removeRowsArr = bExcludeHiddenRows ? this._getNoHiddenRowsArr(start, stop) : [{start: start, stop: stop}];
@@ -897,8 +930,8 @@ index 51fc659..3f70f7d 100644
 +			if (run) {
 +				run.End();
 +			}
-+		}
-+	};
+ 		}
+ 	};
 +	// Changed by Unformat, 2026-12-31: see CShiftRun
 +	/**
 +	 * @param {[]} rows - blocks of rows (start, stop) that are about to be taken out, the last one first
@@ -908,15 +941,16 @@ index 51fc659..3f70f7d 100644
 +	Worksheet.prototype.startShiftRun = function (rows, c1, c2) {
 +		if (rows.length < 2) {
 +			return null;
- 		}
++		}
 +		AscCommon.History.Create_NewPoint();
 +		return AscCommonExcel.CShiftRun.Start(this, rows.map(function (elem) {
 +			return new Asc.Range(c1, elem.start, c2, elem.stop);
 +		}).reverse(), true);
- 	};
++	};
  	Worksheet.prototype._getNoHiddenRowsArr=function(start, stop){
  		var res = [];
-@@ -11297,6 +11381,12 @@
+ 		var elem = null;
+@@ -11297,6 +11385,12 @@
  		return res;
  	};
  	Worksheet.prototype.renameDependencyNodes = function(offset, oBBox){
@@ -929,7 +963,7 @@ index 51fc659..3f70f7d 100644
  		return this.workbook.dependencyFormulas.shift(this.Id, oBBox, offset);
  	};
  	Worksheet.prototype.getAllCol = function(){
-@@ -28071,6 +28161,7 @@
+@@ -28071,6 +28165,7 @@
  	window['AscCommonExcel'].checkFormulaContainCell = checkFormulaContainCell;
  	window['AscCommonExcel'].Range = Range;
  	window['AscCommonExcel'].DefName = DefName;

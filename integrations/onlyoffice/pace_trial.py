@@ -3,7 +3,7 @@
 
     pace_trial.py MAPS KIND/COMMAND/BLOCKS[/profile|/undo|/alone[/profile]] ...     MAPS: the folder with the source maps of the build, or -
         KIND own (a formula beside each record, =A2*2), next (from the record under it), table (none),
-        rules (as own, and ten coloured rules over the table), inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row, entire,
+        rules (as own, and ten coloured rules over the table; rules1, rules30: so many), inside (a column of the table, =A2*2), named (the same by the table's own words), sums (ten sums over the table); COMMAND row, entire,
         or put (with undo or alone only): a macro puts a whole row in above every second record, all one step; the editor's own command puts in one block at a time
         undo: with two people, then A takes it back; alone: one person, the step, Undo, Redo
         stand/SECONDS[/word] instead of all that (word: B has just put in a word that is not sent yet, as on a computer that goes to sleep): B's page stands still so long while A types a word; does B get it, is B still connected, and what comes of the next words of both? Only told, never red
@@ -94,10 +94,10 @@ def spent(profile, maps, who):
 
 
 def book(kind, rows=5000):
-    if kind == 'rules':
+    if kind.startswith('rules'):
         t.book('own', rows=rows)
         b = openpyxl.load_workbook(io.BytesIO(t.FILE['data']))
-        for n in range(10):
+        for n in range(int(kind[5:] or 10)):
             b.worksheets[0].conditional_formatting.add(f'A{n + 2}:C{rows + 1}', FormulaRule(formula=[f'$A{n + 2}={n * 7}'], fill=PatternFill('solid', bgColor='FFFF00')))
         out = io.BytesIO()
         b.save(out)
