@@ -1388,6 +1388,21 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
 - **Upgrade:** **re-check:** `tools/new_site/papers.py` ("New site" on GitHub) must pass. Look also for a new job of ERPNext that makes one of the six with an old day for a person.
 - **Tests:** `tools/new_site/papers.py`, `tests/test_day_closing.py`.
 
+### ERPNEXT-6 The goods receipt in two steps, and the due date counted from the arrival (P418)
+
+- **What:** fields on Purchase Receipt, Purchase Invoice, Payment Terms Template and Warehouse; the label of the receipt's `posting_date` is "Arrival Date", its
+  `set_posting_time` is on by default, and the invoice's `due_date` is read only while it follows from the arrival (property setters). A receipt is a draft until it is accepted.
+  A receipt line with a rejected inspection passes when nothing of it is accepted. An invoice with `update_stock` for goods is refused. ERPNext's sums of the due date and the
+  payment schedule run with the arrival in the place of `bill_date`; the field itself is never changed.
+- **How:** `doc_events`; `extend_doctype_class` over `validate_qi_rejection` (Purchase Receipt), `set_payment_schedule` and `validate_due_date` (Purchase Invoice);
+  `purchase_dates/receipt.py`, `bill.py`, `setup.py`. Nothing is patched.
+- **Relies on:** those three methods; that they read `self.bill_date`; `erpnext.accounts.party.get_due_date`; `get_due_date` and `get_discount_date` in
+  `erpnext.controllers.accounts_controller`; the columns `due_date_based_on`, `discount_validity_based_on` of Payment Schedule; `purchase_receipt`, `po_detail` and
+  `purchase_order_item`, `pr_detail` and `stock_qty` on the lines; `UOM Conversion Factor` with the category `Mass`; that a draft writes no stock.
+- **Made against:** Frappe v16.63.1, ERPNext v16.62.0, India Compliance as pinned.
+- **Upgrade:** **re-check** with `tools/new_site/purchase_dates.py`. **Silent** if ERPNext counts the due date in another method: it would count from the vendor's date again.
+- **Tests:** `tests/test_purchase_dates.py`, `tools/new_site/purchase_dates.py`.
+
 ## HRMS (Frappe HR)
 
 Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.

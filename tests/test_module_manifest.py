@@ -129,6 +129,7 @@ CROSSED = {
     ('erp-addon-shell', 'outside-chat'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'phone-app-server'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
     ('erp-addon-shell', 'portal-sso'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
+    ('erp-addon-shell', 'purchase-dates'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'thinclient-sessions'): (FILL, 'settings_fill.py'),
     ('file-links', 'onboarding'): ("a test copy mails a code with the sender of the onboarding forms",
                                    'file_links/service.py file_links/request_mail.py'),

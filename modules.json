@@ -641,6 +641,19 @@
       ]
     },
     {
+      "id": "purchase-dates",
+      "title": "The four dates of a purchase",
+      "summary": "Goods are entered at the gate and accepted after the check, and a vendor's bill is due counted from the arrival (P418). With ERPNext's own receipt, quality inspection, rejected warehouse and payment terms.",
+      "readme": "erpnext_drive_integrations/purchase_dates/README.md",
+      "paths": ["erpnext_drive_integrations/purchase_dates/**", "tests/test_purchase_dates.py"],
+      "depends_on": ["erp-addon-shell"],
+      "tests": ["tests/test_purchase_dates.py"],
+      "upstream": [
+        {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
+        {"name": "ERPNext", "license": "GPL-3.0", "url": "https://github.com/frappe/erpnext"}
+      ]
+    },
+    {
       "id": "outside-access",
       "title": "Reading for people from outside",
       "summary": "Auditors, accountants and inspectors read chosen records of chosen projects for a time (P414): asked by a department, confirmed by its head, approved by an administrator; they only read and keep notes of their own, everything else is refused; the end comes by itself.",
