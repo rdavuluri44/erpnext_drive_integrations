@@ -1047,6 +1047,26 @@ class TheTool(Authentik):
         tool.rollback(self.receipt)
         self.assertEqual(self.rules(), before)
 
+    def test_the_way_back_without_a_group_that_is_gone(self):
+        office, _, profile = self.two()
+        tool.apply(profile, self.receipt)
+        office.name = 'Another name'
+        self.assertEqual(tool.rollback(self.receipt), "rolled back; erpnext: there is no group 'Office' any more, it was not put back")
+        self.assertEqual(self.rules(), [(0, 'Workspace Users', None)])
+
+    def test_the_way_back_leaves_no_application_without_a_rule(self):
+        tool.apply(PROFILE, self.receipt)
+        self.workspace.name = 'Another name'
+        with self.assertRaisesRegex(RuntimeError, 'none of its staff groups'):
+            tool.rollback(self.receipt)
+        self.assertEqual(self.rules(), [(0, None, 'outside-reader-open-erpnext')])
+
+    def test_the_way_back_names_the_mode_all(self):
+        _, _, profile = self.two()
+        tool.apply(profile, self.receipt)
+        self.erpnext.policy_engine_mode = 'all'
+        self.assertIn('every one of its groups', tool.rollback(self.receipt))
+
     def test_two_staff_groups_that_are_both_needed(self):
         _, _, profile = self.two()
         self.erpnext.policy_engine_mode = 'all'

@@ -1262,7 +1262,8 @@ def everybody_out(said):
 
 
 def rollback(receipt_path):
-    """Every outside reader is out, their accounts stay switched off, and everything else this tool made is gone."""
+    """Every outside reader is out, their accounts stay switched off, and everything else this tool made is gone. Answers "rolled back", and what
+    somebody has to look at. A staff group that is gone is left out; with none left it stops, because an application without a rule is open to everybody."""
     from django.db import transaction
     from authentik.core.models import Application, Group
     from authentik.flows.models import Flow
@@ -1272,15 +1273,21 @@ def rollback(receipt_path):
     said = json.loads(Path(receipt_path).read_text(encoding='utf-8'))
     if os.environ.get('AUTHENTIK_WEB__BASE_URL', '').rstrip('/') != said['for'].rstrip('/'):
         raise RuntimeError('the receipt was written for another sign-in service')
-    n = names(said)
+    n, notes = names(said), []
     with transaction.atomic():
         everybody_out(said)
         for slug in said['staff']:
             app = Application.objects.filter(slug=slug).first()
             if app is not None:
+                there = [(Group.objects.filter(name=before['group']).first(), before) for before in _stood(said, slug)]
+                notes += [f'{slug}: there is no group {before["group"]!r} any more, it was not put back' for group, before in there if group is None]
+                there = [(group, before) for group, before in there if group is not None]
+                if not there:
+                    raise RuntimeError(f'{slug}: none of its staff groups is there any more: make one of them first')
+                if len(there) > 1 and app.policy_engine_mode != 'any':
+                    notes.append(f'{slug}: in the mode "all" a person has to be in every one of its groups')
                 PolicyBinding.objects.filter(target=app, policy__name=_open_name(said, slug)).delete()
-                for before in _stood(said, slug):
-                    group = Group.objects.get(name=before['group'])
+                for group, before in there:
                     if not PolicyBinding.objects.filter(target=app, group=group).exists():
                         PolicyBinding.objects.create(target=app, group=group, order=before['order'], enabled=True, negate=False, failure_result=False)
         for app in Application.objects.all():
@@ -1301,4 +1308,4 @@ def rollback(receipt_path):
             for row in list(rows):
                 row.delete()                  # steps and bindings go with them
     _forget_plans()
-    return 'rolled back'
+    return '; '.join(['rolled back', *notes])
