@@ -1,0 +1,33 @@
+# Run only, not for joining (P61): three rounds of the oracle trial, on the untouched image and with the built files of run 53107001268.
+name: Undo values trial
+on:
+  push:
+    branches: ['p61/second-package-undo3-run']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  values:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        side: [image, ours]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 53107001268 -R "$GITHUB_REPOSITORY" -n kits -D "$RUNNER_TEMP/kits"
+      - name: A browser, and a library that writes the made-up workbook
+        run: |
+          python3 -m venv "$RUNNER_TEMP/page"
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
+          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
+          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
+      - run: |
+          PY="$RUNNER_TEMP/page/bin/python -u"
+          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/new" start ${{ matrix.side }}
+          $PY integrations/onlyoffice/undo_values_trial.py
