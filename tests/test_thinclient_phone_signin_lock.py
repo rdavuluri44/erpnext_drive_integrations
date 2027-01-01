@@ -320,6 +320,9 @@ class LockPhoneTest(unittest.TestCase):
         self.open_field()
         self.type_code('K7')
         self.assertIn(('phone-end', {'end': 'unlocked'}), self.system.calls)
+        # as the real helper answers from now on: no field while its sign-in runs, and the start's 14 s are over
+        # before the 35 s are (tcphone.Phone.window); a field kept open here would only stand for a new start
+        self.system.window = {'show': False, 'seconds_left': 0, 'place': '', 'quiet': False}
 
     def assert_not_signed_in(self):
         self.assert_still_locked()
@@ -527,6 +530,7 @@ class LockPhoneTest(unittest.TestCase):
         for ended in (False, None, 'yes', 1):
             with self.subTest(ended=ended):
                 self.fresh()
+                self.said.clear()                    # each run's own log lines (fresh keeps setUp's list)
                 self.system.me, self.system.ended = ME, ended
                 self.lock()
                 self.open_field()
@@ -571,14 +575,24 @@ class LockPhoneTest(unittest.TestCase):
         self.assertIsNone(self.locker.phone_done)
 
     def test_the_only_unlock_is_unlock(self):
-        # every outcome goes through _phone_finish; only the same person reaches _unlock
+        # every outcome goes through _phone_finish; only the same person reaches _phone_accept, whose _unlock waits
+        # for the ERP's accepted (test_no_code_path_opens_the_desk_before_accepted); _phone_finish never unlocks
         source = (base.RFS / 'usr/local/sbin/thinclient-lock').read_text(encoding='utf-8')
         finish = source[source.index('    def _phone_finish'):source.index('    def _note_account')]
-        self.assertEqual(finish.count('self._unlock()'), 1)
-        self.assertLess(finish.index('tclock.same_person('), finish.index('self._unlock()'))
-        self.assertIn("if outcome == 'signed_in' and tclock.same_person(self.user, me, known):", finish)
+        self.assertEqual(finish.count('self._unlock()'), 0)
+        same = "if outcome == 'signed_in' and tclock.same_person(self.user, me, known):"
+        self.assertIn(same, finish)
+        self.assertEqual(finish.count("self._phone_end('unlocked')"), 1)
+        self.assertEqual(finish.count('self._phone_accept()'), 1)
+        self.assertLess(finish.index(same), finish.index("self._phone_end('unlocked')"))
+        self.assertLess(finish.index('self._phone_accept()'), finish.index("self._phone_end('failed')"))
+        # _phone_accept runs only while phone_accept_since is set, and only this same-person branch sets it
+        self.assertEqual(source.count('self.phone_accept_since = self.clock()'), 1)
+        self.assertLess(finish.index(same), finish.index('self.phone_accept_since = self.clock()'))
+        self.assertLess(finish.index('self.phone_accept_since = self.clock()'),
+                        finish.index("self._phone_end('failed')"))
         run = source[source.index('    def _phone_run'):source.index('    def _phone_finish')]
-        self.assertNotIn('_unlock', run)
+        self.assertNotIn('self._unlock', run)            # (code_unlock, the sign-in flow, is not the unlock)
         self.assertNotIn('sway', run)
 
     # ---------- N and the note ----------
@@ -875,9 +889,19 @@ class RouteTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {'https_proxy': 'http://proxy.example.com:3128',
                                           'HTTPS_PROXY': 'http://proxy.example.com:3128'}):
             opener = tclock.flow_opener(Jar())
-        proxies = [h for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)]
-        self.assertEqual(len(proxies), 1)
-        self.assertEqual(proxies[0].proxies, {})
+            plain = urllib.request.build_opener()
+        # urllib's own opener would take the environment's proxy (the check that the environment above counts) ...
+        self.assertTrue(any(isinstance(h, urllib.request.ProxyHandler) and h.proxies.get('https')
+                            for h in plain.handlers))
+        # ... ours has none: ProxyHandler({}) stands in for that default and, with no proxy, registers no handler
+        # at all (OpenerDirector.add_handler), so no request of the lock goes through a proxy
+        self.assertEqual([h for h in opener.handlers if isinstance(h, urllib.request.ProxyHandler)], [])
+        for scheme in ('http', 'https'):
+            self.assertFalse(any(isinstance(h, urllib.request.ProxyHandler)
+                                 for h in opener.handle_open.get(scheme, [])), scheme)
+        source = (base.RFS / 'usr/local/lib/thinclient/tclock.py').read_text(encoding='utf-8')
+        part = source[source.index('def flow_opener('):source.index('def end_signin(')]
+        self.assertIn('urllib.request.ProxyHandler({})', part)
         self.assertTrue(any(isinstance(h, urllib.request.HTTPCookieProcessor) for h in opener.handlers))
         self.assertTrue(any(isinstance(h, tclock._NoRedirect) for h in opener.handlers))
 
