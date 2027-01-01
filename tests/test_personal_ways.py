@@ -465,7 +465,16 @@ class ByPerson(Ways):
             def apply_fieldlevel_read_permissions(self):
                 for name in ('date_of_birth', 'current_address', 'birth_date'):
                     self.pop(name, None)
+
+            def get_permlevel_access(self, permission_type='write'):
+                return [0]
         kind = type('Employee', (personal_data.OwnRecord, Theirs), {})
+        for user, mine in ((PERSON, [0, 2]), (A, [0]), ('Guest', [0]), ('Administrator', [0])):   # the page with the profile
+            self.act(user, 'qr')
+            row, account = kind(doctype='Employee', user_id=PERSON), kind(doctype='User', name=PERSON)
+            self.assertEqual((row.get_permlevel_access('read'), row.get_permlevel_access()), ([0], [0]), 'no such call runs')
+            with mock.patch.object(fake, 'flags', {'own_details': True}, create=True):
+                self.assertEqual((row.get_permlevel_access('read'), row.get_permlevel_access(), account.get_permlevel_access('read')), (mine, [0], [0]), user)
         for user, stays in ((PERSON, True), (A, False), ('Guest', False)):
             self.act(user, 'qr')
             row = kind(doctype='Employee', user_id=PERSON, date_of_birth='1990-01-01', current_address='Street 1')

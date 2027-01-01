@@ -18,7 +18,7 @@ DESK, A, B = 'https://erp.example.com', 'buyer@example.com', 'other@example.com'
 SAVE = '**/api/method/frappe.desk.form.save.savedocs'
 QUESTION = 'Purchase Order not saved. Open it again?'
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('.')
-failed, gone = [], []      # gone: pages that had their orderly end
+failed, gone, unknown = [], [], set()      # gone: pages that had their orderly end; unknown: methods of calls that were not passed on
 
 
 def check(what, good, seen=''):
@@ -58,7 +58,12 @@ class Pass(http.server.BaseHTTPRequestHandler):
         finally:
             inner.close()
 
-    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = go
+    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = do_QUERY = go      # ERPNext asks for prices with QUERY
+
+    def send_error(self, code, *more):
+        if code == 501:
+            unknown.add(self.command)
+        super().send_error(code, *more)
 
     def log_message(self, *_):
         pass
@@ -133,8 +138,17 @@ SEEN = '''() => {
     taxes: (d.taxes || []).map(r => pick(r, ['name', 'idx', 'account_head', 'rate', 'tax_amount', 'total'])) };
 }'''
 FILL = '''async tax => {
-  const f = cur_frm;
+  const f = cur_frm, seen = window.trial_tax = [], began = Date.now(), original = frappe.model.set_value;
+  const told = what => seen.push([Date.now() - began, what, f.doc.taxes_and_charges || '', (f.doc.taxes || []).length, f.doc.__details_party || '', !!f.updating_party_details]);
+  frappe.model.set_value = function (dt, dn, field, value) {      // who changes the tax, for a run that fails
+    if (field === 'taxes_and_charges' || field === 'taxes') told(`${field} = ${value}`);
+    return original.apply(this, arguments);
+  };
   await f.set_value('supplier', 'Example Supplier');
+  // ERPNext fills in what it knows of a new supplier, the tax too: a person sees that come before they choose another tax.
+  for (let n = 0; n < 300 && (f.doc.__details_party !== 'Example Supplier' || f.updating_party_details); n++) await new Promise(next => setTimeout(next, 100));
+  await frappe.after_ajax();
+  told('the supplier is filled in');
   await f.set_value('schedule_date', '2030-01-01');
   await f.set_value('trial_note', 'half typed');
   const put = async (row, values) => { for (const [k, v] of Object.entries(values)) await frappe.model.set_value(row.doctype, row.name, k, v); await frappe.after_ajax(); };
@@ -148,6 +162,8 @@ FILL = '''async tax => {
   await f.set_value('additional_discount_percentage', 5);
   await frappe.after_ajax();
   f.refresh_fields();
+  told('typed');
+  frappe.model.set_value = original;
 }'''
 CHANGE = '''async note => {
   const row = cur_frm.doc.items[1];
@@ -357,6 +373,7 @@ def lose_and_come_back(me):
     before = me.type_order(me.new_order())
     print('   ', json.dumps(before['values']), json.dumps(before['items'])[:700], flush=True)
     items, values = before['items'], before['values']
+    print('    the tax:', json.dumps(me.frame_of(before['name']).evaluate('window.trial_tax')), flush=True)
     check('there is a price rule, a price of their own, a discount and a tax in it',
           items[0]['rate'] == 90 and items[1]['rate'] == 37 and values['total_taxes_and_charges'] and values['discount_amount'], before)
     me.shot('typed')
@@ -729,6 +746,7 @@ def main():
         finally:
             ours = [e for e in me.wrong if re.search('form-copy|__formCopy', e)]
             check('no error of ours in the pages', not ours, ours)
+            check('every call of the pages was passed on', not unknown, sorted(unknown))
             print('    other errors in the pages:', sorted(set(me.wrong))[:8], flush=True)
             me.browser.close()
     print('BROWSER_FAILED: ' + '; '.join(failed) if failed else 'BROWSER_OK')

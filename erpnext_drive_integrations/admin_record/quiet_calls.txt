@@ -1,6 +1,6 @@
 # Calls that only read, or only keep a person's own screen as it was (P398). One a line, the exact name; `Kind of record:method`
 # is a method of a document. An administrator's call that is not here is written down as a change, by GET too, so a new call shows
-# until somebody has read it. Checked against the versions deployment/upstream-lock.json pins (27 December 2026): the name exists
+# until somebody has read it. Checked against the versions deployment/upstream-lock.json pins (27 December 2026; Frappe's new calls of 16.69.1 on 1 January 2027): the name exists
 # there, nothing it calls saves, deletes, commits, queues, mails or runs a name, a template or a condition of the caller. What runs
 # a function the caller names is in rules.INNER. After an upgrade: docs/upstream-customizations.md, FRAPPE-46.
 erpnext.accounts.custom.address.address_query
@@ -249,7 +249,6 @@ erpnext.manufacturing.doctype.workstation.workstation.get_job_cards
 erpnext.manufacturing.doctype.workstation.workstation.get_raw_materials
 erpnext.manufacturing.doctype.workstation.workstation.get_workstations
 erpnext.manufacturing.page.bom_browser.bom_browser.get_bom_tree
-erpnext.manufacturing.page.bom_browser.bom_browser.get_boms
 erpnext.manufacturing.report.bom_variance_report.bom_variance_report.get_work_orders
 erpnext.projects.doctype.project.costing.accounts.get_ledger_entries
 erpnext.projects.doctype.project.costing.accounts.get_project_accounts
@@ -702,6 +701,7 @@ frappe.core.api.file.get_files_in_folder
 frappe.core.api.file.get_max_file_size
 frappe.core.api.user_invitation.get_pending_invitations
 frappe.core.doctype.communication.email.mark_email_as_seen
+frappe.core.doctype.custom_icon.custom_icon.get_custom_icons
 frappe.core.doctype.data_import.data_import.get_export_count
 frappe.core.doctype.data_import.data_import.get_import_fields
 frappe.core.doctype.data_import.data_import.get_import_log_count
@@ -795,8 +795,10 @@ frappe.desk.doctype.sidebar_item_group.sidebar_item_group.get_reports
 frappe.desk.doctype.system_console.system_console.show_processlist
 frappe.desk.doctype.system_health_report.system_health_report.get_job_status
 frappe.desk.doctype.tag.tag.get_documents_for_tag
+frappe.desk.doctype.tag.tag.get_tag_colors
 frappe.desk.doctype.tag.tag.get_tagged_docs
 frappe.desk.doctype.tag.tag.get_tags
+frappe.desk.doctype.tag.tag.get_tags_for_app
 frappe.desk.doctype.tag.tag.get_tags_list_for_awesomebar
 frappe.desk.doctype.workspace.workspace.get_assignable_modules
 frappe.desk.doctype.workspace.workspace.get_manageable_workspaces
@@ -903,6 +905,7 @@ frappe.recorder.get
 frappe.recorder.status
 frappe.search.web_search
 frappe.sessions.get_boot_assets_json
+frappe.sessions.get_current_build_version
 frappe.share.get_users
 frappe.studio.api.can_use_flow
 frappe.studio.api.check_app_permission
@@ -911,6 +914,7 @@ frappe.studio.api.get_app_files
 frappe.studio.api.get_component_definition
 frappe.studio.api.get_custom_vue_components
 frappe.studio.api.get_doctype_fields
+frappe.studio.api.get_island_app
 frappe.studio.api.get_sort_fields
 frappe.studio.api.get_studio_component
 frappe.studio.doctype.studio_page.studio_page.get_page

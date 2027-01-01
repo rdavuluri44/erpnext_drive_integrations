@@ -544,10 +544,6 @@ def refuse_login(login_manager):
     """on_login: a signed-in person never takes on another account (Frappe's "Impersonate" and `login_as`); and nobody
     signs in as a paused person. The one exception is the setup wizard of a new site, whose last step signs in as the administrator it just made (`_made_by_wizard`)."""
     target, user = ownership.stored(login_manager.user), frappe.session.user
-    if user == 'Administrator' and getattr(frappe.local, 'session_obj', None) is None:
-        # Nobody is signed in: with an empty cache `frappe.init` connects as Administrator (`get_installed_apps`), and a sign-in is the
-        # one request that begins no session of its own first. Impersonation and `login_as` come from a request that has one.
-        user = 'Guest'
     if target == 'Guest' or getattr(frappe.local, 'request', None) is None:
         return
     if rules.one_account(target, 'Administrator'):

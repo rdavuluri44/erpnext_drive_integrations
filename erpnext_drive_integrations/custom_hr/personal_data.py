@@ -13,7 +13,6 @@ name, department, phone and account. The owner sees what the owner saw before th
 * `guard_about`: nobody sends personal records out by a notification, a web hook or a mailed report, nor runs a script in the
   HR Head's browser.
 """
-import json
 
 import frappe
 
@@ -131,38 +130,13 @@ def kept_permission(doc, ptype=None, user=None, **_kwargs):
         doc.get('owner') == user or not access.is_manager(user) or doctype != 'Prepared Report' and about in _reads(user))
 
 
-def _shown_versions(rows, doctype, user):
-    """The versions of a record without the fields this person may not read."""
-    meta = frappe.get_meta(doctype)
-    levels = {int(level) for level in meta.get_permlevel_access('read', user=user)} | {0}
-    hidden = {field.fieldname for field in meta.fields if int(field.get('permlevel') or 0) not in levels}
-    if not hidden:
-        return rows
-    shown = []
-    for row in rows:
-        try:
-            data = json.loads(row.get('data') or '{}')
-        except ValueError:
-            continue
-        for part in ('changed', 'added', 'removed', 'row_changed'):
-            if isinstance(data.get(part), list):
-                data[part] = [each for each in data[part] if not (each and each[0] in hidden)]
-        if any(data.get(part) for part in ('changed', 'added', 'removed', 'row_changed')):
-            shown.append(type(row)(row, data=json.dumps(data)))
-    return shown
-
-
 def watch_forms():
-    """auth_hooks: Frappe's form calls (open, save, cancel) all take the versions and the files from these two functions of
-    `frappe.desk.form.load`. Each is wrapped once in a process."""
+    """auth_hooks: Frappe's form calls (open, save, cancel) all take the files from this function of `frappe.desk.form.load`. It is
+    wrapped once in a process. The versions beside them Frappe cuts by the levels of the fields itself (since 16.69.0)."""
     from frappe.desk.form import load
-    if getattr(load.get_versions, 'personal', False):
+    if getattr(load.get_attachments, 'personal', False):
         return
-    versions, attachments = load.get_versions, load.get_attachments
-
-    def get_versions(doc):
-        rows = versions(doc)
-        return _shown_versions(rows, doc.doctype, frappe.session.user) if rows and doc.doctype in ('Employee', 'User') else rows
+    attachments = load.get_attachments
 
     def get_attachments(dt, dn):
         rows = attachments(dt, dn)
@@ -170,8 +144,8 @@ def watch_forms():
             return rows
         photo = frappe.db.get_value('Employee', dn, 'image')
         return [row for row in rows if photo and row.get('file_url') == photo]
-    get_versions.personal = get_attachments.personal = True
-    load.get_versions, load.get_attachments = get_versions, get_attachments
+    get_attachments.personal = True
+    load.get_attachments = get_attachments
 
 
 # ---------- files ----------
@@ -243,9 +217,20 @@ class OwnRecord:
     """Mixed into Employee and User: a person's own birth date, address, papers and pay details stay on their own record, though the
     levels take them off for everybody else (Frappe knows levels by role only, and everybody holds the role Employee)."""
 
-    def apply_fieldlevel_read_permissions(self):
-        mine = frappe.session.user not in ('Guest', 'Administrator') and frappe.session.user == (
+    def _mine(self):
+        return frappe.session.user not in ('Guest', 'Administrator') and frappe.session.user == (
             self.get('name') if self.get('doctype') == 'User' else self.get('user_id'))
+
+    def get_permlevel_access(self, permission_type='write'):
+        """While somebody corrects their own details on the Employee Profile page (pay_privacy.save_details), Frappe HR asks here
+        which levels they read: their own personal ones too. Never the pay level, never to write, never on another record."""
+        levels = super().get_permlevel_access(permission_type)
+        if permission_type == 'read' and frappe.flags.get('own_details') and self.get('doctype') == 'Employee' and self._mine():
+            levels = [*levels, rules.PERSONAL_LEVEL]
+        return levels
+
+    def apply_fieldlevel_read_permissions(self):
+        mine = self._mine()
         fields = ('birth_date',) if self.get('doctype') == 'User' else tuple(rules.EMPLOYEE_LEVELS)
         kept = {field: self.get(field) for field in fields if self.get(field) is not None} if mine else {}
         super().apply_fieldlevel_read_permissions()
@@ -306,8 +291,10 @@ def setup():
         for level in (rules.PAY_LEVEL, rules.PERSONAL_LEVEL):
             if role != 'HR User' or level == rules.PERSONAL_LEVEL:
                 _right('Employee', role, level, ('read', 'write'))
+    _pay_level_closed()
     _right('Employee', rules.ADMIN_ROLE, 0, ('read',))
     _right('Employee', rules.OWNER_ROLE, 0, ('read', 'write'))   # the owner links the HR Head's and the administrators' records (`user_id`)
+    _reads_only('Leave Ledger Entry', 'All')   # the entries come from leave papers; HR User and HR Manager may write them, as in Frappe HR
     for role in (rules.HEAD, rules.OWNER_ROLE):
         _right('User', role, rules.PERSONAL_LEVEL, ('read',))
     _right('Email Queue', rules.HEAD, 0, ('read',))   # only mails about personal records: kept_query
@@ -477,6 +464,42 @@ def _right(doctype, role, level, allowed):
         add_permission(doctype, role, level)
     for right in allowed:
         update_permission_property(doctype, role, level, right, 1, validate=False)
+
+
+# Frappe HR's own step for yearly pay (since 16.62.0): the field's level, and rights there by its own choice of roles. We do the first
+# and have our own rule for the second, so its step is noted as done and never runs.
+OUR_OWN_STEP = 'hrms.patches.v16_0.restrict_employee_ctc'
+
+
+def pay_level_first():
+    """Before every migrate, and when our app is installed: the pay level stands as `setup` leaves it, and no step of this update changes it."""
+    if 'hrms' not in frappe.get_installed_apps() or not frappe.db.exists('DocType', 'Employee'):
+        return
+    from frappe.modules.patch_handler import get_patches_from_app
+    _levels('Employee', {'ctc': rules.PAY_LEVEL})
+    _pay_level_closed()
+    for line in get_patches_from_app('hrms'):
+        # the whole line, with a date behind it: Frappe compares it so, and a new date makes a step run again
+        if line.split()[:1] == [OUR_OWN_STEP] and not frappe.db.exists('Patch Log', {'patch': line, 'skipped': 0}):
+            frappe.get_doc({'doctype': 'Patch Log', 'patch': line}).insert(ignore_permissions=True)
+    frappe.clear_cache(doctype='Employee')
+
+
+def _pay_level_closed():
+    """The pay level of Employee (yearly pay, bank details) belongs to the HR Head, the owner's role and the window for pay. Any other right on
+    it goes, whoever put it there."""
+    kept = {rules.HEAD, rules.OWNER_ROLE, personal_window.ROLES['pay']}
+    for row in frappe.get_all('Custom DocPerm', filters={'parent': 'Employee', 'permlevel': rules.PAY_LEVEL}, fields=['name', 'role']) or []:
+        if row['role'] not in kept:
+            _drop(row)
+
+
+def _reads_only(doctype, role):
+    """This role reads the type and does nothing else with it."""
+    for row in _rows_of(doctype, role):
+        frappe.db.set_value('Custom DocPerm', row['name'], dict.fromkeys(('write', 'create', 'submit', 'cancel', 'amend', 'delete', 'import', 'email', 'export',
+                                                                         'share'), 0), update_modified=False)
+    frappe.clear_cache(doctype=doctype)
 
 
 def _only(doctype, role, level, allowed):

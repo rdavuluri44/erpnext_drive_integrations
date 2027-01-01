@@ -553,6 +553,8 @@ object SignIn {
         "e47a0cfbdc69",
         // 1 Jan 2027 (additive): bf3c7d35401e, `file_rule` is new, `chat_upload` may answer `file_locked` and `file_macros`, and `mail_files.finish` also `file_uncheckable` (P17); no call of the app changed.
         "bf3c7d35401e",
+        // 1 Jan 2027 (additive): 79986fef5eff, three calls of Frappe HR's promotion form and `save_details` of its profile page (P260); no call of the app changed.
+        "79986fef5eff",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()

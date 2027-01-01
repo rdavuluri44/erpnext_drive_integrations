@@ -115,12 +115,31 @@ def main():
     keys = site(f'''
 doc = frappe.get_doc("User", {A!r}); doc.api_key = "k" * 15; doc.api_secret = "s" * 15
 doc.flags.ignore_validate = True; doc.db_set("api_key", "k" * 15)
-from frappe.utils.password import set_encrypted_password
-set_encrypted_password("User", {A!r}, "s" * 15, "api_secret")
-out = 1''')
+from frappe.utils.password import set_api_secret
+set_api_secret({A!r}, "s" * 15)
+# on the owner's list for these two checks: any other key is refused at the door (custom_hr/api_keys.py), before our call is asked. An owner-only
+# setting counts only with a settings version that says the same (app_settings.held_back).
+from erpnext_drive_integrations.custom_hr import app_settings
+frappe.db.set_single_value("Phone App Settings", "api_key_accounts", {A!r})
+app_settings.record_version("Trial", official={{"api_key_accounts": [{A!r}]}})
+frappe.clear_cache()
+out = app_settings.value("api_key_accounts")''')
+    check('the account is on the list of those that may have a key', keys == [A], keys)
     import requests
+    signed = requests.get(trial.WEB + '/api/method/frappe.auth.get_logged_user', headers={'Host': trial.SITE, 'Authorization': f'token {"k" * 15}:{"s" * 15}'}, timeout=60)
+    check('a key of the person signs in, so the next check says something', signed.status_code == 200 and signed.json().get('message') == A, (signed.status_code, signed.text[:200]))
     answer = requests.post(trial.WEB + CALL + 'newest', json={'live': []}, headers={'Host': trial.SITE, 'Authorization': f'token {"k" * 15}:{"s" * 15}'}, timeout=60)
-    check('a key of the person opens nothing', '"lost": {' not in answer.text and '"key"' not in answer.text, (keys, answer.status_code, answer.text[:300]))
+    # our own rule says so (service.me), not an error on the way
+    check('a key of the person opens nothing', answer.status_code == 200 and answer.json().get('message') == {'code': 'not_own_sign_in'}, (answer.status_code, answer.text[:300]))
+    site(f'''
+from frappe.utils.password import remove_encrypted_password
+remove_encrypted_password("User", {A!r}, "api_secret")
+frappe.db.set_value("User", {A!r}, "api_key", None)
+from erpnext_drive_integrations.custom_hr import app_settings
+frappe.db.set_single_value("Phone App Settings", "api_key_accounts", "")
+app_settings.record_version("Trial", official={{"api_key_accounts": []}})
+frappe.clear_cache()
+out = 1''')
     site(f'''
 from frappe.sessions import hash_sid
 sid = hash_sid({b.http.cookies.get("sid")!r})

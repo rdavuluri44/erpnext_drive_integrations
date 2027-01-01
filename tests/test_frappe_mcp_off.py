@@ -1,4 +1,7 @@
 import importlib.util
+import json
+import shutil
+import subprocess
 import sys
 import types
 import unittest
@@ -32,6 +35,53 @@ class FrappeMcpStaysOff(unittest.TestCase):
             spec.loader.exec_module(module)
             module.configure()
         return saved
+
+    def boot(self, value):
+        frappe = types.ModuleType('frappe')
+        frappe.conf = {'cloud_features': {'custom_hr': False, 'onboarding': False}}
+        frappe.db = types.SimpleNamespace(get_single_value=lambda *a: value if a == ('System Settings', 'enable_mcp') else self.fail(a))
+        hooks = types.ModuleType('erpnext_drive_integrations.hooks')
+        hooks._feature_enabled = lambda name, features: features.get(name, True)
+        spec = importlib.util.spec_from_file_location('bootstrap_p187_boot', ROOT / 'erpnext_drive_integrations/bootstrap.py')
+        module, info = importlib.util.module_from_spec(spec), {}
+        with mock.patch.dict(sys.modules, {'frappe': frappe, 'erpnext_drive_integrations.hooks': hooks}):
+            spec.loader.exec_module(module)
+            module.boot_session(info)
+        return info
+
+    def test_the_page_is_told_whether_the_door_is_open(self):
+        for value, told in ((0, 0), (None, 0), ('0', 0), (1, 1)):
+            self.assertEqual(self.boot(value)['ai_door'], told, value)
+
+    def test_the_script_is_loaded_whatever_features_are_off(self):
+        text = (ROOT / 'erpnext_drive_integrations/hooks.py').read_text(encoding='utf-8')
+        self.assertRegex(text, r'(?m)^app_include_js\.append\("/assets/erpnext_drive_integrations/ai-door\.js\?v=')
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_my_settings_has_no_connect_ai_while_the_door_is_shut(self):
+        """Frappe 16.69.1 makes the tab without asking the switch (user_settings_dialog.js, `_connect_ai_tab`)."""
+        run = """
+const source = require('fs').readFileSync(process.argv[1], 'utf8');
+function shown(door, tabs) {
+  const ui = { SettingsDialog: class { constructor(opts) { this.opts = opts; } show() { return 'shown'; } } };
+  const frappe = { ui, boot: door === undefined ? {} : { ai_door: door } };
+  for (let i = 0; i < 2; i++) new Function('window', 'frappe', source)({ frappe }, frappe);
+  const d = new ui.SettingsDialog({ title: 'My Settings', default_tab: 'profile', tabs });
+  return [d.opts.title, d.opts.default_tab, d.show(), d.opts.tabs && d.opts.tabs.map(g => [g.group, (g.items || []).map(i => i.id)])];
+}
+const tabs = () => [{ group: 'My Settings', items: [{ id: 'profile' }, { id: 'connect-ai' }, { id: 'keyboard-shortcuts' }] }];
+const given = tabs(); shown(0, given);
+new Function('window', 'frappe', source)({}, undefined);
+console.log(JSON.stringify({ shut: shown(0, tabs()), open: shown(1, tabs()), unknown: shown(undefined, tabs()), none: shown(0, undefined), given: given[0].items.length }));
+"""
+        done = subprocess.run(['node', '-e', run, str(ROOT / 'erpnext_drive_integrations/public/ai-door.js')], capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        got, all_three = json.loads(done.stdout), ['profile', 'connect-ai', 'keyboard-shortcuts']
+        self.assertEqual(got['shut'], ['My Settings', 'profile', 'shown', [['My Settings', ['profile', 'keyboard-shortcuts']]]])
+        self.assertEqual(got['open'][3], [['My Settings', all_three]])
+        self.assertEqual(got['unknown'][3], [['My Settings', all_three]])
+        self.assertEqual(got['none'][2], 'shown')
+        self.assertEqual(got['given'], 3, "Frappe's own list is left as it is")
 
     def test_off_with_the_portal(self):
         self.assertIn(('System Settings', 'enable_mcp', 0), self.configure({}))

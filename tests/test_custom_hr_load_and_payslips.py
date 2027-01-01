@@ -547,6 +547,35 @@ class PayPrivacy(Harness):
             'hrms.payroll.doctype.salary_slip.salary_slip.make_salary_slip_from_timesheet'],
             'erpnext_drive_integrations.custom_hr.pay_privacy.make_salary_slip_from_timesheet')
 
+    def test_the_sums_of_a_promotion_ask_the_pay_rule_first(self):
+        pay, asked = self.m.pay, []
+        where = 'hrms.hr.doctype.employee_promotion.employee_promotion'
+        names = [where.rsplit('.', n)[0] for n in range(4, 0, -1)] + [where]
+        theirs = types.ModuleType(where)
+        for call in ('get_current_salary', 'get_revised_salary_details', 'calculate_revised_base'):
+            setattr(theirs, call, lambda *a, _call=call: asked.append(_call) or {'ctc': 1})
+        live, parse = [], lambda value: json.loads(value) if isinstance(value, str) else value
+        promotion = json.dumps({'employee': 'EMP-W', 'revised_base': 1})
+        calls = (lambda: pay.get_current_salary('EMP-W', '2030-01-20'), lambda: pay.get_revised_salary_details(promotion), lambda: pay.calculate_revised_base(promotion))
+        mock = unittest.mock
+        with mock.patch.dict(sys.modules, {**{name: types.ModuleType(name) for name in names}, where: theirs}), \
+                mock.patch.object(self.frappe, 'parse_json', parse, create=True), \
+                mock.patch.object(pay.personal_window, 'live', lambda user, kind=None: (user, kind) in live):
+            for user in ('pm@x', 'hr@x', 'admin@x'):
+                self.frappe.session.user = user
+                for call in (*calls, lambda: pay.get_revised_salary_details('[]'), lambda: pay.calculate_revised_base('{}')):
+                    with self.assertRaises(PermissionError):
+                        call()
+            self.assertEqual(asked, [])
+            live.append(('admin@x', 'pay'))   # the owner opened a window for pay
+            for user in ('worker@x', 'head@x', 'admin@x'):
+                self.frappe.session.user = user
+                self.assertEqual([call() for call in calls], [{'ctc': 1}] * 3, user)
+        self.assertEqual(len(asked), 9)
+        from erpnext_drive_integrations.custom_hr import pay_hooks
+        for call in set(asked):
+            self.assertEqual(pay_hooks.override_whitelisted_methods[f'{where}.{call}'], f'erpnext_drive_integrations.custom_hr.pay_privacy.{call}')
+
     def test_the_employee_counts(self):
         pay = self.m.pay
         passed = []
@@ -577,6 +606,13 @@ class PayPrivacy(Harness):
         pay = self.m.pay
         page = types.ModuleType('hrms.hr.page.employee_profile.employee_profile')
         page.get_user_employee = lambda: 'EMP-PM'
+        page.can_manage_employee = lambda employee: False
+        parse = unittest.mock.patch.object(self.frappe, 'parse_json', lambda value: value, create=True)
+        parse.start()
+        self.addCleanup(parse.stop)
+        flags = unittest.mock.patch.object(self.frappe, 'flags', types.SimpleNamespace(get=lambda name: None), create=True)
+        flags.start()
+        self.addCleanup(flags.stop)
         page.get_profile = lambda employee=None: {
             'private': {'personal': {}, 'bank': {'bank_ac_no': '****1234'}, 'bank_request': {}, 'bank_decided': {}},
             'can_review': {'Bank Details Change Request': True, 'Asset Request': True}}
@@ -630,6 +666,42 @@ class PayPrivacy(Harness):
                                                   'review_request'})
         self.assertIs(other['can_review']['Bank Details Change Request'], False)
         self.assertIn('bank', own['private'])
+
+    def test_a_correction_on_the_profile_page_is_taken_or_refused_in_words(self):
+        pay, mock, saved = self.m.pay, unittest.mock, []
+        levels = {'current_address': 2, 'cell_number': 0, 'bank_ac_no': 1}
+        rows = {name: types.SimpleNamespace(fieldname=name, label=name, permlevel=level) for name, level in levels.items()}
+        # what personal_data.OwnRecord answers while the page is asked: the own personal level, and never the one of the pay
+        record = types.SimpleNamespace(get_permlevel_access=lambda kind: [0, 2] if self.frappe.flags.get('own_details') and kind == 'read' else [0])
+
+        class Flags(dict):
+            __getattr__, __setattr__ = dict.get, dict.__setitem__
+
+        def may_change(employee):
+            if employee != 'EMP-W':
+                raise PermissionError('another person')
+        page = types.SimpleNamespace(get_user_employee=lambda: 'EMP-W', can_manage_employee=may_change,
+                                     save_details=lambda values, employee=None: saved.append((values, self.frappe.flags.get('own_details'))) or {})
+        masked = []
+        meta = types.SimpleNamespace(get_field=rows.get, get_masked_fields=lambda: masked)
+        self.frappe.session.user = 'worker@x'
+        with mock.patch.object(pay, '_profile_page', lambda: page), mock.patch.object(self.frappe, 'get_meta', lambda doctype: meta, create=True), \
+                mock.patch.object(self.frappe, 'get_doc', lambda *a: record, create=True), mock.patch.object(self.frappe, '_', lambda text: text, create=True), \
+                mock.patch.object(self.frappe, 'flags', Flags(), create=True), \
+                mock.patch.object(self.frappe, 'parse_json', lambda value: json.loads(value) if isinstance(value, str) else value, create=True):
+            good = json.dumps({'current_address': 'Street 2', 'cell_number': '1'})
+            pay.save_details(good)
+            self.assertEqual(saved, [(good, True)])
+            self.assertFalse(self.frappe.flags.get('own_details'), 'only while this call runs')
+            with self.assertRaisesRegex(PermissionError, 'bank_ac_no'):
+                pay.save_details({'current_address': 'Street 3', 'bank_ac_no': '1'})
+            with self.assertRaisesRegex(PermissionError, 'another person'):
+                pay.save_details({'current_address': 'Street 3'}, 'EMP-PM')
+            self.assertFalse(self.frappe.flags.get('own_details'), 'also after a refusal')
+            masked.append(rows['cell_number'])
+            with self.assertRaisesRegex(PermissionError, 'cell_number'):
+                pay.save_details({'cell_number': '2'})
+            self.assertEqual(len(saved), 1, 'nothing of a refused correction is saved')
 
     def test_an_old_assignment_can_be_closed_and_rules_assign_to_the_hr_head_only(self):
         pay = self.m.pay

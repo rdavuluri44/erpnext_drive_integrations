@@ -149,6 +149,7 @@ for _doctype, _mixin in _routes.extend_doctype_class.items():
     extend_doctype_class[_doctype] = _values(extend_doctype_class.get(_doctype, [])) + [_mixin]
 
 boot_session = "erpnext_drive_integrations.bootstrap.boot_session"
+app_include_js.append("/assets/erpnext_drive_integrations/ai-door.js?v=20270101")   # P187, whatever features are switched off
 # Optional one-time compatibility aliases are supplied privately by the operator.
 # They preserve old callers without keeping extra apps or old identifiers in source.
 override_whitelisted_methods.update(frappe.conf.get("cloud_legacy_rpc_aliases") or {})

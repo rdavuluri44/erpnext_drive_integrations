@@ -628,11 +628,15 @@ def rule_limit():
     return int(presence.setting(SECOND_SWITCH) or 0)
 
 
+# Frappe HR 16.62 gives a month's earned leave unrounded (20 / 12): a sum of such days ends in a tail that is no day.
+TAIL = 0.000001
+
+
 def needs_second(days):
     """Q5 (the owner's agent on #383): more days than `leave_allocation_second_approver_days` (0: off) need a second,
     different HR Manager. `days` is the employee's counted total (`counted`) with the new days."""
     limit = rule_limit()
-    return bool(limit) and float(days or 0) > limit
+    return bool(limit) and float(days or 0) > limit + TAIL
 
 
 def _shift(day, years):
@@ -1142,7 +1146,7 @@ def _approved_earned(allocation, leaves):
                               fields=['number_of_leaves', 'attempted'], parent_doctype=ALLOCATION)
     approved = sum(float(r.get('number_of_leaves') or 0) for r in schedule)
     to_come = sum(float(r.get('number_of_leaves') or 0) for r in schedule if not r.get('attempted'))
-    return bool(schedule) and leaves > 0 and _given_to(allocation) + leaves + to_come <= approved
+    return bool(schedule) and leaves > 0 and _given_to(allocation) + leaves + to_come <= approved + TAIL
 
 
 def allocation_decide(name, decision, modified, reason):

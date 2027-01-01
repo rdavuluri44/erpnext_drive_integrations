@@ -686,5 +686,26 @@ class Wiring(unittest.TestCase):
         self.assertIn('legal_reasons', sop)
 
 
+class OwnDataMail(unittest.TestCase):
+    """"Download your data" goes to the account's mail address, which need not be the account's name (Frappe 16.69.1 tells the two apart)."""
+
+    def test_it_goes_to_the_address_and_never_to_the_name(self):
+        sent, kept = [], mock.MagicMock()
+        kept.name, kept.file_url = 'F1', '/private/files/data.json'
+        given = dict(formatdate=str, getdate=str, get_url=lambda path='': 'https://erp.example.com' + path,
+                     get_email_address=lambda user: {'ravi.k': RAVI}[user], get_user_display_id=lambda user: {'ravi.k': RAVI}[user])
+        with mock.patch.multiple(base.utils, create=True, **given), mock.patch.dict(sys.modules):
+            sys.modules.pop('erpnext_drive_integrations.file_links.erp_senders', None)
+            from erpnext_drive_integrations.file_links import erp_senders
+            request = type('Request', (erp_senders.OwnData,), dict(user='ravi.k', user_name='Ravi K', name='PDR-1', doctype='Personal Data Download Request',
+                                                                   db_set=lambda self, *a: None))()
+            with mock.patch.multiple(fake, create=True, get_doc=lambda values: kept, sendmail=lambda **mail: sent.append(mail), _=str, db=mock.MagicMock()), \
+                    mock.patch.object(fake.local, 'site', 'erp.example.com', create=True), mock.patch.object(erp_senders.erp_mail, 'on', lambda: True):
+                request.generate_file_and_send_mail({'mine': 1})
+        self.assertEqual([m['recipients'] for m in sent], [RAVI])
+        self.assertEqual(sent[0]['args']['link'], 'https://erp.example.com/private/files/data.json')
+        self.assertNotIn('ravi.k', str(sent[0]))
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -778,7 +778,9 @@ class Door(Base):
     # Who reads the table of shares itself, and how often. docs/upstream-customizations.md (FRAPPE-OUTSIDE-READERS) says what each is.
     READ_SHARES = {'frappe/share.py': 6, 'frappe/utils/user.py': 1, 'frappe/desk/doctype/event/event.py': 1, 'frappe/flow/api/api.py': 1,
                    'insights/permissions.py': 1, 'insights/api/list_filters.py': 1, 'insights/api/workbooks.py': 3,
-                   'insights/insights/doctype/insights_dashboard_v3/insights_dashboard_v3.py': 2}
+                   'insights/insights/doctype/insights_dashboard_v3/insights_dashboard_v3.py': 2,
+                   # only to take back the share of a former helper; no part of Frappe HR uses this file yet (the next test)
+                   'hrms/hr/doctype/employee_onboarding/onboarding_activities.py': 1}
 
     def test_who_reads_the_table_of_shares_is_known(self):
         """With OUTSIDE_APPS: such a place does not ask the two functions that are closed. A new one is looked at before it is written down here."""
@@ -794,6 +796,14 @@ class Door(Base):
                     found[name] = many
         if SOURCES[1:]:
             self.assertEqual(found, self.READ_SHARES)
+
+    def test_frappe_hrs_new_onboarding_list_is_still_not_in_use(self):
+        """With OUTSIDE_APPS: once in use it shares a person's onboarding with whoever gets a task in it, without asking for the right to share."""
+        uses = re.compile(r'\bOnboardingActivities\b|onboarding_activities\s+import|import\s+onboarding_activities')
+        self.assertRegex('class EmployeeOnboarding(OnboardingActivities, EmployeeBoardingController):', uses)
+        found = [str(path) for source in SOURCES[1:] for path in source.rglob('*.py')
+                 if path.name != 'onboarding_activities.py' and uses.search(path.read_text(encoding='utf-8', errors='replace'))]
+        self.assertEqual(found, [], 'look at who gets such a share, then change this test and the register (FRAPPE-OUTSIDE-READERS)')
 
     def test_files_pages_and_other_ways(self):
         for path in ('/desk', '/app', '/private/files/a.pdf', '/files/a.pdf', '/backups/x', '/me', '/orders', '/printview', '/api/method/upload_file',

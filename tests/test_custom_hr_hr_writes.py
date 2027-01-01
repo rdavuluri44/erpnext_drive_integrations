@@ -1540,6 +1540,18 @@ class Calls(unittest.TestCase):
             self.w.ledger_rule(self.ledger('LAL-CAS', 1.0))
         self.assertIn('Cancel the assignment and make a new one.', str(refused.exception))
 
+    def test_q5_the_tail_of_a_sum_of_unrounded_days_is_no_day(self):
+        month = 20 / 12   # what Frappe HR 16.62 gives a month, not rounded
+        days = sum([month] * 12)
+        self.settings['leave_allocation_second_approver_days'] = 20
+        for total, wanted in ((days, False), (20 + 4e-15, False), (20.001, True)):
+            self.assertIs(self.w.needs_second(total), wanted, total)
+        self.settings['leave_allocation_second_approver_days'] = 10
+        self.earned(given=sum([month] * 9), schedule=[(month, 1, False)] * 9 + [(month, 1, True)] * 3)
+        self.site.frappe.form_dict = {'cmd': 'run_doc_method', 'method': 'retry_failed_allocations', 'docs': '{}'}
+        self.w.ledger_rule(self.ledger('LAL-EL', 3 * month + 4e-15, leave_type='Earned Leave'))
+        self.assertEqual(self.refused(self.w.ledger_rule, self.ledger('LAL-EL', 3 * month + 0.01, leave_type='Earned Leave')), 'not_allowed')
+
     def test_q5_the_counting_reads_are_locking_reads(self):
         # Eighth Opus recheck of #383, 1: after the employee's lock, every row Q5 counts is read with a locking read, so
         # two submits at the same moment never both count the old total (REPEATABLE READ, see request_log._earlier).

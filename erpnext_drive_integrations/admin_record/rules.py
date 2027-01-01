@@ -60,7 +60,7 @@ EXPORT = re.compile(r'export|download_(multi_pdf|template|report|backup)')
 OPEN = {'frappe.desk.form.load.getdoc', 'frappe.client.get', 'frappe.client.get_value', 'frappe.utils.print_format.download_pdf',
         'frappe.www.printview.get_html_and_style'}
 MANY = {'frappe.desk.reportview.get', 'frappe.desk.reportview.get_list', 'frappe.client.get_list', 'frappe.desk.query_report.run',
-        'frappe.desk.query_report.get_data_for_custom_field'}
+        'frappe.desk.query_report.get_data_for_custom_field', 'frappe.desk.listview.get_assignee_groups'}
 # Calls that run the function their caller names: {call: (where its name stands, its first argument, its second)}. That function is
 # what was done. `run_doc_method` names a method of a document instead.
 INNER = {'frappe.model.mapper.make_mapped_doc': ('method', 'source_name', None), 'frappe.model.mapper.map_docs': ('method', 'source_names', None),
@@ -78,7 +78,8 @@ TOOL_DOOR = '/api/v2/mcp'
 TOOLS = {'list_documents': 'GET', 'count_documents': 'GET', 'get_document': 'GET', 'create_document': 'POST', 'update_document': 'PUT',
          'delete_document': 'DELETE', 'call_method': 'POST', 'call_document_method': 'POST'}
 TOOLS_TELL = frozenset({'search_doctypes', 'get_doctype_schema', 'search_methods', 'get_method_schema', 'list_document_methods'})
-DOOR_TELLS = frozenset({'initialize', 'ping', 'server/discover', 'tools/list', 'notifications/initialized'})
+DOOR_TELLS = frozenset({'initialize', 'ping', 'server/discover', 'tools/list', 'notifications/initialized',
+                        'resources/list', 'resources/read', 'resources/directory/read', 'skills/list', 'skills/get'})
 # A quiet call that names a personal kind of record opened one. Not these: they show its fields, its rights, a link's title or one's
 # own screen, nothing that stands in a record.
 NAMES_ONLY = frozenset('''
@@ -102,10 +103,10 @@ frappe.email.doctype.email_template.email_template.get_email_templates frappe.st
 hrms.api.get_doctype_fields hrms.api.get_doctype_states hrms.api.get_permitted_fields_for_write hrms.api.get_workflow
 erpnext_drive_integrations.custom_hr.api.phone_request_status'''.split())
 NAMES_A_KIND = re.compile(r'doctype|(^|_)doc_type$|^document_type$|^dt$|^docs?$|^reference_type$')
-# Our own calls that hand out a file, by names that do not say so.
+# Calls that hand out a file, or what stands in it, by names that do not say so.
 FILES = {'erpnext_drive_integrations.' + name for name in ('file_links.erp_files.read', 'file_links.api.fetch', 'file_links.api.chat_file', 'drive_store.api.file',
                                                           'file_links.mail_files.open', 'file_links.mail_files.received',
-                                                          'onboarding.respond.document_pdf')}
+                                                          'onboarding.respond.document_pdf')} | {'frappe.core.api.file.get_spreadsheet_preview'}
 BANK = {'hrms.hr.page.employee_profile.employee_profile.get_bank_number', 'erpnext_drive_integrations.custom_hr.pay_privacy.get_bank_number'}
 BEFORE = frozenset({'delete', 'rights', 'export'})             # written before the act too
 # Each one written with its name, also in a flood; so is every personal record that was opened (`whole`).

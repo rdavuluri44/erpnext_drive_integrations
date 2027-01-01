@@ -64,9 +64,10 @@ doc_events = {"*": _on(R + "keep", "before_validate", "before_cancel", "before_u
               "Data Import": {"before_insert": W + "guard_new_site"}}
 auth_hooks = [T + "install", W + "before_work", D + "watch_forms"]
 before_job = [T + "before_job", W + "before_job"]
+before_migrate = D + "pay_level_first"
+after_install = D + "pay_level_first"
 after_migrate = [D + "setup", W + "setup", T + "remember", X + "tell_stored"]
 scheduler_events = {"cron": {"*/10 * * * *": [W + "tick"]}}
 admin_record_window = [W + "window_of"]
 override_whitelisted_methods = {"frappe.core.doctype.data_import.data_import.download_template": W + "download_template",
-                                "frappe.desk.form.utils.get_next": X + "next_record",
                                 "frappe.desk.doctype.dashboard_chart.dashboard_chart.get": X + "chart"}
