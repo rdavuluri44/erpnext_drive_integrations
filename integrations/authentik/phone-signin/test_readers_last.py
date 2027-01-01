@@ -273,13 +273,15 @@ def readers_last():
         check(call('invite', (place,)), f'and gets a link: {place}')
         READERS['walk'](Client(**where), 'outside-reader-passkey', key=key, query=f'itoken={Invitation.objects.get(name=mark()["link"]).pk}')
     check(bool(mark()['key'] and mark()['phone']), 'both passkeys are made')
-    for how, tab in (('the own laptop, without a name', reads(laptop, way='email')), ('the own laptop, with the name', Tab().open().email().on(READER, laptop)),
-                     ('a computer of ours, by QR', reads(guests_phone, office=True))):
+    for how, signs in (('the own laptop, without a name', lambda: reads(laptop, way='email')), ('the own laptop, with the name', lambda: Tab().open().email().on(READER, laptop)),
+                       ('a computer of ours, by QR', lambda: reads(guests_phone, office=True))):
+        tab = signs()           # one after the other: a new sign-in of theirs ends the one before
         check(tab.who() == READER and 'outside-reader-signin' in tab.flows and let_in(tab) and not let_in(tab, 'page-mail') and not let_in(tab, 'page-open'),
               f'{how}: the business system opens and nothing else {tab.told()}')
     tab = reads(laptop)
     check(tab.who() is None, f'the laptop\'s passkey opens nothing on the page for everybody {tab.told()}')
     stays = reads(laptop, way='email')
+    check(stays.who() == READER and let_in(stays), 'somebody from outside reads while the way back begins')
     the_staff('with somebody from outside', page=True)
 
     # ---------- the way back from here alone ----------
