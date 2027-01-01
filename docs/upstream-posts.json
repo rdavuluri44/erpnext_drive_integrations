@@ -1041,6 +1041,29 @@
           "result": "posted"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-opening-locks",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4073",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "Who opens a spreadsheet while somebody else edits a cell, a coloured rule, a protected range or the list of views stays locked out of it, although it is free (our correction OFFICE-44)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-44"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T03:52:06Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169 only"
+        }
+      ]
     }
   ]
 }

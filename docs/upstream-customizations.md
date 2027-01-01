@@ -4506,7 +4506,7 @@ Only the last one is reported to ONLYOFFICE.
 - **Not proven, from reading the source in review:** 1. When a release comes before its change is in the page, the lock waits for the change. No order of messages was found that leads there, and no trial exercises it. 2. A release
   that reaches B before B is signed in to the file is dropped by the page; if the server read its list of locks just before, B would stay shut out as before. 3. Two others each add a **new** rule or protected range on one
   sheet: the first one's release takes the mark away while the other is still at it. Only the mark is wrong; the server still holds the lock. ONLYOFFICE does the same at every save.
-- **Upgrade:** **re-apply**; first run `joining` on the untouched new version. **To retire:** when it is right there. **Upstream:** not reported yet; near it: ONLYOFFICE/DocumentServer 3752.
+- **Upgrade:** **re-apply**; first run `joining` on the untouched new version. **To retire:** when it is right there. **Upstream:** reported on 1 January 2027, https://github.com/ONLYOFFICE/DocumentServer/issues/4073.
 
 ## Stalwart mail
 
