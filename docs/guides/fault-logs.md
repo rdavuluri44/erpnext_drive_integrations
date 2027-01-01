@@ -95,7 +95,7 @@ of the reporting itself is never reported. 120 calls a minute for each address.
 elsewhere) or `refused_check` (neither version on the stick passed its check). No other word of the note on the stick is sent.
 
 **A thin client whose screen program does not end** after a lock, even when stopped by force, starts the PC again after `lock.stuck_restart_seconds` (300; 60 to 3600) and reports it after that start:
-kind `screen_frozen`, part `screen`, with `kiosk_not_ended` at second 0 of `log`. It is always a report of its own. Without a data part on the stick it is lost. (Owner, 1 January 2027.)
+kind `screen_frozen`, part `screen`, with `kiosk_not_ended` at second 0 of `log`. It is always a report of its own. Without a data part on the stick it is lost. The same with `kiosk_not_started`, when the screen program does not start again after a session ended. (Owner, 1 January 2027.)
 
 ## 4. Code
 
