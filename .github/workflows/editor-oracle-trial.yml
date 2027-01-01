@@ -144,6 +144,8 @@ jobs:
           - {way: new, side: ours, part: both}
           # round 6063 with one person, on the untouched image
           - {way: today, side: image, part: alone/505}
+          # arrays that the filter hides a part of, two people, on the untouched image: do both pages show the same?
+          - {way: today, side: image, part: pair/606}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -170,9 +172,10 @@ jobs:
               # without the one pass the colleague waits longer than the 20 s this trial allows: only told
               try today own/row/2499/undo || echo 'red as known, without the one pass'
               exit $bad ;;
-            alone/*)
+            alone/*|pair/*)
               mkdir "$RUNNER_TEMP/seen"
-              $PY integrations/onlyoffice/oracle_trial.py run "$RUNNER_TEMP/seen/book.jsonl" "$(basename "${{ matrix.part }}")" 1
+              case "${{ matrix.part }}" in alone/*) HOW=run ;; *) HOW=two ;; esac
+              $PY integrations/onlyoffice/oracle_trial.py $HOW "$RUNNER_TEMP/seen/book.jsonl" "$(basename "${{ matrix.part }}")" 1
               $PY integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/seen" "$RUNNER_TEMP/seen" || echo 'only told' ;;
             book/*)
               mkdir "$RUNNER_TEMP/seen"

@@ -10,7 +10,7 @@
 
 A book has 12 sheets, each with a filtered table and random formulas around it; every sheet is one round: delete, Undo, Redo, and for half of
 them Undo again. From book 500 on also columns that were filled down in two or more goes (each its own shared formula in the file) and array formulas over several cells.
-From book 600 on "Shift cells up" is used beside or under the table: in the older books it was chosen inside the table, where the editor refuses it, so it never did anything.
+From book 600 on some arrays stand on all the chosen rows while the filter hides a part of them, and "Shift cells up" is used beside or under the table: in the older books it was chosen inside the table, where the editor refuses it, so it never did anything.
 The same number gives the same book and the same steps on every build. With two people the editor has no Redo: that step must
 change nothing, so the saved file shows what the Undos have left.
 """
@@ -108,6 +108,14 @@ def make(seed):
         if p['command'] == 'up':
             a, b = (right, p['chosen'][0]) if r.random() < .7 else (left, top + rows + 1)
             p['area'] = '%s%d:%s%d' % (letter(a), b, letter(a + r.randint(0, 3)), b + r.randint(0, 3))
+        shown = [k for k in range(p['chosen'][0], p['chosen'][1] + 1) if p['towns'][k - top - 1] == 'y']
+        if p['command'] == 'entire' and shown and len(shown) <= p['chosen'][1] - p['chosen'][0] and r.random() < .6:
+            # an array on all the chosen rows, and the filter hides a part of it: the editor looks at the chosen rows only and cuts the array
+            side, a, b = letter(right + 5), *p['chosen']
+            low = r.choice([a, top + rows - 1, top + rows + 2])
+            p['arrays'] = [x for x in p['arrays'] if not x[1].startswith(side)] + [
+                (p['name'], '%s%d:%s%d' % (side, a, side, b), '=' + r.choice(['', own]) + '%s%d:%s%d*2' % (letter(left), low, letter(left), low + b - a))]
+            p['extra'] = [x for x in p['extra'] if x not in ('array', 'arrays')] + ['arrays', 'a cut array']
     return p
 
 
@@ -520,7 +528,7 @@ def compare(one, other):
             before, undone = said.get((k[0], 'before' + tail)), said.get((k[0], 'Undo' + tail))
             if k[1] == 'step' + tail and before and undone and x['seen'] != before['seen']:
                 back = 'back as before' if undone['seen'] == before['seen'] else 'stayed as it was' if undone['seen'] == x['seen'] else 'ELSE'
-                for kind in ['all', x['command']] + [e for e in x['extra'] if e in ('two goes', 'arrays')]:
+                for kind in ['all', x['command']] + [e for e in x['extra'] if e in ('two goes', 'arrays', 'a cut array')]:
                     went.setdefault(kind, Counter())[back] += 1
         print('%s: Undo after a step that changed something: %s' % (way, {k: dict(v) for k, v in went.items()}))
     print('KNOWN, only in what the Undo sends, everything else as today: %d %s' % (sum(harmless.values()), dict(harmless)))
