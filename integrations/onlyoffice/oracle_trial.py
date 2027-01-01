@@ -48,7 +48,9 @@ import follow_trial as t
 SHEETS, ROWS, COLUMNS = 12, 34, 14
 WITH = ['total', 'print', 'protected', 'pivot']
 PIVOT = """([from,to])=>{const api=Asc.editor.getJsApi(),s=api.GetActiveSheet(),t=api.InsertPivotExistingWorksheet(s.GetRange(from),s.GetRange(to));window.PIVOT=t}"""
-FIELDS = ("()=>{window.PIVOT.AddFields({rows:'Town'})}", "()=>{window.PIVOT.AddDataField('No')}")      # with two people each waits for its lock
+# With two people each waits for its lock. ONLYOFFICE's AddDataField reads the new field at once, before the lock is there, and throws; the field comes all the same.
+FIELDS = ("()=>{window.PIVOT.AddFields({rows:'Town'})}", "()=>{try{window.PIVOT.AddDataField('No')}catch(e){if(!/reading 'length'/.test(e.message))throw e}}")
+HAS = "()=>{const n=f=>{try{return (f()||[]).length}catch(e){return 0}};return [n(()=>window.PIVOT.GetRowFields()),n(()=>window.PIVOT.GetDataFields())]}"
 SEEN = """([names,rows,columns])=>{const api=Asc.editor.getJsApi(),o={};for(const n of names){const s=api.GetSheet(n);for(let r=1;r<=rows;r++)for(let c=0;c<columns;c++){
 const x=s.GetRangeByNumber(r-1,c),f=String(x.GetFormula()),v=String(x.GetValue());if(f!==''||v!=='')o[n+'!'+String.fromCharCode(65+c)+r]=f===v?v:f+' -> '+v}
 let h='';for(let r=1;r<=rows;r++)h+=s.GetRange('A'+r).GetEntireRow().GetHidden()?'#':'.';o[n+' hidden']=h}
@@ -353,6 +355,8 @@ def pivot(a, p):
             a.p.wait_for_timeout(2500)
             a.f.evaluate(code)
         a.p.wait_for_timeout(2500)
+        if a.f.evaluate(HAS) != [1, 1]:
+            raise RuntimeError('the pivot table of %s has not got its row and its sum: %s' % (p['name'], a.f.evaluate(HAS)))
 
 
 def two(out, first, books):
