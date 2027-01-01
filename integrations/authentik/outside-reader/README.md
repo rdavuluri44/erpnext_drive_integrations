@@ -163,8 +163,8 @@ It holds also where no authorization flow runs, for example for a token. **An ap
 ## The way back
 
 `everybody_out(profile)`: nobody of the group can sign in any more, without the ERP. `rollback('<receipt>')` does this and takes everything out; the staff groups stand on the ERP's applications again. An application that got more rules since keeps the mode "all", so that it does not open wider.
-It answers `rolled back`, and behind it what somebody has to look at: a staff group that is gone by now is not put back. When none of an application's staff groups is there any more it stops and changes nothing: make one of them, then again.
+It answers `rolled back`, and behind it what somebody has to look at: a staff group that is gone by now is not put back. When none of an application's staff groups is there any more it stops and changes nothing: make one of them, then again. The outside readers are still in then: `everybody_out(profile)` by itself puts them out at once.
+Afterwards take `outside_readers` out of the browser block's profile.
 **Keep the version of the tool with its receipt:** an older version cannot read a receipt that lists several groups.
 
 **Another staff group on the ERP's applications later, or one less:** `rollback('<receipt>')`, change the groups on the applications and `staff_groups` in the profile, then `apply` with a new receipt. Every outside reader is out from the first step on and needs a new invitation.
-Afterwards take `outside_readers` out of the browser block's profile.

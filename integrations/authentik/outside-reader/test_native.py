@@ -328,6 +328,7 @@ def everything():
           and PolicyBinding.objects.filter(target=Application.objects.get(slug='erp'), group=staff).count() == 1
           and PolicyBinding.objects.filter(target=Application.objects.get(slug='erp'), group=office, order=1).count() == 1
           and not PolicyBinding.objects.filter(group__name='Outside Readers').exists() and Application.objects.get(slug='files').policy_engine_mode == 'any', 'the way back leaves nothing')
+    PolicyBinding.objects.filter(group=office).delete()         # the next tests on this server know one staff group
 
 
 def our_computers(call):
