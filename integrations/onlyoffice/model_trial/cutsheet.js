@@ -37,9 +37,9 @@ const page = () => {
 	S.A.editor.wb = new Proxy(view, {get: (t, k) => k in t ? t[k] : soft});
 	S.start();
 	// as when the sheet is painted. Its text in the file is another repair's (OFFICE-28)
-	p.rule = rule.aRuleElements[0];
-	p.rule._f = null;
-	p.rule.getFormula(S.sheets[2], new S.X.CConditionalFormattingFormulaParent(S.sheets[2], rule, true));
+	p.rule = rule;
+	rule.aRuleElements[0]._f = null;
+	rule.aRuleElements[0].getFormula(S.sheets[2], new S.X.CConditionalFormattingFormulaParent(S.sheets[2], rule, true));
 	return p;
 };
 const seen = p => {
@@ -47,7 +47,10 @@ const seen = p => {
 	for (const [sheet, cell] of FORMULAS) { const r = S.sheets[sheet].getRange2(cell); o[`Sheet${sheet + 1} ${cell}`] = r.getFormula().replace(/^=/, '') + ' = ' + r.getValue(); }
 	for (const name of Object.keys(NAMES)) o[name] = S.wb.dependencyFormulas.getDefNameByName(name, null).ref;
 	S.sheets.forEach((s, i) => ((s.dataValidations || {}).elems || []).forEach(v => { o[`list Sheet${i + 1} ${v.ranges[0].getName()}`] = String(v.formula1.text).replace(/^=/, ''); }));
-	o.rule = p.rule._f.assemble(true);
+	// an undo gives the rule new formulas and empties the old ones (patch 45, historyitem_CFRule_ChangeFormulaUndo), so the rule is asked each time; the new one has to listen
+	S.wb.dependencyFormulas.buildDependency();
+	const f = p.rule.aRuleElements[0]._f;
+	o.rule = f && f.isInDependencies ? f.assemble(true) : 'listens to nothing';
 	return o;
 };
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -79,7 +82,9 @@ for (const [box, first, last] of [['B2:B3', 2, 3], ['B4:B5', 4, 5], ['B3:B4', 3,
 	const u = B.undo();
 	A.get(u);
 	const back = !u.length ? 'refused' : same(seen(B), before) && same(seen(A), before) ? 'as before' : JSON.stringify(Object.entries(seen(B)).filter(([k, v]) => v !== before[k])) + ' | ' + JSON.stringify(Object.entries(seen(A)).filter(([k, v]) => v !== before[k]));
-	judge(`cut ${box}, undone`, back, box === 'B3:B4' ? 'refused' : 'as before');		// beyond one end of an area: refused, as in cutback.js
+	// beyond one end of an area: refused, as in cutback.js. One end of an area that a coloured rule looks at, once rules follow (patch 45, AreRulesSure): refused too
+	const follows = !!B.S.X.CConditionalFormattingRule.prototype.startListening;
+	judge(`cut ${box}, undone`, back, box === 'B3:B4' || follows && box === 'B2' ? 'refused' : 'as before');
 }
 // the formulas are cut along with their cells (ONLYOFFICE/DocumentServer 3840), and a name of the sheet is written in one of them
 {
