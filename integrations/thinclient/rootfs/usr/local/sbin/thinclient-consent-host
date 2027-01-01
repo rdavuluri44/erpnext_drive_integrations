@@ -107,7 +107,20 @@ all: nothing at all (no report-taken, no state), so the Desk sends the report it
 log; while a report is followed, no answer tells nothing (never failed); after REPORT_ASK one last ask, then the
 next load tells it. After the Desk has
 loaded (the extension's "report-back", contract section 24), the same "report-state" for each report of the person
-signed in whose end no Desk heard yet; the extension's "report-heard" {ids} says which ends a Desk page took."""
+signed in whose end no Desk heard yet; the extension's "report-heard" {ids} says which ends a Desk page took.
+
+P422 (owner, 1 January 2027: signing in on a computer with a two-character code from the phone). Five messages of our
+extension's own part on the sign-in page go to thinclient-profile-ctl (tcphone.Phone) and come back with the same
+type; only their own fields are passed, checked again here:
+- {"type": "phone-offered", "wait"} -> {sign_in, unlock, listening} or {unknown: true}: whether the page shows our
+  part (nothing kept and no answer: unknown, exactly today's page; listening false: no working Bluetooth now, no line);
+- {"type": "phone-window"} -> {show, seconds_left, place}: the field for two characters, and its seconds;
+- {"type": "phone-typed", "characters", "browser"} -> {result: "note", note, number} | {result: "wait"} |
+  {result: <code>}: the note and the matched start's number N for the browser's own flow, in our extension only;
+- {"type": "phone-result"} -> {state, note, number}: after "wait";
+- {"type": "phone-end", "end"} -> {}: how the browser's sign-in ended.
+A profile-ctl that does not answer is {unknown: true}, {show: false}, {result: "failed"} and {state: "none"}. Nothing
+of them is logged here."""
 import json
 import math
 import os
@@ -214,6 +227,15 @@ FOLLOWED, FOLLOW_LOCK = set(), threading.Lock()   # the waiting reports being as
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', '/run/thinclient/faults.sock')   # P198: thinclient-faults
+# P422: the page part's messages and the fields each may carry (tcphone.Phone.request)
+PHONE_FIELDS = {'phone-offered': ('wait',), 'phone-window': (), 'phone-typed': ('characters', 'browser'),
+                'phone-result': (), 'phone-end': ('end',)}
+PHONE_ANSWERS = {'phone-offered': ('sign_in', 'unlock', 'unknown', 'listening'), 'phone-window': ('show', 'seconds_left', 'place'),
+                 'phone-typed': ('result', 'note', 'number'), 'phone-result': ('state', 'note', 'number'),
+                 'phone-end': ()}
+PHONE_NO_ANSWER = {'phone-offered': {'unknown': True, 'listening': False}, 'phone-window': {'show': False, 'seconds_left': 0, 'place': ''},
+                   'phone-typed': {'result': 'failed'}, 'phone-result': {'state': 'none'}, 'phone-end': {}}
+PHONE_SECONDS = 15        # profile-ctl's answer to typed may wait for the ERP twice (tcphone.ASK_SECONDS each)
 
 
 def update_answer(msg, call=None):
@@ -237,6 +259,21 @@ def update_answer(msg, call=None):
     keep = ('ready', 'version', 'text', 'show', 'pending', 'restart', 'later_seconds')
     out = {k: answer[k] for k in keep if k in answer}
     return dict(out, type='update-restart', ok=True) if kind == 'update-restart' else dict(out, type='update')
+
+
+def phone_answer(msg, call=None):
+    """P422: one of the page part's messages, asked of thinclient-profile-ctl with its own fields only; the answer with
+    the same type and its own fields only (PHONE_NO_ANSWER when profile-ctl does not answer)."""
+    kind = msg.get('type')
+    call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK, timeout=PHONE_SECONDS).call(verb, args)[0])
+    args = {k: msg[k] for k in PHONE_FIELDS[kind] if k in msg and isinstance(msg[k], (str, bool))}
+    try:
+        answer = call(kind, args)
+    except (tcweb.CtlError, OSError, ValueError):
+        answer = None
+    if not isinstance(answer, dict):
+        answer = PHONE_NO_ANSWER[kind]
+    return dict({k: answer[k] for k in PHONE_ANSWERS[kind] if k in answer}, type=kind)
 
 
 def uptime_answer(clock=None):
@@ -908,6 +945,8 @@ def main():
                 write_log(line)
         elif isinstance(msg, dict) and msg.get('type') == 'bluetooth':   # P281
             write_native(out, bluetooth_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') in PHONE_FIELDS:   # P422: the phone's code, on its own thread
+            threading.Thread(target=lambda m=msg: write_native(out, phone_answer(m), lock), daemon=True).start()
         elif isinstance(msg, dict) and msg.get('type') == 'web-token':
             write_native(out, {'type': 'web-token', 'token': web_token()}, lock)
         elif isinstance(msg, dict) and msg.get('type') == 'tc-name':   # the session lock's first name

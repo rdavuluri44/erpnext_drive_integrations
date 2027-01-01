@@ -98,6 +98,8 @@ RESTART = {                # what each group of changed files needs
     'locale': [],
     # The session lock: thinclient-lock reads its file at every round: nothing restarts (a lock on the screen stays).
     'lock': [],
+    # P422: thinclient-profile-ctl reads the phone's code settings at every use: nothing restarts.
+    'phone_signin': [],
 }
 
 

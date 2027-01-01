@@ -64,6 +64,14 @@ nothing in it: a step of the Desk's sign-out was answered but no sign-in page ca
 ends and the kiosk restarts (the same end as the idle lock's), unless Personal is open, a Work session began since, or
 it restarted for this less than a minute ago.
 
+P422 (owner, 1 January 2027: signing in on a computer with a two-character code from the phone): the desk's side runs
+here (tcphone.Phone, root): the phones' numbers this PC or desk hears (its own listener beside bluetoothd, or the
+host's through thinclient-desk), the ERP's `offered`, `heard`, `typed` and `state`, signed with this start's session
+key, and the requests of the page part: phone-offered, phone-window, phone-typed, phone-result, phone-end (the consent
+helper carries them for our extension; the lock asks them itself), and, root only, phone-listen, phone-number and
+phone-host (thinclient-desk). "seat active" (a touch after the screen went dark) asks for the numbers still heard. Nothing of a
+number, a secret, the characters or a note is logged.
+
 Written with AI assistance (Claude).
 """
 import glob
@@ -81,6 +89,7 @@ sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')
 sys.dont_write_bytecode = True
 import tclock  # noqa: E402  the session lock's state (thinclient-lock)
 import tcpersonal  # noqa: E402
+import tcphone  # noqa: E402  P422: signing in on a computer with a code from the phone
 import tcpower  # noqa: E402  P258: what writes an update (never restart under it)
 import tcproof  # noqa: E402  P394: the session proof (CONTRACT.md section 14)
 import tcsession  # noqa: E402
@@ -354,6 +363,7 @@ class Ctl:
         self.switch = tcpower.SwitchOff(clock)              # P198: Switch off in the person's menu
         # sending the log happens beside the request that caused it (the tests run it at once)
         self.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
+        self.phone = None           # P422: tcphone.Phone, made by serve()
 
     # ---------- the offer ----------
 
@@ -826,6 +836,8 @@ class Ctl:
             # person's Guest session under their hands). The idle time counts from the restart.
             self.seat_idle, self.last_input = False, self.clock()
             self._write_sign(False, self.checked_sign)
+        if self.phone is not None:
+            self.phone.page_opens()         # P422: the sign-in page follows: `offered` is asked at once
         self.spawn(self.refresh_offer)
         return {}
 
@@ -848,7 +860,18 @@ class Ctl:
             if not idle:
                 self.last_input = now
             self.seat_idle = bool(idle)
+        if not idle and self.phone is not None:
+            self.spawn(self.phone.woken)    # P422: a touch after the screen went dark asks for the numbers still heard
         return {}
+
+    def phone_place(self):
+        """P422: 'locked' (the session lock is on), 'out' (nobody signed in) or None (someone signed in and not
+        locked, or a PC that only hosts desks: nothing)."""
+        if self.hosting():
+            return None
+        if self.screen_locked():
+            return 'locked'
+        return None if self.presence()['signed_in'] else 'out'
 
     def tick(self):
         with self.lock:
@@ -983,6 +1006,13 @@ class Ctl:
             raise CtlError('bad-request', 'args must be an object', 400)
         if verb in ROOT_ONLY and uid != 0:
             raise CtlError('not-allowed', 'root only', 403)
+        if verb in tcphone.VERBS:           # P422: the page part's requests, and thinclient-desk's (root only)
+            if self.phone is None:
+                raise CtlError('unknown', 'unknown request', 404)
+            try:
+                return self.phone.request(verb, args, uid == 0)
+            except PermissionError:
+                raise CtlError('not-allowed', 'root only', 403) from None
         if verb == 'status':
             return self.status(args.get('desk') is True)
         if verb == 'presence':
@@ -1097,6 +1127,14 @@ def serve(ctl, system):
                 log(f'tick failed: {type(exc).__name__}')
             time.sleep(TICK_SECONDS)
     threading.Thread(target=loop, daemon=True).start()
+    # P422: the phone's way (off unless phone_signin.sign_in and the ERP's `offered` say on). A PC that only hosts desks
+    # does not listen here: its host listens for its desks.
+    ctl.phone = tcphone.Phone(tcphone.Asker(), ctl.phone_place)
+    ctl.phone.start()
+    if not ctl.hosting():
+        listener = tcphone.LocalListener(ctl.phone.number, ctl.phone.wants_numbers)
+        ctl.phone.listeners.append(listener.listening)   # phone-offered's listening: no working radio, no line
+        listener.start()
     log(f'ready: {ctl.device}; {len(ctl.log_.queue)} log entries waiting')
     server.serve_forever()
 

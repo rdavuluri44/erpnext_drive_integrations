@@ -190,6 +190,9 @@ DEFAULTS = {
     # The camera and the microphone without a question: the Desk's host and these hosts (each exactly, each one of
     # ours, at most 10), for example the chat's. [] = the Desk's host only. Checks in tcsettings.
     'media': copy.deepcopy(tcsettings.DEFAULTS['media']),
+    # P422: signing in on a computer with a code from the phone: both switches off, the minimum signal (-90 to -50
+    # dBm, default -75). Defaults and checks in tcsettings.
+    'phone_signin': copy.deepcopy(tcsettings.DEFAULTS['phone_signin']),
     # P279: the build VM, off by default (switch, thin clients, shares, disk size); defaults and ranges in tcsettings.
     'builds': copy.deepcopy(tcsettings.DEFAULTS['builds']),
     # P287: the admins' SSH public keys: SSH on the private-network address only, root by key only. None: nothing
@@ -368,7 +371,7 @@ def merged(profile):
             continue
         if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen', 'boot_menu', 'web', 'personal',
                    'touchpad', 'power', 'update', 'builds', 'admin', 'host', 'localsend', 'usb', 'clock', 'lock',
-                   'media'):
+                   'media', 'phone_signin'):
             if not isinstance(value, dict):
                 raise ProfileError(key + ' must be an object')
             if key == 'boot':   # network boot is retired: its old keys are ignored, not an error
@@ -669,6 +672,7 @@ def operational(s):
         'clock': dict(s['clock']),
         'lock': dict(s['lock']),
         'media': copy.deepcopy(s['media']),
+        'phone_signin': dict(s['phone_signin']),
         'builds': copy.deepcopy(s['builds']),
         'admin': copy.deepcopy(s['admin']),
         'host': copy.deepcopy(s['host']),
@@ -894,6 +898,14 @@ def leave_out_defaults(out):
     # it is empty.
     if 'media' in out and out['media'] == tcsettings.DEFAULTS['media']:
         del out['media']
+    # The phone's code (P422, 1 January 2027): only the keys that differ from their defaults, so images built before it
+    # (and before P222, which refuse names they do not know) still take the file.
+    if 'phone_signin' in out:
+        phone = {k: v for k, v in out['phone_signin'].items() if v != tcsettings.DEFAULTS['phone_signin'][k]}
+        if phone:
+            out['phone_signin'] = phone
+        else:
+            del out['phone_signin']
     # The build VM (P279, 16 December 2026): the same, so images built before P279 still take the file while it is off
     # with its defaults.
     if 'builds' in out:

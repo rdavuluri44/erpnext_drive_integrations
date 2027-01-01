@@ -207,6 +207,17 @@ DEFAULTS = {
         # (kiosk_not_ended) and the PC restarts
         'stuck_restart_seconds': 300,
     },
+    # P422 (owner, 1 January 2027: signing in on a computer with a two-character code from the phone; tcphone.py). Our
+    # own switches: the way shows only while ours and the ERP's `offered` are both on. Read by thinclient-profile-ctl
+    # at every use: nothing restarts. Left out of the signed file at its defaults, so images built before it still take
+    # the file.
+    'phone_signin': {
+        'sign_in': False,            # the sign-in page's field for the phone's code (the ERP's computer_sign_in too)
+        'unlock': False,             # the same on the session lock (needs sign_in; the ERP's unlock too)
+        # below this signal strength a phone's number is not taken at all; the ERP's minimum_signal wins where it
+        # gives one (a guess until measured, the contract's -75 dBm)
+        'minimum_signal': -75,
+    },
     # P258 (owner, 15 December 2026: "when a delta is installed, can we give a small popup asking them to reboot to get
     # new updates?"). Once an update is written into the spare slot, the kiosk shows "An update is ready. Restart to
     # finish it." with "Restart now" and "Later"; Later hides it for remind_hours. Read by thinclient-profile-ctl at every
@@ -388,6 +399,7 @@ LIMITS = {
     'clock.server_wait_seconds': (5, 600),
     'media.hosts': (0, 10),
     'lock.idle_minutes': (1, 120), 'lock.unlock_seconds': (30, 600), 'lock.stuck_restart_seconds': (60, 3600),
+    'phone_signin.minimum_signal': (-90, -50),   # P422: dBm
     'builds.machines': (0, 500), 'builds.skip_machines': (0, 500), 'builds.memory_percent': (25, 75),
     'builds.cpu_percent': (10, 90), 'builds.disk_gb': (30, 200), 'builds.idle_stop_minutes': (5, 120),
     'builds.host_reserve_mb': (1024, 16384), 'builds.give_back_minutes': (1, 15),
@@ -402,13 +414,14 @@ LIMITS = {
 }
 VNC_PORT = 5900      # CONTRACT.md section 17: the support port, fixed (tailnet.vnc_port is accepted, never used)
 GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu', 'web', 'personal', 'touchpad', 'power', 'update',
-          'builds', 'admin', 'host', 'localsend', 'usb', 'clock', 'lock', 'media')
+          'builds', 'admin', 'host', 'localsend', 'usb', 'clock', 'lock', 'media', 'phone_signin')
 TOUCHPAD_SCROLL = ('natural', 'traditional')
 TOUCHPAD_FILE = '/etc/thinclient/touchpad.json'   # P247: read by tctouchpad at every sway start
 POWER_FILE = '/etc/thinclient/power.json'      # P251: what thinclient-power reads at every round
 UPDATE_NOTICE_FILE = '/etc/thinclient/update-notice.json'   # P258: what thinclient-profile-ctl reads at "Later"
 CLOCK_FILE = '/etc/thinclient/clock.json'      # what thinclient-clock net reads at every start
 LOCK_FILE = '/etc/thinclient/lock.json'        # the session lock: what thinclient-lock reads at every round
+PHONE_SIGNIN_FILE = '/etc/thinclient/phone-signin.json'   # P422: what thinclient-profile-ctl reads (tcphone.SETTINGS)
 BUILDS_FILE = '/etc/thinclient/builds.json'   # P279: what thinclient-buildvm reads at every start
 BUILD_MACHINE = re.compile(r'^([a-z][a-z0-9-]{0,30}-)?[0-9a-f]{6}$')   # thinclient-1a2b3c, or 1a2b3c
 ADMIN_KEYS_FILE = '/etc/thinclient/admin_authorized_keys'   # P287: sshd's AuthorizedKeysFile (thinclient-ssh)
@@ -752,6 +765,10 @@ def check(raw, ignored=None):
     _int(errors, 'lock.stuck_restart_seconds', s['lock']['stuck_restart_seconds'])
     if not isinstance(s['lock']['phone_unlock'], bool):
         errors.append('lock.phone_unlock must be true or false')
+    for key in ('sign_in', 'unlock'):     # P422: the phone's code
+        if not isinstance(s['phone_signin'][key], bool):
+            errors.append(f'phone_signin.{key} must be true or false')
+    _int(errors, 'phone_signin.minimum_signal', s['phone_signin']['minimum_signal'])
     errors.extend(builds_errors(s))     # P279
     errors.extend(admin_errors(s))     # P287
     errors.extend(host_errors(s['host']))     # P281
@@ -1580,6 +1597,8 @@ def files(s, build=None):
         # The session lock: thinclient-lock reads it at every round (nothing restarts). The session's end after
         # web.idle_minutes without input and the Web app's save time go with it, so the lock reads one file.
         LOCK_FILE.lstrip('/'): (json.dumps(lock_settings(s), indent=2) + '\n', 'lock'),
+        # P422: the phone's code. thinclient-profile-ctl reads it at every use: nothing restarts.
+        PHONE_SIGNIN_FILE.lstrip('/'): (json.dumps(s['phone_signin'], indent=2) + '\n', 'phone_signin'),
         # P279: the build VM. thinclient-settings restarts thinclient-buildvm when this changes (it reads it at start).
         BUILDS_FILE.lstrip('/'): (json.dumps(s['builds'], indent=2) + '\n', 'builds'),
         # P287: the admins' SSH keys (sshd reads the file at every connection); thinclient-settings restarts thinclient-ssh

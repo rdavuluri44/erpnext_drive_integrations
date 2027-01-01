@@ -52,6 +52,7 @@ import time
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 import tcbt  # noqa: E402
 import tcdesks  # noqa: E402  the PC's enrolment (P295) and its node name, for its desks
+import tcphone  # noqa: E402  P422: phones' numbers heard for the desks
 import tchost  # noqa: E402
 import tcown  # noqa: E402
 import tcpower  # noqa: E402
@@ -630,7 +631,14 @@ class Host:
         # The PC's Bluetooth, lent to one desk at a time (tcbt.py): taken from the PC's own Bluetooth service the first
         # time a desk asks for it, then kept by the host until it stops.
         self.bt = tcbt.Broker(self.cfg.get('bluetooth_hold_seconds', tcbt.HOLD_SECONDS))
-        self.bt_share = tcbt.Share(self.bt_controller, self.bt_connect, log)
+        # P422 (owner, 1 January 2027): while no desk has borrowed the controller and a desk asked for phones' numbers,
+        # the host listens itself and passes each number to those desks (tcphone.Forward). The numbers come on the
+        # Share's thread; this loop sends them (phone_r wakes it), so only this thread writes to the desks' channels.
+        self.phone = tcphone.Forward()
+        self.phone_heard = []
+        self.phone_r, self.phone_w = os.pipe()
+        os.set_blocking(self.phone_w, False)
+        self.bt_share = tcbt.Share(self.bt_controller, self.bt_connect, log, scanner=tcphone.HostScan(self.phone_number))
         self.bt_share.start()
         self.hint_due = {}        # desk -> when its hint bar is shown (after its prompt's bar, so it is drawn on top)
         memory_room(self.cfg, self.info.get('mem_mb', 0))
@@ -861,6 +869,7 @@ class Host:
         self.agents_round()
         self.hints_round()
         self.bt_round()
+        self.phone_round()
         self.power_round()
 
     # -- QEMU's control socket --
@@ -1095,9 +1104,47 @@ class Host:
         if share.ctl is None:
             return share.error or 'not taken yet (no desk has asked)'
         holder = self.bt.holder
-        return (f"lent to desk {holder}" if holder else 'free') + \
+        listening = '; listening for phones' if getattr(share, 'scanning', False) else ''   # P422: never a number
+        return (f"lent to desk {holder}" if holder else 'free') + listening + \
             f"; packets to desks {share.stats['to_desk']}, to the controller {share.stats['to_controller']}, " \
             f"resets between desks {share.stats['resets']}"
+
+    # -- P422: phones' numbers for the desks --
+    def phone_number(self, number, rssi):
+        """On the Share's thread: a number heard. Kept for this loop only (in memory), which wakes up for it."""
+        self.phone_heard.append((number, rssi))
+        del self.phone_heard[:-32]
+        try:
+            os.write(self.phone_w, b'.')
+        except OSError:
+            pass
+
+    def phone_send(self):
+        """This loop: the numbers heard go to the running desks that asked for them. Never written to a log."""
+        try:
+            os.read(self.phone_r, 4096)
+        except OSError:
+            pass
+        heard, self.phone_heard = self.phone_heard, []
+        running = [d for d in range(1, self.desks + 1) if self.want.get(d) == 'run']
+        for number, rssi in heard:
+            if not self.phone.due(number, rssi):
+                continue
+            for desk in self.phone.listeners(running):
+                self.tell(desk, 'phone', tcphone.desk_message(number, rssi))
+
+    def phone_round(self):
+        """Listen while a running desk asked within tcphone.LISTEN_FRESH seconds (and the controller can be taken)."""
+        running = [d for d in range(1, self.desks + 1) if self.want.get(d) == 'run']
+        wanted = bool(self.phone.listeners(running))
+        if wanted and not self.bt_share.ensure_controller():
+            wanted = False
+        self.bt_share.listen(wanted)
+        # Whether the host scans now, to each desk that asked (on a change and after each ask): the page shows the
+        # line only while it does. False while a desk has borrowed the controller, or the host cannot scan.
+        scanning = bool(getattr(self.bt_share, 'scanning', False))
+        for desk in self.phone.tell_listening(running, scanning):
+            self.tell(desk, 'phone', tcphone.host_listening_message(scanning))
 
     def agent_readable(self, desk):
         entry = self.agents.get(desk)
@@ -1146,6 +1193,8 @@ class Host:
             log(f"desk {desk}: asked for this PC's enrolment; " + ('passed' if enrolment else 'this PC has none'))
         elif kind == 'signed_in':                   # P198
             self.signed_in[desk] = value
+        elif kind == 'phone':                       # P422: the desk takes phones' numbers now
+            self.phone.asked(desk)
         elif kind == 'switch-off':                  # P198
             self.switch_off(desk, value)
         elif kind == 'hello' and desk not in self.hello:
@@ -1315,6 +1364,7 @@ class Host:
                 next_round = time.monotonic() + (SCREEN_TICK if getattr(self, 'screen_wait', False) else TICK)
             fds = {e[0].fileno(): ('agent', d) for d, e in self.agents.items()}
             fds.update({fd: ('wake', d) for fd, (_p, d) in self.wake.items()})
+            fds[self.phone_r] = ('phone', None)         # P422
             try:
                 ready, _, _ = select.select(list(fds), [], [], max(0.1, next_round - time.monotonic()))
             except (OSError, ValueError):
@@ -1323,6 +1373,8 @@ class Host:
                 what, desk = fds[fd]
                 if what == 'agent':
                     self.agent_readable(desk)
+                elif what == 'phone':
+                    self.phone_send()
                 elif fd in self.wake:
                     self.wake_readable(fd)
 

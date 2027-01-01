@@ -45,6 +45,8 @@ JOINED = os.path.join(RUN, 'tailnet-ip')     # thinclient-tailnet writes it once
 KEY_NAME = 'session-key.pem'
 SESSION_LINE = 'tc-session-v2'
 START_LINE = 'tc-start-v1'
+HEARD_LINE = 'tc-heard-v1'       # P422: a phone's number heard (tcphone)
+TYPED_LINE = 'tc-typed-v1'       # P422: its two characters typed here
 PROFILES = ('work', 'personal')
 HOWS = ('tpm', 'approval')       # what made the ERP keep the key: the TPM's proof, or an administrator's approval
 CHALLENGE = re.compile(r'^[0-9a-f]{64}$')
@@ -91,6 +93,20 @@ def start_text(site_, challenge_id, machine_key, name, session_key):
     """`key_signature`'s signed bytes (section 14, step 1): six lines joined by a line feed, none at the end, UTF-8:
     `tc-start-v1`, the site, the `id` tpm.challenge answered, machine_key, name, session_key."""
     return '\n'.join((START_LINE, site_, challenge_id, machine_key, name, session_key)).encode('utf-8')
+
+
+def heard_text(site_, machine_key, name, number_hash, place):
+    """P422 (owner, 1 January 2027: signing in on a computer with a code from the phone): `heard`'s signed bytes, six
+    lines joined by a line feed, none at the end, UTF-8: `tc-heard-v1`, the site, machine_key, name, number_hash (R,
+    SHA-256 over the phone's eight bytes), place (`out` or `locked`). Signed with this start's session key
+    (sign_with_session_key), as the support questions are."""
+    return '\n'.join((HEARD_LINE, site_, machine_key, name, number_hash, place)).encode('utf-8')
+
+
+def typed_text(site_, machine_key, name, secret, characters, browser):
+    """P422: `typed`'s signed bytes, seven lines joined by a line feed, none at the end, UTF-8: `tc-typed-v1`, the site,
+    machine_key, name, secret (from `heard`), the two characters in capitals, browser (F of this browser's flow)."""
+    return '\n'.join((TYPED_LINE, site_, machine_key, name, secret, characters, browser)).encode('utf-8')
 
 
 def start_signature(desk_url, challenge_id, machine_key, name, session_key, state_path=None):
@@ -325,7 +341,8 @@ def proof(args, own_device, next_id, desk_url, state_path=None, was=''):
 def sign_with_session_key(data, state_path=None):
     """{key, signature}: this start's session key over `data` (bytes), root only (thinclient-profile-ctl), or Refused
     `no-key` 409 when the key is not made or the ERP does not count it. For section 14's session proof, and for other
-    questions to the ERP that its contract signs with the same key (support viewing, section 15): the caller makes
+    questions to the ERP that its contract signs with the same key (support viewing, section 15; P422's `heard` and
+    `typed`, heard_text and typed_text): the caller makes
     the exact bytes; this only signs them."""
     if not isinstance(data, bytes) or not data:
         raise Refused('bad-request', 'nothing to sign', 400)

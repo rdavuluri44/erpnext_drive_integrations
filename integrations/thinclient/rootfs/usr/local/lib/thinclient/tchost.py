@@ -1390,8 +1390,9 @@ def parse_agent_line(line, desk):
     its first page is up (ready), that it is shutting down by itself (stopping), that its sign-in page wants the PC's
     Bluetooth or is done with it (bluetooth: want, done), that it needs the PC's enrolment (enrol: want; P295) or the
     PC's node name (pcname: want), whether it has joined (joined: true) or shows its approval code (joined: false),
-    whether someone is signed in on it (signed_in: true, false; P198) and its signed-in person's Switch off
-    (switch-off: ask, go; P198). Nothing else: the host has its own settings and update address."""
+    whether someone is signed in on it (signed_in: true, false; P198), its signed-in person's Switch off
+    (switch-off: ask, go; P198) and that it takes phones' numbers now (phone: listen; P422). Nothing else: the host has
+    its own settings and update address."""
     if len(line) > AGENT_LINE_MAX:
         return None
     try:
@@ -1415,6 +1416,8 @@ def parse_agent_line(line, desk):
         return 'signed_in', value
     if kind == 'switch-off' and value in SWITCH_OFF_ASKS:   # P198: its signed-in person chose Switch off
         return 'switch-off', value
+    if kind == 'phone' and value == 'listen':     # P422: nobody signed in there, or locked, and the way is on
+        return 'phone', 'listen'
     if kind == 'hello' and isinstance(value, dict):
         version = value.get('version')
         return 'hello', version if isinstance(version, str) and len(version) <= 64 else ''
