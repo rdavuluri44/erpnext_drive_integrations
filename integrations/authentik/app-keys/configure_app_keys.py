@@ -57,6 +57,7 @@ from authentik.stages.authenticator_webauthn.models import (
 from authentik.stages.deny.models import DenyStage
 from authentik.stages.invitation.models import InvitationStage
 from authentik.stages.prompt.models import Prompt, PromptStage
+from authentik.stages.redirect.models import RedirectMode, RedirectStage
 from authentik.stages.user_login.models import UserLoginStage
 
 MODE = os.environ.get("APP_KEYS_MODE", "check")
@@ -298,9 +299,29 @@ def bind_authorize(flow):
                                                             timeout=30)
 
 
+def leads_aside(binding):
+    """A step that only leads on into a flow with its own rule (OWN_RULES): the sign-in page sends an outside reader
+    there right after the passkey, before our gate would refuse the key. It signs nobody in, and the flow it leads to
+    is held by its own guard; whoever it does not send away meets our gate behind it."""
+    stage = RedirectStage.objects.filter(pk=binding.stage_id).select_related("target_flow").first()
+    return (stage is not None and stage.mode == RedirectMode.FLOW and stage.target_flow is not None
+            and stage.target_flow.slug in OWN_RULES)
+
+
+def behind(binding):
+    """(the step our gate comes right behind, the one that follows it): `binding` itself, or the last step behind it
+    that leads aside."""
+    last = binding
+    for later in FlowStageBinding.objects.filter(target=binding.target, order__gt=binding.order).order_by("order"):
+        if not leads_aside(later):
+            return last, later
+        last = later
+    return last, None
+
+
 def gate_order(binding):
-    """A free order right after `binding` and before the next stage of its flow."""
-    later = FlowStageBinding.objects.filter(target=binding.target, order__gt=binding.order).order_by("order").first()
+    """A free order right behind `binding` (and what leads aside there) and before the next stage of its flow."""
+    binding, later = behind(binding)
     for order in range(binding.order + 1, binding.order + 10):
         if later is not None and order >= later.order:
             break
@@ -313,7 +334,7 @@ def existing_gate(binding, kind):
     deny = DenyStage.objects.filter(name=f"{NS}-deny-{kind}").first()
     if deny is None:
         return None
-    later = FlowStageBinding.objects.filter(target=binding.target, order__gt=binding.order).order_by("order").first()
+    _, later = behind(binding)
     if later is not None and later.stage_id == deny.pk:
         return later
     return None
@@ -620,13 +641,14 @@ def report_credentials():
     out("proxy providers reading an Authorization header:", [p.name for p in found["header_proxies"]] or "none")
     out("providers whose grants take a user name and token (client_credentials or password):",
         [p.name for p in found["user_grants"]] or "none",
-        "(they reach people only through a proxy that reads the header)")
+        "(a program with a name and an app password gets a token there; not changed here)")
     out("people signed in already: sessions", found["sessions"].count(), "| refresh tokens", found["refresh"].count(),
         "| access tokens", found["access"].count(), "| flow tokens", found["flow_tokens"].count())
 
 
 def close_static_credentials(before):
-    """Full phase: no proxy takes a password or token from the Authorization header; and, unless the profile says
+    """Full phase: the header setting of every proxy goes off (authentik 2026.8.7 uses it only for how its gateway
+    answers an unknown header: the grants decide, and stay as they are); and, unless the profile says
     end_existing_sign_ins false, every sign-in made before the rule ends (sessions, people's OAuth tokens, flow
     tokens). App passwords and API tokens stay, everybody's: app-passwords/ has the rule for them (P360)."""
     found = credentials()

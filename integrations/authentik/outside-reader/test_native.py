@@ -54,7 +54,7 @@ APPLE, GATE = 'fbfc3007-154e-4ecc-8c0b-6e020557d7bd', '10.0.1.250'
 DAY, MEENA, CASE = 86400, 'meena@auditfirm.example', 'CASE-1'
 OTHERS = ('mail', 'files', 'chat', 'documents', 'editor', 'app-of-tomorrow')
 REAL_TIME = time.time
-passed, failed = [], []
+passed, failed, PROFILE_ = [], [], []
 
 
 def check(condition, name):
@@ -99,7 +99,11 @@ class Passkey:
 
 def step(client, flow, data=None, query=''):
     url = f'/api/v3/flows/executor/{flow}/?query={quote(query)}'
-    answer = client.get(url, follow=True) if data is None else client.post(url, json.dumps(data), content_type='application/json', follow=True)
+    answer = client.get(url) if data is None else client.post(url, json.dumps(data), content_type='application/json')
+    for _ in range(15):             # by hand: after each step the same address again, which Django's client takes for a loop
+        if not 300 <= answer.status_code < 400:
+            break
+        answer = client.get(answer.headers['Location'])
     return answer.json()
 
 
@@ -109,18 +113,18 @@ def walk(client, flow, name=None, key=None, query=''):
     for _ in range(10):
         kind = said.get('component')
         if kind == 'ak-stage-identification' and name:
-            said, name = step(client, flow, {'component': kind, 'uid_field': name}), None
+            said, name = step(client, flow, {'component': kind, 'uid_field': name}, query), None
         elif kind == 'xak-flow-redirect' and '/if/flow/' in said.get('to', ''):
-            flow = said['to'].split('/if/flow/')[1].split('/')[0]
-            said = step(client, flow)
+            flow, query = said['to'].split('/if/flow/')[1].split('/')[0], said['to'].partition('?')[2]
+            said = step(client, flow, query=query)
         elif kind == 'ak-stage-authenticator-webauthn' and key and used < 2:
             used += 1
             key.asked = said['registration']
-            said = step(client, flow, {'component': kind, 'response': key.made(said['registration']['challenge'])})
+            said = step(client, flow, {'component': kind, 'response': key.made(said['registration']['challenge'])}, query)
         elif kind == 'ak-stage-authenticator-validate' and key and said['device_challenges'] and used < 4:
             used += 1
             key.offered = [each['id'] for each in said['device_challenges'][0]['challenge'].get('allowCredentials') or []]
-            said = step(client, flow, {'component': kind, 'webauthn': key.answer(said['device_challenges'][0]['challenge']['challenge'])})
+            said = step(client, flow, {'component': kind, 'webauthn': key.answer(said['device_challenges'][0]['challenge']['challenge'])}, query)
         else:
             break
     return said, flow
@@ -188,6 +192,7 @@ def everything():
     public = base64.b64encode(signer.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
     profile = {'expect_base_url': BASE, 'site': 'erp.example.com', 'public_key': public, 'caller_group': callers.name, 'staff_groups': [staff.name], 'erp_clients': ['erp'],
                'applications': ['erp'], 'signin_flow': 'ordinary', 'gate_addresses': [GATE]}
+    PROFILE_.append(profile)
     last = [0]
 
     def call(action, user=MEENA, again=False, token=None, ways=('laptop',)):
@@ -306,6 +311,7 @@ def everything():
     check([g.name for g in meena.groups.all()] == [staff.name] and 'unformat_outside' not in meena.attributes and not WebAuthnDevice.objects.filter(user=meena).exists(),
           'and is an ordinary account from then on')
     our_computers(call)
+    without_a_name(call, plain)
     call('admit', user='second@auditfirm.example')
     check(call('dismiss', user='second@auditfirm.example') and not User.objects.get(username='second@auditfirm.example').is_active, 'stopped: the account is off')
 
@@ -391,6 +397,99 @@ def our_computers(call):
     check(module['TEXTS']['outside_only_office'] in json.dumps(said), 'and the laptop says no')
     check(call('dismiss', user=ravi) and not User.objects.filter(path='outside-readers/phones').exists(), 'stopped: no holder is left')
     check(not WebAuthnDevice.objects.filter(aaguid=APPLE).exists(), 'and with the holder its passkey is gone from the database')
+
+
+def without_a_name(call, plain):
+    """The page that asks for the passkey at once (../signin-page) beside this tool: nobody from outside types a mail address, and the staff's page is as it was."""
+    from authentik.brands.models import Brand
+    page = {'__name__': 'signin_page'}
+    exec(compile(Path('/signin-page/signin_page.py').read_text(), 'signin_page.py', 'exec'), page)
+    AuthenticatorValidateStage.objects.filter(name='ordinary-use').update(webauthn_user_verification='required')
+    Brand.objects.get_or_create(domain='outside-test')
+    settings_ = {'expect_base_url': BASE, 'brand_domain': 'outside-test', 'signin_flow': 'ordinary', 'outside_readers': 'outside-reader'}
+    receipt = Path(tempfile.mkdtemp()) / 'page.json'
+    found = page['plan'](settings_)
+    check(found['problems'] == [], f'the page\'s plan has no problem {found["problems"]}')
+    page['apply'](settings_, receipt)
+    left = page['check'](settings_)
+    check(left == [] and module['_look'](module['checked'](PROFILE_[0])) == ([], []), f'both tools find everything in place {left}')
+    kinds = {str(t.aaguid) for t in AuthenticatorValidateStage.objects.get(name='cloud-signin-passkey').webauthn_allowed_device_types.all()}
+    check(kinds == {GOOGLE}, 'the page for everybody takes the kinds of the ordinary sign-in and no other')
+
+    def browser(**more):
+        return Client(HTTP_USER_AGENT='Mozilla/5.0 (Windows NT 10.0; Win64; x64)', HTTP_SEC_FETCH_SITE='same-origin', **more)
+    to = '/application/o/authorize/?client_id=erp&anybody=1'
+    plainly, marked = urlencode({'next': to}), urlencode({'next': to + '&way=email'})
+    start = lambda client, key, query: (*walk(client, 'cloud-signin', key=key, query=query), client)
+
+    lena, laptop, phone = 'lena@auditfirm.example', Passkey(HELLO), Passkey(GOOGLE)
+    mark = lambda: User.objects.get(username=lena).attributes['unformat_outside']
+    call('admit', user=lena, ways=('laptop', 'office'))
+    for place, key, where in (('office', phone, {'REMOTE_ADDR': GATE}), ('laptop', laptop, {})):
+        call('invite', user=lena, ways=(place,))
+        walk(Client(**where), 'outside-reader-passkey', key=key, query=f"itoken={Invitation.objects.get(name=mark()['link']).pk}")
+    check(mark()['key'] and mark()['phone'], 'somebody with a passkey on the laptop and one in the phone')
+
+    used = phone.count
+    said, ended, office = start(browser(REMOTE_ADDR=GATE), phone, plainly)
+    check(who(office) == lena and ended == 'outside-reader-signin', f'our computer: the phone scanned on the page for everybody is enough, without a name {told(said)}')
+    check(phone.count == used + 1 and phone.offered == [], 'with one scan, and the page named no key')
+    check(said.get('to') == to, f'and back to where the person was going {said.get("to")}')
+    check(opens(office, 'erp')[0] and not any(opens(office, slug)[0] for slug in OTHERS), 'the ERP opens and nothing else')
+    used = laptop.count
+    said, ended, home = start(browser(), laptop, marked)
+    check(who(home) == lena and ended == 'outside-reader-signin' and laptop.offered == [] and laptop.count == used + 1, f'the own laptop, marked by the ERP: its passkey at once, without a name {told(said)}')
+    check(said.get('to') == to + '&way=email', f'and back {said.get("to")}')
+    said, _, other = start(browser(), phone, plainly)
+    check(who(other) is None and module['TEXTS']['outside_key'] in json.dumps(said), f'the phone\'s opens nothing in a browser outside {told(said)}')
+    said, _, other = start(browser(), laptop, plainly)
+    check(who(other) is None and 'Invalid device type' in json.dumps(said), f'Windows Hello stays refused on the page for everybody {told(said)}')
+    said, _, other = start(browser(REMOTE_ADDR=GATE), laptop, marked)
+    check(who(other) is None and 'Invalid device type' in json.dumps(said), f'and on our computer {told(said)}')
+
+    google, hello = Passkey(GOOGLE), Passkey(HELLO)
+    google.kept_for(plain), hello.kept_for(plain)
+    said, ended, staff = start(browser(), google, plainly)
+    check(who(staff) == plain.username and ended == 'cloud-signin' and opens(staff, 'mail')[0], f'one of the staff signs in on the page as before {told(said)}')
+    for key, text in ((hello, module['TEXTS']['outside_key']), (google, 'Invalid device type')):
+        said, _, other = start(browser(), key, marked)
+        check(who(other) is None and text in json.dumps(said), f'a key of the staff opens nothing in the readers\' own flow {told(said)}')
+    said, ended = walk(other, 'cloud-signin-email', plain.username, google)
+    check(who(other) == plain.username and ended == 'ordinary' and said.get('to') == to + '&way=email', f'"Use email instead" from there lets the staff in and leads back {told(said)}')
+    said, ended = walk(other, 'cloud-signin-email', lena, laptop)
+    check(who(other) == lena and ended == 'outside-reader-signin', f'and the outside reader with the name {told(said)}')
+    for held, key, query, where in ((browser(REMOTE_ADDR=GATE), phone, plainly, 'on our computer'), (browser(), laptop, marked, 'on a laptop')):
+        start(held, google, plainly)
+        before, sessions = who(held), [SessionMiddleware.decode_session_key(held.cookies[settings.SESSION_COOKIE_NAME].value)]
+        said, _, _ = start(held, key, query)
+        length = (row_of(held).session.expires - timezone.now()).total_seconds() if who(held) else 0
+        check(abs(length - 8 * 3600) < 120, f'{where}: the new login has its own 8 hours {length}')
+        check(AuthenticatedSession.objects.filter(user=plain, session__session_key=sessions[0]).count() == 0, f'{where}: and the other one is gone')
+        check(before == plain.username and who(held) == lena and said.get('to', '').startswith(to), f'{where}, with a login of somebody else still held: signed in and back {told(said)} {said.get("to")}')
+    anew = '/application/o/authorize/?' + urlencode({'client_id': 'erp', 'response_type': 'code', 'scope': 'openid', 'redirect_uri': 'https://x.example.com/back', 'state': 's', 'prompt': 'login', 'anybody': 1})
+    for key, more, marks in ((phone, {'REMOTE_ADDR': GATE}, ''), (laptop, {}, '&way=email')):
+        for first in (None, google):
+            once = browser(**more)
+            if first:
+                start(once, first, plainly)
+            once.get(anew + marks)          # as a browser does: authentik notes there whose login it was
+            said, _, _ = start(once, key, urlencode({'next': anew + marks}))
+            goes = once.get(said.get('to', '/')).headers.get('Location', '')
+            check(who(once) == lena and goes.startswith(('/if/flow/to-app/', 'https://x.example.com/back?code=')), f'asked anew on purpose, {"somebody" if first else "nobody"} signed in before: one passkey is enough {goes.partition("?")[0]}')
+    with mock.patch.object(time, 'time', side_effect=lambda: REAL_TIME() + 15 * DAY):
+        for key, query, more in ((phone, plainly, {'REMOTE_ADDR': GATE}), (laptop, marked, {})):
+            said, _, late = start(browser(**more), key, query)
+            check(who(late) is None and module['TEXTS']['outside_ended'] in json.dumps(said), f'after the last day nobody signs in {told(said)}')
+    ExpressionPolicy.objects.filter(name__in=['outside-reader-proven', 'cloud-signin-reader']).update(expression=module['HEAD'] + 'raise ValueError("broken by the test")')
+    _, ended, other = start(browser(REMOTE_ADDR=GATE), phone, plainly)
+    check(who(other) is None and ended == 'cloud-signin', 'with a broken rule the phone\'s passkey opens nothing')
+    said, ended = walk(browser(), 'cloud-signin', lena, laptop, marked)
+    check(ended == 'outside-reader-signin' and said.get('to') == to + '&way=email', f'and a marked browser gets the page with the name {told(said)}')
+    page['rollback'](receipt)
+    check(not Flow.objects.filter(slug__startswith='cloud-signin').exists() and not ExpressionPolicy.objects.filter(name__startswith='cloud-signin').exists()
+          and FlowStageBinding.objects.filter(stage__name='outside-reader-lead').count() == 1, 'the page\'s way back leaves the readers\' tool whole')
+    WebAuthnDevice.objects.filter(user=plain).delete()
+    call('dismiss', user=lena)
 
 
 def admin_token():

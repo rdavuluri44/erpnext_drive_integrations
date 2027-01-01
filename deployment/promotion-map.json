@@ -210,7 +210,7 @@
       "name": "Outside readers at the sign-in service (operator tool, P414)",
       "paths": ["integrations/authentik/outside-reader/**"],
       "stacks": [],
-      "live": ["after the owner agreed its texts: run outside-reader/outside_reader.py in ak shell with the deployment's private profile (plan, apply with a receipt, check); then apply the app-keys rule again (it knows both flows by name) and outside_readers into the browser block's profile, and apply that again; then step 6 of its README"],
+      "live": ["after the owner agreed its texts: run outside-reader/outside_reader.py in ak shell with the deployment's private profile (plan, apply with a receipt, check); then outside_readers into the browser block's profile and into the one of signin-page, and apply both again; then the app-keys rule again (it knows both flows by name); then step 6 of its README"],
       "not_covered": "Not run on any site of ours, with no real Windows Hello or Mac. Until it is applied, nobody from outside gets in."
     },
     {

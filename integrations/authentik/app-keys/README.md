@@ -98,11 +98,13 @@ What it applies (`apply`):
    a new key that its setup gate checks (an administrator's bootstrap link), each with the reason. Recovery flows
    are outside only when they have no sign-in or passkey step, or are listed. Passkey steps that no gate follows
    admit Apple Passwords only, never "Unknown devices".
-3. **Sign-ins that never meet a flow are closed:** no proxy provider reads a password or token from the
-   Authorization header (`intercept_header_auth` off); and, unless the profile sets
-   `end_existing_sign_ins` to false, every sign-in made before the rule ends (sessions, people's OAuth tokens, flow
+   A step that only leads on into a flow with its own rule (the sign-in page's for outside readers) stays between the
+   passkey and our gate: who is not led away meets the gate behind it.
+3. **Sign-ins made before the rule:** unless the profile sets `end_existing_sign_ins` to false, every sign-in made before the rule ends (sessions, people's OAuth tokens, flow
    tokens). App passwords and API tokens stay at every apply, everybody's; `check` counts them. Their rule is
-   `../app-passwords/` (P360). Only a suspension (CONTRACT.md 8.2) ends the suspended person's own.
+   `../app-passwords/` (P360). `intercept_header_auth` is turned off on every proxy provider; in authentik 2026.8.7 that decides only
+   how its gateway answers an unknown header. Which applications give a program a token for a name and an app password is set by
+   their grants (`client_credentials`, `password`), which this tool lists and does not change. Only a suspension (CONTRACT.md 8.2) ends the suspended person's own.
 4. **The app's enrollment flow** (`erp-mobile-enrollment`): invitation (10), invitation gate (15), the key (20), the
    attestation step (30, two text fields the app fills), enrolled gate (40). No sign-in at the end: the app signs in
    with the new key right after. The previous phone key of the person is removed when the new one is recorded (one
@@ -155,7 +157,8 @@ container. The policies use authentik's bundled `cryptography` and `py_webauthn`
    root-only, then applies. `rollback <before file>` restores the before-state. Sign-ins that an apply ended
    (`end_existing_sign_ins`) do not come back with it: people sign in again.
    After an apply and also after a rollback, which takes our gates out of `computer-signin` and `computer-unlock`,
-   run the other tools again, in the order of `../signin-page/README.md`, and make the fingerprint of `../full-rights/` new.
+   run the other tools again, in the order of `../signin-page/README.md` (`../login-claim/` wants `app-keys-device-claim` under its
+   `reviewed_mappings` first), and make the fingerprint of `../full-rights/` new.
 5. Add people who use an Apple device to the Apple group; give the ERP's sign-up service an account in the issuer
    group (see `CONTRACT.md`).
 

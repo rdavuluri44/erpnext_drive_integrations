@@ -368,6 +368,8 @@ the headings on top; and a renamed table keeps the filters of every sheet view (
 `undo_trial.py` tries it in the editor we pin (`editor-source-trial.yml`): `cases`, `tables`, `attached`, `more` (the notice, redo, one person with the published script), `notes` (comments, and what a colleague puts into new rows, columns and cells), `speed` (2,499 blocks in one step, and up to 1,000 blocks with formulas beside them), and `random SEED MINUTES`: two people
 at random, each undo compared with a model of the sheet. Its last line is `RESULT ... all right`, `wrong: ...`, or `not known: ...` when a page of the editor did not start.
 `lock_trial.py` tries an undo and a colleague's step that cross (`locks`), requests at the same moment, late answers, links, charts and drop-down lists (`asked`), hides the undo's request from the server to see that the cases notice it (`fault`), and counts refusals while a colleague types (`count`).
+`node model_trial/refused-count.js SDKJS` counts, without a browser, how often an undo is refused: each ordinary step on a sheet with a filtered table, a total row, a list, a coloured rule and a chart, against each step of a colleague since.
+It also says so when a page is not as it should be afterwards. Started by hand, not by GitHub (SDKJS: ONLYOFFICE's source with our patches).
 
 ## The formula of a coloured rule goes along (register OFFICE-28)
 

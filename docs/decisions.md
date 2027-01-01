@@ -20,6 +20,18 @@ discussion that led to a decision is not repeated here.
 - **The list of passkeys for staff** is now our app and, for the Apple group, Apple Passwords (owner, 2 December 2026). On a sign-in service it holds only after this rule is applied there.
 - **Where:** `integrations/authentik/app-keys/` (README, CONTRACT.md), register AUTHENTIK-29 to AUTHENTIK-31, guide [sign-in](guides/sign-in.md), SOP [the phone's key](sop/phone-key.md). AI-assisted by Claude Code.
 
+### People from outside sign in without typing their mail address (P414, P198; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** guests always use the QR, "but they dont have to enter their email by hand". **It replaces,** for outside readers, the page with the name from 28 December 2026. "Use email instead" stays.
+- **How (design):** on their own laptop the sign-in page asks for the laptop's own passkey at once; on our computers they scan the same QR as the staff, and a rule behind the key leads them into their own flow without a second scan.
+- **Why it is as safe:** the mail address was never a proof. The one passkey made for this person and this place, its kind, the gate and the period are asked after the passkey, in the same place as before. The staff's list of
+  passkeys is not widened: Windows Hello still opens nothing on the page for everybody.
+- **Alternatives:** one page that takes both lists of passkeys and sorts afterwards (then one mistake behind it opens Windows Hello for the staff); the business system handing the address over (a name in an address, and still a page with a name).
+- **The address is still typed** the first time on a computer of ours, where no passkey exists yet, and in a laptop's browser that lost its cookies.
+- **State:** built, on no site yet; no real phone, Windows Hello or Mac tried.
+- **Where:** guide `docs/guides/sign-in.md` (outside readers); `integrations/authentik/outside-reader/`, `integrations/authentik/signin-page/` (setting `outside_readers`); tests `tests/test_outside_reader_signin.py`,
+  `tests/test_signin_page.py`, `integrations/authentik/outside-reader/test_native.py`. AI-assisted by Claude Code.
+
 ### A Desk that hangs: after 6 seconds the client asks (P198; owner, 1 January 2027)
 
 - **Decided (owner, 1 January 2027):** when the Desk does not answer the key above Tab (with Ctrl) for 6 seconds, both clients show a box: "The Desk isn't answering.", "What isn't saved will be lost.", with "Wait" and "Load again".

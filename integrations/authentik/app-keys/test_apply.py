@@ -159,10 +159,10 @@ def everything_here():
               "applications": ["erp"], "signin_flow": "ordinary", "gate_addresses": [GATE]}
     at = [0]
 
-    def reader_call(action):
+    def reader_call(action, user=MEENA, ways=("laptop",)):
         at[0], now = max(at[0] + 1, int(time.time() * 1000)), int(time.time())
-        said = json.dumps({"action": action, "user": MEENA, "starts": now, "ends": now + 14 * DAY, "case": CASE,
-                           "again": False, "ways": ["laptop"], "at": at[0]}, separators=(",", ":"))
+        said = json.dumps({"action": action, "user": user, "starts": now, "ends": now + 14 * DAY, "case": CASE,
+                           "again": False, "ways": list(ways), "at": at[0]}, separators=(",", ":"))
         proof = signer.sign(json.dumps(["unformat-outside-1", "erp.example.com", said], separators=(",", ":")).encode())
         answer = Client().get("/api/v3/core/applications/outside-reader-commands/check_access/",
                               HTTP_AUTHORIZATION="Bearer " + keys[reader_erp.username, api],
@@ -287,6 +287,8 @@ def everything_here():
           "the session gate in the unlock is named as too much")
     wrong.target.delete()
 
+    with_the_page(plain, staff, reader_call, laptop)
+
     # ---------- the ERP's calls, over HTTP ----------
     way_in = Flow.objects.create(slug="trial-open", name="o", title="x", designation="authentication")
     FlowStageBinding.objects.create(target=way_in, stage=ask, order=10)
@@ -389,6 +391,151 @@ def everything_here():
     _, error = tool("apply", {name: value for name, value in PROFILE.items() if name != "end_existing_sign_ins"})
     check(error is None and who(newcomer) is None and who(browser) is None, f"old sign-ins end {error or ''}")
     check(kept(), "app passwords and API tokens stay also then")
+
+
+def with_the_page(plain, staff, reader_call, laptop):
+    """The page that asks for the passkey at once (../signin-page) beside this tool and the outside readers': an
+    outside reader goes on into the own flow before our gate, everybody else meets it, and a login that ends just
+    before the new one, or is asked anew (prompt=login), leaves no mark behind. An Apple passkey stands for a phone's
+    QR here: the gates' own test has the real kind."""
+    from authentik.brands.models import Brand
+    was_everything = picture()
+    line = 'SECOND_DEVICES = ("qr", "tablet")'
+    assert GATE_SOURCE.count(line) == 1
+    trial = {"APP_KEYS_SOURCE_B64": base64.b64encode(GATE_SOURCE.replace(
+        line, 'SECOND_DEVICES = ("qr", "tablet", "apple")').encode()).decode()}
+    page = {"__name__": "signin_page"}
+    exec(compile(Path("/signin-page/signin_page.py").read_text(encoding="utf-8"), "signin_page.py", "exec"), page)
+    Brand.objects.get_or_create(domain="app-keys-test")
+    wanted = {"expect_base_url": BASE, "brand_domain": "app-keys-test", "signin_flow": "ordinary",
+              "outside_readers": "outside-reader"}
+    receipt = Path(tempfile.mkdtemp()) / "page.json"
+    found = page["plan"](wanted)["problems"]
+    check(found == [], f"the sign-in page's tool has no problem with the rules in place {found or ''}")
+    page["apply"](wanted, receipt)
+    names = lambda: [b.stage.name for b in FlowStageBinding.objects.filter(target__slug="cloud-signin").order_by("order")]
+    was = names()
+    lines, error = tool("apply", **trial)
+    check(error is None and names() == was and was.count("app-keys-deny-signin") == 1
+          and was.index("outside-reader-lead", 1) < was.index("app-keys-deny-signin"),
+          f"an apply behind it adds no second gate before the step that leads the readers on {error or ''} {names()}")
+    check(not [text for text in lines if "cloud-signin" in text and "NOT" in text], "and finds the page's flow gated")
+    left = page["check"](wanted)
+    check(left == [], f"the page's tool finds its own steps as they were {left}")
+    FlowStageBinding.objects.filter(target__slug="cloud-signin", stage__name="app-keys-deny-signin").delete()
+    lines, _ = tool("check", **trial)
+    check(any("cloud-signin signin" in text and "NOT GATED" in text for text in lines), "a missing gate is named")
+    _, error = tool("apply", **trial)
+    check(error is None and names() == was, f"and put back in its own place {error or ''} {names()}")
+
+    Group.objects.get(name=EXAMPLE["settings"]["apple_group"]).users.add(plain)
+    other = person("other@staff.example", staff)
+    Group.objects.get(name=EXAMPLE["settings"]["apple_group"]).users.add(other)
+    mine, hers, phone, android = Passkey(APPLE), Passkey(APPLE), Passkey(APPLE), Passkey(GOOGLE)
+    mine.kept_for(plain), hers.kept_for(other)
+
+    def browser(**more):
+        return Client(HTTP_USER_AGENT="Mozilla/5.0 (Windows NT 10.0; Win64; x64)", HTTP_SEC_FETCH_SITE="same-origin", **more)
+
+    to = "/application/o/authorize/?client_id=erp&anybody=1"
+    plainly, marked = urlencode({"next": to}), urlencode({"next": to + "&way=email"})
+    start = lambda client, key, query=plainly: (*walk(client, "cloud-signin", key=key, query=query), client)
+    left_for = lambda client: (row_of(client).session.expires - timezone.now()).total_seconds() / 3600
+
+    # Staff: the login ends nothing, the first application does.
+    said, ended, one = start(browser(), mine)
+    check(who(one) == plain.username and ended == "cloud-signin" and abs(left_for(one) - 4) < 0.1,
+          f"the staff sign in on the page and the second device has its 4 hours {told(said)}")
+    check(opens(one, "erp")[0], "and the ERP opens")
+    _, _, two = start(browser(), mine)
+    check(who(two) == plain.username and who(one) == plain.username, "a login at another computer ends nothing yet")
+    anew = "/application/o/authorize/?" + urlencode({
+        "client_id": "erp", "response_type": "code", "scope": "openid", "redirect_uri": "https://x.example.com/back",
+        "state": "s", "prompt": "login", "anybody": 1})
+    two.get(anew)
+    check(who(one) == plain.username, "nor does a question for a new login there, while the old one is still held")
+    before_ = row_of(two).session.session_key
+    said, _, _ = start(two, mine, urlencode({"next": anew}))
+    check(who(two) == plain.username and who(one) == plain.username and abs(left_for(two) - 4) < 0.1,
+          f"asked anew by the same person: a login of its own, with its own 4 hours {told(said)} same session {before_ == row_of(two).session.session_key}")
+    goes = two.get(said.get("to", "/")).headers.get("Location", "")
+    check(goes.startswith(("/if/flow/to-app/", "https://x.example.com/back?code=")) and who(one) is None
+          and who(two) == plain.username, f"one passkey is enough, and now the older computer is out {goes.partition('?')[0]}")
+    claim = ScopeMapping.objects.get(name="app-keys-device-claim")
+    says = lambda client, user: claim.evaluate(user=user, request=None, token=SimpleNamespace(
+        user=user, user_id=user.pk, session=row_of(client)))
+    check(says(two, plain) == {"unformat_device": "apple"}, "the ERP is told the device of the new login")
+
+    # Somebody else's login ends just before the new one.
+    for again in (False, True):
+        held = browser()
+        start(held, hers)
+        check(opens(held, "erp")[0], "somebody else works in this browser")
+        if again:
+            held.get(anew)
+        said, _, _ = start(held, mine, urlencode({"next": anew}) if again else plainly)
+        check(who(held) == plain.username and abs(left_for(held) - 4) < 0.1 and who(two) == plain.username
+              and not AuthenticatedSession.objects.filter(user=other).exists(),
+              f"another person's key, asked anew {again}: the held login is gone, the new one has its own 4 hours {told(said)}")
+        check(opens(held, "erp")[0] and who(two) is None and says(held, plain) == {"unformat_device": "apple"},
+              "and its first application takes the one place, the mark of the login before does not count")
+        two = held
+
+    # Outside readers, without a name, past our gate.
+    lena = "lena@auditfirm.example"
+    mark = lambda: User.objects.get(username=lena).attributes["unformat_outside"]
+    reader_call("admit", lena, ("laptop", "office"))
+    hello = Passkey(HELLO)
+    for place, key, where in (("office", phone, {"REMOTE_ADDR": GATE}), ("laptop", hello, {})):
+        reader_call("invite", lena, (place,))
+        walk(Client(**where), "outside-reader-passkey", key=key,
+             query=f"itoken={Invitation.objects.get(name=mark()['link']).pk}")
+    check(bool(mark()["key"] and mark()["phone"]), "an outside reader with a passkey on the laptop and one in the phone")
+    for name, key, query, where in (("our computer, the phone scanned", phone, "", {"REMOTE_ADDR": GATE}),
+                                    ("the own laptop", hello, "&way=email", {})):
+        for first, again in ((None, False), (hers, False), (hers, True)):
+            at = browser(**where)
+            if first:
+                start(at, first)
+                opens(at, "erp")
+            next_ = (anew if again else to) + query
+            if again:
+                at.get(next_)
+            said, ended, _ = start(at, key, urlencode({"next": next_}))
+            length = left_for(at) if who(at) else 0
+            check(who(at) == lena and ended == "outside-reader-signin" and abs(length - 8) < 0.1,
+                  f"{name}, a staff login held {bool(first)}, asked anew {again}: signed in with its own 8 hours {told(said)} {length}")
+            goes = at.get(said.get("to", "/")).headers.get("Location", "") if again else ""
+            check(not again or goes.startswith(("/if/flow/to-app/", "https://x.example.com/back?code=")), "with one passkey")
+            check(opens(at, "erp")[0] and not opens(at, "mail")[0] and says(at, User.objects.get(username=lena)) == {},
+                  "the ERP opens, nothing else, and it is no device of the staff")
+            check(not first or not AuthenticatedSession.objects.filter(user=other).exists(), "the staff login is gone")
+    check(who(two) == plain.username, "none of this ended the login of one of the staff elsewhere")
+    said, _, at = start(browser(), phone)
+    check(who(at) is None, f"the phone's key opens nothing in a browser outside {told(said)}")
+    stray = Passkey(APPLE)
+    stray.kept_for(person("stray@staff.example", staff))
+    said, ended, at = start(browser(), stray)
+    check(who(at) is None and ended == "cloud-signin", f"a key our gate refuses still opens nothing {told(said)}")
+    reader_call("dismiss", lena)
+    reader_call("admit", lena, ("office",))
+    reader_call("invite", lena, ("office",))
+    walk(Client(REMOTE_ADDR=GATE), "outside-reader-passkey", key=android,
+         query=f"itoken={Invitation.objects.get(name=mark()['link']).pk}")
+    said, _, at = start(browser(REMOTE_ADDR=GATE), android)
+    named, _ = walk(browser(REMOTE_ADDR=GATE), "ordinary", lena, android)
+    print("FACT  an outside reader's Google passkey on our computer: made", bool(mark()["phone"]), "| scanned on the page for everybody:",
+          "signs in" if who(at) else "refused", told(said), "| after typing the name:", told(named))
+
+    # Everything of this part goes again.
+    reader_call("dismiss", lena)
+    page["rollback"](receipt)
+    for user in (plain, other):
+        Group.objects.get(name=EXAMPLE["settings"]["apple_group"]).users.remove(user)
+        WebAuthnDevice.objects.filter(user=user, aaguid=APPLE).delete()
+    _, error = tool("apply")
+    check(error is None and not changed(was_everything, picture()),
+          f"without the page everything stands as before {error or ''} {changed(was_everything, picture())}")
 
 
 try:

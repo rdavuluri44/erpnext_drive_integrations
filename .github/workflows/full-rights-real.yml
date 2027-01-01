@@ -5,7 +5,7 @@ name: Real authentik
 on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
-    branches: ['p198/**', 'p173/**', main]
+    branches: ['p198/**', 'p173/**', 'p414/**', main]
     paths: &paths ['integrations/authentik/app-keys/**', 'integrations/authentik/browser-block/**', 'integrations/authentik/app-passwords/**', 'erpnext_drive_integrations/custom_hr/app_passwords.py', 'tests/test_app_passwords.py', 'integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
   pull_request:
     paths: *paths
@@ -167,7 +167,8 @@ jobs:
           docker run -d --name server --network ak -e AUTHENTIK_POSTGRESQL__HOST=db -e AUTHENTIK_POSTGRESQL__USER=ak -e AUTHENTIK_POSTGRESQL__NAME=ak \
             -e AUTHENTIK_POSTGRESQL__PASSWORD="$made_up" -e AUTHENTIK_SECRET_KEY="$made_up$made_up" -e AUTHENTIK_ERROR_REPORTING__ENABLED=false \
             -e AUTHENTIK_DISABLE_UPDATE_CHECK=true -e APP_KEYS_THROWAWAY=yes -e OUTSIDE_READER_THROWAWAY=yes \
-            -v "$PWD/integrations/authentik/app-keys:/app-keys:ro" -v "$PWD/integrations/authentik/outside-reader:/outside-reader:ro" "$(image server)" server
+            -v "$PWD/integrations/authentik/app-keys:/app-keys:ro" -v "$PWD/integrations/authentik/outside-reader:/outside-reader:ro" \
+            -v "$PWD/integrations/authentik/signin-page:/signin-page:ro" "$(image server)" server
           for _ in $(seq 120); do docker exec server ak healthcheck >/dev/null 2>&1 && exit 0; sleep 5; done
           docker logs --tail 60 server; exit 1
       - name: Before the rule, a program with a name and an app password passes authentik's gateway

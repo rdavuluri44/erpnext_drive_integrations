@@ -367,8 +367,8 @@ calls in `custom_hr/API.md`, "Phone sign-up".
    this flow's challenge. It records the key on the person, signed, and removes their previous phone key.
 5. The app signs in with the new key, by itself on every Android version (the only way on Android 9 to 13), or a
    computer signs in through the phone. Every sign-in checks that the key is the recorded one, that its certificate
-   still meets today's settings and that Google has not revoked its chain since. No proxy takes a
-   password from a request header; app passwords have [a rule of their own](app-passwords.md) and are not deleted by this one. Exact steps for the app
+   still meets today's settings and that Google has not revoked its chain since. App passwords
+   have [a rule of their own](app-passwords.md) and are not deleted by this one. Exact steps for the app
    and the ERP's sign-up: `integrations/authentik/app-keys/CONTRACT.md`.
 
 **Decided, not built (P82):** see the "decided" rules below. A computer signs in by scanning a QR code with the phone;
@@ -434,7 +434,7 @@ sign-ins of 30 days, how many had no key, of how many people, how many are signe
 1. The person chooses "sign in". The page starts the passkey by itself and the browser shows its QR code. Scan, confirm, done.
 2. Closed or too late: "Not signed in." and "Show QR", as often as needed, also after a long break.
 3. "Use email instead" leads to the page with the name, then the passkey, as before.
-4. The phone app keeps its own way and notices nothing. An outside reader's browser goes to the page with the name once they signed in there.
+4. The phone app keeps its own way and notices nothing. An outside reader's browser asks for the laptop's own passkey at once, once they signed in there.
 
 | Rule | Who decided, why |
 | --- | --- |
@@ -458,7 +458,8 @@ approves, and what they may read, is the business system's own part. Its guide: 
    *external*, named by its mail address only; nobody, also not the person, can give it a name. An address that already has an ordinary account is refused (`taken`).
 2. The person opens the link from the mail on their own laptop and makes a passkey there: Windows Hello, or Apple Passwords or Chrome on a Mac. No password. The link works once, for at most 7 days, and an older one dies with a newer one.
    A mail program that only fetches the page does not use it up; opening it in a browser does.
-3. From the first to the last day they sign in on the ordinary sign-in page with their mail address and that passkey, in a browser. After 8 hours they sign in again; nothing renews a session by itself.
+3. From the first to the last day they sign in with that passkey, in a browser, without typing their mail address: the business system marks the browser at the first sign-in, and the sign-in page then asks for the laptop's own passkey at once.
+   On our own computers they scan the QR of the sign-in page like everybody. "Use email instead" stays. After 8 hours they sign in again; nothing renews a session by itself.
 4. The end comes by itself: the sign-in service refuses by its own clock, also while the business system is down. When the period is stopped or over, the account is off and its passkey, links, sessions and tokens are gone.
    **On our own computers** (P415), when the request says so, the passkey lies in the person's phone: the sign-in page leads on to the business system's `/outside-office`, which proves the computer and checks the
    code from the mail, and only then is a link made for that place. The two passkeys never count at each other's place ([outside access](outside-access.md)).
@@ -471,6 +472,8 @@ approves, and what they may read, is the business system's own part. Its guide: 
 | Rule | Who decided, when, why |
 |:--|:--|
 | A browser and a passkey of the person's own laptop, for outside readers only, only in their period. It changes "the browser is off for everybody" and "Windows Hello is not accepted" for them alone. | Owner, 28 December 2026: they cannot be asked to install our app and to make a key on their phone |
+| Nobody from outside types the mail address, except the first time on a computer of ours (there is no passkey yet) and in a laptop's browser that lost its cookies. Replaces "the page with the name" for them. | Owner, 1 January 2027: "they dont have to enter their email by hand" |
+| The passkey says whose it is; whether it counts is asked after it, as before: the one made for this person and this place, in the period. The two lists of kinds stay apart. | Design, 1 January 2027 |
 | Windows Hello stays refused for everybody else, when a key is made and at each sign-in. | Owner, 25 November 2026 (P79), unchanged |
 | Google Password Manager and Bitwarden are not on the outside readers' list: they carry a key to other devices, phones too. | Design, 28 December 2026: "nothing on a phone" |
 | The ERP only: no Drive, mail, chat, documents, no app password, no phone app. | Owner, 28 December 2026 |
@@ -484,13 +487,13 @@ approves, and what they may read, is the business system's own part. Its guide: 
 **Certain, or only what the device says?** Which kind of passkey it is, is only what the device says of itself: a program written for it can call itself Windows Hello. authentik asks for a certificate of the maker, takes a key without one too, and does
 not check it against the maker's. Certain is: the key was made with the one link sent to that mail address, only this key counts, and it opens only reading, only until the last day.
 
-**Known limit:** who types an outside reader's mail address on the sign-in page is led to an address of its own, so a stranger can see that this address is an outside reader's.
+**Known limit:** who types an outside reader's mail address on the sign-in page is led to an address of its own, so a stranger can see that this address is an outside reader's. Without a name nothing is said before a passkey was proven.
 
 **Code:** `integrations/authentik/outside-reader/` (settings with default and range, the calls, every code, the way back: its README); `portal/outside_signin.py` (`admit`, `invite`, `dismiss`, `state`, `tidy`; the check
 of the sign-in: `outside_not_known`, `outside_ended`, `outside_not_yet`, `outside_device`); `portal/browser_block.py` and `integrations/authentik/browser-block/` (setting `outside_readers`: both layers ask the period);
 `outside_access/readers.py` (the record). Tests: `tests/test_outside_reader_signin.py`, `tests/test_outside_signin.py`, `integrations/authentik/outside-reader/test_native.py`.
 
-**Setup checklist:** (1) the texts stand in `TEXTS`; (2) `outside_reader.py`: plan, apply, check; (3) the app-keys rule applied again: it knows both flows by name; (4) `outside_readers` into the browser block's profile, apply it again;
+**Setup checklist:** (1) the texts stand in `TEXTS`; (2) `outside_reader.py`: plan, apply, check; (3) `outside_readers` into the browser block's profile, apply it again; `outside_readers` into the profile of the sign-in page (`signin-page/`), apply it again; (4) the app-keys rule applied again: it knows both flows by name;
 (5) `check` of all three is empty; (6) the real try of the tool's README on the test site.
 
 ## 4. The rules
@@ -617,6 +620,7 @@ of the sign-in: `outside_not_known`, `outside_ended`, `outside_not_yet`, `outsid
 | `browser_block.passes`, `browser_block.apple_sign_ins` | 90 days | 1 to 730 days back; older ones are deleted | owner reads; nobody changes |
 | `thin_gate_addresses`, `desktop_gate_addresses` (the sign-in service's profile, `browser-block`) | none; both needed | the addresses of the two gates, never the same | operator |
 | `outside_readers` (the same profile) | none: nobody | the outside readers' group and every staff group, as in `outside-reader/` | operator |
+| `outside_readers` (the profile of `signin-page/`) | `""`: none | the `name` of `outside-reader/`'s profile; with it people from outside sign in without typing their mail address | operator |
 | `chat`, `ends_otherwise`, `exempt`, `apple_group` (the same profile) | none | where chat is told; applications without a logout address and how they end; accounts of no person that need a browser, each with why, never an administrator; the Apple group's name | operator |
 | `unformat_client` (cookie) | absent | `thin` (set by the business system on a thin client), `desktop` (set by ERP Desktop): chooses a text, decides nothing | the clients |
 | `desktop_gate_addresses` (the profile of `login-claim`) | none: the owner can then not switch it on from ERP Desktop | the address of the Windows clients' gate | operator |

@@ -87,6 +87,8 @@ class Link(signin.Row):
 
 
 class Authentik(signin.Authentik):
+    held, going = None, '/application/o/authorize/?client_id=erp'       # whose login this browser still holds, and where the sign-in goes back to
+
     def setUp(self):
         super().setUp()
         self.now, t = [int(time.time())], self.t
@@ -149,6 +151,10 @@ class Authentik(signin.Authentik):
             'authentik.stages.invitation.models': dict(Invitation=manager(t.Link), InvitationStage=manager(t.Linking)),
             'authentik.stages.redirect.models': dict(RedirectStage=manager(t.Lead)),
             'authentik.providers.oauth2.models': dict(ScopeMapping=manager(t.Mapping)),
+            'authentik.flows.views.executor': dict(SESSION_KEY_GET='get', SESSION_KEY_HISTORY='history', SESSION_KEY_PLAN='plan'),
+            'authentik.core.middleware': dict(SESSION_KEY_IMPERSONATE_USER='acts'),
+            'authentik.providers.oauth2.views.authorize': dict(SESSION_KEY_LAST_LOGIN_UID='last'),
+            'django.contrib.auth.models': dict(AnonymousUser=lambda: types.SimpleNamespace(is_authenticated=False, is_anonymous=True, pk=None)),
             'django.utils.timezone': dict(now=lambda: datetime.datetime.fromtimestamp(self.now[0], datetime.timezone.utc)),
         }
         added = {}
@@ -217,7 +223,8 @@ class Authentik(signin.Authentik):
         flow, t = self.t.Flow.get(slug=slug), self.t
         context = {} if context is None else context
         plan = types.SimpleNamespace(context=context)
-        http = self.http(address, path=f'/api/v3/flows/executor/{slug}/')
+        http = self.http(address, path=f'/api/v3/flows/executor/{slug}/', user=self.held)
+        http.session = {'get': {'next': self.going}}
         for step in t.Bound.filter(target=flow).order_by('order'):
             request = types.SimpleNamespace(user=context.get('pending_user'), http_request=http, context={'flow_plan': plan, **context}, obj=step)
             if not self.passes(step, request)[0]:
@@ -242,9 +249,13 @@ class Authentik(signin.Authentik):
                     return None, 'authentik: kind'
                 key = t.Device_.create(user=person, aaguid=new)
             elif stage in t.Use:
-                if key is None or key not in t.Device_ or key.user is not person or key.aaguid not in {k.aaguid for k in stage.webauthn_allowed_device_types}:
+                asked = person or (http.user if http.user is not None and http.user.pk else None)       # as authentik: nobody named, then who is signed in here, then anybody
+                self.asked = asked
+                if key is None or key not in t.Device_ or asked and key.user is not asked or key.aaguid not in {k.aaguid for k in stage.webauthn_allowed_device_types}:
                     return None, 'authentik: key'
-                context['auth_method_args'] = {'mfa_devices': [key]}
+                context['auth_method_args'] = {'mfa_devices': [key]} if person else {'mfa_devices': [key], 'device': key}
+                context['pending_user'] = key.user
+                http.user = self.held           # what follows the key is a request of its own
             elif stage in t.Login:
                 person = context['pending_user']
                 return types.SimpleNamespace(action='login', client_ip=address, user=person, created=datetime.datetime.fromtimestamp(self.now[0], datetime.timezone.utc),
@@ -347,6 +358,108 @@ class TheKey(Authentik):
         self.assertEqual(outside - hello, {p['aaguid'] for p in LISTS['providers'] if p['kind'] == 'apple-group'} | {'adce0002-35bc-c60a-648b-0b25f1f05503'},
                          'a Mac\'s own (Apple Passwords, Chrome on Mac); no program that carries the key to a phone, and not our app\'s key')
         self.assertEqual(set(tool.ALLOWED_AAGUIDS), outside)
+
+
+class WithoutAName(Authentik):
+    """Nobody types a mail address: the passkey says whose it is, and only the one made for this person and this place counts."""
+    def both(self):
+        """(the laptop's passkey, the phone's)"""
+        self.ready(ways=('laptop', 'office'))
+        self.assertEqual(self.ask('invite', ways=('office',)), (True, 'OUTSIDE_OK'))
+        self.assertIsNone(self.walk('outside-reader-passkey', link=self.t.Link[0].pk, new=GOOGLE, address=signin.THIN)[1])
+        return (next(d for d in self.t.Device_ if d.aaguid == kind) for kind in (HELLO, GOOGLE))
+
+    def page(self, key, address=signin.OUTSIDE):
+        """The page that asks for the passkey at once: what authentik keeps after the key, our rule behind it, then the own flow. None: the key stays the page's own matter."""
+        context = {'pending_user': key.user, 'auth_method_args': {'mfa_devices': [key], 'device': key}}
+        request = types.SimpleNamespace(user=key.user, http_request=self.http(address), context={'flow_plan': types.SimpleNamespace(context=context), **context}, obj=None)
+        if not self.evaluate(tool.expression(tool.checked(PROFILE), 'proven'), request)[0]:
+            return None
+        return self.walk('outside-reader-signin', address=address, context=context)         # no key at hand: it must not be asked for again
+
+    def test_in_a_marked_browser_the_laptops_passkey_is_enough(self):
+        laptop, _ = self.both()
+        context = {}
+        event, text = self.walk('outside-reader-signin', key=laptop, context=context)
+        self.assertIsNone(text)
+        self.assertEqual((event.user.username, event.context['http_request']['path']), (MEENA, '/api/v3/flows/executor/outside-reader-signin/'))
+        self.assertEqual(context['redirect'], self.going)
+        self.assertTrue(self.opens(event)[0])
+
+    def test_on_our_computer_the_phone_scanned_on_the_ordinary_page_is_enough(self):
+        _, phone = self.both()
+        for gate in (signin.THIN, signin.DESKTOP):
+            event, text = self.page(phone, gate)
+            self.assertIsNone(text)
+            self.assertEqual(event.user.username, MEENA, 'the one account, not the holder')
+            self.assertTrue(self.opens(event, address=gate)[0])
+
+    def test_each_passkey_counts_at_its_own_place_only(self):
+        laptop, phone = self.both()
+        self.assertEqual(self.page(phone), (None, 'outside_key'))
+        self.assertEqual(self.page(laptop, signin.THIN), (None, 'outside_key_phone'))
+        self.assertEqual(self.walk('outside-reader-signin', key=phone), (None, 'authentik: key'), 'not a kind of a laptop')
+        self.assertEqual(self.walk('outside-reader-signin', key=laptop, address=signin.THIN), (None, 'authentik: key'), 'not a kind of a phone')
+
+    def test_a_place_that_is_not_given_is_closed(self):
+        laptop, phone = self.both()
+        mark = self.mark()
+        for ways, key, place, text in ((['office'], laptop, signin.OUTSIDE, 'outside_only_office'), (['laptop'], phone, signin.THIN, 'outside_only_laptop')):
+            self.meena().attributes['unformat_outside'] = {**mark, 'ways': ways}
+            self.assertEqual(self.page(key, place), (None, text))
+            self.assertEqual(self.walk('outside-reader-signin', key=key, address=place), (None, text))
+
+    def test_everybody_elses_key_opens_nothing_in_the_own_flow(self):
+        self.both()
+        for kind in (HELLO, APPLE):
+            self.assertEqual(self.walk('outside-reader-signin', key=self.t.Device_.create(user=self.staff, aaguid=kind)), (None, 'outside_key'), kind)
+        self.assertEqual(self.walk('outside-reader-signin', key=self.t.Device_.create(user=self.staff, aaguid=APPLE), address=signin.THIN), (None, 'outside_key_phone'))
+        second = self.t.Device_.create(user=self.meena(), aaguid=APPLE)
+        self.assertEqual(self.walk('outside-reader-signin', key=second), (None, 'outside_key'), 'nor a second key of her own')
+        self.assertEqual(self.page(second), (None, 'outside_key'))
+
+    def test_the_page_keeps_the_staff_and_who_has_proven_nothing(self):
+        laptop, _ = self.both()
+        self.assertIsNone(self.page(self.t.Device_.create(user=self.staff, aaguid=GOOGLE)))
+        text = tool.expression(tool.checked(PROFILE), 'proven')
+        for context in ({}, {'pending_user': self.meena()}, {'pending_user': self.meena(), 'auth_method_args': {}},
+                        {'pending_user': self.staff, 'auth_method_args': {'mfa_devices': [laptop]}}, {'pending_user': self.meena(), 'auth_method_args': {'mfa_devices': [types.SimpleNamespace(pk=laptop.pk)]}}):
+            request = types.SimpleNamespace(user=None, http_request=self.http(), context={'flow_plan': types.SimpleNamespace(context=context)}, obj=None)
+            self.assertFalse(self.evaluate(text, request)[0], context)
+
+    def test_only_in_the_period(self):
+        laptop, phone = self.both()
+        self.now[0] += 14 * DAY
+        self.assertEqual(self.page(phone, signin.THIN), (None, 'outside_ended'))
+        self.assertEqual(self.walk('outside-reader-signin', key=laptop), (None, 'outside_ended'))
+
+    def test_a_login_that_is_still_held_does_not_narrow_the_question(self):
+        laptop, _ = self.both()
+        self.held, self.staff.is_authenticated = self.staff, True
+        self.assertEqual(self.walk('outside-reader-signin', key=self.t.Device_.create(user=self.staff, aaguid=HELLO)), (None, 'outside_key'))
+        self.assertNotIn('session', self.left, 'a key that does not count ends nobody\'s login')
+        event, text = self.walk('outside-reader-signin', key=laptop)
+        self.assertEqual((event.user.username, text, self.asked), (MEENA, None, None))
+        self.assertEqual(self.left.count('session'), 1, 'the right one ends it')
+        self.held = self.meena()
+        self.assertIsNone(self.walk('outside-reader-signin', key=laptop)[1])
+        self.assertEqual(self.left.count('session'), 1, 'her own goes on')
+
+    def test_it_goes_back_to_this_service_only(self):
+        laptop, _ = self.both()
+        for self.going in ('https://evil.example/', '//evil.example', '/\\evil.example', '/a b', '', None):
+            context = {}
+            self.assertIsNone(self.walk('outside-reader-signin', key=laptop, context=context)[1])
+            self.assertNotIn('redirect', context, self.going)
+
+    def test_typing_the_address_still_works(self):
+        laptop, phone = self.both()
+        self.assertIsNone(self.walk('ordinary', MEENA, laptop)[1])
+        self.assertIsNone(self.walk('ordinary', MEENA, phone, address=signin.THIN)[1])
+
+    def test_the_browser_looks_on_the_laptop_first(self):
+        self.both()
+        self.assertEqual(self.t.Use.get(name='outside-reader-use-passkey').webauthn_hints, ['client-device'])
 
 
 class TheLink(Authentik):

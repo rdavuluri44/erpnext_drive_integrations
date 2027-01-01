@@ -1183,6 +1183,123 @@
           "result": "posted; seen on 10.0.0 build 169; Excel LTSC 2021 refuses the file that the editor saved"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-autofilter-trims-spaces",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4041",
+      "kind": "issue",
+      "posted": "2026-12-24",
+      "summary": "Spreadsheet AutoFilter merges values that differ only by spaces at the start or end (it trims and ignores capitals), while the pivot table keeps them apart; we asked that both agree (our plugin lists such cells to clean until upstream fixes it)",
+      "p_items": [
+        "P275"
+      ],
+      "register": [],
+      "status": "answered",
+      "watch": true,
+      "last_seen": "2026-12-25T14:39:27Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-24",
+          "result": "posted; no existing report found"
+        },
+        {
+          "date": "2027-01-01",
+          "result": "maintainer, 25 December: Excel does the same, expected behaviour, so no change is to come; our Spaces tool stays"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-colwidth-silent-refusal",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4042",
+      "kind": "issue",
+      "posted": "2026-12-24",
+      "summary": "Spreadsheet: a column width change refused by sheet protection or by a co-editor's sheet lock gives no message (a protected range does); we asked for a message in both cases",
+      "p_items": [
+        "P275"
+      ],
+      "register": [],
+      "status": "answered",
+      "watch": true,
+      "last_seen": "2026-12-25T14:58:13Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-24",
+          "result": "posted; no existing report found"
+        },
+        {
+          "date": "2027-01-01",
+          "result": "maintainer, 25 December: co-editing case reproduced, their bug 86586; on a protected sheet the border can't be dragged, so that case could not be reproduced"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-heading-line-break",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4076",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "A line break in a table heading is lost when the workbook is opened (new in 10.0, in their converter); after a save Excel shows #REF! in formulas that name the column (not corrected by us)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T09:14:23Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169 and in Excel LTSC 2021; the same with our build; #1683 of 2023 is an earlier fault in the same place"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-total-formula-after-undo",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4077",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "A table's own total formula stays #REF! after an undo, and comes back into the cell when the total row is switched off and on (not corrected by us)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-24"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T11:00:28Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169 with one person alone; not opened in Excel; no existing report found"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-array-blank-after-undo",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4078",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "Undoing a delete across a filter leaves cells of an array formula blank on the page (not corrected by us)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-24"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T11:39:30Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169; the saved files had the right values in our tests"
+        }
+      ]
     }
   ]
 }
