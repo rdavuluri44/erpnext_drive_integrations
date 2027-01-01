@@ -7988,7 +7988,8 @@ the thin client's whole part. It has three pieces that talk through one interfac
    passes N to every running desk that asked for numbers. A PC with one desk, or a desk with its own stick: the desk
    listens beside `bluetoothd`.
 5. **The desk takes N** when it is strong enough, once: if its screen is on, it asks the ERP `heard`; if its screen is
-   dark, it waits for a touch of its mouse or keys (at most 3 s after it last heard N).
+   dark, it waits for a touch of its mouse or keys (at most 3 s after it last heard N), or for hearing N again once
+   the screen is lit.
 6. **The field opens** when the ERP says `show`: the page and the lock ask `phone-window` once a second and show the
    field for two characters with a bar for the seconds left.
 7. **The person types the two characters.** A bar shows. The sign-in page runs the sign-in service's
@@ -8031,7 +8032,7 @@ the thin client's whole part. It has three pieces that talk through one interfac
 | Many numbers at once: a desk takes a new number only while fewer than 4 `heard` questions run (`tcphone.ASKING_MOST`), fewer than 32 starts are kept (`STARTS_MOST`) and fewer than 20 new numbers came in the last 60 seconds (`NEW_PER_MINUTE`); the rest are dropped and not remembered. R is kept for 400 numbers at most (`REMEMBERED_MOST`; 20 a minute for 15 minutes is 300), the soonest to go first. The host passes 120 new numbers a minute at most to its desks (`FORWARD_NEW_PER_MINUTE`, six desks' 20). Fixed, no setting. No thread to be had: that start goes; any error while passing a number on closes the listener's socket (no line meanwhile) and it opens again after 5 seconds | P422, 1 January 2027 | anyone in range can send made-up numbers; each costs a thread, a signature and ERP calls. 4 and 20 are far above a busy office (one or two people start at a time) and keep what a flood can cost well under the ERP's 600 calls a minute for one PC; a real phone is heard again and taken once the flood stops |
 | Each number once; R remembered 15 minutes; N only in memory, never logged, never to a server | contract, "N" and "Logged" | N is what proves nearness |
 | What openssl signs stays in memory: a memfd (`/proc/self/fd/N`), else a file in `/run/thinclient`, never beside the key (`tcproof.sign`; openssl needs the message's size, so no pipe) | P422, 1 January 2027 | `typed`'s signed lines hold the window's secret, the two characters and F, and without a TPM the key lies beside the node's saved state |
-| A dark screen has not heard the phone; a touch within 3 s asks | contract, "When the PC's screen is dark" | nothing lights up by itself |
+| A dark screen has not heard the phone; a touch within 3 s asks, and so does hearing the number again once the screen is lit (looked at once a second at most, `tcphone.DARK_LOOK_EVERY`) | contract, "When the PC's screen is dark"; P422, 1 January 2027 | nothing lights up by itself; a person who wakes the screen and starts a moment later is still heard |
 | The host listens only while no desk has borrowed the controller, and resets it before a desk borrows it | P281's reset kept | a desk gets the controller clean |
 | `typed` carries the newest start's secret; the answer's `number_hash` says which start matched, and N comes with the note | contract, "Several starts at one PC" | two people near one PC |
 | No key after the 15 seconds; a `typed` on its way is still answered | contract, "The code" | the last moment costs nobody |

@@ -1304,7 +1304,8 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   meanwhile) and it opens again after 5 seconds.
 - **A dark screen has not heard the phone** (every monitor off, sway's outputs): it keeps the number and asks nothing.
   A touch of its mouse or keys (swayidle's resume, `thinclient-profile-ctl seat active`) while the number was heard at
-  most 3 s ago asks the ERP then.
+  most 3 s ago asks the ERP then; so does hearing the number again once the screen is lit (the screen looked at once
+  a second at most).
 - **The calls** (`thinclient-profile-ctl`, root; `tcphone.Asker`): `offered` (GET, unsigned), `heard` (signed
   `tc-heard-v1`: the site, machine key, node name, R, `out` or `locked`), `typed` (signed `tc-typed-v1`: the site,
   machine key, node name, the newest start's secret, the characters, the browser's F; what openssl signs stays in

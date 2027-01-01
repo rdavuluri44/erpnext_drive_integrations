@@ -438,6 +438,24 @@ class DeskSide(unittest.TestCase):
         phone.woken()
         self.assertEqual(len(self.asker.of('heard')), 1)
 
+    def test_a_number_kept_for_a_dark_screen_is_asked_when_heard_again_on_a_lit_screen(self):
+        phone = self.make(dark=True)
+        looks = []
+        phone.dark = lambda: (looks.append(self.clock.now), self.world['dark'])[1]
+        phone.number(N1, -50)
+        self.clock.now += 0.5
+        phone.number(N1, -50)                               # heard again within a second: the screen is not asked
+        self.assertEqual(len(looks), 1)
+        self.clock.now += tcphone.DARK_HEARD_SECONDS + 1     # lit by something else than a touch here, or touched
+        self.world['dark'] = False                           # more than 3 s after the number was last heard
+        phone.woken()
+        self.assertEqual(self.asker.of('heard'), [])
+        phone.number(N1, -50)                               # heard again, the screen lit: asked now
+        self.assertEqual(self.asker.of('heard'), [('heard', R1, 'out')])
+        self.assertTrue(phone.window()['show'])
+        phone.number(N1, -50)                               # open: not asked again
+        self.assertEqual(len(self.asker.of('heard')), 1)
+
     def test_a_number_kept_for_a_dark_screen_goes(self):
         phone = self.make(dark=True)
         phone.number(N1, -50)

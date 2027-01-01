@@ -39,7 +39,8 @@ What the desk does with a number (Phone; in thinclient-profile-ctl, root):
   never sent to a server: only R goes to the ERP;
 - screen dark (every monitor off, sway's outputs): the desk has not "heard" the phone. It keeps N and asks nothing; a
   touch of its mouse or keys (swayidle's resume: thinclient-profile-ctl "seat active", then woken()) while the number
-  was last heard at most DARK_HEARD_SECONDS ago asks the ERP then;
+  was last heard at most DARK_HEARD_SECONDS ago asks the ERP then, and so does hearing it again once the screen is lit
+  (looked at DARK_LOOK_EVERY seconds at most);
 - otherwise `heard` (R, the device, out or locked, signed with this start's session key: tcproof.heard_text), sent
   again once when no answer came (the ERP gives the same secret). show: true opens the field for the seconds left.
 - The ERP busy (not_available or limited, PASSING; contract draft 6, change 10: "ask again; it never ends a sign-in"):
@@ -140,6 +141,7 @@ CODE_SECONDS = 15                   # the code's time (the owner's, 1 January 20
 LATE_SECONDS = 1                    # a `typed` that left in time may arrive this much later
 DARK_HEARD_SECONDS = 3              # a dark screen touched: it asks only when it heard the number this recently
 DARK_KEEP_SECONDS = 45              # a number kept for a dark screen is forgotten after this without hearing it
+DARK_LOOK_EVERY = 1                 # a kept number heard again: the screen is looked at again at most this often
 REMEMBER_SECONDS = 900              # once per number: R is remembered this long (the contract's 15 minutes)
 OFFERED_EVERY = 600                 # `offered` again every 10 minutes while the sign-in page or the lock stands
 OFFERED_FRESH = 900                 # a kept answer older than 15 minutes counts as none
@@ -838,10 +840,10 @@ class Asker(tcsupport.Asker):
 class Start:
     """One phone's start as this desk knows it. state: 'dark' (heard, screen off, not asked), 'asking', 'open' (the
     field shows for it), 'signin' (its code was typed here)."""
-    __slots__ = ('n', 'r', 'heard_at', 'state', 'secret', 'ends_at', 'opened_at', 'place', 'typed')
+    __slots__ = ('n', 'r', 'heard_at', 'state', 'secret', 'ends_at', 'opened_at', 'place', 'typed', 'looked_at')
 
     def __init__(self, n, r, heard_at):
-        self.n, self.r, self.heard_at = n, r, heard_at
+        self.n, self.r, self.heard_at, self.looked_at = n, r, heard_at, heard_at
         self.state, self.secret, self.ends_at, self.opened_at, self.place, self.typed = 'dark', '', 0.0, 0.0, '', False
 
 
@@ -1032,20 +1034,31 @@ class Phone:
             if self.remembered.get(r, 0) > now:
                 return
             start = self.starts.get(r)
-            if start is not None:
+            again = start is not None
+            if again:
                 start.heard_at = now
-                return
-            place = self.place()
-            if not self._allowed(place, way) or not self._room(now):
-                return
-            start = self.starts[r] = Start(n, r, now)
-            start.place = place
+                # kept for a dark screen: asked once the screen is lit (looked at once a second at most)
+                if start.state != 'dark' or now - start.looked_at < DARK_LOOK_EVERY:
+                    return
+                start.looked_at = now
+            else:
+                place = self.place()
+                if not self._allowed(place, way) or not self._room(now):
+                    return
+                start = self.starts[r] = Start(n, r, now)
+                start.place = place
         if self.dark():
-            self.log('a phone nearby while the screen is dark: waiting for a touch')
+            if not again:
+                self.log('a phone nearby while the screen is dark: waiting for a touch')
             return
         with self.lock:
-            if start.state != 'dark':
+            if start.state != 'dark' or self.starts.get(r) is not start:
                 return
+            if again:
+                place = self.place()
+                if not self._allowed(place, way) or self._asking() >= ASKING_MOST:
+                    return                  # it stays dark for now
+                start.place = place
             start.state = 'asking'
         self._ask_heard(start)
 
