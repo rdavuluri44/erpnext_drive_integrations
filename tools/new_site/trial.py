@@ -142,6 +142,8 @@ def main():
     check('our app installs before the wizard', done.returncode == 0, (done.stdout + done.stderr)[-3000:])
     if failed:
         return
+    import pay_levels
+    pay_levels.as_it_stands('after the install', check, in_the_site)
     now = look()
     check('the formats of India are set although no language is chosen', now['number_format'] == '#,##,###.##' and not now['language'],
           (now['number_format'], now['language']))
@@ -243,6 +245,9 @@ def over_the_web(stamp):
     first = Browser(FIRST, password)   # the step before signed this account out
     records.look_at(first, FIRST, check, in_the_site, Browser)
 
+    print('Yearly pay and bank details, asked for by an HR Exec, a manager and an employee')
+    pay_levels.tried(check, in_the_site, Browser)
+
     print('Many people sign in at the same moment')
     import tickets
     tickets.at_once(first, check, in_the_site, Browser)
@@ -285,17 +290,19 @@ def over_the_web(stamp):
         check(f'a company in {country}', answer.status_code == 200, (answer.status_code, answer.text[-1500:]))
 
     records.ticked_before(check, in_the_site)
+    pay_levels.put_rights(check, in_the_site)
     import old_rows
     old_rows.put(check, in_the_site)
     KNOWN.update(row['name'] for row in look()['errors'])   # of the work over the web until here
     print('Two more migrates')
     for turn in ('second', 'third'):
-        frappe_command('--site', SITE, 'migrate', '--skip-search-index')
+        done = frappe_command('--site', SITE, 'migrate', '--skip-search-index')
         now = look()
         settings_are_well(f'after the {turn} migrate', now, stamp)
         nothing_only_logged(f'after the {turn} migrate', now, old_rows.LOGGED if turn == 'second' else ())
         check(f'after the {turn} migrate: the same administrator', now['holders'] == [FIRST] == now['admins'], (now['holders'], now['admins']))
         records.gone_after(check, in_the_site)
+        pay_levels.after_migrate(f'after the {turn} migrate', check, in_the_site, done.stdout)
         if turn == 'second':
             old_rows.seen(check, in_the_site)
     print('The error log of the site:')

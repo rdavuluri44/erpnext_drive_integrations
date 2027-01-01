@@ -135,6 +135,40 @@ def make_salary_slip_from_timesheet(source_name, target_doc=None):
     return original(source_name, target_doc)
 
 
+def _pay_first(employee):
+    if not (may_see(employee, frappe.session.user) or personal_window.live(frappe.session.user, 'pay')):
+        frappe.throw('Only the person or the HR Head may see this pay.', frappe.PermissionError)
+
+
+@frappe.whitelist()
+def get_current_salary(employee, on_date):
+    """Frappe HR's call for the promotion form, with the pay rule first."""
+    _pay_first(employee)
+    from hrms.hr.doctype.employee_promotion.employee_promotion import get_current_salary as original
+    return original(employee, on_date)
+
+
+def _promotion(promotion):
+    promotion = frappe.parse_json(promotion)
+    _pay_first(promotion.get('employee') if isinstance(promotion, dict) else None)
+    return promotion
+
+
+@frappe.whitelist()
+def get_revised_salary_details(promotion):
+    """Frappe HR's sums on a promotion not saved yet, with the pay rule first."""
+    promotion = _promotion(promotion)
+    from hrms.hr.doctype.employee_promotion.employee_promotion import get_revised_salary_details as original
+    return original(promotion)
+
+
+@frappe.whitelist()
+def calculate_revised_base(promotion):
+    promotion = _promotion(promotion)
+    from hrms.hr.doctype.employee_promotion.employee_promotion import calculate_revised_base as original
+    return original(promotion)
+
+
 PROFILE = 'hrms.hr.page.employee_profile.employee_profile'
 
 
@@ -175,10 +209,30 @@ def get_profile(employee=None):
     return profile
 
 
+def _refuse_left_out(page, values, employee):
+    values = frappe.parse_json(values)
+    page.can_manage_employee(employee)   # first whether they may change this record at all
+    if not values or not isinstance(values, dict):
+        return   # Frappe HR's call says what is wrong
+    meta, readable = frappe.get_meta('Employee'), frappe.get_doc('Employee', employee).get_permlevel_access('read')
+    masked = {df.fieldname for df in meta.get_masked_fields()}
+    fields = [df for df in map(meta.get_field, sorted(values)) if df]
+    left_out = [df.label or df.fieldname for df in fields if df.fieldname in masked or df.permlevel and df.permlevel not in readable]
+    if left_out:
+        frappe.throw(frappe._('You cannot change {0} here').format(', '.join(left_out)), frappe.PermissionError)
+
+
 @frappe.whitelist(methods=['POST'])
 def save_details(values, employee=None):
+    """Frappe HR's call. A person corrects their own personal details (personal_data.OwnRecord); a value it would leave out without
+    a word, because whoever sends it may not read the field, is refused in its own words, and nothing is saved."""
     page = _profile_page()
-    answer = page.save_details(values, employee)
+    before, frappe.flags.own_details = frappe.flags.get('own_details'), True
+    try:
+        _refuse_left_out(page, values, employee or page.get_user_employee())
+        answer = page.save_details(values, employee)
+    finally:
+        frappe.flags.own_details = before
     if isinstance(answer, dict) and 'private' in answer:
         answer['private'] = strip_bank(answer['private'], employee or page.get_user_employee())
     return answer

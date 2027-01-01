@@ -399,6 +399,50 @@ class TheWayBack(OwnerSite):
         self.assertEqual(site.effective(), before)
         self.assertEqual({row['field_name'] for row in site.rows['Property Setter'].values()} & set(personal_rules.EMPLOYEE_PERSONAL_FIELDS), set())
 
+    def test_nobody_else_keeps_a_right_on_the_pay_level(self):
+        """Yearly pay and bank details: the HR Head, the owner's role and the window for pay, whatever was there before."""
+        site, window_role = Rights(), window.ROLES['pay']
+        for role in (HEAD, personal_rules.OWNER_ROLE, window_role, EXEC, 'Employee', 'A role of a later version'):
+            site.add('Custom DocPerm', parent='Employee', role=role, permlevel=personal_rules.PAY_LEVEL, if_owner=0, read=1, write=1)
+        for role, level in ((EXEC, 0), ('Employee', 0), (EXEC, personal_rules.PERSONAL_LEVEL)):
+            site.add('Custom DocPerm', parent='Employee', role=role, permlevel=level, if_owner=0, read=1)
+        site.add('Custom DocPerm', parent='Task', role='Employee', permlevel=1, if_owner=0, read=1)
+        with mock.patch.multiple(fake, get_all=site.get_all, delete_doc=site.delete_doc, create=True):
+            personal_data._pay_level_closed()
+        left = site.effective()['Employee']
+        self.assertEqual({role for role, level, _ in left if level == personal_rules.PAY_LEVEL}, {HEAD, personal_rules.OWNER_ROLE, window_role})
+        self.assertEqual(len(left), 6)
+        self.assertEqual(len(site.effective()['Task']), 1)
+
+    def test_before_a_migrate_the_pay_level_stands_and_frappe_hrs_own_step_is_noted(self):
+        import types
+        step, done, steps = personal_data.OUR_OWN_STEP, [], []
+        lines = ['hrms.patches.v16_0.another', step, step + ' #01-01-2027', step + '_more']
+
+        def note(values):
+            return types.SimpleNamespace(insert=lambda ignore_permissions: done.append(values))
+
+        def exists(doctype, filters=None):
+            return doctype == 'DocType' or any(row['patch'] == filters['patch'] for row in done)
+        handler = types.ModuleType('frappe.modules.patch_handler')
+        handler.get_patches_from_app = lambda app: {'hrms': lines}[app]
+        installed = ['frappe', 'erpnext']
+        with mock.patch.dict(sys.modules, {'frappe.modules': types.ModuleType('frappe.modules'), 'frappe.modules.patch_handler': handler}), \
+                mock.patch.multiple(fake, get_installed_apps=lambda: installed, get_doc=note, clear_cache=lambda **k: None, create=True), \
+                mock.patch.object(fake.db, 'exists', exists), \
+                mock.patch.object(personal_data, '_levels', lambda *a: steps.append(a)), \
+                mock.patch.object(personal_data, '_pay_level_closed', lambda: steps.append('closed')):
+            personal_data.pay_level_first()
+            self.assertEqual((steps, done), ([], []), 'nothing to do without Frappe HR')
+            installed.append('hrms')
+            personal_data.pay_level_first()
+            personal_data.pay_level_first()
+        self.assertEqual(steps, [('Employee', {'ctc': personal_rules.PAY_LEVEL}), 'closed'] * 2)
+        self.assertEqual(done, [{'doctype': 'Patch Log', 'patch': line} for line in lines[1:3]], 'the whole line, each once')
+        from erpnext_drive_integrations.custom_hr import personal_hooks
+        for when in (personal_hooks.before_migrate, personal_hooks.after_install):
+            self.assertEqual(when, 'erpnext_drive_integrations.custom_hr.personal_data.pay_level_first')
+
     def test_not_while_a_window_is_open(self):
         with self.on_server(), mock.patch.object(ownership, 'read', lambda: {'open': {'C': {'user': A}}}):
             self.assertEqual(self.code(personal_data.way_back), 'window_open_already')

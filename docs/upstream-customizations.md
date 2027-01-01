@@ -1202,7 +1202,7 @@ versions' source was compared, not that it was tried on a site.
   - `frappe/desk/doctype/event/event.py`, `get_events`: its own SQL for the calendar. Closed by the door.
   - `insights/permissions.py`, `_build_docshare_query`: Insights' own rules. Closed by the door, and by the hooks for `*`, which are asked beside them.
   - `frappe/flow/api/api.py`, and in Insights `api/list_filters.py`, `api/workbooks.py` and the dashboard: with whom something is shared. They give no right. Closed by the door.
-  - `hrms/hr/doctype/employee_onboarding/onboarding_activities.py` (new in Frappe HR 16.62.1), `unshare_with_former_assignee`: finds the read-only share of
+  - `hrms/hr/doctype/employee_onboarding/onboarding_activities.py` (since Frappe HR 16.61.0), `unshare_with_former_assignee`: finds the read-only share of
     somebody whose onboarding task went to another person, to delete it. It shows nothing. No part of Frappe HR uses the file yet: it imports
     `employee_request`, which that version does not contain. Once it is used, `share_with_assignee` gives whoever gets a task a share of the onboarding record
     without asking for the right to share. For an outside reader that share opens nothing (the two functions above); for people of the company it would. A test
@@ -1590,6 +1590,15 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   itself (`database/query.py`, `check_filter_field_permission`): look at it again, our guide relies on it.
   **Upgrade: re-check** each of these, new modules for Insights' list (`personal_rules.OPEN_MODULES`, also for texts and reports: `OPEN_TEXT`, `OPEN_REPORTS`), new personal types and fields, and the tests of the SOP [personal data](sop/personal-data.md), "Checks on the test site".
   **Silent** if a wrapped function moves: old values or files show again.
+  **Checked against Frappe HR 16.62.1** (1 January 2027): yearly pay stays with the HR Head, and bank details stay at their level.
+  `personal_data.setup` makes sure of both after every migrate (`_pay_level_closed`): only the HR Head, Owner Records and the window for pay have rights
+  there. Frappe HR's own step for it (`hrms.patches.v16_0.restrict_employee_ctc`, since 16.62.0) never runs: `personal_data.pay_level_first`, before every
+  migrate and at our install, puts `ctc` on that level, takes other roles' rights there away and writes the step's line into the Patch Log as done. **Re-check**
+  that the step does nothing more than the level and the rights. `tools/new_site/pay_levels.py` watches the table of rights during the migrates, and signs in as an HR Exec, a manager and an employee and looks.
+  Frappe HR's page with the profile now keeps to the levels for the person too: a person sees their own record whole there (`OwnRecord`) and corrects their own
+  personal details (`pay_privacy.save_details`: while it runs, `OwnRecord.get_permlevel_access` adds the personal level for reading one's own record, never the
+  pay level). A value that page would leave out is refused in words. Relies on `save_details` asking `doc.get_permlevel_access("read")`, `can_manage_employee` and
+  `get_user_employee`. **Silent** if it asks another way: the corrected value is missing; `pay_levels.own_page` stops there.
   Since P403 also India Payroll (`TAX_PAPERS`, its rows of System Manager become Owner Records and the HR Head gets read, report, export and print; five fields on Employee), the roles of
   payment_integration_utils and razorpayx_integration (`PAYING`), and Frappe's `Access Log.page` on level 2 (`frappe.utils.print_format.report_to_pdf` keeps the whole report there). "New site"
   asks a real site with all our apps for every record type with such a field that an administrator reads, and stops at one nobody has looked at (`tools/new_site/records.py`, `REVIEWED`).
@@ -1635,6 +1644,8 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
       `remove_document`, `review_request`) drop the bank account and the bank change requests for anyone but the
       person, the HR Head and the admin; `get_bank_number` is refused for them. The page reads the bank fields with
       `frappe.db.get_value`, which no permission level stops;
+    - Frappe HR's promotion form (`hrms.hr.doctype.employee_promotion.employee_promotion`, since 16.62.0): `get_current_salary`,
+      `get_revised_salary_details` and `calculate_revised_base`;
     - `frappe.desk.notifications.get_open_count` for Employee: someone else's Employee record counts no pay records.
       The Employee dashboard itself is cached for everyone, so it is not changed.
   - DocShare, ToDo and Assignment Rule `validate`: no share or open assignment of a pay record to anyone but its
@@ -2569,7 +2580,9 @@ Made against: v3.50.3 (`d733108`).
   `deployment/erp/Dockerfile.addon`, in the layer before our app is copied (P306, 20 December 2026: it is rebuilt
   only when the core image or the patch script changes). No compiled bundle is copied.
 - **Upgrade:** **re-apply** on every Insights upgrade; it was rewritten once already for
-  3.15.1 to 3.50.3 (commit `edf508c`). Every line it changes must appear exactly
+  3.15.1 to 3.50.3 (commit `edf508c`). Checked against 3.52.2 (1 January 2027): the links of the sidebar moved to `components/nav_links.ts`, so
+  two of our lines follow others there; the session, the workbook route and the upgrade tour are as before. New there: on a phone a bar with
+  tabs (`MobileTabBar.vue`) stands in place of the sidebar, in a workbook too, because we keep the menu there. Every line it changes must appear exactly
   once upstream, or the build stops (since P91; before, a changed `vue` import line
   left `useRoute` undefined at runtime without a build error). Then open a
   workbook on test.

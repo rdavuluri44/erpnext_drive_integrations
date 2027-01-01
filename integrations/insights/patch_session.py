@@ -67,15 +67,15 @@ def patch_workbook_navigation(frontend):
         links = _replace_once(links, target, target + "\n\t\t\t\t\t\t" + active_binding)
         links = _replace_once(
             links,
-            "import { computed, ref } from 'vue'",
-            "import { computed, ref } from 'vue'\nimport { useRoute } from 'vue-router'",
+            "import { useStorage } from '@vueuse/core'",
+            "import { useStorage } from '@vueuse/core'\nimport { computed } from 'vue'\nimport { useRoute } from 'vue-router'",
         )
         links = _replace_once(
             links,
-            "const links = ref([",
+            "const links = useNavLinks()",
             "const route = useRoute()\n"
             "const isWorkbookRoute = computed(() => route.matched.some(record => record.name === 'Workbook'))\n\n"
-            "const links = ref([",
+            "const links = useNavLinks()",
         )
     router.write_text(routes)
     sidebar.write_text(links)

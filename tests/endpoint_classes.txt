@@ -104,9 +104,12 @@ custom_hr.owner_api.owner_recovery_pending
 custom_hr.owner_api.owner_recovery_stop
 custom_hr.owner_api.owner_recovery_vote
 custom_hr.owner_api.owner_state
+custom_hr.pay_privacy.calculate_revised_base
 custom_hr.pay_privacy.get_bank_number
+custom_hr.pay_privacy.get_current_salary
 custom_hr.pay_privacy.get_open_count
 custom_hr.pay_privacy.get_profile
+custom_hr.pay_privacy.get_revised_salary_details
 custom_hr.pay_privacy.make_salary_slip_from_timesheet
 custom_hr.pay_privacy.remove_document
 custom_hr.pay_privacy.request_document

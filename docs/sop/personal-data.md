@@ -110,7 +110,7 @@ Not covered by the tests in the repository; do them before the first release and
 10. An administrator opens Bank Account: no employee's. A person with Accounts User pays an employee as before.
 11. The reports Employee Birthday, Shift Attendance and Salary Register: refused for an administrator, shown to the HR Head. A stock and a project report run.
     An HR Exec changes "User ID" on an employee, and uses "Create User": both refused; the HR Head does both. An outside auditor gets the role Auditor from the owner.
-12. A person opens their own profile: birth date, address and pay details show.
+12. A person opens their own profile: birth date, address and pay details show. They correct their address there and load the page again: the new one shows.
 13. Print a payslip, an invoice and an offer letter with the standard formats and with the company's own; send one of each by mail.
     A format with `frappe.get_all('Bank Account', 'party,iban')` in it is refused.
 14. A workflow with a condition, an assignment rule and a notification about a business record still work.
