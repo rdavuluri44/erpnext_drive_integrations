@@ -60,7 +60,7 @@ class VerdictTests(unittest.TestCase):
         said = {}
         for _, trials, cases in faults.FAULTS.values():
             for script, part in trials:
-                said.setdefault((script, part), set()).update(cases)
+                said.setdefault((script, part), set()).update(faults.naming(cases, part))
         for trial, cases in said.items():
             cases.update(f'case {n}' for n in range(faults.CASES[trial] - len(cases)))
         said = {' '.join(trial): {'cases': dict.fromkeys(cases, 'ok'), 'end': 'all right'} for trial, cases in said.items()}
@@ -82,6 +82,21 @@ class VerdictTests(unittest.TestCase):
             self.assertEqual(judged(side, 'lock_trial.py sources', end=None)[1], ['lock_trial.py sources: the trial did not come to its end'])
         self.assertEqual(judged('ours', 'lock_trial.py sources', end='wrong: ' + faults.SERVER)[1], ['lock_trial.py sources: ' + faults.SERVER])
         self.assertEqual(len(faults.judged({'side': 'image', 'said': {'lock_trial.py sources': {'cases': {'a': 'ok'}, 'end': 'all right'}}})[1]), 1)
+
+    def test_an_entry_can_name_other_cases_in_each_part(self):
+        entry, cases = 'OFFICE-15', faults.FAULTS['OFFICE-15'][2]
+        self.assertEqual(sorted(cases), sorted(part for _, part in faults.FAULTS[entry][1]))
+
+        def found(side, answer, *parts):
+            said = {f'filter_trial.py {part}': {'cases': {**dict.fromkeys(cases[part], answer), **{f'case {n}': 'ok' for n in range(faults.CASES[faults.FILTER, part] - len(cases[part]))}},
+                                                'end': 'all right' if answer == 'ok' else 'wrong: x'} for part in parts}
+            return {'side': side, 'version': 'x', 'said': said}
+        known, bad = faults.judged(found('image', 'WRONG', 'clean'))
+        self.assertEqual((known[entry], bad), ([f'clean: {case} (WRONG)' for case in cases['clean']], []))
+        self.assertEqual(faults.judged(found('image', 'broke', 'clean'))[1], [])                         # the editor had stopped, so no filter window came
+        self.assertEqual(len(faults.judged(found('ours', 'broke', 'clean'))[1]), len(cases['clean']))
+        self.assertEqual(faults.verdict([found('ours', 'ok', 'view', 'clean')], 'ours', entry), ('gone', []))
+        self.assertEqual(faults.verdict([found('ours', 'ok', 'view')], 'ours', entry), ('not known', ['clean: not tried']))
 
     def test_a_trial_that_has_gone_blind_is_noticed(self):
         """The image we pin has every fault of the table. When its answers are all right, the trial no longer sees the fault, and a right answer with ours says nothing."""
@@ -369,7 +384,7 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(json.loads(said), [])
 
     def test_every_named_case_exists_in_its_trial(self):
-        for entry, script, part, cases in ((e, s, p, c) for e, (_, trials, c) in faults.FAULTS.items() for s, p in trials):
+        for entry, script, part, cases in ((e, s, p, faults.naming(c, p)) for e, (_, trials, c) in faults.FAULTS.items() for s, p in trials):
             path = ROOT / 'integrations/onlyoffice' / script
             if path.is_file():                                  # the trials of OFFICE-22 to 24 come with their own patches
                 words = {n.value for n in ast.walk(ast.parse(path.read_text(encoding='utf-8'))) if isinstance(n, ast.Constant)}
