@@ -288,7 +288,16 @@ def broken(minutes):
             cdp = p.context.new_cdp_session(p.page)
             p.page.on('console', lambda m: told(m.text[:400]) if m.text.startswith('TOLD') else None)
             p.context.on('serviceworker', lambda w: told('a worker came ' + w.url[-60:]))
-            cdp.on('Network.requestWillBeSent', lambda e: asks.__setitem__(e['requestId'], e['request']['url'].split('?')[0][-70:]))
+
+            def sent(e):
+                asks[e['requestId']] = e['request']['url'].split('?')[0][-70:]
+                if e.get('type') == 'Document':           # a page is opened or left: who asked for it
+                    calls, by = [], e['initiator'].get('stack')
+                    while by and len(calls) < 8:
+                        calls += [f"{c['functionName']} {c['url'].split('?')[0][-60:]}:{c['lineNumber']}:{c['columnNumber']}" for c in by['callFrames']]
+                        by = by.get('parent')
+                    told(f"document asked for, {e['request']['method']} {asks[e['requestId']]}, by {e['initiator']['type']} {e['initiator'].get('url', '')[-60:]} {calls[:8]}")
+            cdp.on('Network.requestWillBeSent', sent)
             cdp.on('Network.loadingFailed', lambda e: told(f"broken off {asks.get(e['requestId'])}: {e['errorText']}, cancelled {e.get('canceled')}, {e.get('blockedReason')}"))
             for name in ('frameRequestedNavigation', 'frameStartedNavigating', 'frameNavigated', 'frameStoppedLoading', 'frameDetached'):
                 cdp.on('Page.' + name, lambda e, name=name: told(f"{name} {json.dumps({k: str(x if k != 'frame' else x.get('url'))[:110] for k, x in e.items()})}"))
@@ -312,8 +321,21 @@ def broken(minutes):
                         missed[way] += what == MISSING
                         if what == MISSING or what != 'opened' or shown < 3:
                             shown += what == 'opened'
-                            print(('ok    ' if said['opened'] else 'WRONG '), ('spreadsheet', 'presentation')[kind], way, what, said['scripts'], len(said.get('did not load', [])), 'scripts broken off', said['errors'][:2],
-                                  ''.join('\n      ' + e for e in events[:140]), flush=True)
+                            later = ''
+                            if what != 'opened':           # what does the person see, and does the file come by itself?
+                                f = frame(p)
+                                try:
+                                    later = ' | on the screen: ' + repr(f.evaluate('()=>document.body.innerText')[:200])
+                                except Exception as problem:
+                                    later = ' | the screen could not be read: ' + str(problem)[:80]
+                                p.page.screenshot(path=str(v.OUT / f'broken-{sum(missed.values())}-{sum(tried.values())}.png'))
+                                p.rest(40)
+                                try:
+                                    later += f' | opened by itself within 40 more seconds: {bool(frame(p).evaluate(STARTED))}'
+                                except Exception as problem:
+                                    later += ' | not known whether it opened later: ' + str(problem)[:80]
+                            print(('ok    ' if said['opened'] else 'WRONG '), ('spreadsheet', 'presentation')[kind], way, what, said['scripts'], len(said.get('did not load', [])), 'scripts broken off', said['errors'][:2], later,
+                                  ''.join('\n      ' + e for e in events[:220]), flush=True)
                         p.rest(2)
             except Exception as problem:
                 print('could not be tried:', str(problem)[:300], flush=True)
