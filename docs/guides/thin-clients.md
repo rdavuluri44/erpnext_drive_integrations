@@ -7358,6 +7358,10 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   root only: 5 at most (a sixth drops the oldest), 7 days. Each belongs to the person who pressed, kept as
   HMAC-SHA-256 of the sign-in name in lower case with this PC's own key (never the name or the ticket, and no plain
   hash, which could be guessed from a list of names; contract version 6), and goes only with that person's ticket.
+- **Whose it is, asked once at the press** (contract version 7, section 3). `thinclient-faults` asks who is signed in
+  to Work at the press, beside the picture, and hands that answer on to the names, the owner binding and the sending;
+  it is not asked again while the log is read (which can take 15 seconds). If somebody else is signed in by the time
+  the picture is taken, nothing is kept and the Desk is told `failed`.
 - **This PC's key** (`tcreport.report_key`): 32 random bytes, made once on the PC and kept root only (0600 in a 0700
   folder) in its vault, `/run/thinclient-vault/error-reports/key`, which only this PC opens (sealed to its TPM, or bound
   to its hardware), so a copy of the stick does not carry it. The key is in no report, no log and no queue; the queue

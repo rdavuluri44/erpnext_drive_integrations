@@ -559,9 +559,21 @@ class Service:
             if known:                                     # the same press again: nothing new
                 conn.sendall(b'{"taken": true}\n' + json.dumps({'state': known[0]}).encode() + b'\n')
                 return
+            # who is signed in, asked once at the press, beside the picture, and handed on to the names, the owner
+            # binding and the sending: a sign-in while the log is read can't make the report another person's
+            asked = {}
+            asking = threading.Thread(target=lambda: asked.setdefault('work', self.reports.work()), daemon=True)
+            asking.start()
             taken = tcreport.capture()
             conn.sendall(b'{"taken": true}\n')
-            work = self.reports.work()
+            asking.join()
+            work = asked.get('work')
+            # contract version 7: somebody else signed in by the time the picture is taken: nothing is kept
+            if tcreport.who(self.reports.work(), self.reports.key) != tcreport.who(work, self.reports.key):
+                taken = None
+                log('a report was not kept: somebody else signed in meanwhile')
+                conn.sendall(b'{"state": "failed"}\n')
+                return
             # the names this PC knows (the person signed in, the Desk's): for cleaning only, never kept or sent
             names = tcreport.known_names(work, request['names'])
             if request.get('message'):
@@ -576,7 +588,7 @@ class Service:
                         self.font = False
                 picture = tcreport.covered_picture(taken, request, self.grey, self.font or None)
                 taken = None                              # the uncovered picture is not kept
-            state = self.reports.take(request, self.report_log(names), picture, self.last_fault())
+            state = self.reports.take(request, self.report_log(names), picture, self.last_fault(), work=work)
             names = None
             log(f'a report was pressed: {state}')
             conn.sendall(json.dumps({'state': state}).encode() + b'\n')

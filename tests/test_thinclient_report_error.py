@@ -716,6 +716,30 @@ class FaultsService(unittest.TestCase):
         self.assertNotIn(b'wifi-passphrase-42', kept)
         self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'waiting'}], 'the same press: nothing new')
 
+    def asked(self, *people):
+        """reports.work answering these in turn, then somebody else: who is asked, and how often."""
+        other = dict(WORK, user='someone-else@example.org', ticket='U' * 40)
+        answers, calls = list(people), []
+
+        def work():
+            calls.append(1)
+            return dict(answers.pop(0)) if answers else dict(other)
+        self.svc.reports.work = work
+        return calls
+
+    def test_who_is_asked_once_at_the_press(self):
+        calls = self.asked(WORK, WORK)          # at the press, and the same person when the picture is taken
+        self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'waiting'}])
+        self.assertEqual(len(calls), 2, 'not asked again while the log is read or the report kept')
+        kept = json.loads((self.dir / 'error-reports.json').read_text(encoding='utf-8'))
+        self.assertEqual(kept['queue'][0]['who'], tcreport.who(WORK, KEY), 'the person at the press, not a later one')
+
+    def test_somebody_else_in_by_the_picture_nothing_is_kept(self):
+        self.asked(WORK)
+        self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'failed'}])
+        self.assertEqual(self.svc.reports.waiting, 0)
+        self.assertEqual(list(self.dir.iterdir()), [], 'nothing written')
+
     def test_the_message_and_the_log_lose_the_names(self):
         self.press(desk(message='No leave for person@example.org', names=['Jane Example']))
         kept = (self.dir / 'error-reports.json').read_text(encoding='utf-8')

@@ -604,6 +604,8 @@ def who(work, key):
 
 # ---------- the reports ----------
 
+_ASK = object()     # take(): who is signed in was not given, ask now
+
 def _entry_ok(e):
     return (isinstance(e, dict) and isinstance(e.get('id'), str) and ID.match(e['id']) is not None
             and type(e.get('at')) in (int, float) and e.get('kind') in KINDS
@@ -668,14 +670,17 @@ class Reports:
         self.done[entry['id']] = (state, entry.get('case', ''), self.clock())
         self._keep()
 
-    def take(self, request, log_data, picture=None, fault=None):
+    def take(self, request, log_data, picture=None, fault=None, work=_ASK):
         """A press of "Report error" (`request` from from_desk), kept to go by itself. Its state: 'waiting'; the state
-        it has already (the same id again sends nothing new); or 'failed' (nobody signed in to Work)."""
+        it has already (the same id again sends nothing new); or 'failed' (nobody signed in to Work). `work`: who was
+        signed in at the press (asked once, then handed on, so a sign-in while the log is read can't make the report
+        another person's); asked here only when it is not given."""
         with self.lock:
             known = self.state(request['id'])
             if known:
                 return known[0]
-            work = self.work()
+            if work is _ASK:
+                work = self.work()
             person = who(work, self.key)
             if not person or not tcfaults.NAME.match(str(work.get('device') or '')):
                 return 'failed'
