@@ -8,7 +8,8 @@ itself (tclock.code_unlock), only after both characters were typed, in a cookie 
 that login at once at the sign-in service (its invalidation flow, also after an error or a time-out) and compares the
 person exactly as after a passkey (tclock.same_person). Its requests take the lock browser's way (no proxy, the hosts
 file, so the sign-in gate). Every doubt about who it is keeps it locked: the only unlock stays _unlock, only for the
-same person; when only the end of that login failed (tried twice), the same person is unlocked all the same. F, N and the note are in no address, no file, no command line and no log. "Show QR" (today's Unlock)
+same person; when only the end of that login failed (tried twice), the same person goes on all the same. The desk
+opens only once the ERP accepted "unlocked" (phone-result's told "accepted"); otherwise it stays locked. F, N and the note are in no address, no file, no command line and no log. "Show QR" (today's Unlock)
 stands for everybody. The service and its library are imported for
 real; the helper, the sign-in service, sway and Chromium are faked (test_thinclient_lock's fakes). Written with AI
 assistance (Claude).
@@ -59,7 +60,8 @@ class PhoneSystem(base.FakeSystem):
         self.ended = True
         self.me = None
         self.note_answer = 'not asked'
-        self.told = {}                  # phone-result's told and told_end, once "unlocked" was told
+        # phone-result's told and told_end after "unlocked" (the ERP accepted it, unless a test says otherwise)
+        self.told = {'state': 'none', 'told': 'accepted', 'told_end': 'unlocked'}
 
     def phone(self, verb, args=None, seconds=None):
         self.calls.append((verb, dict(args or {})))
@@ -308,64 +310,84 @@ class LockPhoneTest(unittest.TestCase):
         self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk')
         self.assertIsNone(tclock.locked_pid(self.state))
 
-    # ---------- "unlocked" must be accepted by the ERP (contract draft 6, change 10) ----------
+    # ---------- the desk opens only once the ERP accepted "unlocked" (contract draft 6, changes 15 and 16) ----------
 
-    def unlocked_by_code(self):
+    def typed_while(self, told):
         self.system.me = ME
+        self.system.told = told
         self.lock()
         self.open_field()
         self.type_code('K7')
-        self.assertFalse(self.locker.locked)
-        self.system.told = {'state': 'none', 'told': 'telling', 'told_end': 'unlocked'}
+        self.assertIn(('phone-end', {'end': 'unlocked'}), self.system.calls)
 
-    def test_the_erp_unreachable_for_30_seconds_locks_the_desk_again(self):
-        self.unlocked_by_code()
-        for _ in range(30):                              # the helper tells "unlocked" for 30 s; the ERP is busy
-            self.tick()
-            self.assertFalse(self.locker.locked)
-        self.system.told = {'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'}
-        self.tick()
-        self.assertTrue(self.locker.locked)              # the ordinary lock: the work behind it stays open
-        self.assertIn('lock: the ERP did not accept the code unlock; locked again', self.said)
-        self.assertIn('lock: locked (the code unlock was not accepted)', self.said)
-        self.assertEqual(self.system.ended, [])         # the session is not ended
-        self.assertIsNone(self.locker.phone_told_since)
+    def assert_not_signed_in(self):
+        self.assert_still_locked()
+        self.assertEqual(fragment(self.pages()[-1])['w'], ['Not signed in. Start again on your phone.'])
+        self.assertIn('lock: the ERP did not accept the code unlock; still locked', self.said)
+        self.assertIsNone(self.locker.phone_accept_since)
 
-    def test_an_ok_after_5_seconds_keeps_the_desk_open(self):
-        self.unlocked_by_code()
+    def test_accepted_after_5_seconds_opens_the_desk(self):
+        self.typed_while({'state': 'none', 'told': 'telling', 'told_end': 'unlocked'})
         for _ in range(5):
+            self.assert_still_locked()
+            self.assertEqual(fragment(self.pages()[-1])['y'], ['1'])     # the bar meanwhile
             self.tick()
         self.system.told = {'state': 'none', 'told': 'accepted', 'told_end': 'unlocked'}
-        for _ in range(60):
-            self.tick()
+        self.tick()
         self.assertFalse(self.locker.locked)
-        self.assertIsNone(self.locker.phone_told_since)
-        self.assertNotIn('lock: the ERP did not accept the code unlock; locked again', self.said)
+        self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk')
+        self.assertIn('lock: the ERP accepted the code unlock', self.said)
 
-    def test_no_word_from_the_helper_locks_the_desk_again(self):
-        self.unlocked_by_code()
-        self.system.told = {}                            # profile-ctl gives no answer
-        for _ in range(lockd.PHONE_TOLD_SECONDS - 1):
-            self.tick()
-        self.assertFalse(self.locker.locked)
-        for _ in range(2):
-            self.tick()
-        self.assertTrue(self.locker.locked)
+    def test_accepted_false_stays_locked(self):
+        # the helper's not_accepted: accepted false, or a refusal
+        self.typed_while({'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'})
+        self.assert_not_signed_in()
 
-    def test_the_helper_is_asked_at_most_once_a_second(self):
-        self.unlocked_by_code()
+    def test_not_available_for_30_seconds_stays_locked(self):
+        # the helper tells "unlocked" again once a second for 30 s, then says not_accepted
+        self.typed_while({'state': 'none', 'told': 'telling', 'told_end': 'unlocked'})
+        for _ in range(30):
+            self.tick()
+            self.assert_still_locked()
+        self.system.told = {'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'}
+        self.tick()
+        self.assert_not_signed_in()
+
+    def test_an_older_servers_answer_without_accepted_stays_locked(self):
+        # an ok answer without the field is not_accepted in the helper (DeskSide's test); no word at all here
+        self.typed_while({'state': 'none'})
+        for _ in range(lockd.PHONE_ACCEPT_SECONDS - 1):
+            self.tick()
+            self.assert_still_locked()
+        self.tick()
+        self.tick()
+        self.assert_not_signed_in()
+        self.assertGreater(lockd.PHONE_ACCEPT_SECONDS, 30)     # the helper's 30 s, and a little
+
+    def test_another_ends_word_never_opens_the_desk(self):
+        self.typed_while({'state': 'none', 'told': 'accepted', 'told_end': 'signed_in'})
+        for _ in range(lockd.PHONE_ACCEPT_SECONDS + 1):
+            self.tick()
+        self.assert_not_signed_in()
+
+    def test_the_helper_is_asked_at_most_once_a_second_meanwhile(self):
+        self.typed_while({'state': 'none', 'told': 'telling', 'told_end': 'unlocked'})
         asked = self.system.verbs().count('phone-result')
         for _ in range(6):
             self.tick(0.5)
         self.assertLessEqual(self.system.verbs().count('phone-result') - asked, 3)
 
-    def test_another_session_is_never_locked_for_it(self):
-        self.unlocked_by_code()
-        self.system.cur = {'user': 'asha@example.org', 'profile': 'work', 'session_id': 'a-new-one'}
-        self.system.told = {'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'}
-        self.tick()
-        self.assertFalse(self.locker.locked)
-        self.assertIsNone(self.locker.phone_told_since)
+    def test_no_code_path_opens_the_desk_before_accepted(self):
+        source = (base.RFS / 'usr/local/sbin/thinclient-lock').read_text(encoding='utf-8')
+        calls = [i for i in range(len(source)) if source.startswith('self._unlock()', i)]
+        self.assertEqual(len(calls), 2)                  # the passkey's _verify and the code's _phone_accept
+        verify = source[source.index('    def _verify('):]
+        accept = source[source.index('    def _phone_accept('):source.index('    def _phone_typed(')]
+        self.assertIn('self._unlock()', verify[:verify.index('\n    def ', 10)])
+        self.assertLess(accept.index("if told == 'accepted':"), accept.index('self._unlock()'))
+        finish = source[source.index('    def _phone_finish('):source.index('    def _note_account(')]
+        self.assertNotIn('self._unlock()', finish)
+        self.assertLess(finish.index("self._phone_end('unlocked')"), finish.index('self._phone_accept()'))
 
     def test_the_note_after_wait_comes_from_state(self):
         self.system.me = ME
@@ -501,7 +523,7 @@ class LockPhoneTest(unittest.TestCase):
                 self.assertIn(('phone-end', {'end': 'unlocked'}), self.system.calls)
                 line = [x for x in self.said if 'could not be ended' in x]
                 self.assertEqual(line, ['lock: the code sign-in could not be ended at the sign-in service (tried '
-                                        'twice); unlocked all the same, the jar is emptied'])
+                                        'twice); going on all the same, the jar is emptied'])
 
     def test_a_failed_end_never_helps_a_doubt_about_who(self):
         for me in ({'user': {'pk': 8, 'email': 'ravi@example.org'}}, dict(ME, original={'pk': 1})):

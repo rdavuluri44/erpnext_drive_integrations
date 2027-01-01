@@ -22,9 +22,11 @@ discussion that led to a decision is not repeated here.
   sign-in service keeps that login one minute at most, opening nothing.
 - **From contract draft 6:** the PC itself keeps quiet for 5 minutes after 3 windows within 5 minutes with nothing
   typed. Changes 7 and 10 (with the server's review): `end` is sent again once a second while the ERP gives no answer
-  or says `not_available`, for 30 seconds after it was first sent; an ok answer accepts it, another refusal stops it.
-  A code unlock whose `unlocked` the ERP did not accept in that time is locked again the ordinary way (the work
-  stays open), so the phone's "Not signed in" stays true.
+  or says `not_available`, for 30 seconds after it was first sent. Changes 15 and 16: the answer's `accepted` says
+  whether this PC's own end came in time; only `accepted: true` accepts it (an older server's answer without it does
+  not). The lock opens only after `unlocked` was accepted; otherwise it stays locked with "Not signed in. Start again
+  on your phone." (This replaces, the same day, locking the desk again after an unaccepted unlock.) The page only
+  reports.
 - **The page after an unclear last step:** it asks who is signed in in that browser before it says "Not signed in";
   nobody or not known, the page itself ends that half login with the sign-in service's invalidation flow (a GET in the
   same browser, as the lock does), then "Not signed in". No `cookies` permission (decided on review, 1 January 2027).

@@ -608,7 +608,8 @@ class DeskSide(unittest.TestCase):
 
     def test_not_available_three_times_then_ok_is_accepted(self):
         phone = self.signed_in_here()
-        slept = self.answers(phone, [{'result': 'not_available'}] * 3 + [{'result': 'ended', 'note': None}])
+        slept = self.answers(phone, [{'result': 'not_available'}] * 3
+                             + [{'result': 'ended', 'note': None, 'accepted': True}])
         phone.end('unlocked')
         self.assertEqual(self.ends('unlocked'), 4)
         self.assertEqual(slept, [tcphone.STATE_EVERY] * 3)
@@ -627,6 +628,30 @@ class DeskSide(unittest.TestCase):
             self.assertEqual(phone.result()['told'], 'not_accepted')
             self.assertIn('how the sign-in ended was never answered', self.logs)
         self.assertEqual(tcphone.END_SECONDS, 30)
+
+    def test_accepted_false_stops_and_is_not_accepted(self):
+        phone = self.signed_in_here()
+        self.answers(phone, [{'result': 'ended', 'note': None, 'accepted': False}, {'result': 'none'}])
+        phone.end('unlocked')
+        self.assertEqual(self.ends('unlocked'), 1)
+        self.assertEqual(phone.result()['told'], 'not_accepted')
+        self.assertIn('how the sign-in ended was answered: not accepted', self.logs)
+
+    def test_an_older_servers_ok_without_accepted_is_not_accepted(self):
+        phone = self.signed_in_here()
+        self.answers(phone, [{'result': 'ended', 'note': None}])
+        phone.end('unlocked')
+        self.assertEqual(self.ends('unlocked'), 1)          # answered: not asked again
+        self.assertEqual(phone.result()['told'], 'not_accepted')
+        self.assertIn('how the sign-in ended was answered: not accepted (no accepted in the answer)', self.logs)
+
+    def test_an_end_with_nothing_to_tell_never_takes_an_earlier_word(self):
+        phone = self.signed_in_here()
+        self.answers(phone, [{'result': 'ended', 'note': None, 'accepted': True}])
+        phone.end('unlocked')
+        self.assertEqual(phone.result()['told'], 'accepted')
+        self.assertEqual(phone.end('unlocked'), {})        # no sign-in runs any more: nothing is told
+        self.assertEqual(phone.result(), {'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'})
 
     def test_end_is_never_sent_more_than_end_tries(self):
         phone = self.signed_in_here()
@@ -715,6 +740,11 @@ class Answers(unittest.TestCase):
         self.assertEqual(tcphone.read_typed(*self.body({'ok': True, 'number_hash': R1, 'note': 'n' * 1001})),
                          {'result': 'none'})
         self.assertEqual(tcphone.read_state(*self.body({'ok': True, 'state': 'ended'})),
+                         {'result': 'ended', 'note': None})
+        for accepted in (True, False):                   # draft 6, changes 15 and 16
+            self.assertEqual(tcphone.read_state(*self.body({'ok': True, 'state': 'ended', 'accepted': accepted})),
+                             {'result': 'ended', 'note': None, 'accepted': accepted})
+        self.assertEqual(tcphone.read_state(*self.body({'ok': True, 'state': 'ended', 'accepted': 'yes'})),
                          {'result': 'ended', 'note': None})
         self.assertEqual(tcphone.read_state(500, b''), {'result': 'none'})
 

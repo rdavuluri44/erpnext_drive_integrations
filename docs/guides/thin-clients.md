@@ -7993,8 +7993,8 @@ the thin client's whole part. It has three pieces that talk through one interfac
    field for two characters with a bar for the seconds left.
 7. **The person types the two characters.** A bar shows. The sign-in page runs the sign-in service's
    `computer-signin` flow in its own browser; the lock runs `computer-unlock` itself. Then the Desk opens (the sign-in
-   page), or the Desk is back where it was (the lock). The page or the lock tells the helper how it ended, and the
-   helper tells the ERP until it answers.
+   page, which only reports how it ended), or, on the lock, once the ERP accepted `unlocked`, the Desk is back where
+   it was. The page or the lock tells the helper how it ended, and the helper tells the ERP, again while it is busy.
 8. **Show QR** starts exactly today's passkey step (Chromium's own dialog with the QR code, or today's unlock page on
    the lock), for everybody. Meanwhile no field opens on that desk.
 9. **Something went wrong.** A wrong code: "Wrong code. Start again on your phone." Anything else: "Not signed in.
@@ -8033,15 +8033,15 @@ the thin client's whole part. It has three pieces that talk through one interfac
 | `typed` carries the newest start's secret; the answer's `number_hash` says which start matched, and N comes with the note | contract, "Several starts at one PC" | two people near one PC |
 | No key after the 15 seconds; a `typed` on its way is still answered | contract, "The code" | the last moment costs nobody |
 | A desk that waits calls nothing but `offered`; `state` once a second only while a field is open or a sign-in runs | contract | no load on the ERP from idle PCs |
-| How it ended (`state` with `end`) is sent again once a second while the ERP gives no answer (none, an HTTP error, 429) or says `not_available`, until 30 seconds after it was first sent (`tcphone.END_SECONDS`; `END_TRIES` only an outer cap). An ok answer accepts it; another refusal (`not_proven`, `too_late`, ...) stops it at once, not accepted | contract draft 6, changes 7 and 10; the server's review, 1 January 2027 | one busy moment of the ERP must not sign an honest person out |
-| After a code unlock the ERP must accept `unlocked` within those 30 seconds (the lock asks the helper's `phone-result`, `told`, once a second); not accepted, or no word from the helper within 40 seconds (`PHONE_TOLD_SECONDS`), the desk locks again the ordinary way, with the work behind it open. Only the session that was unlocked is locked again | the server's review, 1 January 2027 | the phone's "Not signed in" then stays true |
+| How it ended (`state` with `end`) is sent again once a second while the ERP gives no answer (none, an HTTP error, 429) or says `not_available`, until 30 seconds after it was first sent (`tcphone.END_SECONDS`; `END_TRIES` only an outer cap). Accepted only with the answer's `accepted: true` (true only when this PC's own `unlocked` or `signed_in` came in time; a repeat gets the same answer); `accepted: false`, an ok answer without the field (an older server) or another refusal (`not_proven`, `too_late`, ...) stops it at once, not accepted | contract draft 6, changes 7, 10, 15 and 16; the server's review, 1 January 2027 | one busy moment of the ERP must not sign an honest person out |
+| The lock opens only after the ERP accepted `unlocked`: the flow ended signed in, the same person, the login ended (with the retry-then-go rule), `phone-end unlocked`, then the helper's `phone-result` `told` `accepted` (asked at once, then once a second, the bar shown), then `_unlock`. `not_accepted`, or no acceptance within 35 seconds (`PHONE_ACCEPT_SECONDS`: the helper's 30 and a little): still locked, "Not signed in. Start again on your phone." The page (`signed_in`) only reports; what it shows does not change | contract draft 6, changes 15 and 16, 1 January 2027 (replaces locking again after an unaccepted unlock, the same day) | the phone's "Not signed in" is then true, and the desk never stands open for a login the ERP refused |
 | After 3 windows within 5 minutes that closed with nothing typed anywhere, no window opens by itself for 5 minutes; fixed, not a setting. A code typed at another PC does not count | contract draft 6, change 6 (the PC counts); what counts as "nothing typed" is ours | somebody who keeps starting in a busy office |
 | The line "Initiate login on your phone" is plain text, not a button and not focusable, at all times but one: while the PC keeps quiet it is a real button with the same words (Tab and Enter reach it), and a press only ends the quiet (`phone-wake`). The same on the lock | contract draft 6 ("a press on 'Initiate login on your phone' ends the PC's quiet time"); review of 1 January 2027 | nobody thinks the line starts something on the phone |
 | The flow's GET only after both characters | contract, "F is fetched only when the two characters are there" | the GET replaces the running sign-in plan in that browser; Show QR would break |
 | N and the note only in a request's body, never an address, the history, a log or the console | contract, "Who brings what" | |
 | After a time-out or an unreadable answer to the page's last step, the page asks who is signed in in that browser: somebody, on to the Desk; nobody or not known, the page itself runs the sign-in service's end of a session (`default-invalidation-flow`, a GET in that browser with its cookies, as the lock ends its own login), then "Not signed in" and today's sign-in page anew. No `cookies` permission | server's review and review of 1 January 2027 | the page never says "Not signed in" while a login stands behind it, and no half login stays behind |
 | The lock runs `computer-unlock` itself, in a cookie jar in memory, asks "who am I", compares the person as after a passkey, and ends that login at once | contract draft 6, change 3 | the lock browser has no extension and its pipe cannot run a page's script |
-| Every doubt about **who** it is keeps the desk locked. When only the **end** of the lock's login fails (the invalidation call, or "who am I" still answering after it), it is tried once more, then the same person is unlocked all the same, with one log line | contract side, 1 January 2027 | the person is proven and the jar is emptied; the sign-in service keeps that login one minute at most and it opens nothing |
+| Every doubt about **who** it is keeps the desk locked. When only the **end** of the lock's login fails (the invalidation call, or "who am I" still answering after it), it is tried once more, then the same person goes on all the same (to the ERP's acceptance), with one log line | contract side, 1 January 2027 | the person is proven and the jar is emptied; the sign-in service keeps that login one minute at most and it opens nothing |
 | The 15 seconds are not a setting | owner, 1 January 2027 | |
 | "Sign-in: by the person's phone only" (2 December 2026) still holds | owner | the passkey stays on the phone |
 
@@ -8108,7 +8108,7 @@ with two sets of secrets. So there is one `Phone` a desk, and the lock is one mo
 | `consent-extension/phone-signin.js` | the card (line, the line's button while quiet, field, bar, Show QR), the `phone-offered` and `phone-window` asks, the flow, "who am I" and `endHere` after an unclear end, `setQuiet` and `wakeUp`, the texts at rest after a reload |
 | `consent-extension/background.js` | `phonePage`, `phoneFromPage`, `phoneWindow`, `phoneAnswer`: the relay to `thinclient-consent-host`, for our sign-in host's flow pages only |
 | `consent-extension/manifest.json` | the two scripts, top frame, at document start; the page's one after `bluetooth-main.js` |
-| `rootfs/usr/local/sbin/thinclient-lock` | `_phone_round`, `_phone_window`, `_phone_wake`, `_phone_told`, `_phone_qr`, `_phone_typed`, `_phone_run`, `_phone_note`, `_phone_finish`; `System.phone` (`thinclient-profile-ctl`'s socket) and `System.code_unlock` |
+| `rootfs/usr/local/sbin/thinclient-lock` | `_phone_round`, `_phone_window`, `_phone_wake`, `_phone_accept`, `_phone_qr`, `_phone_typed`, `_phone_run`, `_phone_note`, `_phone_finish`; `System.phone` (`thinclient-profile-ctl`'s socket) and `System.code_unlock` |
 | `rootfs/usr/local/lib/thinclient/tclock.py` | `PHONE_TEXTS`, `PHONE_ALPHABET`, `page_url`'s phone part, `code_chars`, `typed_in`, `woken_in`; `code_unlock`, `computer_unlock`, `end_signin` (`END_TRIES`), `flow_opener`, `UNLOCK_EXECUTOR`, `END_EXECUTOR`, the headers |
 | `rootfs/usr/share/thinclient/pages/lock.html` | the lock page's line (a button only with `q=1`), field, bar and texts |
 | `tcsettings.py` (`DEFAULTS['phone_signin']`, `LIMITS`, `RETIRED`, `files`), `thinclient.py` (`merged`, `leave_out_defaults`) | the settings and `/etc/thinclient/phone-signin.json` (group `phone_signin`: nothing restarts) |
@@ -8150,7 +8150,7 @@ Fixed, not settings: the 15 seconds; the page's wait for `offered` (3 s) and its
 second; a held passkey question let go only younger than 5 minutes (`HOLD_MOST_MS`); quiet after 3 windows in
 5 minutes, for 5 minutes (`tcphone.QUIET_*`); `end` again once a second for 30 seconds while the ERP is busy (`tcphone.END_SECONDS`); the
 lock's end of its login tried twice (`tclock.END_TRIES`); the lock's wait for the ERP's acceptance of `unlocked`,
-40 seconds at most (`PHONE_TOLD_SECONDS`).
+35 seconds at most (`PHONE_ACCEPT_SECONDS`).
 
 Tests: `tests/test_thinclient_phone_signin.py` (the helper), `tests/test_thinclient_phone_signin_page.py` (the
 page's scripts, in Node with a fake page), `tests/test_thinclient_phone_signin_lock.py` (the lock: `FlowTest`,

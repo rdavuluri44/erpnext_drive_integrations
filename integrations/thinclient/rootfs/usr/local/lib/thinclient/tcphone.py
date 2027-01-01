@@ -44,9 +44,11 @@ What the desk does with a number (Phone; in thinclient-profile-ctl, root):
 - How the sign-in ended (`state` with `end`) is sent again, once a second, while the ERP gives no answer (none, an
   HTTP error, 429) or says not_available (or limited), until END_SECONDS after it was first sent (contract draft 6,
   changes 7 and 10: one busy moment of the ERP must not sign an honest person out); END_TRIES is only an outer cap.
-  An ok answer accepts it; any other refusal (not_proven, too_late, ...) stops it at once, not accepted. The outcome
-  of the last end told is kept for phone-result (told: telling | accepted | not_accepted, told_end: the end), so the
-  lock can lock again when its "unlocked" was not accepted.
+  The ERP's answer says whether it accepted this PC's end (accepted, draft 6, changes 15 and 16: true only when this
+  PC's own unlocked or signed_in came in time; a repeat gets the same answer). accepted: false, or an ok answer
+  without the field (an older server), is not accepted; any refusal (not_proven, too_late, ...) stops it at once, not
+  accepted. The outcome of the last end told is kept for phone-result (told: telling | accepted | not_accepted,
+  told_end: the end): the lock opens only on accepted. The page only reports; what it shows does not depend on it.
 - Quiet (contract draft 6, change 6: kept by the PC itself, fixed, no setting): after QUIET_WINDOWS windows within
   QUIET_WITHIN seconds that closed with nothing typed anywhere (the time ran out, or the start ended or was refused
   without a code typed; a code typed at another PC does not count), no window opens by itself for QUIET_SECONDS: the
@@ -82,7 +84,7 @@ lock calls them itself). Every answer is an object:
                                    any refusal the field is over.
   phone-result {}               -> {state: "none" | "waiting" | "note" | "ended" | "failed"}, with note and number
                                    for "note"; and, once an end was told, told ("telling" | "accepted" |
-                                   "not_accepted") and told_end (the end), for the lock after its "unlocked".
+                                   "not_accepted") and told_end (the end): the lock opens only on "accepted".
   phone-end {end}               -> {}: how the browser's sign-in ended (signed_in, unlocked, other_way, failed); sent
                                    to the ERP with the last `state`, and N is forgotten.
   phone-qr {on}                 -> {}: today's QR passkey step runs (on: true) or is over (false), on the sign-in page
@@ -706,7 +708,9 @@ def read_typed(status, body):
 
 
 def read_state(status, body):
-    """{'result': 'waiting' | 'typed' | 'ended', note (or None)} | {'result': <code>} | {'result': 'none'}."""
+    """{'result': 'waiting' | 'typed' | 'ended', note (or None)[, accepted]} | {'result': <code>} | {'result': 'none'}.
+    accepted (draft 6, changes 15 and 16): only in the answer to a `state` with `end`, true only when this PC's own
+    end came in time; left out when the server does not give it (an older server)."""
     message = _message(status, body)
     if message is None:
         return {'result': NONE}
@@ -714,7 +718,10 @@ def read_state(status, body):
         return _refusal(message)
     if message.get('state') not in STATES:
         return {'result': NONE}
-    return {'result': message['state'], 'note': _note(message.get('note'))}
+    got = {'result': message['state'], 'note': _note(message.get('note'))}
+    if isinstance(message.get('accepted'), bool):
+        got['accepted'] = message['accepted']
+    return got
 
 
 # ---------- the questions ----------
@@ -1029,6 +1036,7 @@ class Phone:
                         matched.state, matched.typed = 'signin', True
                         self.signin = {'start': matched, 'note': got.get('note'), 'since': self.clock(),
                                        'failed': False, 'ended': False}
+                        self.told = None        # a new sign-in: no earlier end's word stands
                         self._poll_on()
                         self.log('the code was typed here: the sign-in runs')
                         if got['result'] == 'note':
@@ -1066,7 +1074,8 @@ class Phone:
             return {}
         with self.lock:
             si, self.signin = self.signin, None
-            if si is None:
+            if si is None:                  # nothing to tell: never an earlier end's word for this one
+                self.told = {'end': how, 'told': 'not_accepted'}
                 return {}
             secret = si['start'].secret
             self._forget(si['start'])
@@ -1083,24 +1092,29 @@ class Phone:
 
     def _tell_end(self, secret, how, told=None):
         """`state` with `end`, once a second at most, while the ERP gives no answer or says not_available (END_AGAIN),
-        until END_SECONDS after it was first sent (draft 6, changes 7 and 10); END_TRIES is only an outer cap. An ok
-        answer accepts the end; another refusal stops at once, not accepted. Returns whether it was accepted."""
+        until END_SECONDS after it was first sent (draft 6, changes 7 and 10); END_TRIES is only an outer cap. Accepted
+        only with the answer's accepted: true (changes 15 and 16); accepted: false, an ok answer without it (an older
+        server) or a refusal stops at once, not accepted. Returns whether it was accepted."""
         first = self.clock()
-        result = NONE
+        got = {'result': NONE}
         for attempt in range(END_TRIES):
             started = self.clock()
-            result = self.asker.state(secret, how).get('result')
-            if result not in END_AGAIN:
+            got = self.asker.state(secret, how)
+            if got.get('result') not in END_AGAIN:
                 break
             if attempt == END_TRIES - 1 or self.clock() - first >= END_SECONDS:
                 break
             self.sleep(max(0.0, STATE_EVERY - (self.clock() - started)))
-        accepted = result in STATES
+        result = got.get('result')
+        accepted = result in STATES and got.get('accepted') is True
         if told is not None:
             with self.lock:
                 told['told'] = 'accepted' if accepted else 'not_accepted'
         if result in END_AGAIN:
             self.log('how the sign-in ended was never answered')
+        elif result in STATES and not accepted:
+            self.log('how the sign-in ended was answered: not accepted'
+                     + ('' if got.get('accepted') is False else ' (no accepted in the answer)'))
         elif not accepted:
             self.log('how the sign-in ended was refused: ' + (result if result in CODES else 'an unknown answer'))
         return accepted
