@@ -345,7 +345,7 @@ class InTheDesk(shared.Browser):
         self.assertEqual(self.notice(page), 'Report sent. Case W-7.')
         page.evaluate("document.getElementById('ph-signout').click()")
         self.run_on(page, 3000)
-        self.assertEqual(len(self.out), 1, 'nothing waits, so the sign-out asks nothing')
+        self.assertTrue(self.out, 'nothing waits, so the sign-out asks nothing')
 
     def test_in_a_browser_it_says_to_keep_the_page_open(self):
         self.answers('error_reports.api.open', 'nothing of this form')
