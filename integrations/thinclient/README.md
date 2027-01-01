@@ -320,6 +320,9 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `lock.unlock_seconds` | `120` | 30 to 600: an unlock (the sign-in service's passkey page in the lock window) not finished within this goes back to the lock screen with "Unlock did not work. The screen is still locked." |
 | `lock.phone_unlock` | `false` | Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): unlock from the company phone app. Keep it off: the phone app and its server part do not exist yet, and its texts are not agreed (`tclock.TEXT_PENDING_OWNER`). |
 | `lock.stuck_restart_seconds` | `300` | 60 to 3600 (owner, 1 January 2027: "yes, restart it by itself and report why"): at a session's end, a kiosk that did not end even when killed is waited for this many seconds more, the screens covered; one that ends meanwhile ends the session as usual. Then a fault report (`screen_frozen`, code `kiosk_not_ended`, written and synced on TC_DATA) and the PC restarts. Left out of the signed file at its default. |
+| `phone_signin.sign_in` | `false` | P422 (owner, 1 January 2027): signing in on a computer with a two-character code from the company phone app. `true`: the sign-in page may show the field for the code, but only while the ERP's `offered` says `sign_in` too (asked by `thinclient-profile-ctl`, never the page; kept 15 minutes at most; no answer: today's page, no listening). `false`: nothing is asked and nothing listens. Read at every use: nothing restarts. Left out of the signed file at its default. |
+| `phone_signin.unlock` | `false` | P422: the same on the session lock; needs `phone_signin.sign_in` and the ERP's `unlock`. |
+| `phone_signin.minimum_signal` | `-75` | -90 to -50 dBm (P422; a guess until measured): a phone's number heard weaker than this is not taken at all. The ERP's `minimum_signal` wins where it gives one. |
 | `update.remind_hours` | `4` | 1 to 24 (P258, in the signed file): after **Later** on the notice "An update is ready. Restart to finish it.", the hours before it shows again. Read at every "Later": nothing restarts. Left out of the signed file at its default, so images built before P258 (and before P222) still take the file. |
 | `update.windows_job_idle_minutes` | `0` | 0 to 240. **Not read since 23 December 2026** (Windows jobs removed, guide, section 27); still accepted so signed settings that name it are not refused. |
 | `update.phone_approval` | `null` = off | Updates approved on an administrator's phone (owner's choice B, 25 December 2026; guide, section 30). `{"mode": "key-and-phone", "trusted_phones": <list>}`, where the list is the ERP's `desktop_updates` first list of phones for `thinclient`, exactly as it gives it (`v`, `product` `thinclient`, `channel` `stable` or `trial`, `serial`, 1 to 20 `phones`; no `prev`), or `{"mode": "off"}`. Any other value refuses the whole file. **One way:** the first applied file that switches it on is kept on TC_DATA (`update-approval.json`, beside the kept links); later files that leave it out, switch it off or carry another first list change nothing (a journal line says so), and later phones come only through the phone-approved chain. Left out of the signed file while off, so older images still take the file. |
@@ -1240,6 +1243,57 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   `/run/thinclient/desk-power.sock`, root only; messages `signed_in`, `switch-off` `ask`/`go`); the host powers the PC
   off after that desk has stopped, only while no other desk has someone signed in. `tc-info` also gives
   `"can":["lock","switch-off","keys-1225","support"]` ("support": Get help, 26 December 2026). The guide: "Lock and Switch off in the person's menu on the Desk".
+
+## Signing in with a code from the phone (P422, owner, 1 January 2027)
+
+The person taps "Sign in on a computer" in the company phone app and gives the finger; the phone sends a random
+8-byte number by Bluetooth LE (service data of the service number `7e070982-9b7f-415a-a6c6-ebe66a2a5956`); logged-out
+PCs and desks that hear it, and the person's own locked desk, open a small field; the person types the two characters
+the phone shows at the PC they mean, and that PC's browser is signed in. The passkey stays on the phone, so "Sign-in:
+by the person's phone only" (2 December 2026) holds. This image carries the thin client's part A: hearing the number,
+the desks' messages, the dark-screen rule, the signed calls at the ERP and the settings above; the field on the page
+and on the lock are the page part's (tcphone's requests, below). Off by default: `phone_signin.sign_in` and the ERP's
+`offered` must both say on.
+
+- **Listening, several desks:** the host holds the PC's controller (P281) and, while no desk has borrowed it and a
+  running desk asked for numbers within 30 s (`{"phone": "listen"}` every 10 s from `thinclient-desk`), scans itself
+  (passive LE scan; the extended commands where the controller takes them, else the older ones) and reads the
+  advertising reports of both forms (`tcphone.HostScan`, `tcbt.Share.listen`). Each number goes to those desks as
+  `{"phone": {"n", "rssi"}}` (at most twice a second for one number). A listening host resets the controller before a
+  desk borrows it; while a desk has it, the host hears nothing. The support report's Bluetooth line says "listening for
+  phones", never a number.
+- **Listening, one desk or a desk with its own stick:** beside the PC's `bluetoothd`, through the kernel's Bluetooth
+  management socket (`tcphone.LocalListener`): an advertisement monitor keeps the adapter's passive scan on, and the
+  "device found" reports come to every management socket, Chromium's searches included. Chosen because the image has
+  no Python D-Bus library (a new package would go through "Choosing a tool"), and `bluetoothctl`'s text is not meant
+  for a program. Whether it and Chromium's own QR search work at the same moment is still to be tried on a PC.
+- **No working Bluetooth, no line:** `phone-offered` answers `listening` true only while listening really runs for
+  that desk: our own listener with its socket open, its monitor in and the adapter powered; or the host's word that it
+  scans (`{"phone": {"listening"}}` on every change and after each ask, `thinclient-desk` -> `phone-host`, kept 30 s).
+  No adapter, the adapter gone or switched off, or a host that cannot scan: false, and the page shows today's sign-in
+  with no line; when the radio comes back, so does the line. While one desk has borrowed the radio for a QR, the others
+  are false for that time.
+- **Each number once, in memory only:** R = SHA-256(N) is remembered 15 minutes; N is kept only while its start is
+  live. N is never logged, written to disk or sent to a server (only R goes to the ERP). Below the minimum signal a
+  number is not taken at all.
+- **A dark screen has not heard the phone** (every monitor off, sway's outputs): it keeps the number and asks nothing.
+  A touch of its mouse or keys (swayidle's resume, `thinclient-profile-ctl seat active`) while the number was heard at
+  most 3 s ago asks the ERP then.
+- **The calls** (`thinclient-profile-ctl`, root; `tcphone.Asker`): `offered` (GET, unsigned), `heard` (signed
+  `tc-heard-v1`: the site, machine key, node name, R, `out` or `locked`), `typed` (signed `tc-typed-v1`: the site,
+  machine key, node name, the newest start's secret, the characters, the browser's F) and `state` (the secret; `end`
+  once at the end), each over the private network, no cookie, the normal TLS check, 5 s at most (`offered` 3 s). A
+  lost answer to `heard` or `typed` is asked once more with the same fields. `state` once a second only while a field
+  is open or a sign-in runs; a desk that waits calls nothing but `offered` (when the sign-in page or the lock opens, and
+  every 10 minutes while it stands). The addresses and answers are marked in `tcphone.py` to be checked against the
+  ERP's code before the build.
+- **The page part's requests** (`thinclient-profile-ctl`; the consent helper passes them for our extension, the lock
+  asks itself): `phone-offered` {wait} -> {sign_in, unlock, listening} or {unknown, listening}; `phone-window` -> {show, seconds_left,
+  place}; `phone-typed` {characters, browser} -> {result: note, note, number} | {result: wait} | {result: code};
+  `phone-result` -> {state, note, number}; `phone-end` {end}. Root only, for `thinclient-desk`: `phone-listen`,
+  `phone-number`, `phone-host`.
+- The 15 seconds are not a setting (`tcphone.CODE_SECONDS`). `lock.phone_unlock` (Decision 2, 22 December 2026, the
+  two digits) is not read by this way; `phone_signin.unlock` is.
 
 ## The restart notice after an update (P258, owner, 15 December 2026)
 

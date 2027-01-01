@@ -7953,3 +7953,94 @@ height until the Web app is shown, as before 29 December 2026. All sites of the 
 dialog of one site takes the keyboard back from another site's window until it is closed.
 
 **Setup checklist.** Nothing to set.
+
+## Signing in with a code from the phone, the thin client's part A (P422; owner, 1 January 2027)
+
+The person taps "Sign in on a computer" in the company phone app and gives the finger. The phone sends a random
+8-byte number N by Bluetooth LE. The logged-out PCs and desks that hear it, and the person's own locked desk, open a
+small field; the person types the two characters the phone shows at the PC they mean, and that PC's browser is signed
+in. This section is the thin client's part A: hearing N, the desks' messages, the dark-screen rule, the signed calls at
+the ERP and the settings. The field on the sign-in page and on the lock is the page part's, built on the requests
+below.
+
+### Workflow
+
+1. **Setting up:** the image carries the way switched off. The administrator signs `phone_signin.sign_in: true` (and
+   `phone_signin.unlock: true` for the lock) into the settings file; the ERP's own switch (`offered`) must say on too.
+   Nothing restarts.
+2. **Before the sign-in page or the lock opens,** `thinclient-profile-ctl` asks the ERP `offered` and keeps the answer
+   (in memory, at most 15 minutes), again every 10 minutes while the page stands. No answer: today's page and no
+   listening.
+3. **The phone sends N.** A PC with several desks: the host listens while no desk has borrowed the controller and
+   passes N to every running desk that asked for numbers. A PC with one desk, or a desk with its own stick: the desk
+   listens beside `bluetoothd`.
+4. **The desk takes N** when it is strong enough, once: if its screen is on, it asks the ERP `heard`; if its screen is
+   dark, it waits for a touch of its mouse or keys (at most 3 s after it last heard N).
+5. **The field opens** when the ERP says `show`; the page asks `phone-window` for the seconds left.
+6. **The person types the two characters;** the page's part asks `phone-typed` with its browser's F; the desk sends
+   `typed` with the newest start's secret, and hands back the note and the matched start's N. The browser signs in at
+   the sign-in service (the page part), and tells `phone-end` how it ended.
+
+### Logic
+
+| Rule | Who, when | Why |
+|---|---|---|
+| The way shows only while our switch and the ERP's `offered` both say on; no answer means today's page | contract draft 5, owner's base of 1 January 2027 | no new image or setting to switch it on or off; never a page that changes under the person |
+| Below the minimum signal a number is not taken | contract, "N" | only who is near the phone counts |
+| Each number once; R remembered 15 minutes; N only in memory, never logged, never to a server | contract, "N" and "Logged" | N is what proves nearness |
+| A dark screen has not heard the phone; a touch within 3 s asks | contract, "When the PC's screen is dark" | nothing lights up by itself, and no 15 seconds start on a PC nobody looks at |
+| The host listens only while no desk has borrowed the controller, and resets it before a desk borrows it | P281's reset kept; contract, "The Bluetooth is only listened to, never lent, for this way" | a desk gets the controller clean; while a desk has it the host cannot hear |
+| `typed` carries the newest start's secret; the answer's `number_hash` says which start matched | contract, "Several starts at one PC" | two people near one PC |
+| No key after the 15 seconds; a `typed` on its way is still answered | contract, "The code" | the last moment costs nobody |
+| No working Bluetooth, no line: `listening` is true only while listening really runs for that desk; a desk that lent the radio for a QR makes it false for the others for that time | P422, 1 January 2027 | a line nothing can answer is not shown |
+| A desk that waits calls nothing but `offered`; `state` once a second only while a field is open or a sign-in runs | contract | no load on the ERP from idle PCs |
+| The 15 seconds are not a setting | owner, 1 January 2027 | |
+| "Sign-in: by the person's phone only" (2 December 2026) still holds | owner | the passkey stays on the phone |
+
+### Code
+
+| Where | What |
+|---|---|
+| `rootfs/usr/local/lib/thinclient/tcphone.py` | the number in the air (`ad_number`, `hci_reports`, `mgmt_reports`), the host's scan (`scan_commands`, `HostScan`, `Forward`), the one-desk listener (`LocalListener`), the dark screen (`screen_dark`), the ERP's answers (`read_offered`, `read_heard`, `read_typed`, `read_state`), the calls (`Asker`), the desk's side (`Phone`) |
+| `rootfs/usr/local/lib/thinclient/tcproof.py` | `heard_text` (`tc-heard-v1`, six lines) and `typed_text` (`tc-typed-v1`, seven lines), signed with `sign_with_session_key` |
+| `rootfs/usr/local/lib/thinclient/tcbt.py` | `Share.listen`, `_listen_switch`, `_command`; the reset before a desk borrows a listening controller |
+| `rootfs/usr/local/sbin/thinclient-host` | `phone_number`, `phone_send`, `phone_round`; the desk's `{"phone": "listen"}` (`tchost.parse_agent_line`) |
+| `rootfs/usr/local/sbin/thinclient-desk` | `PhoneAsks`, `host_phone` |
+| `rootfs/usr/local/sbin/thinclient-profile-ctl` | `phone_place`, the `phone-*` requests, `seat active` -> `Phone.woken` |
+| `rootfs/usr/local/sbin/thinclient-consent-host` | `phone_answer`: the page part's five messages |
+| `tcsettings.py` (`DEFAULTS['phone_signin']`, `LIMITS`, `files`), `thinclient.py` (`leave_out_defaults`) | the settings and `/etc/thinclient/phone-signin.json` (group `phone_signin`: nothing restarts) |
+
+The ERP's calls (`POST .../erpnext_drive_integrations.private_network.phone_signin.<call>`, `offered` a GET):
+`offered` -> {sign_in, unlock, minimum_signal}; `heard` {machine_key, name, number_hash, place, signature} -> {show,
+secret, seconds_left}; `typed` {machine_key, name, secret, characters, browser, signature} -> {number_hash, note} or
+{number_hash, wait}; `state` {secret, end} -> {state, note}. Refusals: `bad_request`, `not_proven`, `wrong_code`,
+`too_late`, `not_yours`, `limited`, `not_available`. Marked in `tcphone.py` to be checked against the ERP's code
+before the build.
+
+The page part's requests (`thinclient-profile-ctl`): `phone-offered` {wait} -> {sign_in, unlock, listening} or
+{unknown: true, listening: false} (asked again every few seconds without `wait`, from memory, to follow the radio);
+`phone-window` -> {show, seconds_left, place}; `phone-typed` {characters, browser} -> {result: note, note, number} |
+{result: wait} | {result: <code>, or busy, or failed}; `phone-result` -> {state: none, waiting, note, ended, failed;
+note, number}; `phone-end` {end: signed_in, unlocked, other_way, failed}. Root only (`thinclient-desk`):
+`phone-listen` -> {listen}, `phone-number` {n, rssi}, `phone-host` {listening} (the host's
+`{"phone": {"listening"}}`, sent on every change and after each ask).
+
+Settings (in the signed file; who changes them: the company's administrator; left out of the file at their defaults):
+
+| Setting | Default | Range |
+|---|---|---|
+| `phone_signin.sign_in` | false | true or false |
+| `phone_signin.unlock` | false | true or false (needs `sign_in`) |
+| `phone_signin.minimum_signal` | -75 | -90 to -50 dBm (the ERP's `minimum_signal` wins where given) |
+
+Not checked yet: whether our listener and Chromium's own QR search work at the same moment on a one-desk PC; how
+strongly phones arrive across a room; which controllers take the extended scan commands.
+
+Tests: `tests/test_thinclient_phone_signin.py`.
+
+### Setup checklist
+
+- [ ] The ERP's `offered` answers on the test site.
+- [ ] `phone_signin.sign_in` signed into the test settings file; a thin client shows the field only with both on.
+- [ ] On a PC with desks: the support report's Bluetooth line says "listening for phones" while a desk is logged out.
+- [ ] A phone at the PC's desk; a phone in the next room (the minimum signal).
