@@ -76,8 +76,17 @@ def count(doc, method=None):
                 term.discount_date = get_discount_date(term, day)
         elif len(terms) == 1:
             term.due_date = of_the_vendor(day, 'Supplier', doc.supplier, doc.company, None, doc.get('payment_terms_template'))
-    dates = [getdate(term.due_date) for term in terms if term.get('due_date')]
+    _as_dates(doc)
+    dates = [term.due_date for term in terms if term.get('due_date')]
     doc.due_date = max(dates) if dates else of_the_vendor(day, 'Supplier', doc.supplier, doc.company, None, doc.get('payment_terms_template'))
+
+
+def _as_dates(doc):
+    """ERPNext compares the days of the instalments as they are: the latest, and two on the same day. What was sent in is text, what was worked out is a
+    date, and together the one breaks off and the other goes unseen."""
+    for term in doc.get('payment_schedule') or []:
+        if term.get('due_date'):
+            term.due_date = getdate(term.due_date)
 
 
 def _not_past_the_gate(doc):
@@ -111,6 +120,10 @@ class CountsFromArrival:
         # be due on the sum of its terms: 10 and 30 days make 40.
         if _counts(self) and not cint(self.get('due_date_agreed')):
             self.set_due_date()
+
+    def set_due_date(self):
+        _as_dates(self)
+        super().set_due_date()
 
     def validate_due_date(self):
         # Agreed otherwise and before the arrival (paid in advance): ERPNext's own rule, which counts from the vendor's date.

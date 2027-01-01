@@ -416,6 +416,22 @@ class TheBill(Base):
         self.refused('ERPNext', doc.validate_due_date)
         self.assertEqual(vendors, doc.bill_date)
 
+    def test_days_as_text_and_as_dates_are_compared(self):
+        class Erpnext(Row):
+            def set_payment_schedule(self):
+                self.payment_schedule = self.payment_schedule or [Row(due_date='2027-02-04'), Row(due_date=date(2027, 1, 15)), Row(due_date=None)]
+
+            def set_due_date(self):
+                self.due_date = max(term.due_date for term in self.payment_schedule if term.due_date)
+        kind = type('Invoice', (self.bill.CountsFromArrival, Erpnext), {})
+        came_without = kind(self.made(), payment_schedule=[], due_date=None)
+        came_without.set_payment_schedule()
+        self.assertEqual(date(2027, 2, 4), came_without.due_date)
+        one_typed = kind(self.made(), payment_schedule=[Row(due_date=date(2027, 1, 15)), Row(due_date='2027-02-04')])
+        one_typed.set_due_date()
+        self.assertEqual(date(2027, 2, 4), one_typed.due_date)
+        self.assertEqual([date(2027, 1, 15), date(2027, 2, 4)], [term.due_date for term in one_typed.payment_schedule])     # so that two on one day are seen
+
 
 class TheReport(Base):
     def setUp(self):

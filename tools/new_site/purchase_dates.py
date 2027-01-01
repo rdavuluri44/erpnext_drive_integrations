@@ -45,6 +45,24 @@ def anew(doc):
     return frappe.get_doc(doc.as_dict())
 
 
+def over_rest(**values):
+    """Frappe's own function behind POST /api/resource, with the text a program sends; only the web server is left out."""
+    from frappe.api.v1 import create_doc
+    kept, frappe.local.form_dict = frappe.local.form_dict, frappe._dict(data=frappe.as_json(values))
+    try:
+        return frappe.get_doc(values['doctype'], create_doc(values['doctype']).name)
+    finally:
+        frappe.local.form_dict = kept
+
+
+def from_the_form(doc):
+    """Frappe's own function behind the Save button."""
+    from frappe.desk.form.save import savedocs
+    savedocs(frappe.as_json(doc), 'Save')
+    frappe.clear_messages()
+    return frappe.get_doc(doc.doctype, doc.name)
+
+
 def step(name, *values):
     """A step that breaks off is said, and the next ones are tried all the same."""
     try:
@@ -197,6 +215,28 @@ def other_bills():
                               'items': [{'item_code': 'Gate repair', 'qty': 1, 'rate': 100}]})
     fine('a service', service.insert)
     check('... counts from the vendor\'s date as before', str(service.due_date) == str(ago(-18)) and not service.arrival_date, service.due_date)
+    # Every day that is sent in is text, and ERPNext works some of them out as dates.
+    mixed = make(doctype='Payment Terms Template', template_name='Gate mixed', terms=[
+        {'invoice_portion': 50, 'due_date_based_on': 'Day(s) after invoice date', 'credit_days': 10},
+        {'invoice_portion': 50, 'due_date_based_on': 'Day(s) after the end of the invoice month', 'credit_days': 15}]).name
+    sent = fine('a service with two kinds of terms, over REST without instalments', lambda: over_rest(
+        doctype='Purchase Invoice', supplier='Gate Mill', company=company, bill_no='V-10', bill_date=str(ago(12)), payment_terms_template=mixed,
+        items=[{'item_code': 'Gate repair', 'qty': 1, 'rate': 100}]))
+    month_end = frappe.utils.add_days(frappe.utils.get_last_day(ago(12)), 15)
+    check('... is due with the last one', sent and str(sent.due_date) == str(max(ago(2), month_end)), sent and sent.due_date)
+    bill.reload()
+    bill.payment_schedule[1].update({'payment_term': None, 'due_date_based_on': None, 'credit_days': 0, 'due_date': ago(-25)})
+    typed = fine('a bill with one instalment typed by hand, saved in the form', lambda: from_the_form(bill))
+    check('... is due with the typed one', typed and str(typed.due_date) == str(ago(-25)), typed and [(row.due_date, row.due_date_based_on) for row in typed.payment_schedule])
+    bill.reload()
+    bill.payment_schedule[1].due_date = bill.payment_schedule[0].due_date
+    stopped('two instalments on one day, one typed', 'duplicate due dates', lambda: from_the_form(bill))
+    made = fine('the same kind of bill over REST, one instalment typed', lambda: over_rest(**{
+        **{field: value for field, value in frappe.parse_json(make_purchase_invoice(receipt(8, supplier='Gate Mill').insert().submit().name).as_json()).items() if value is not None},
+        'bill_no': 'V-11', 'bill_date': str(ago(12)), 'due_date': None, 'payment_schedule': [
+            {'due_date': str(ago(-2)), 'due_date_based_on': 'Day(s) after invoice date', 'credit_days': 10, 'invoice_portion': 50, 'payment_amount': 250, 'base_payment_amount': 250},
+            {'due_date': str(ago(-25)), 'invoice_portion': 50, 'payment_amount': 250, 'base_payment_amount': 250}]}))
+    check('... is due with the typed one too', made and str(made.due_date) == str(ago(-25)), made and made.due_date)
     straight = {'doctype': 'Purchase Invoice', 'supplier': 'Gate Cash', 'company': company, 'update_stock': 1, 'bill_no': 'V-5', 'bill_date': ago(2),
                 'items': [{'item_code': 'Gate bolt', 'qty': 1, 'rate': 5, 'warehouse': good}]}
     stopped('a bill that books goods into stock', 'Enter the material at the gate first.', lambda: make(**straight))
