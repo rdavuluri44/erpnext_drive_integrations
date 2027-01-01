@@ -38,6 +38,14 @@ What it watches (each a code or a number, never a line of our own log, a text, a
   part start, the code in its log. Its one-byte answer comes only once the report is in the queue on TC_DATA, written
   and synced, so the good mark deletes the note only then; one such report a start (the mark keeps it).
 
+"Report error" (P107; owner, 29 and 30 December 2026, "build" 1 January 2027; tcreport, docs/guides/thin-clients.md):
+the kiosk's helper (thinclient-consent-host, the kiosk user) hands over the Desk's `report` as {what: "report",
+report: {...}} on the same socket. This service takes the picture (none yet: tcreport.capture), answers one line
+{"taken": true}, covers the picture, collects the log (this start's lines of the thin client's own services, as the
+support report lists them, and the fault reports that wait), keeps the report with the Work session's person and
+answers a second line {"state"}. {what: "report_state", id} answers {"state", "case"}. The reports go by themselves,
+with the Work session's ticket, in their own thread (tcreport.Reports); nothing of them while Personal runs.
+
 Personal (Guest): only that it hung; nothing is noted while it runs, and what was noted is forgotten at its end
 (tcfaults.Faults.personal). thinclient-profile-ctl tells this service (root, on the same socket) before Personal's
 browser opens (waiting up to 1 second for this service's one-byte answer) and when it has ended; the 5-second
@@ -50,6 +58,8 @@ with this start's session key (tcproof) or, without one that counts, with the Wo
 Written with AI assistance (Claude).
 """
 import grp
+import importlib.machinery
+import importlib.util
 import json
 import os
 import pwd
@@ -64,6 +74,7 @@ import time
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
 import tcfaults  # noqa: E402
+import tcreport  # noqa: E402  P107: "Report error"
 import tcproof  # noqa: E402  this start's session key, the site, the node's name
 import tcupdate  # noqa: E402  the version written for the next start (its READY_FILE)
 import tcweb  # noqa: E402  thinclient-profile-ctl's socket
@@ -74,11 +85,13 @@ SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', os.path.join(RUN, 'faults.sock')
 PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', os.path.join(RUN, 'profile-ctl.sock'))
 SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock')
 HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', os.path.join(RUN, 'host', 'mode.json'))
+SUPPORT_REPORT = os.environ.get('THINCLIENT_SUPPORT_REPORT', '/usr/local/sbin/thinclient-support-report')
 DESK_URL = os.environ.get('THINCLIENT_DESK_URL_FILE', '/etc/thinclient/desk-url')
 WEB_RUN = os.environ.get('THINCLIENT_WEB_RUN', '/run/thinclient-web/session/run')   # the Web browser's runtime folder
 FOLDER = 'faults'
 QUEUE, MARK = 'reports.json', 'start.json'
 BOOT_ID = os.environ.get('THINCLIENT_BOOT_ID', '/proc/sys/kernel/random/boot_id')
+WORD_MOST = 16384         # one word on the socket at most (P107: a report with its labels and boxes)
 LINES_PER_SECOND = 50     # journal lines read in one second at most (a storm of lines is not a storm of work)
 STOPPING_SECONDS = 5      # how long one answer of "is the PC shutting down" is used
 KIOSK_USER = 'kiosk'
@@ -136,6 +149,40 @@ def profile(verb):
 def ticket():
     got = tcfaults.within(lambda: profile('work-ticket'), 10, {})
     return {'ticket': got['ticket'], 'device': got.get('device')} if got.get('ticket') else None
+
+
+def work():
+    """P107: the open Work session's ticket, device, person and session id, for "Report error"; None when none is open."""
+    got = tcfaults.within(lambda: profile('work-ticket'), 10, {})
+    if not isinstance(got, dict) or not got.get('ticket'):
+        return None
+    return {k: got.get(k) for k in ('ticket', 'device', 'user', 'session_id')}
+
+
+def journal_units():
+    """P107: the units whose lines go with a report: the support report's list (the thin client's own services, never
+    iwd's, which name the networks it sees), and this service."""
+    try:
+        loader = importlib.machinery.SourceFileLoader('thinclient_support_report', SUPPORT_REPORT)
+        spec = importlib.util.spec_from_loader('thinclient_support_report', loader)
+        module = importlib.util.module_from_spec(spec)
+        loader.exec_module(module)
+        units = list(module.UNITS)
+    except Exception:   # noqa: BLE001 without the list: this service's own lines only
+        units = []
+    return units + ['thinclient-faults']
+
+
+def journal_lines(units, most=tcreport.JOURNAL_LINES):
+    """P107: this start's last `most` lines of `units`, as `journalctl -o json` gives them ('' when it did not answer)."""
+    command = ['journalctl', '-b', '--no-pager', '-o', 'json', '-n', str(most),
+               '--output-fields=MESSAGE,SYSLOG_IDENTIFIER,_SYSTEMD_UNIT']
+    for unit in units:
+        command += ['-u', unit + '.service']
+    try:
+        return subprocess.run(command, capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return ''
 
 
 def mode_now(path=None):
@@ -243,6 +290,11 @@ class Service:
         self.counted = False
         self.cursor = None          # the journal's last line read (its cursor)
         self.second, self.lines = 0, 0
+        # P107: "Report error"
+        self.reports = tcreport.Reports(self.folder, self.version, origin, work)
+        self.grey = tcreport.Grey()
+        self.units = None           # the journal's units for a report (journal_units), read at the first report
+        self.font = None
 
     def _mode(self):
         return self.mode or 'none'
@@ -297,6 +349,7 @@ class Service:
             if mode == 'work':
                 self.faults.note('signed_in')
                 self.faults.soon()      # a ticket may be there now
+                self.reports.soon()     # P107: a report kept for this person may go now
         self.mode = mode
         if not known:
             for kind, part, version, at in self.later:
@@ -477,6 +530,57 @@ class Service:
             self.faults.note('page_crashed')
             self.faults.happened('page_crashed', 'browser')
 
+    # ---- "Report error" (P107)
+
+    def last_fault(self, within=120):
+        """The id of the newest automatic fault report of the last `within` seconds, or None."""
+        now = time.monotonic()
+        with self.faults.lock:
+            recent = [v for v in self.faults.last.values() if 0 <= now - v['mono'] <= within]
+        return max(recent, key=lambda v: v['mono'])['id'] if recent else None
+
+    def report_log(self):
+        if self.units is None:
+            self.units = journal_units()
+        with self.faults.lock:
+            waiting = list(self.faults.queue)
+        rows = tcreport.journal_rows(journal_lines(self.units)) + tcreport.fault_rows(waiting)
+        return tcreport.log_text(rows, self.grey)
+
+    def report(self, conn, msg):
+        """One press of "Report error" on its own connection (the kiosk's helper): the picture first, then the line
+        {"taken": true}; then it is covered, the log collected and the report kept: the line {"state"}."""
+        try:
+            request = tcreport.from_desk(msg.get('report'))
+            if request is None or self.faults.quiet:      # not a report, or Personal runs (nobody signed in to Work)
+                conn.sendall(b'{"taken": true}\n{"state": "failed"}\n')
+                return
+            known = self.reports.state(request['id'])
+            if known:                                     # the same press again: nothing new
+                conn.sendall(b'{"taken": true}\n' + json.dumps({'state': known[0]}).encode() + b'\n')
+                return
+            taken = tcreport.capture()
+            conn.sendall(b'{"taken": true}\n')
+            picture = None
+            if taken:
+                if self.font is None:
+                    try:
+                        import tcmark
+                        self.font = tcmark.Font.load()
+                    except Exception:   # noqa: BLE001 without a font the words are not drawn; the grey stays
+                        self.font = False
+                picture = tcreport.covered_picture(taken, request, self.grey, self.font or None)
+                taken = None                              # the uncovered picture is not kept
+            state = self.reports.take(request, self.report_log(), picture, self.last_fault())
+            log(f'a report was pressed: {state}')
+            conn.sendall(json.dumps({'state': state}).encode() + b'\n')
+        except OSError:
+            pass
+        except Exception as exc:   # noqa: BLE001 a fault of the reporting itself is never reported
+            log(f'a report was not taken ({exc.__class__.__name__})')
+        finally:
+            conn.close()
+
     def serve(self):
         try:
             os.unlink(SOCK)
@@ -502,12 +606,22 @@ class Service:
                         continue
                     conn.settimeout(2)
                     data = b''
-                    while b'\n' not in data and len(data) < 2048:
-                        chunk = conn.recv(2048)
+                    while b"\n" not in data and len(data) < WORD_MOST:
+                        chunk = conn.recv(4096)
                         if not chunk:
                             break
                         data += chunk
-                    msg = tcfaults.from_kiosk(json.loads(data.split(b'\n', 1)[0].decode('utf-8')), uid)
+                    raw = json.loads(data.split(b'\n', 1)[0].decode('utf-8'))
+                    if isinstance(raw, dict) and raw.get('what') == 'report':      # P107: on its own thread
+                        threading.Thread(target=self.report, args=(conn.dup(), raw), daemon=True).start()
+                        continue
+                    if isinstance(raw, dict) and raw.get('what') == 'report_state':
+                        rid = raw.get('id')
+                        got = self.reports.state(rid) if isinstance(rid, str) and tcreport.ID.match(rid) else None
+                        state, case = got or ('failed', '')
+                        conn.sendall(json.dumps({'state': state, 'case': case}).encode() + b'\n')
+                        continue
+                    msg = tcfaults.from_kiosk(raw, uid)
                     if msg:
                         if self.kiosk(msg, pid, uid) is True:
                             conn.sendall(b'1')      # a root word taken (Personal's browser opens; the note may go)
@@ -594,7 +708,7 @@ class Service:
 
     def run(self):
         self.begin()
-        for target in (self.journal, self.serve, self.clicks, self.faults.run):
+        for target in (self.journal, self.serve, self.clicks, self.faults.run, self.reports.run):
             threading.Thread(target=target, daemon=True).start()
         log(f'running ({self.faults.waiting} reports waiting)')
         while True:

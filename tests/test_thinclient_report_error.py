@@ -1,0 +1,629 @@
+"""The thin client's "Report error", first step (P107; docs/guides/thin-clients.md, "Report error").
+
+tcreport (the Desk's message, the secrets, the grey rule's seam, the log, the cover, the queue and the ERP's answers),
+thinclient-faults (a press on its socket), thinclient-consent-host (what it passes on and tells the Desk) and the
+consent extension's files are imported or read for real; the clock, the network, the ticket and the journal are faked.
+The server side's grey.json and grey.py are not in the image yet: the seam is tested with a stand-in reader planted
+in a temporary folder. Taking a real picture is not built (no capture program in the image). Written with AI assistance
+(Claude)."""
+import base64
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import shutil
+import struct
+import sys
+import tempfile
+import threading
+import unittest
+import zlib
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+RFS = ROOT / 'integrations' / 'thinclient' / 'rootfs'
+LIB = RFS / 'usr/local/lib/thinclient'
+SBIN = RFS / 'usr/local/sbin'
+EXTENSION = RFS / 'usr/share/thinclient/consent-extension'
+sys.path.insert(0, str(LIB))
+
+import tcfaults  # noqa: E402
+import tcmark  # noqa: E402
+import tcreport  # noqa: E402
+
+RID = 'a' * 32
+NAME = 'tc-office-1'
+ORIGIN = 'https://erp.example.com'
+# Planted where a careless report would let them through: none may leave the PC.
+SECRETS = ('hunter2-password', 'tskey-auth-kAbCdEf123-XyZ', 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghij',
+           'wifi-passphrase-42')
+
+
+def load(name, path):
+    loader = importlib.machinery.SourceFileLoader(name, str(path))
+    spec = importlib.util.spec_from_loader(name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+class Clock:
+    def __init__(self, now=1_800_000_000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def desk(**fields):
+    msg = {'source': 'desk', 'type': 'report', 'id': RID, 'kind': 'page_not_open', 'page': 'hr.leave',
+           'code': 'PAGE_TIMEOUT', 'message': 'The page did not open.', 'all': False, 'boxes': [[10, 20, 30, 40]]}
+    msg.update(fields)
+    return msg
+
+
+def safe():
+    return tcreport.Grey(str(Path(tempfile.gettempdir()) / 'no-such-folder' / 'grey.json'))
+
+
+class FromDesk(unittest.TestCase):
+    def test_a_good_report_is_rebuilt_with_its_own_fields(self):
+        got = tcreport.from_desk(desk(extra='x'))
+        self.assertEqual(got, {'id': RID, 'kind': 'page_not_open', 'page': 'hr.leave', 'code': 'PAGE_TIMEOUT',
+                               'message': 'The page did not open.', 'all': False, 'boxes': [(10, 20, 40, 60)],
+                               'labels': [], 'message_box': None})
+
+    def test_no_report_without_an_id_or_a_known_kind(self):
+        for bad in (desk(id='A' * 32), desk(id='a' * 31), desk(id=None), desk(kind='crash'), desk(kind=None), [], None):
+            self.assertIsNone(tcreport.from_desk(bad), bad)
+
+    def test_everything_is_grey_unless_all_is_exactly_false(self):
+        for value in (True, None, 0, 'false', []):
+            self.assertTrue(tcreport.from_desk(desk(all=value))['all'], value)
+        msg = desk()
+        del msg['all']
+        self.assertTrue(tcreport.from_desk(msg)['all'])
+
+    def test_more_than_32_boxes_or_one_of_another_form_covers_everything(self):
+        self.assertFalse(tcreport.from_desk(desk(boxes=[[0, 0, 1, 1]] * 32))['all'])
+        self.assertTrue(tcreport.from_desk(desk(boxes=[[0, 0, 1, 1]] * 33))['all'], 'more than 32: all, not refused')
+        for bad in ([[0, 0, 1]], [[0, 0, -1, 1]], [['0', 0, 1, 1]], [[0, 0, float('nan'), 1]], [[True, 0, 1, 1]],
+                    [[0, 0, 1, 1 << 21]], 'boxes'):
+            got = tcreport.from_desk(desk(boxes=bad))
+            self.assertTrue(got['all'], bad)
+            self.assertEqual(got['boxes'], [])
+
+    def test_boxes_are_rounded_outwards(self):
+        self.assertEqual(tcreport.from_desk(desk(boxes=[[10.5, 20.2, 3.1, 4.9]]))['boxes'], [(10, 20, 14, 26)])
+
+    def test_page_code_and_message(self):
+        got = tcreport.from_desk(desk(page='https://erp.example.com/app/x', code='lower', message='x ' * 400))
+        self.assertEqual(got['page'], 'unknown')
+        self.assertNotIn('code', got)
+        self.assertEqual(len(got['message']), tcreport.MESSAGE_MOST)
+        got = tcreport.from_desk(desk(message='Sign-in failed: password=hunter2-password'))
+        self.assertNotIn('hunter2-password', got['message'])
+        self.assertNotIn('message', tcreport.from_desk(desk(message='   ')))
+
+    def test_labels_and_the_message_box(self):
+        got = tcreport.from_desk(desk(labels=[{'text': 'Try again', 'box': [1, 2, 80, 30]},
+                                              {'text': '', 'box': [1, 2, 3, 4]}, {'text': 'x' * 41, 'box': [1, 2, 3, 4]},
+                                              {'text': 'Close', 'box': [1, 2, 3]}, 'Close'],
+                                      message_box=[5, 6, 300, 60]))
+        self.assertEqual(got['labels'], [('Try again', (1, 2, 81, 32))])
+        self.assertEqual(got['message_box'], (5, 6, 305, 66))
+        self.assertEqual(tcreport.from_desk(desk(labels=[{'text': 'A', 'box': [0, 0, 1, 1]}] * 33))['labels'], [],
+                         'more than 32 labels: none is drawn')
+        self.assertIsNone(tcreport.from_desk(desk(message_box=[1, 2]))['message_box'])
+
+
+class Secrets(unittest.TestCase):
+    def test_named_values_keys_and_tokens_are_removed(self):
+        for text in ('login failed password=hunter2-password for x', 'psk: wifi-passphrase-42',
+                     'Passphrase="wifi-passphrase-42"', 'Authorization: Bearer hunter2-password',
+                     'joined with tskey-auth-kAbCdEf123-XyZ', 'ticket=hunter2-password&x=1',
+                     'header ' + SECRETS[2], 'api_key: hunter2-password', 'session_key=hunter2-password',
+                     '-----BEGIN PRIVATE KEY-----hunter2-password-----END PRIVATE KEY-----',
+                     'key ' + 'ab12' * 16, 'key ' + 'Zm9vYmFyQmF6MTIzNDU2Nzg5MGFiY2RlZmdoaWprbG1u'):
+            cleaned = tcreport.scrub(text)
+            for secret in SECRETS:
+                self.assertNotIn(secret, cleaned, text)
+            self.assertIn('[removed]', cleaned, text)
+
+    def test_ordinary_lines_stay_as_they_are(self):
+        for text in ('thinclient-kiosk.service: Main process exited, code=exited, status=0/SUCCESS',
+                     'Started thinclient-wifi.service - Wi-Fi.', 'report a1b2c3 waits: page_hung, part desk',
+                     'read /usr/share/thinclient/consent-extension/background.js again'):
+            self.assertEqual(tcreport.scrub(text), text)
+
+
+class GreySeam(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_without_the_server_sides_file_the_safe_side(self):
+        grey = safe()
+        self.assertIsNone(grey.reader)
+        self.assertTrue(grey.private_page('hr.leave'))
+        self.assertTrue(grey.private_page('unknown'))
+        self.assertEqual(grey.sentence('Leave for Jane Example was refused.', None), tcreport.GREY_MARK)
+        self.assertEqual(grey.sentence('Leave for Jane Example was refused.', ['Jane Example']),
+                         'Leave for ' + tcreport.GREY_MARK + ' was refused.')
+        self.assertEqual(grey.sentence('Nothing private.', []), 'Nothing private.')
+        self.assertEqual(grey.log('desk: fault "Jane Example" in x password=hunter2-password'),
+                         'desk: fault ' + tcreport.GREY_MARK + ' in x password=[removed]')
+        self.assertFalse(grey.label('Try again'), 'no label is drawn without the list')
+
+    def test_a_reader_drops_in_beside_its_file(self):
+        (self.dir / 'grey.json').write_text(json.dumps({'labels': ['Try again', 'Close']}), encoding='utf-8')
+        (self.dir / 'grey.py').write_text(
+            'def sentence(text, private):\n    return "S:" + text\n'
+            'def log(text):\n    return "L:" + text\n'
+            'def private_page(code):\n    return code != "open.page"\n'
+            'def label(text):\n    return text in ("Try again", "Close")\n', encoding='utf-8')
+        grey = tcreport.Grey(str(self.dir / 'grey.json'))
+        self.assertIsNotNone(grey.reader)
+        self.assertFalse(grey.private_page('open.page'))
+        self.assertTrue(grey.private_page('hr.leave'))
+        self.assertEqual(grey.log('x token=hunter2-password'), 'L:x token=[removed]', 'our secrets go first, always')
+        self.assertEqual(grey.sentence('a', []), 'S:a')
+        self.assertTrue(grey.label('Try again'))
+        self.assertFalse(grey.label('try again'), 'exactly so')
+        self.assertFalse(grey.label('Delete'))
+
+    def test_a_broken_file_is_the_safe_side(self):
+        (self.dir / 'grey.json').write_text('{not json', encoding='utf-8')
+        self.assertIsNone(tcreport.Grey(str(self.dir / 'grey.json')).reader)
+        (self.dir / 'grey.json').write_text('{}', encoding='utf-8')
+        self.assertIsNone(tcreport.Grey(str(self.dir / 'grey.json')).reader, 'no grey.py beside it')
+        (self.dir / 'grey.py').write_text('def log(text):\n    return text\n', encoding='utf-8')
+        self.assertIsNone(tcreport.Grey(str(self.dir / 'grey.json')).reader, 'a reader without its four calls')
+        (self.dir / 'grey.py').write_text('raise RuntimeError("no")\n', encoding='utf-8')
+        self.assertIsNone(tcreport.Grey(str(self.dir / 'grey.json')).reader, 'a reader that fails')
+
+    def test_the_path_in_the_image(self):
+        self.assertEqual(tcreport.GREY_FILE, '/usr/local/lib/thinclient/grey/grey.json')
+
+
+CARRIED = LIB / 'grey'
+SERVER = ROOT / 'erpnext_drive_integrations' / 'error_reports'
+
+
+class CarriedGrey(unittest.TestCase):
+    """The server side's grey.json and grey.py, carried unchanged in the image's grey/ folder: every example of the file
+    gives its result on the thin client too, so the readers can't drift apart."""
+
+    def setUp(self):
+        self.grey = tcreport.Grey(str(CARRIED / 'grey.json'))
+        self.rules = json.loads((CARRIED / 'grey.json').read_text(encoding='utf-8'))
+
+    def test_the_copy_is_the_server_sides_unchanged(self):
+        if not (SERVER / 'grey.json').exists():
+            self.skipTest('the server side\'s files are not on this branch')
+        for name in ('grey.json', 'grey.py'):
+            self.assertEqual((CARRIED / name).read_bytes(), (SERVER / name).read_bytes(), name)
+
+    def test_the_reader_is_taken(self):
+        self.assertIsNotNone(self.grey.reader)
+
+    def test_every_example(self):
+        reader, e = self.grey.reader, self.rules['examples']
+        for x in e['sentence']:
+            self.assertEqual(reader.sentence(x['text'], x['private']), x['gives'], x)
+        for x in e['log']:
+            self.assertEqual(reader.log(x['text']), x['gives'], x)
+        for x in e['private_page']:
+            self.assertEqual(reader.private_page(x['page']), x['gives'], x)
+
+    def test_through_the_seam(self):
+        e = self.rules['examples']
+        for x in e['sentence']:
+            if tcreport.scrub(x['text']) == x['text']:
+                self.assertEqual(self.grey.sentence(x['text'], x['private']), x['gives'], x)
+        for x in e['log']:
+            if tcreport.scrub(x['text']) == x['text']:
+                self.assertEqual(self.grey.log(x['text']), x['gives'], x)
+        for x in e['private_page']:
+            self.assertEqual(self.grey.private_page(x['page']), x['gives'], x)
+        self.assertTrue(self.grey.label('Report error'))
+        self.assertTrue(self.grey.label('Try again'))
+        self.assertFalse(self.grey.label('try again'))
+        self.assertFalse(self.grey.label('Approve salary'))
+
+    def test_the_thin_clients_own_pages(self):
+        self.assertFalse(self.grey.private_page('thin.start'))
+        self.assertTrue(self.grey.private_page('thin.network'))
+        self.assertTrue(self.grey.private_page('hr.leave'), 'a page without an entry is covered whole')
+
+    def test_an_open_page_keeps_its_picture_but_the_boxes(self):
+        request = tcreport.from_desk(desk(page='thin.start', boxes=[[0, 0, 5, 5]]))
+        pixels = bytearray(b'\xff\x00\x00' * 100)
+        data = tcreport.covered_picture((10, 10, pixels), request, self.grey)
+        self.assertEqual(pixel(pixels, 10, 0, 0), tcreport.GREY)
+        self.assertEqual(pixel(pixels, 10, 9, 9), (255, 0, 0))
+        self.assertTrue(data.startswith(b'\x89PNG'))
+
+    def test_the_log_keeps_its_time_with_the_reader(self):
+        text = tcreport.log_text([(1_800_000_000.0, 'thinclient-wifi', 'mail to person@example.org refused')], self.grey)
+        self.assertTrue(text.startswith('2027-01-15 08:00:00 thinclient-wifi: mail to '), text)
+        self.assertNotIn('person@example.org', text)
+
+
+class Log(unittest.TestCase):
+    def test_lines_with_time_and_place_newest_last(self):
+        rows = [(1_800_000_060.0, 'thinclient-wifi', 'second'), (1_800_000_000.0, 'thinclient-kiosk', 'first')]
+        self.assertEqual(tcreport.log_text(rows, safe()),
+                         '2027-01-15 08:00:00 thinclient-kiosk: first\n2027-01-15 08:01:00 thinclient-wifi: second\n')
+
+    def test_the_older_lines_are_cut_at_the_limit(self):
+        rows = [(1_800_000_000.0 + n, 'unit', f'line {n:04d} ' + 'x' * 80) for n in range(100)]
+        text = tcreport.log_text(rows, safe(), most=2000)
+        self.assertLessEqual(len(text.encode('utf-8')), 2000)
+        self.assertIn('line 0099', text)
+        self.assertNotIn('line 0000', text)
+        self.assertEqual(tcreport.LOG_MOST, 256 * 1024)
+        self.assertEqual(tcreport.log_text([], safe()), '')
+
+    def test_no_secret_and_no_control_character_leaves(self):
+        rows = [(1_800_000_000.0, 'thinclient-wifi', 'joined: psk=wifi-passphrase-42\x1b[31m'),
+                (1_800_000_001.0, 'thinclient-tailnet', 'up with tskey-auth-kAbCdEf123-XyZ'),
+                (1_800_000_002.0, 'thinclient-kiosk', 'line one\nline two')]
+        text = tcreport.log_text(rows, safe())
+        for secret in SECRETS:
+            self.assertNotIn(secret, text)
+        self.assertNotIn('\x1b', text)
+        self.assertEqual(len(text.splitlines()), 3, 'one line stays one line')
+
+    def test_the_journal_and_the_fault_queue(self):
+        out = '\n'.join([
+            json.dumps({'__REALTIME_TIMESTAMP': '1800000000000000', 'MESSAGE': 'hello', 'SYSLOG_IDENTIFIER': 'x'}),
+            json.dumps({'__REALTIME_TIMESTAMP': '1800000001000000', 'MESSAGE': list(b'raw \xff'),
+                        '_SYSTEMD_UNIT': 'thinclient-wifi.service'}),
+            json.dumps({'MESSAGE': 'no time'}), 'not json'])
+        self.assertEqual(tcreport.journal_rows(out), [(1_800_000_000.0, 'x', 'hello'),
+                                                      (1_800_000_001.0, 'thinclient-wifi.service', 'raw \ufffd')])
+        rows = tcreport.fault_rows([{'id': 'b' * 32, 'at': 1_800_000_000.0, 'kind': 'page_hung', 'part': 'desk',
+                                     'mode': 'work', 'again': 2}, {'no': 'id'}])
+        self.assertEqual(rows, [(1_800_000_000.0, 'thinclient-faults',
+                                 'automatic report ' + 'b' * 32 + ' waits: page_hung, part desk, mode work, 2 more')])
+
+
+def font_or_skip(case):
+    try:
+        return tcmark.Font.load()
+    except Exception:   # noqa: BLE001 a machine without the image's font
+        case.skipTest('DejaVu Sans Bold (or the other fonts tcmark knows) is not on this machine')
+
+
+def pixel(pixels, width, x, y):
+    at = (y * width + x) * 3
+    return tuple(pixels[at:at + 3])
+
+
+class Cover(unittest.TestCase):
+    W, H = 200, 120
+
+    def picture(self):
+        return bytearray(b'\xff\x00\x00' * (self.W * self.H))      # all red: anything not grey shows
+
+    def test_boxes_are_painted_solid_grey(self):
+        pixels = self.picture()
+        self.assertEqual(tcreport.cover(pixels, self.W, self.H, False, [(10, 10, 20, 20), (190, 110, 400, 400)]), 0)
+        self.assertEqual(pixel(pixels, self.W, 10, 10), tcreport.GREY)
+        self.assertEqual(pixel(pixels, self.W, 19, 19), tcreport.GREY)
+        self.assertEqual(pixel(pixels, self.W, 20, 20), (255, 0, 0))
+        self.assertEqual(pixel(pixels, self.W, 199, 119), tcreport.GREY, 'a box past the edge is cut at the edge')
+
+    def test_everything_grey_without_a_font_draws_nothing(self):
+        pixels = self.picture()
+        self.assertEqual(tcreport.cover(pixels, self.W, self.H, True, [], [('Try again', (0, 0, 50, 20))]), 0)
+        self.assertEqual(set(bytes(pixels)), set(tcreport.GREY))
+
+    def test_words_are_drawn_again_inside_their_boxes_only(self):
+        font = font_or_skip(self)
+        pixels = self.picture()
+        box, mbox = (20, 10, 100, 40), (10, 50, 190, 110)
+        drawn = tcreport.cover(pixels, self.W, self.H, True, [], [('Try again', box), ('Off', (150, 100, 260, 130))],
+                               'The page did not open for \u2587\u2587\u2587 and a long sentence that must wrap.',
+                               mbox, font)
+        self.assertEqual(drawn, 2, 'the label outside the picture is left out')
+        inked = [(x, y) for y in range(self.H) for x in range(self.W) if pixel(pixels, self.W, x, y) != tcreport.GREY]
+        self.assertTrue(inked)
+        self.assertNotIn((255, 0, 0), {pixel(pixels, self.W, x, y) for x, y in inked}, 'nothing of the picture')
+        for x, y in inked:
+            self.assertTrue(box[0] <= x < box[2] and box[1] <= y < box[3] or mbox[0] <= x < mbox[2] and
+                            mbox[1] <= y < mbox[3], (x, y))
+
+    def test_a_word_too_long_for_its_box_is_cut_not_drawn_outside(self):
+        font = font_or_skip(self)
+        pixels = self.picture()
+        box = (50, 50, 70, 60)
+        tcreport.cover(pixels, self.W, self.H, True, [], [('A very long button word', box)], font=font)
+        for y in range(self.H):
+            for x in range(self.W):
+                if not (box[0] <= x < box[2] and box[1] <= y < box[3]):
+                    self.assertEqual(pixel(pixels, self.W, x, y), tcreport.GREY, (x, y))
+
+    def test_the_picture_as_it_may_leave(self):
+        grey = safe()
+        request = tcreport.from_desk(desk(boxes=[[0, 0, 5, 5]]))
+        data = tcreport.covered_picture((self.W, self.H, self.picture()), request, grey)
+        self.assertTrue(data.startswith(b'\x89PNG\r\n\x1a\n'))
+        self.assertEqual(struct.unpack('>II', data[16:24]), (self.W, self.H))
+        raw = zlib.decompress(data[data.index(b'IDAT') + 4:data.index(b'IEND') - 8])
+        self.assertNotIn(b'\xff\x00\x00', raw, 'without grey.py every page is private: all grey')
+        self.assertIsNone(tcreport.covered_picture(None, request, grey))
+        self.assertIsNone(tcreport.covered_picture((0, 10, bytearray()), request, grey))
+        self.assertIsNone(tcreport.covered_picture((10, 10, bytearray(5)), request, grey))
+        self.assertIsNone(tcreport.capture(), 'no capture program in this image yet')
+
+
+class Offer(unittest.TestCase):
+    def test_the_button_follows_the_offer(self):
+        on = tcreport.read_offer({'ok': True, 'on': True, 'sms': False})
+        self.assertEqual(on, {'on': True, 'sms': False})
+        self.assertTrue(tcreport.button_shown(on, signed_in=True))
+        self.assertFalse(tcreport.button_shown(on, signed_in=False), 'nobody signed in and no SMS: no button')
+        self.assertTrue(tcreport.button_shown({'on': True, 'sms': True}, signed_in=False))
+        self.assertFalse(tcreport.button_shown({'on': False, 'sms': True}, signed_in=True))
+        for bad in ({}, {'ok': True}, {'ok': True, 'on': 1, 'sms': False}, {'ok': False, 'on': True, 'sms': True}, None):
+            self.assertIsNone(tcreport.read_offer(bad))
+            self.assertFalse(tcreport.button_shown(tcreport.read_offer(bad), True))
+
+
+class Network:
+    """The ERP, faked: each call's answer in turn; every call is kept."""
+
+    def __init__(self, *answers):
+        self.answers, self.calls = list(answers), []
+
+    def __call__(self, origin, name, body=None):
+        self.calls.append((origin, name, body))
+        return self.answers.pop(0) if self.answers else (0, {})
+
+
+WORK = {'ticket': 'T' * 40, 'device': NAME, 'user': 'person@example.org', 'session_id': 's1'}
+
+
+class Queue(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        self.clock = Clock()
+        self.work = dict(WORK)
+        self.net = Network()
+
+    def reports(self):
+        return tcreport.Reports(str(self.dir), '20270101-abc1234', lambda: ORIGIN,
+                                lambda: dict(self.work) if self.work else None, call_fn=self.net, clock=self.clock)
+
+    def press(self, r, rid=RID, log='2027-01-15 08:00:00 unit: line\n', picture=None):
+        return r.take(tcreport.from_desk(desk(id=rid)), log, picture, fault='c' * 32)
+
+    def test_open_then_attach_then_gone(self):
+        r = self.reports()
+        self.assertEqual(self.press(r, picture=b'\x89PNGpicture'), 'waiting')
+        self.assertEqual(r.state(RID), ('waiting', ''))
+        self.clock.now += 42
+        self.net.answers = [(200, {'ok': True, 'case': 'T-1042', 'state': 'open', 'joined': False}),
+                            (200, {'ok': True}), (200, {'ok': True})]
+        self.assertEqual(r.send_one(), 0)
+        origin, name, body = self.net.calls[0]
+        self.assertEqual((origin, name, set(body)), (ORIGIN, 'open', {'report', 'ticket'}))
+        report = json.loads(body['report'])
+        self.assertEqual(report, {'v': 1, 'id': RID, 'client': 'thin', 'name': NAME, 'version': '20270101-abc1234',
+                                  'kind': 'page_not_open', 'page': 'hr.leave', 'code': 'PAGE_TIMEOUT',
+                                  'message': 'The page did not open.', 'ago_s': 42, 'fault': 'c' * 32})
+        self.assertNotIn('person@example.org', body['report'], 'the ERP takes the person from the ticket')
+        self.assertEqual(r.state(RID), ('sent', 'T-1042'))
+        r.send_one()
+        r.send_one()
+        parts = {b['part']: b for _, n, b in self.net.calls if n == 'attach'}
+        self.assertEqual(set(parts), {'log', 'picture'})
+        data = base64.b64decode(parts['log']['data'])
+        self.assertEqual(data, b'2027-01-15 08:00:00 unit: line\n')
+        self.assertEqual(parts['log']['sha256'], hashlib.sha256(data).hexdigest())
+        self.assertEqual(parts['log']['ticket'], WORK['ticket'])
+        self.assertEqual(r.send_one(), 0)
+        self.assertEqual(r.waiting, 0)
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ['error-reports.json'], 'a sent one is deleted')
+        self.assertEqual(r.state(RID), ('sent', 'T-1042'))
+        self.assertNotIn(WORK['ticket'], (self.dir / 'error-reports.json').read_text(), 'the ticket is never kept')
+        self.assertNotIn('person@example.org', (self.dir / 'error-reports.json').read_text())
+
+    def test_the_same_press_again_sends_nothing_new(self):
+        r = self.reports()
+        self.press(r)
+        self.assertEqual(self.press(r), 'waiting')
+        self.assertEqual(r.waiting, 1)
+
+    def test_nobody_signed_in_nothing_is_kept(self):
+        self.work = None
+        r = self.reports()
+        self.assertEqual(self.press(r), 'failed')
+        self.assertEqual(r.waiting, 0)
+
+    def test_five_at_most_the_oldest_goes(self):
+        r = self.reports()
+        for n in range(6):
+            self.press(r, rid=f'{n:032x}')
+        self.assertEqual(r.waiting, tcreport.KEPT)
+        self.assertEqual(r.state(f'{0:032x}'), ('failed', ''))
+
+    def test_kept_across_a_restart_and_gone_after_seven_days(self):
+        self.press(self.reports())
+        r = self.reports()
+        self.assertEqual(r.state(RID), ('waiting', ''))
+        self.clock.now += tcreport.KEPT_SECONDS + 1
+        self.assertEqual(r.send_one(), tcreport.HOUR)
+        self.assertEqual(r.state(RID), ('failed', ''))
+        self.assertEqual(self.net.calls, [])
+
+    def test_only_with_the_same_persons_ticket(self):
+        r = self.reports()
+        self.press(r)
+        self.work = dict(WORK, user='someone-else', ticket='U' * 40)
+        self.assertEqual(r.send_one(), tcreport.HOUR)
+        self.assertEqual(self.net.calls, [])
+        self.work = dict(WORK, ticket='V' * 40, session_id='s2')        # the same person, signed in again
+        self.net.answers = [(200, {'ok': True, 'case': 'T-7'})]
+        r.send_one()
+        self.assertEqual(self.net.calls[0][2]['ticket'], 'V' * 40)
+
+    def test_the_refusals(self):
+        r = self.reports()
+        self.press(r)
+        self.net.answers = [(409, {'ok': False, 'code': 'id_taken'})]
+        r.send_one()
+        self.assertEqual(r.state(RID), ('failed', ''))
+        for code in ('bad_request', 'too_big'):
+            r = self.reports()
+            rid = hashlib.md5(code.encode()).hexdigest()
+            self.press(r, rid=rid)
+            self.net.answers = [(400, {'ok': False, 'code': code})]
+            r.send_one()
+            self.assertEqual(r.state(rid), ('failed', ''), code)
+
+    def test_not_known_waits_for_the_next_sign_in(self):
+        r = self.reports()
+        self.press(r)
+        self.net.answers = [(403, {'ok': False, 'code': 'not_known'})]
+        r.send_one()
+        self.assertEqual(r.send_one(), tcreport.HOUR, 'not again with the same session')
+        self.assertEqual(len(self.net.calls), 1)
+        self.work = dict(WORK, ticket='W' * 40, session_id='s3')
+        self.net.answers = [(200, {'ok': True, 'case': 'T-8'})]
+        r.send_one()
+        self.assertEqual(r.state(RID), ('sent', 'T-8'))
+
+    def test_limits_and_off_wait(self):
+        r = self.reports()
+        self.press(r)
+        self.net.answers = [(429, {'ok': False, 'code': 'too_many', 'wait_s': 120})]
+        r.send_one()
+        self.assertEqual(r.send_one(), 120)
+        self.clock.now += 121
+        self.net.answers = [(404, {'ok': False, 'code': 'off'})]
+        r.send_one()
+        self.assertEqual(r.send_one(), tcreport.HOUR)
+        self.assertEqual(len(self.net.calls), 2)
+
+    def test_no_answer_tries_again_after_1_5_15_then_60_minutes(self):
+        r = self.reports()
+        self.press(r)
+        waits = [r.send_one() for _ in range(5)]
+        self.assertEqual(waits, [60, 300, 900, 3600, 3600])
+        self.assertEqual(r.state(RID), ('waiting', ''), 'never "sent" before the ERP said ok')
+
+    def test_a_part_the_erp_refuses_does_not_undo_the_case(self):
+        r = self.reports()
+        self.press(r)
+        self.net.answers = [(200, {'ok': True, 'case': 'T-9'}), (413, {'ok': False, 'code': 'too_big'})]
+        r.send_one()
+        r.send_one()
+        self.assertEqual(r.send_one(), 0)
+        self.assertEqual(r.state(RID), ('sent', 'T-9'))
+
+
+class FaultsService(unittest.TestCase):
+    """thinclient-faults: a press on its socket."""
+
+    def setUp(self):
+        self.script = load('thinclient_faults_report', SBIN / 'thinclient-faults')
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+        svc = self.script.Service.__new__(self.script.Service)
+        svc.faults = mock.Mock(quiet=False, queue=[], last={}, lock=threading.RLock())
+        svc.reports = tcreport.Reports(str(self.dir), '20270101-abc1234', lambda: ORIGIN, lambda: dict(WORK),
+                                       call_fn=Network(), clock=Clock())
+        svc.grey, svc.units, svc.font = safe(), ['thinclient-wifi'], None
+        self.svc = svc
+
+    def press(self, msg):
+        conn = mock.Mock()
+        with mock.patch.object(self.script, 'journal_lines', return_value=json.dumps(
+                {'__REALTIME_TIMESTAMP': '1800000000000000', 'MESSAGE': 'psk=wifi-passphrase-42',
+                 'SYSLOG_IDENTIFIER': 'thinclient-wifi'})):
+            self.svc.report(conn, {'what': 'report', 'report': msg})
+        conn.close.assert_called_once()
+        return [json.loads(line) for call in conn.sendall.call_args_list for line in call.args[0].splitlines()]
+
+    def test_taken_first_then_kept(self):
+        self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'waiting'}])
+        self.assertEqual(self.svc.reports.waiting, 1)
+        kept = base64.b64decode((self.dir / (RID + '.log.b64')).read_text())
+        self.assertIn(b'thinclient-wifi: psk=[removed]', kept)
+        self.assertNotIn(b'wifi-passphrase-42', kept)
+        self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'waiting'}], 'the same press: nothing new')
+
+    def test_not_while_personal_runs_and_not_a_report(self):
+        self.svc.faults.quiet = 'personal'
+        self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'failed'}])
+        self.svc.faults.quiet = False
+        self.assertEqual(self.press(desk(kind='x')), [{'taken': True}, {'state': 'failed'}])
+        self.assertEqual(self.svc.reports.waiting, 0)
+
+    def test_the_socket_takes_a_report_with_its_labels(self):
+        text = (SBIN / 'thinclient-faults').read_text(encoding='utf-8')
+        self.assertIn("raw.get('what') == 'report'", text)
+        self.assertIn('self.reports.run', text)
+        self.assertIn('self.reports.soon()', text)
+        self.assertGreater(self.script.WORD_MOST, len(json.dumps(
+            {'what': 'report', 'report': desk(labels=[{'text': 'x' * 40, 'box': [1000.5, 1000.5, 1000.5, 1000.5]}] * 32,
+                                               boxes=[[1000.5] * 4] * 32, message='x' * 300)})))
+
+
+class ConsentHost(unittest.TestCase):
+    def setUp(self):
+        self.host = load('thinclient_consent_host_report', SBIN / 'thinclient-consent-host')
+
+    def test_report_is_in_can(self):
+        self.assertIn('report', self.host.CAN)
+        self.assertIn('report', self.host.tc_info('boot=live')['can'])
+
+    def test_the_word_for_thinclient_faults(self):
+        self.assertEqual(self.host.report_word(desk(extra='x', source='desk')),
+                         {'what': 'report', 'report': {k: v for k, v in desk().items() if k not in ('source', 'type')}})
+        self.assertIsNone(self.host.report_word(desk(id='x')))
+
+    def test_what_the_desk_is_told(self):
+        told = []
+        lines = (x for x in [{'taken': True}, {'state': 'waiting'}])
+        states = iter([('waiting', ''), ('sent', 'T-1042')])
+        with mock.patch.object(self.host, '_faults_lines', return_value=lines), \
+                mock.patch.object(self.host, 'report_state', side_effect=lambda rid, path=None: next(states)):
+            self.host.report_tell(desk(), told.append, sleep=lambda s: None)
+        self.assertEqual(told, [{'type': 'report-taken', 'id': RID},
+                                {'type': 'report-state', 'id': RID, 'state': 'waiting', 'case': ''},
+                                {'type': 'report-state', 'id': RID, 'state': 'sent', 'case': 'T-1042'}])
+
+    def test_without_thinclient_faults_it_failed(self):
+        told = []
+        with mock.patch.object(self.host, 'FAULTS_SOCK', str(Path(tempfile.gettempdir()) / 'no-such-faults.sock')):
+            self.host.report_tell(desk(), told.append, sleep=lambda s: None)
+        self.assertEqual(told, [{'type': 'report-taken', 'id': RID},
+                                {'type': 'report-state', 'id': RID, 'state': 'failed', 'case': ''}])
+
+
+class Extension(unittest.TestCase):
+    def test_the_desks_page_only_and_the_two_answers_back(self):
+        background = (EXTENSION / 'background.js').read_text(encoding='utf-8')
+        self.assertIn("const DESK_ONLY = ['cover-ok', 'support-state', 'support-ended', 'report-taken', 'report-state'];",
+                      background)
+        branch = background[background.index("if (msg && msg.type === 'report') {"):]
+        self.assertIn('origin !== deskOrigin || sender.frameId !== 0', branch[:branch.index('return;')])
+        support = (EXTENSION / 'desk-support.js').read_text(encoding='utf-8')
+        self.assertIn("if (d.type === 'report') return reportShape(d);", support)
+        self.assertIn("m.type === 'report-taken'", support)
+        self.assertIn("m.type === 'report-state'", support)
+        for text in (background, support):
+            self.assertIn("'page_not_open', 'sign_in_failed', 'start_failed', 'other'", text)
+            self.assertIn('d.boxes.length <= MAX_BOXES' if text is support else 'm.boxes.length <= MAX_BOXES', text)
+        self.assertEqual(tcreport.BOXES_MOST, 32)
+        self.assertNotIn('report-hello', background + support, 'dropped in the contract, version 2')
+
+
+if __name__ == '__main__':
+    unittest.main()

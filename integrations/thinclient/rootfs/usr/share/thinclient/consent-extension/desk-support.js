@@ -14,6 +14,17 @@
 // background checks again that it came from the Desk's own address (desk.json) and its top frame. The question, the
 // strip and their buttons are content.js's, never the page's.
 //
+// "Report error" (P107; owner, 29 and 30 December 2026, "build" 1 January 2027; docs/guides/thin-clients.md) goes the same
+// road, to thinclient-faults through the native helper instead of the gate:
+//
+//   the Desk posts  {source: 'desk', type: 'report', id, kind, page, code, message, all, boxes, message_box, labels}
+//   this script     {source: 'thinclient', type: 'report-taken', id}               the picture is taken
+//   posts back      {source: 'thinclient', type: 'report-state', id, state, case}  sent (with case), waiting or failed
+//
+// Its shape: everything grey unless `all` is exactly false and there are at most 32 boxes of four numbers (else all
+// grey, never refused); at most 32 labels {text (1 to 40 characters), box}, else none; message_box four numbers or
+// none. The thin client checks it all again, and whether a label may be drawn.
+//
 // When the page goes away (a full load, a reload, sign-out, the tab closing) after it handed a view over, this script
 // sends support-close itself (pagehide), so the gate covers everything and ends the view before the next page shows;
 // the page may not have said so (a crash, a reload). The background does the same when the tab's top frame commits a
@@ -24,12 +35,35 @@
   const MAX_COORD = 100000;     // pixels; far beyond any screen, so a stray number cannot overflow the gate
   const VIEW = /^[0-9a-f]{32}$/;   // the Help Request's id: 32 lower-case hex (CONTRACT section 17, exact forms)
   const WORD = /^[a-z][a-z0-9_]{0,31}$/;
+  const REPORT_KINDS = ['page_not_open', 'sign_in_failed', 'start_failed', 'other'];   // P107
+  const REPORT_STATES = ['sent', 'waiting', 'failed'];
 
   const num = (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= MAX_COORD;
   const seqOk = (n) => Number.isSafeInteger(n) && n >= 0;
 
+  // P107: the Desk's "Report error", rebuilt with only its own fields, or null (no id, a kind not known).
+  function reportShape(d) {
+    if (typeof d.id !== 'string' || !VIEW.test(d.id) || !REPORT_KINDS.includes(d.kind)) return null;
+    const box = (b) => Array.isArray(b) && b.length === 4 && b.every(num) && b[2] >= 0 && b[3] >= 0 ? [b[0], b[1], b[2], b[3]] : null;
+    const out = {type: 'report', id: d.id, kind: d.kind, page: typeof d.page === 'string' ? d.page.slice(0, 60) : 'unknown',
+                 all: true, boxes: [], labels: [], message_box: null};
+    if (typeof d.code === 'string') out.code = d.code.slice(0, 40);
+    if (typeof d.message === 'string') out.message = d.message.slice(0, 300);
+    if (d.all === false && Array.isArray(d.boxes) && d.boxes.length <= MAX_BOXES) {
+      const boxes = d.boxes.map(box);
+      if (boxes.every(Boolean)) { out.all = false; out.boxes = boxes; }
+    }
+    if (Array.isArray(d.labels) && d.labels.length <= MAX_BOXES) {
+      out.labels = d.labels.filter((l) => l && typeof l === 'object' && typeof l.text === 'string' && l.text.length >= 1 &&
+        l.text.length <= 40 && box(l.box)).map((l) => ({text: l.text, box: box(l.box)}));
+    }
+    if (d.message_box !== undefined && d.message_box !== null) out.message_box = box(d.message_box);
+    return out;
+  }
+
   // The Desk's message, checked and rebuilt with only its own fields, or null.
   function fromDesk(d) {
+    if (d.type === 'report') return reportShape(d);
     if (d.type === 'support-open') return typeof d.view === 'string' && VIEW.test(d.view) ? {type: 'support-open', view: d.view} : null;
     if (d.type === 'support-close') return {type: 'support-close'};
     if (d.type !== 'cover' || !seqOk(d.seq) || typeof d.all !== 'boolean') return null;
@@ -49,6 +83,11 @@
     if (m.type === 'support-state') {
       if (typeof m.state !== 'string' || !WORD.test(m.state)) return null;
       return {type: 'support-state', state: m.state, helper: typeof m.helper === 'string' ? m.helper.slice(0, 140) : ''};
+    }
+    if (m.type === 'report-taken') return typeof m.id === 'string' && VIEW.test(m.id) ? {type: 'report-taken', id: m.id} : null;
+    if (m.type === 'report-state') {
+      if (typeof m.id !== 'string' || !VIEW.test(m.id) || !REPORT_STATES.includes(m.state)) return null;
+      return {type: 'report-state', id: m.id, state: m.state, case: typeof m.case === 'string' ? m.case.slice(0, 32) : ''};
     }
     if (m.type === 'support-ended') return typeof m.reason === 'string' && WORD.test(m.reason) ? {type: 'support-ended', reason: m.reason} : null;
     return null;

@@ -186,7 +186,7 @@ function tellTabs(msg) {
 // "support-state" and "support-ended" go to the Desk's own page only (desk-support.js hands them to it). From the Desk's
 // page: "support-open", "cover" and "support-close", to the gate. Nothing else from the gate reaches a page.
 const SCREEN = ['request', 'withdrawn', 'active', 'strip', 'ended'];
-const DESK_ONLY = ['cover-ok', 'support-state', 'support-ended'];
+const DESK_ONLY = ['cover-ok', 'support-state', 'support-ended', 'report-taken', 'report-state'];   // + P107
 const SUPPORT_FROM_DESK = ['support-open', 'cover', 'support-close'];
 const MAX_BOXES = 32;
 const MAX_COORD = 100000;
@@ -219,6 +219,28 @@ function supportShape(m) {
     boxes.push([b[0], b[1], b[2], b[3]]);
   }
   return {type: 'cover', seq: m.seq, all: false, boxes};
+}
+// P107 "Report error": the Desk's report, rebuilt with only its own fields, or null (as desk-support.js checks it).
+// Everything grey unless all is exactly false with at most 32 boxes of four numbers; at most 32 labels, else none.
+const REPORT_KINDS = ['page_not_open', 'sign_in_failed', 'start_failed', 'other'];
+function reportShape(m) {
+  if (m.type !== 'report' || typeof m.id !== 'string' || !/^[0-9a-f]{32}$/.test(m.id) || !REPORT_KINDS.includes(m.kind)) return null;
+  const num = (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= MAX_COORD;
+  const box = (b) => Array.isArray(b) && b.length === 4 && b.every(num) && b[2] >= 0 && b[3] >= 0 ? [b[0], b[1], b[2], b[3]] : null;
+  const out = {type: 'report', id: m.id, kind: m.kind, page: typeof m.page === 'string' ? m.page.slice(0, 60) : 'unknown',
+               all: true, boxes: [], labels: [], message_box: null};
+  if (typeof m.code === 'string') out.code = m.code.slice(0, 40);
+  if (typeof m.message === 'string') out.message = m.message.slice(0, 300);
+  if (m.all === false && Array.isArray(m.boxes) && m.boxes.length <= MAX_BOXES) {
+    const boxes = m.boxes.map(box);
+    if (boxes.every(Boolean)) { out.all = false; out.boxes = boxes; }
+  }
+  if (Array.isArray(m.labels) && m.labels.length <= MAX_BOXES) {
+    out.labels = m.labels.filter((l) => l && typeof l === 'object' && typeof l.text === 'string' && l.text.length >= 1 &&
+      l.text.length <= 40 && box(l.box)).map((l) => ({text: l.text, box: box(l.box)}));
+  }
+  if (m.message_box !== undefined && m.message_box !== null) out.message_box = box(m.message_box);
+  return out;
 }
 // A gate message for the Desk's page: to the top frame of every tab that shows the Desk's address.
 function toDeskPage(msg) {
@@ -447,6 +469,18 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
     deskReady.then(() => reply(deskOrigin && origin === deskOrigin && !sender.frameId ? {desk: true, origin} : null));
     return true;   // the answer comes later
+  }
+  if (msg && msg.type === 'report') {
+    // P107 "Report error": from the Desk's own page and its top frame only, as Get help's messages, then to the helper
+    // (which hands it to thinclient-faults). report-taken and report-state come back to the Desk's page only.
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    deskReady.then(() => {
+      const out = reportShape(msg);
+      if (!port || !out || !deskOrigin || origin !== deskOrigin || sender.frameId !== 0) return;
+      port.postMessage(out);
+    });
+    return;
   }
   if (msg && SUPPORT_FROM_DESK.includes(msg.type)) {
     // Get help (CONTRACT section 17): from the Desk's own page (desk.json's address) and its top frame only, checked

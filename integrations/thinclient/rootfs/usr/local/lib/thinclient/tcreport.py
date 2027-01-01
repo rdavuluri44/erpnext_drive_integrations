@@ -1,0 +1,673 @@
+"""The thin client's part of "Report error", first step (P107; owner, 29 and 30 December 2026, "build" on 1 January
+2027; docs/guides/thin-clients.md, "Report error").
+
+A person who is stopped and can't go on (a page does not open, no sign-in) presses "Report error" in the Desk. The Desk
+knows the page; the thin client keeps the report, its log and a covered picture (once it can take one), and sends them
+to the ERP by itself, from the system side (thinclient-faults, root), as it sends its own fault reports (tcfaults).
+
+- **The calls** (the server side's contract, version 3): `POST <site>/api/method/erpnext_drive_integrations.
+  error_reports.api.open` with {report, ticket}, then `attach` with {id, part, sha256, data, ticket} for the log and
+  the picture. The ticket is the open Work session's, as for fault reports; the ERP takes the person from it, never
+  from the report. Nobody signed in: nothing is sent (the SMS way waits until the ERP's `offer` says `sms` true).
+- **One report is one case:** its `id` is made once, when the person presses, and is the same at every try; the same
+  `id` again sends nothing new.
+- **Kept** in TC_DATA/faults (in memory without it, lost with a restart): 5 at most, 7 days; each is bound to the
+  person who pressed (a hash of the sign-in name, never the name or the ticket) and goes only with that person's
+  ticket. A sent one is deleted at once.
+- **The log** (log_text): lines `YYYY-MM-DD HH:MM:SS place: text` in UTC, the newest last, at most LOG_MOST bytes (the
+  older lines are cut). Passwords, keys, tokens and Wi-Fi passphrases are removed from every line (scrub), then the
+  grey rule's `log`.
+- **The grey rule** is the server side's `grey.json` with its reader `grey.py`, carried unchanged in grey/ (GREY_FILE).
+  Without them, Grey takes the safe side: every page is private, a sentence without a list is all grey, no label is
+  drawn.
+- **The picture** (cover): everything that is to be grey is painted first; only then the buttons (`labels`, only those
+  that stand exactly so in grey.json) and the error sentence (`message_box`) are drawn again as text, in DejaVu Sans
+  Bold (tcmark's reader), each inside its own box and never outside it. An uncovered picture is never kept or sent.
+
+Written with AI assistance (Claude).
+"""
+import base64
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import math
+import os
+import re
+import ssl
+import struct
+import threading
+import time
+import urllib.error
+import urllib.request
+import zlib
+
+import tcfaults
+import tcmark
+
+API = '/api/method/erpnext_drive_integrations.error_reports.api.'
+CLIENT = 'thin'
+KINDS = ('page_not_open', 'sign_in_failed', 'start_failed', 'other')
+PAGE = re.compile(r'^[a-z0-9_.-]{2,60}\Z')
+CODE = re.compile(r'^[A-Z][A-Z0-9_]{2,39}\Z')
+ID = re.compile(r'^[0-9a-f]{32}\Z')
+CASE_MOST = 32
+MESSAGE_MOST = 300
+LOG_MOST = 256 * 1024                # before base64; the older lines are cut
+PICTURE_MOST = 2 * 1024 * 1024       # before base64
+SIDE_MOST = 8192                     # pixels a side
+AGO_MOST = 604800
+KEPT = 5
+KEPT_SECONDS = 7 * 86400
+ATTACH_SECONDS = 86400               # the ERP takes a part until 24 hours after `open`
+BOXES_MOST = 32                      # as "Get help" (tccover.BOXES_MAX); more: everything is grey
+LABELS_MOST = 32                     # more: none is drawn
+LABEL_MOST = 40
+LINE_MOST = 1000                     # one log line at most (characters)
+JOURNAL_LINES = 3000                 # this start's journal lines read at most for one report
+TRIES = tcfaults.TRIES               # 1, 5, 15, then every 60 minutes
+HOUR, DAY = 3600, 86400
+POST_SECONDS = 30
+GIVE_UP = ('bad_request', 'too_big', 'id_taken')
+STORE = 'error-reports.json'
+PART_FILES = {'log': '.log.b64', 'picture': '.png.b64'}
+DONE_KEPT = 3600                     # how long a finished report's state can still be asked (seconds)
+# The server side's grey rule (erpnext_drive_integrations/error_reports/grey.json and grey.py), carried unchanged in
+# grey/ beside this file. Without them, Grey takes the safe side.
+GREY_FILE = os.environ.get('THINCLIENT_GREY_FILE', '/usr/local/lib/thinclient/grey/grey.json')
+GREY_MARK = '\u2587\u2587\u2587'
+BLOCK = '\u2587'
+GREY = (0x80, 0x80, 0x80)            # the flat grey of "Get help"'s cover (tcrfb.GREY)
+INK = (0x1f, 0x23, 0x28)             # the words drawn again
+SMALLEST = 0.3                       # a text is made smaller down to this part of its size, then cut (as tcmark)
+
+
+def log(text):
+    print('thinclient-faults: report: ' + text, flush=True)
+
+
+# ---------- what the Desk sends ----------
+
+def _box(value):
+    """[x, y, w, h] in pixels of the whole screen, rounded outwards, as (x0, y0, x1, y1); None when not of that form."""
+    if not isinstance(value, list) or len(value) != 4:
+        return None
+    if not all(type(v) in (int, float) and math.isfinite(v) and abs(v) <= 1 << 20 for v in value):
+        return None
+    x, y, w, h = value
+    if w < 0 or h < 0:
+        return None
+    return math.floor(x), math.floor(y), math.ceil(x + w), math.ceil(y + h)
+
+
+def from_desk(msg):
+    """The Desk's `report` message, checked and rebuilt, or None when it can't be a report (no id of its form, a kind
+    not in KINDS). Everything is grey (`all` True) unless `all` is exactly False, there are at most BOXES_MOST boxes and
+    every one is of its form. A page of another form is `unknown`; a code of another form is left out; the message
+    loses its secrets (scrub) and is cut at MESSAGE_MOST. A label or a message box not of its form is left out;
+    more than LABELS_MOST labels: none. Whether a label may be drawn is Grey.label's."""
+    if not isinstance(msg, dict) or not (isinstance(msg.get('id'), str) and ID.match(msg['id'])):
+        return None
+    if msg.get('kind') not in KINDS:
+        return None
+    page = msg['page'] if isinstance(msg.get('page'), str) and PAGE.match(msg['page']) else 'unknown'
+    out = {'id': msg['id'], 'kind': msg['kind'], 'page': page, 'all': True, 'boxes': [], 'labels': [],
+           'message_box': None}
+    if isinstance(msg.get('code'), str) and CODE.match(msg['code']):
+        out['code'] = msg['code']
+    if isinstance(msg.get('message'), str) and msg['message'].strip():
+        out['message'] = scrub(' '.join(msg['message'].split()))[:MESSAGE_MOST]
+    boxes = msg.get('boxes')
+    if msg.get('all') is False and isinstance(boxes, list) and len(boxes) <= BOXES_MOST:
+        got = [_box(b) for b in boxes]
+        if all(got):
+            out['all'], out['boxes'] = False, got
+    labels = msg.get('labels')
+    if isinstance(labels, list) and len(labels) <= LABELS_MOST:
+        for label in labels:
+            if (isinstance(label, dict) and isinstance(label.get('text'), str)
+                    and 1 <= len(label['text']) <= LABEL_MOST and _box(label.get('box'))):
+                out['labels'].append((label['text'], _box(label['box'])))
+    if msg.get('message_box') is not None:
+        out['message_box'] = _box(msg['message_box'])
+    return out
+
+
+# ---------- secrets, and the grey rule ----------
+
+_SECRETS = (
+    (re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)', re.S), '[removed]'),
+    (re.compile(r'(?i)\b(bearer|basic)\s+[A-Za-z0-9._~+/=-]+'), r'\1 [removed]'),
+    (re.compile(r'(?i)\b((?:[a-z]+[_-])?(?:password|passwd|passphrase|psk|secret|token|ticket|api[_-]?key|'
+                r'auth[_-]?key|private[_-]?key|session[_-]?key|signature|cookie|csrf|otp|sid))'
+                r'(["\']?\s*[=:]\s*)("[^"]*"|\'[^\']*\'|[^\s,;&]+)'), r'\1\2[removed]'),
+    (re.compile(r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*'), '[removed]'),     # a signed web token
+    (re.compile(r'\btskey-[A-Za-z0-9-]+'), '[removed]'),
+    (re.compile(r'\b(?:nodekey|privkey|mkey|discokey|nlpriv):[0-9a-f]+'), '[removed]'),
+    (re.compile(r'\b[0-9a-fA-F]{40,}\b'), '[removed]'),                  # a key or a digest in hex
+    # a run of 40 or more letters, digits and + / _ - with capitals, small letters and digits in it: a key or a token
+    # in base64 (a path, all small letters, stays)
+    (re.compile(r'[A-Za-z0-9+/_-]{40,}={0,2}'),
+     lambda m: '[removed]' if re.search('[A-Z]', m[0]) and re.search('[a-z]', m[0]) and re.search('[0-9]', m[0])
+     else m[0]),
+)
+
+
+def scrub(text):
+    """Passwords, keys, tokens, tickets and Wi-Fi passphrases out of one text, always, before any grey rule: a named
+    value after `=` or `:`, a Bearer or Basic credential, a private key block, a signed web token, a private network
+    key, a run of 40 or more hex digits, and a run of 40 or more letters, digits and + / _ - that mixes capitals,
+    small letters and digits (what a key or a token looks like; a long path stays)."""
+    for form, into in _SECRETS:
+        text = form.sub(into, text)
+    return text
+
+
+_QUOTED = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d|\'[^\'\s][^\']*\'')
+
+
+class Grey:
+    """The server side's grey rule: grey.json at `path` and its reader grey.py beside it (it reads grey.json from its
+    own folder), both carried unchanged in grey/ (grey.py: sentence(text, private), log(text), private_page(page),
+    label(text)). Our own scrub runs first, always. Without them, or with a file that can't be read, the safe side:
+    every page is private, a sentence without a list is all grey, a log line loses what stands in quotation marks, no
+    label is drawn."""
+
+    def __init__(self, path=GREY_FILE):
+        self.path, self.reader = path, None
+        try:
+            with open(path, encoding='utf-8') as handle:
+                json.load(handle)
+            reader = os.path.join(os.path.dirname(path), 'grey.py')
+            loader = importlib.machinery.SourceFileLoader('thinclient_grey', reader)
+            spec = importlib.util.spec_from_loader('thinclient_grey', loader)
+            module = importlib.util.module_from_spec(spec)
+            loader.exec_module(module)
+        except Exception:   # noqa: BLE001 a missing, broken or foreign reader: the safe side
+            return
+        if all(callable(getattr(module, name, None)) for name in ('sentence', 'log', 'private_page', 'label')):
+            self.reader = module
+
+    def sentence(self, text, private):
+        """`text` with its private words grey: `private` a list (empty: nothing is private), None: all of it grey."""
+        text = scrub(text)
+        if self.reader is not None:
+            return self.reader.sentence(text, private)
+        if private is None:
+            return GREY_MARK
+        for word in sorted((w for w in private if isinstance(w, str) and w), key=len, reverse=True):
+            text = text.replace(word, GREY_MARK)
+        return text
+
+    def log(self, text):
+        """One log line as it may leave: its secrets out, then the grey rule's `log`."""
+        text = scrub(text)
+        if self.reader is not None:
+            return self.reader.log(text)
+        return _QUOTED.sub(GREY_MARK, text)
+
+    def private_page(self, code):
+        if self.reader is not None:
+            return bool(self.reader.private_page(code))
+        return True
+
+    def label(self, text):
+        """Whether a button's word may be drawn again: it stands exactly so in grey.json's `labels`."""
+        return self.reader is not None and bool(self.reader.label(text))
+
+
+# ---------- the log ----------
+
+def journal_rows(output):
+    """(wall seconds, place, text) of `journalctl -o json` output; the place is the program, else the unit."""
+    rows = []
+    for line in (output or '').splitlines():
+        try:
+            entry = json.loads(line)
+            at = int(entry['__REALTIME_TIMESTAMP']) / 1e6
+        except (ValueError, KeyError, TypeError):
+            continue
+        text = entry.get('MESSAGE')
+        if isinstance(text, list):       # journald gives a text that is not UTF-8 as a list of numbers
+            text = bytes(b for b in text if isinstance(b, int) and 0 <= b < 256).decode('utf-8', 'replace')
+        if not isinstance(text, str):
+            continue
+        place = entry.get('SYSLOG_IDENTIFIER') or entry.get('_SYSTEMD_UNIT') or entry.get('_TRANSPORT') or 'system'
+        rows.append((at, str(place), text))
+    return rows
+
+
+def fault_rows(queue):
+    """The automatic fault reports that wait (tcfaults.Faults.queue), one line each: its id, kind, part and repeats."""
+    rows = []
+    for r in queue or []:
+        if isinstance(r, dict) and type(r.get('at')) in (int, float) and isinstance(r.get('id'), str):
+            rows.append((float(r['at']), 'thinclient-faults',
+                         f"automatic report {r['id']} waits: {r.get('kind')}, part {r.get('part')}, "
+                         f"mode {r.get('mode')}, {r.get('again', 0)} more"))
+    return rows
+
+
+_CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f]')
+
+
+def log_text(rows, grey, most=LOG_MOST):
+    """The report's log: each row (wall seconds, place, text) as `YYYY-MM-DD HH:MM:SS place: text` in UTC, one line
+    each, cleaned by Grey.log (the whole line: the reader keeps its time), the newest last; the oldest lines go first
+    when the whole would be over `most` bytes."""
+    lines = []
+    for at, place, text in sorted(rows, key=lambda r: r[0]):
+        text = _CONTROL.sub(' ', text.replace('\n', ' '))[:LINE_MOST]
+        place = _CONTROL.sub(' ', place)[:80]
+        line = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(at)) + f' {place}: {text}'
+        lines.append(' '.join(grey.log(line).splitlines()))
+    kept, size = [], 0
+    for line in reversed(lines):
+        size += len(line.encode('utf-8')) + 1
+        if size > most:
+            break
+        kept.append(line)
+    return '\n'.join(reversed(kept)) + ('\n' if kept else '')
+
+
+# ---------- the picture ----------
+
+def _runs(text):
+    return [p for p in re.split('(' + BLOCK + ')', text) if p]
+
+
+def _block_width(font, size):
+    return font.layout('M')[1] * size / font.units
+
+
+def _width(font, text, size):
+    return sum(font.layout(p)[1] * size / font.units if p != BLOCK else _block_width(font, size) for p in _runs(text))
+
+
+def _wrap(font, text, size, width):
+    """`text` broken into lines of at most `width` pixels at `size` (a word longer than a line stands alone; it is cut
+    when drawn)."""
+    lines, line = [], ''
+    for word in text.split():
+        trial = (line + ' ' + word) if line else word
+        if line and _width(font, trial, size) > width:
+            lines.append(line)
+            line = word
+        else:
+            line = trial
+    return lines + ([line] if line else [])
+
+
+def _line_edges(font, text, size, left, baseline):
+    """The edges of one line whose left end is at `left` on `baseline`; a `▇` is a solid block."""
+    edges, x = [], left
+    for part in _runs(text):
+        if part == BLOCK:
+            w = _block_width(font, size)
+            top, bottom, a, b = baseline - size * 0.75, baseline + size * 0.05, x + w * 0.08, x + w * 0.92
+            edges += [(a, top, a, bottom), (a, bottom, b, bottom), (b, bottom, b, top), (b, top, a, top)]
+            x += w
+            continue
+        w = font.layout(part)[1] * size / font.units
+        edges += tcmark.text_edges(font, part, size, x + w / 2, baseline, angle=0.0)
+        x += w
+    return edges
+
+
+def words_in_box(font, text, box_w, box_h, one_line):
+    """Coverage rows (box_h by box_w) of `text` drawn inside the box: as large as fits, smaller down to SMALLEST of the
+    start size, then cut at the box's edges (the raster ends there, so nothing is ever drawn outside it). one_line: a
+    button's word, centred; else the sentence, broken into lines from the top left."""
+    start = max(1.0, min(box_h * 0.7, 48.0))
+    size = start
+    while True:
+        lines = [text] if one_line else _wrap(font, text, size, box_w)
+        fits = all(_width(font, t, size) <= box_w for t in lines) and (one_line or len(lines) * size * 1.25 <= box_h)
+        if fits or size * 0.9 < start * SMALLEST:
+            break
+        size *= 0.9
+    edges = []
+    for n, line in enumerate(lines):
+        if one_line:
+            edges += _line_edges(font, line, size, max(0.0, (box_w - _width(font, line, size)) / 2),
+                                 (box_h + size * 0.7) / 2)
+        else:
+            edges += _line_edges(font, line, size, 0.0, size * 1.25 * n + size)
+    return tcmark.rasterize(edges, box_w, box_h)
+
+
+def cover(pixels, width, height, everything, boxes, labels=(), message='', message_box=None, font=None):
+    """Paint the picture (`pixels`: a bytearray of RGB, `width` by `height`) as the grey rule says, in place: all of it
+    grey when `everything`, else each of `boxes` (x0, y0, x1, y1). Only then, and only when all of it is grey, the
+    words are drawn again as text: each label (text, box), and `message` in `message_box`; a box that is not wholly in
+    the picture is left out, and without a font nothing is drawn. Returns how many texts were drawn."""
+    grey = bytes(GREY)
+    if not everything:
+        for x0, y0, x1, y1 in boxes:
+            x0, y0, x1, y1 = max(0, x0), max(0, y0), min(width, x1), min(height, y1)
+            if x1 <= x0 or y1 <= y0:
+                continue
+            row = grey * (x1 - x0)
+            for y in range(y0, y1):
+                pixels[(y * width + x0) * 3:(y * width + x1) * 3] = row
+        return 0
+    pixels[:] = grey * (width * height)
+    if font is None:
+        return 0
+    jobs = [(t, b, True) for t, b in labels]
+    if message and message_box:
+        jobs.append((message, message_box, False))
+    drawn = 0
+    for text, (x0, y0, x1, y1), one_line in jobs:
+        if x0 < 0 or y0 < 0 or x1 > width or y1 > height or x1 <= x0 or y1 <= y0:
+            continue
+        for dy, row in enumerate(words_in_box(font, text, x1 - x0, y1 - y0, one_line)):
+            base = ((y0 + dy) * width + x0) * 3
+            for dx, a in enumerate(row):
+                if a > 0:
+                    at = base + dx * 3
+                    pixels[at:at + 3] = bytes(round(g + (i - g) * a) for g, i in zip(GREY, INK))
+        drawn += 1
+    return drawn
+
+
+def png(pixels, width, height):
+    """An RGB picture as PNG (standard library only)."""
+    def chunk(tag, data):
+        return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+    stride = width * 3
+    raw = b''.join(b'\0' + bytes(pixels[y * stride:(y + 1) * stride]) for y in range(height))
+    return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
+
+
+def covered_picture(taken, request, grey, font=None):
+    """The picture as it may leave, as PNG bytes: `taken` (width, height, RGB bytearray) covered for `request`
+    (from_desk) in place. All of it grey also when grey.private_page says the page is private; labels only as
+    Grey.label allows. None: nothing taken, a size of no screen, or over PICTURE_MOST (no picture goes; the case goes
+    all the same)."""
+    if not taken:
+        return None
+    width, height, pixels = taken
+    if not (0 < width <= SIDE_MOST and 0 < height <= SIDE_MOST and len(pixels) == width * height * 3):
+        return None
+    everything = request['all'] or grey.private_page(request['page'])
+    labels = [(t, b) for t, b in request['labels'] if grey.label(t)]
+    cover(pixels, width, height, everything, request['boxes'], labels, request.get('message', ''),
+          request['message_box'], font)
+    data = png(pixels, width, height)
+    return data if len(data) <= PICTURE_MOST else None
+
+
+def capture():
+    """The whole screen as (width, height, RGB bytearray), or None. This image has no way to take one yet (no capture
+    program is carried; which one is still to be decided), so no picture goes: the case and its log go all the same."""
+    return None
+
+
+# ---------- the ERP ----------
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def call(origin, name, body=None, timeout=POST_SECONDS):
+    """(status, message): one call to the ERP (POST with a JSON body, GET without one), the normal TLS check, no cookie,
+    no redirect followed; message is the answer's `message` object, else {}. (0, {}) without an answer."""
+    opener = urllib.request.build_opener(_NoRedirect(), urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    data = None if body is None else json.dumps(body, separators=(',', ':')).encode('utf-8')
+    request = urllib.request.Request(origin + API + name, data=data, method='GET' if body is None else 'POST',
+                                     headers={'Content-Type': 'application/json', 'Accept': 'application/json'})
+    try:
+        with opener.open(request, timeout=timeout) as response:
+            status, said = response.status, response.read(8192)
+    except urllib.error.HTTPError as error:
+        status = error.code
+        try:
+            said = error.read(8192)
+        except OSError:
+            said = b''
+    except (OSError, ValueError):
+        return 0, {}
+    try:
+        message = json.loads(said.decode('utf-8')).get('message')
+    except (UnicodeDecodeError, ValueError, AttributeError):
+        message = None
+    return status, message if isinstance(message, dict) else {}
+
+
+def read_offer(message):
+    """The ERP's `offer` answer as {on, sms}, or None when it is not of that form (an older server: no button)."""
+    if not isinstance(message, dict) or message.get('ok') is not True:
+        return None
+    if not isinstance(message.get('on'), bool) or not isinstance(message.get('sms'), bool):
+        return None
+    return {'on': message['on'], 'sms': message['sms']}
+
+
+def button_shown(offer, signed_in):
+    """Whether "Report error" may show on a page of the thin client's own (contract section 0): the site says on, and
+    somebody is signed in or the SMS way is open. No answer (None): no button."""
+    return bool(offer and offer['on'] and (signed_in or offer['sms']))
+
+
+def who(work):
+    """The person a report belongs to, as a hash (never the name or the ticket): the sign-in name, else the session."""
+    if not isinstance(work, dict) or not work.get('ticket'):
+        return ''
+    user = work.get('user') if isinstance(work.get('user'), str) else ''
+    basis = 'user:' + user if user else 'session:' + str(work.get('session_id') or '')
+    return hashlib.sha256(basis.encode('utf-8')).hexdigest()
+
+
+# ---------- the reports ----------
+
+def _entry_ok(e):
+    return (isinstance(e, dict) and isinstance(e.get('id'), str) and ID.match(e['id']) is not None
+            and type(e.get('at')) in (int, float) and e.get('kind') in KINDS
+            and isinstance(e.get('page'), str) and PAGE.match(e['page']) is not None
+            and isinstance(e.get('who'), str) and isinstance(e.get('parts'), list)
+            and all(p in PART_FILES for p in e['parts']))
+
+
+class Reports:
+    """The reports of "Report error" that wait, in `folder` (TC_DATA/faults, or in memory without it). Every function
+    given: origin() -> 'https://<site>' or ''; work() -> {ticket, device, user, session_id} of the open Work session,
+    or None; call(origin, name, body) -> (status, message)."""
+
+    def __init__(self, folder, version, origin, work, call_fn=None, clock=time.time, write=None, read=None):
+        self.folder, self.origin, self.work = folder, origin, work
+        self.version = version if isinstance(version, str) and tcfaults.VERSION.match(version) else 'unknown'
+        self.call = call_fn or call
+        self.clock = clock
+        self.write = write or tcfaults._write
+        self.read = read or tcfaults._read
+        self.lock = threading.RLock()
+        self.wake = threading.Event()
+        self.tries = 0
+        self.done = {}            # id -> (state, case, at): finished here, still asked for a while
+        try:
+            kept = json.loads(self.read(self._path(STORE)) or '{}')
+            self.queue = [e for e in (kept.get('queue') or []) if _entry_ok(e)][-KEPT:]
+        except Exception:   # noqa: BLE001 any fault in the file: an empty start
+            self.queue = []
+
+    def _path(self, name):
+        return os.path.join(self.folder, name)
+
+    def _keep(self):
+        try:
+            self.write(self._path(STORE), json.dumps({'queue': self.queue}, separators=(',', ':')))
+        except OSError:
+            pass
+
+    def _drop(self, entry, state):
+        self.queue = [e for e in self.queue if e['id'] != entry['id']]
+        for part in PART_FILES:
+            try:
+                os.unlink(self._path(entry['id'] + PART_FILES[part]))
+            except OSError:
+                pass
+        self.done[entry['id']] = (state, entry.get('case', ''), self.clock())
+        self._keep()
+
+    def take(self, request, log_data, picture=None, fault=None):
+        """A press of "Report error" (`request` from from_desk), kept to go by itself. Its state: 'waiting'; the state
+        it has already (the same id again sends nothing new); or 'failed' (nobody signed in to Work)."""
+        with self.lock:
+            known = self.state(request['id'])
+            if known:
+                return known[0]
+            work = self.work()
+            person = who(work)
+            if not person or not tcfaults.NAME.match(str(work.get('device') or '')):
+                return 'failed'
+            entry = {'id': request['id'], 'at': float(self.clock()), 'kind': request['kind'], 'page': request['page'],
+                     'who': person, 'parts': []}
+            for field in ('code', 'message'):
+                if request.get(field):
+                    entry[field] = request[field]
+            if isinstance(fault, str) and tcfaults.ID.match(fault):
+                entry['fault'] = fault
+            for part, data in (('log', (log_data or '').encode('utf-8')[-LOG_MOST:]), ('picture', picture or b'')):
+                if data:
+                    try:
+                        self.write(self._path(entry['id'] + PART_FILES[part]), base64.b64encode(data).decode('ascii'))
+                        entry['parts'].append(part)
+                    except OSError:
+                        pass
+            self.queue.append(entry)
+            while len(self.queue) > KEPT:
+                self._drop(self.queue[0], 'failed')
+            self._keep()
+        self.soon()
+        return 'waiting'
+
+    def state(self, report_id):
+        """(state, case) of a report: ('sent', case) once its case is open, ('waiting', ''), ('failed', ''); None when
+        it is not known here."""
+        with self.lock:
+            now = self.clock()
+            self.done = {k: v for k, v in self.done.items() if now - v[2] < DONE_KEPT}
+            if report_id in self.done:
+                return self.done[report_id][:2]
+            entry = next((e for e in self.queue if e['id'] == report_id), None)
+            if entry is None:
+                return None
+            return ('sent', entry['case']) if entry.get('case') else ('waiting', '')
+
+    @property
+    def waiting(self):
+        return len(self.queue)
+
+    def soon(self):
+        """Something changed for the better (a new report, somebody signed in): try at once."""
+        self.tries = 0
+        self.wake.set()
+
+    def _later(self):
+        wait = TRIES[min(self.tries, len(TRIES) - 1)]
+        self.tries += 1
+        return wait
+
+    def report_text(self, entry, name, now):
+        """The `report` field as it goes: the contract's fields and no others; `ago_s` counted again at every try."""
+        out = {'v': 1, 'id': entry['id'], 'client': CLIENT, 'name': name, 'version': self.version,
+               'kind': entry['kind'], 'page': entry['page'], 'ago_s': tcfaults.whole(now - entry['at'], AGO_MOST)}
+        for field in ('code', 'message', 'fault'):
+            if entry.get(field):
+                out[field] = entry[field]
+        return json.dumps(out, separators=(',', ':'))
+
+    def send_one(self):
+        """One step for the next report that may go now: open its case, or send one of its parts. The seconds until
+        the next try (0: at once)."""
+        with self.lock:
+            now = self.clock()
+            for e in [e for e in self.queue if now - e['at'] > KEPT_SECONDS]:
+                self._drop(e, 'failed')
+            if not self.queue:
+                return HOUR
+            work = self.work()
+            person, session = who(work), str((work or {}).get('session_id') or '')
+            if not person:
+                return HOUR           # nobody signed in: soon() at the next sign-in
+            # this person's, not waiting out a limit, and not refused (not_known) with this same session's ticket
+            ready = [e for e in self.queue if e['who'] == person and e.get('hold_until', 0) <= now
+                     and (not e.get('held_session') or e['held_session'] != session)]
+            if not ready:
+                holds = [e['hold_until'] - now for e in self.queue if e['who'] == person and e.get('hold_until', 0) > now]
+                return max(1, min(holds)) if holds else HOUR
+            entry = ready[0]
+            entry.pop('held_session', None)
+        origin, name = self.origin(), str(work.get('device') or '')
+        if not origin or not tcfaults.NAME.match(name):
+            return self._later()
+        if not entry.get('case'):
+            body = {'report': self.report_text(entry, name, now), 'ticket': work['ticket']}
+            status, said = tcfaults.within(lambda: self.call(origin, 'open', body), POST_SECONDS + 5, (0, {}))
+            return self._answer(entry, status, said, session, part=None)
+        part = entry['parts'][0] if entry['parts'] else None
+        if part is None or now - entry.get('opened_at', now) > ATTACH_SECONDS:
+            with self.lock:
+                self._drop(entry, 'sent')
+            return 0
+        data = base64.b64decode(self.read(self._path(entry['id'] + PART_FILES[part])) or '')
+        if not data:
+            with self.lock:
+                entry['parts'].remove(part)
+                self._keep()
+            return 0
+        body = {'id': entry['id'], 'part': part, 'sha256': hashlib.sha256(data).hexdigest(),
+                'data': base64.b64encode(data).decode('ascii'), 'ticket': work['ticket']}
+        status, said = tcfaults.within(lambda: self.call(origin, 'attach', body), POST_SECONDS + 5, (0, {}))
+        return self._answer(entry, status, said, session, part=part)
+
+    def _answer(self, entry, status, said, session, part):
+        """What the ERP's answer means for this report (the contract's table of refusals); part None: `open`."""
+        said = said if isinstance(said, dict) else {}
+        code = said.get('code') if isinstance(said.get('code'), str) else ''
+        with self.lock:
+            if entry not in self.queue:
+                return 0
+            if status == 200 and said.get('ok') is True:
+                self.tries = 0
+                if part is None:
+                    case = said.get('case')
+                    entry['case'] = case[:CASE_MOST] if isinstance(case, str) and case else '?'
+                    entry['opened_at'] = self.clock()
+                else:
+                    entry['parts'].remove(part)
+                self._keep()
+                return 0
+            if code in GIVE_UP:
+                if part is None:
+                    log(f'{entry["id"]} was refused ({code})')
+                    self._drop(entry, 'failed')
+                else:
+                    log(f'{entry["id"]}: its {part} was refused ({code})')
+                    entry['parts'].remove(part)
+                    self._keep()
+                return 0
+            if code == 'not_known':          # the ticket ran out: it waits until the person is signed in again
+                entry['held_session'] = session
+                self._keep()
+                return 0
+            if code in ('off', 'too_many'):
+                wait = HOUR if code == 'off' else tcfaults.whole(said.get('wait_s', HOUR), DAY, 1)
+                entry['hold_until'] = self.clock() + wait
+                self._keep()
+                return 0
+            return self._later()
+
+    def run(self, stop=None):
+        """The sender: one step at a time, waiting as the answers say, woken by soon()."""
+        while stop is None or not stop.is_set():
+            try:
+                wait = self.send_one()
+            except Exception:   # noqa: BLE001 a fault of the reporting itself is never reported
+                wait = self._later()
+            if wait:
+                self.wake.wait(wait)
+                self.wake.clear()

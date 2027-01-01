@@ -7323,6 +7323,100 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 **Setup checklist.** Nothing to set on the thin client. The ERP's side as the [fault reports guide](fault-logs.md)
 says, section 5 (the record, the site's `host_name`, the public proxy's rule for the one call).
 
+## "Report error", the thin client's part, first step (P107; owner, 29 and 30 December 2026, "build" 1 January 2027)
+
+**Why.** A person who is stopped and can't go on should not have to explain the fault to somebody: one press sends the
+page, the error code, a covered picture and the log to the administrators, and the person gets a case number. The
+button shows only where a person is stopped (a page does not open, no sign-in), never on a page that works and never
+beside something that is still being sent; faults in sending report themselves (the fault reports above). The phone
+app, the thin client and the Windows client work the same way. The ERP's side (the calls, the case, the limits, the
+grey rule) is the server side's (its own guide, `docs/guides/report-error.md`, on its branch); the Desk draws the
+button and its answers.
+
+**Workflow.**
+
+| Situation | What the person sees (the Desk's, not the thin client's) | What the person can do next |
+|:--|:--|:--|
+| Stopped on a Desk page (it does not open, the sign-in failed) | "Didn't work." with the button "Report error" | press it, or go on elsewhere |
+| Pressed, and the case is open | "Sent. Case T-1042." (the number as the ERP gives it) | nothing; the case is with the administrators |
+| Pressed, no answer of the ERP yet (no network, the ERP busy) | "Will be sent." | nothing: it goes by itself |
+| Nobody signed in | no button and no QR code (the SMS way is off on every site for now) | as before |
+
+The thin client draws nothing of its own in this step: its own pages get no button yet (see "Not built" below).
+
+**Logic.**
+- **One press is one case.** The Desk makes the report's `id` when the person presses; the thin client keeps it with
+  that `id`, and the same `id` again sends nothing new. The ERP answers a repeat with the same case.
+- **What goes, and how.** The thin client opens the case (`error_reports.api.open`) with the report's fields (client
+  `thin`, this PC's name, the version, the kind, the page's code, the error code, the sentence the person read, the
+  seconds since the press, counted again at every try, and the id of the automatic fault report of the last two
+  minutes, if any), then sends the log and the picture (`attach`, one call each, with their SHA-256). The proof is the
+  open Work session's ticket, as for fault reports; the ERP takes the person from it, never from the report. Nothing
+  is sent while nobody is signed in to Work, or while Guest runs.
+- **Kept, and for whom.** In `TC_DATA/faults/error-reports.json` (in memory without a TC_DATA, lost with a restart),
+  root only: 5 at most (a sixth drops the oldest), 7 days. Each belongs to the person who pressed, kept as a SHA-256 of
+  the sign-in name (never the name or the ticket), and goes only with that person's ticket. The ERP's refusals:
+  `bad_request`, `too_big`, `id_taken`: given up (for a log or a picture: that part only, the case stays);
+  `not_known`: it waits until the person signs in again; `off`: an hour; `too_many`: as long as `wait_s` says;
+  anything else or no answer: after 1, 5 and 15 minutes, then every hour. A sent report is deleted at once. "Sent" is
+  never said before the ERP's `ok`.
+- **The log.** This start's last 3000 journal lines of the thin client's own services (the support report's list, so
+  never iwd's, which name the networks it sees) and of this service, and one line for each automatic fault report that
+  waits. Each line keeps its time (UTC) and place: `YYYY-MM-DD HH:MM:SS place: text`, one line each, the newest last,
+  at most 256 KB (the older lines are cut). First our own scrub, always: named passwords, passphrases (Wi-Fi too),
+  tokens, tickets, keys, signatures and cookies (their value), Bearer and Basic credentials, private key blocks, signed
+  web tokens, the private network's keys, runs of 40 or more hex digits, and runs of 40 or more letters and digits that
+  mix capitals, small letters and digits. Then the grey rule's `log`.
+- **The grey rule** is the server side's `grey.json` with its reader `grey.py`, carried unchanged in
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/grey/` (on the PC `/usr/local/lib/thinclient/grey/`,
+  `tcreport.GREY_FILE`); `tcreport.Grey` loads the reader from there and calls its `sentence`, `log`, `private_page`
+  and `label`. Without them, or with a reader that can't be read, the safe side: every page counts as private, a
+  sentence without its list is all grey, a log line loses what stands in quotation marks, no button's word is drawn.
+  A page that the file does not name as open is covered whole.
+- **The picture, covered before it is kept.** Everything is grey unless the Desk says `all: false` with at most 32
+  boxes of four numbers (more, or one of another form: all grey, not refused) and the grey rule names the page as
+  open. On a grey page, only after the grey is painted, the buttons (`labels`, only words on `grey.json`'s list) and
+  the error sentence (`message_box`, the same text that goes to the ERP; a `▇` as a solid block) are drawn again as
+  text in DejaVu Sans Bold (tcmark's reader, standard library only): smaller to fit, down to 0.3 of the size, then cut
+  at the box, never drawn outside it; a box not wholly in the picture is left out. The picture goes as PNG, at most
+  2 MB and 8192 pixels a side, or not at all; the case goes either way. **This image takes no picture yet** (below).
+- **The road.** The Desk's page posts `{source: 'desk', type: 'report', ...}` on its own window; `desk-support.js` (top
+  frame) and the background take it only from the Desk's own address and top frame, rebuild it with its own fields,
+  and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's
+  page only: `report-taken` (the picture is taken; the Desk paints nothing new until then, 2 seconds at most) and
+  `report-state` (`waiting`, `sent` with the case, or `failed`); a waiting report is asked again every 5 seconds for a
+  minute, then every minute for an hour, and the Desk is told when it changes. `tc-info`'s `can` has `report`; without
+  it the Desk sends the case itself, without a picture or a log.
+
+**Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcreport.py`: `from_desk` (the Desk's message),
+`scrub` (the secrets), `Grey` (the grey rule), `journal_rows`, `fault_rows`, `log_text` (the log), `cover`,
+`words_in_box`, `png`, `covered_picture` and `capture` (the picture), `call`, `read_offer`, `button_shown`, `who`,
+`Reports` (the queue and the ERP's answers). `thinclient-faults`: `work`, `journal_units`, `journal_lines`,
+`Service.report` (a press, on its own thread), `last_fault`, `report_log`, the words `report` and `report_state` on its
+socket (at most `WORD_MOST` bytes), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:
+`REPORT_CAPABILITY`, `report_word`, `report_tell`, `report_state`. `consent-extension/background.js` (`reportShape`,
+`DESK_ONLY`) and `desk-support.js` (`reportShape`, `toDesk`). Limits, as constants in `tcreport` from the server side's
+contract: `KEPT` 5, `KEPT_SECONDS` 7 days, `LOG_MOST` 256 KB, `PICTURE_MOST` 2 MB, `SIDE_MOST` 8192, `BOXES_MOST` and
+`LABELS_MOST` 32, `MESSAGE_MOST` 300; our own: `JOURNAL_LINES` 3000, `LINE_MOST` 1000 characters. Tests:
+`tests/test_thinclient_report_error.py` (also every example of the carried `grey.json`).
+
+**Not built in this step, and why.**
+- **The picture itself:** the image carries no program that takes a picture of the screen, and which one to carry is a
+  choice of its own. `tcreport.capture` gives nothing, so every report goes without a picture; the cover is built and
+  tested and is used once capture exists.
+- **A button on the thin client's own pages** (the sign-in page that did not load, the sign-in that keeps failing, the
+  locked screen whose unlock did not work, a desk that did not start, the enrolment page that finds no set-up service):
+  nobody is signed in to Work on most of them, nothing could be sent without the SMS way, and their texts are for the
+  owner to agree first. `tcreport.read_offer` and `button_shown` are ready for it.
+- **The SMS way** for a person who is not signed in, and its QR code: off on every site for now.
+- **"1 report not sent yet." before a sign-out:** the Desk's; the thin client's part (how many of the person's reports
+  wait) is not asked for yet.
+- Not tried on a PC, a virtual PC or the test site: every part is checked by the unit tests only (run on the build VM
+  or GitHub), the extensions' files by reading and `node --check`.
+
+**Setup checklist.** Nothing to set on the thin client. When the server side changes `grey.json` or `grey.py`, carry
+both again unchanged into `usr/local/lib/thinclient/grey/` (the test compares them once both are on one branch).
+
 ## The last copy without a connection (P198; owner, 29 December 2026)
 
 The Windows client's "last copy" (its guide, [the Windows client](desktop-client.md), "The last copy", and its CONTRACT

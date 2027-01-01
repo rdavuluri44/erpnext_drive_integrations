@@ -533,6 +533,7 @@ class Service(unittest.TestCase):
         svc.lock, svc.word_at = threading.Lock(), None
         svc.faults = mock.Mock()
         svc.faults.happened.side_effect = lambda *a, **k: self.made.append(a)
+        svc.reports = mock.Mock()      # P107: "Report error" (tests/test_thinclient_report_error.py)
         self.svc = svc
         patcher = mock.patch.object(self.script, 'system_stopping', return_value=False)
         patcher.start()
@@ -787,6 +788,7 @@ class ReviewService(unittest.TestCase):
         svc.faults = mock.Mock()
         svc.faults.quiet = 'unknown'
         svc.faults.happened.side_effect = lambda *a, **k: svc.made.append(a)
+        svc.reports = mock.Mock()      # P107
         return svc
 
     def test_a_restart_in_the_same_start_reports_nothing_again(self):
@@ -1279,6 +1281,7 @@ class RefusedStartService(unittest.TestCase):
         svc.box, svc.stalls = tcfaults.Box(), tcfaults.Stalls()
         svc.faults = mock.Mock()
         svc.faults.refused.return_value = taken
+        svc.reports = mock.Mock()      # P107
         return svc
 
     def test_only_root_asks_and_one_report_a_start(self):
