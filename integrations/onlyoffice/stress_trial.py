@@ -471,7 +471,13 @@ class Room:
                 raise Failure('a private view is there at the opening', f'{who}: {seen["views"]}')
             for name, s in seen['sheets'].items():
                 if s['hidden'] != (self.first.get(name, []) if 'default' in self.views else []):
-                    raise Failure('rows are hidden at the opening', f'{who}, {name}: {s["hidden"]}')
+                    told = {w: {'in front': v['active'], 'view per sheet': {n: x['view'] for n, x in v['sheets'].items()}, 'hidden': {n: x['hidden'] for n, x in v['sheets'].items()}} for w, v in self.seen.items()}
+                    for w, v in self.people.items():
+                        v.sheet('List')
+                        v.rest(6)
+                        now = v.read()
+                        told[w]['six seconds later, List in front'] = {'view': now['view'], 'views': now['views'], 'hidden': now['sheets']['List']['hidden']}
+                    raise Failure('rows are hidden at the opening', f'{who}, {name}: {s["hidden"]} WHY ' + str(told))
 
     def strays(self):
         """A view with the editor's own name that stays: our page made it and lost it."""
