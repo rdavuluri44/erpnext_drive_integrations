@@ -151,7 +151,9 @@ class Authentik(signin.Authentik):
             'authentik.stages.invitation.models': dict(Invitation=manager(t.Link), InvitationStage=manager(t.Linking)),
             'authentik.stages.redirect.models': dict(RedirectStage=manager(t.Lead)),
             'authentik.providers.oauth2.models': dict(ScopeMapping=manager(t.Mapping)),
-            'authentik.flows.views.executor': dict(SESSION_KEY_GET='get'),
+            'authentik.flows.views.executor': dict(SESSION_KEY_GET='get', SESSION_KEY_HISTORY='history', SESSION_KEY_PLAN='plan'),
+            'authentik.core.middleware': dict(SESSION_KEY_IMPERSONATE_USER='acts'),
+            'authentik.providers.oauth2.views.authorize': dict(SESSION_KEY_LAST_LOGIN_UID='last'),
             'django.contrib.auth.models': dict(AnonymousUser=lambda: types.SimpleNamespace(is_authenticated=False, is_anonymous=True, pk=None)),
             'django.utils.timezone': dict(now=lambda: datetime.datetime.fromtimestamp(self.now[0], datetime.timezone.utc)),
         }
@@ -431,7 +433,9 @@ class WithoutAName(Authentik):
 
     def test_a_login_that_is_still_held_does_not_narrow_the_question(self):
         laptop, _ = self.both()
-        self.held = self.staff
+        self.held, self.staff.is_authenticated = self.staff, True
+        self.assertEqual(self.walk('outside-reader-signin', key=self.t.Device_.create(user=self.staff, aaguid=HELLO)), (None, 'outside_key'))
+        self.assertEqual(self.left, [], 'a key that does not count ends nobody\'s login')
         event, text = self.walk('outside-reader-signin', key=laptop)
         self.assertEqual((event.user.username, text, self.asked), (MEENA, None, None))
 

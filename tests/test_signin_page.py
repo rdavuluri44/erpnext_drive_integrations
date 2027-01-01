@@ -76,6 +76,10 @@ class Rules(unittest.TestCase):
         session = {}
         self.assertTrue(rule(page.READER, '/application/o/authorize/?a=1&way=email', session=session)[0])
         self.assertEqual(session[page_kept()], '/application/o/authorize/?a=1&way=email', 'for "Use email instead" there')
+        for query, user, noted in (('/a?way=email', None, False), ('/a?way=email&prompt=login', None, True), ('/a?way=email&prompt=login', 'ann', False)):
+            session = {}
+            self.assertTrue(rule(page.READER, query, user=user, session=session)[0])
+            self.assertEqual('last' in session, noted, 'asked anew on purpose: once, not twice')
         for query, agent, site in (('/a?a=1', 'Mozilla/5.0', 'same-origin'), ('https://evil.example/?way=email', 'Mozilla/5.0', 'same-origin'), ('/a?way=email', 'okhttp/4.12', 'same-origin'),
                                    ('/a?way=email', 'Mozilla/5.0', None), ('/a?way=email', 'Mozilla/5.0', 'cross-site'), ('/a?way=email&way=x', 'Mozilla/5.0', 'same-origin')):
             session = {}

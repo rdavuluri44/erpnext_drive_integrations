@@ -460,9 +460,21 @@ def without_a_name(call, plain):
     check(who(other) == lena and ended == 'outside-reader-signin', f'and the outside reader with the name {told(said)}')
     for held, key, query, where in ((browser(REMOTE_ADDR=GATE), phone, plainly, 'on our computer'), (browser(), laptop, marked, 'on a laptop')):
         start(held, google, plainly)
-        before = who(held)
+        before, sessions = who(held), [SessionMiddleware.decode_session_key(held.cookies[settings.SESSION_COOKIE_NAME].value)]
         said, _, _ = start(held, key, query)
+        length = (row_of(held).session.expires - timezone.now()).total_seconds() if who(held) else 0
+        check(abs(length - 8 * 3600) < 120, f'{where}: the new login has its own 8 hours {length}')
+        check(AuthenticatedSession.objects.filter(user=plain, session__session_key=sessions[0]).count() == 0, f'{where}: and the other one is gone')
         check(before == plain.username and who(held) == lena and said.get('to', '').startswith(to), f'{where}, with a login of somebody else still held: signed in and back {told(said)} {said.get("to")}')
+    anew = '/application/o/authorize/?' + urlencode({'client_id': 'erp', 'response_type': 'code', 'scope': 'openid', 'redirect_uri': 'https://x.example.com/back', 'state': 's', 'prompt': 'login', 'anybody': 1})
+    for key, more, marks in ((phone, {'REMOTE_ADDR': GATE}, ''), (laptop, {}, '&way=email')):
+        for first in (None, google):
+            once = browser(**more)
+            if first:
+                start(once, first, plainly)
+            said, _, _ = start(once, key, urlencode({'next': anew + marks}))
+            goes = once.get(said.get('to', '/')).headers.get('Location', '')
+            check(who(once) == lena and goes.startswith(('/if/flow/to-app/', 'https://x.example.com/back?code=')), f'asked anew on purpose, {"somebody" if first else "nobody"} signed in before: one passkey is enough {goes.partition("?")[0]}')
     with mock.patch.object(time, 'time', side_effect=lambda: REAL_TIME() + 15 * DAY):
         for key, query, more in ((phone, plainly, {'REMOTE_ADDR': GATE}), (laptop, marked, {})):
             said, _, late = start(browser(**more), key, query)

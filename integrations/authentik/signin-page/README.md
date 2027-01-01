@@ -114,7 +114,7 @@ Whoever has the page open during `apply` may have to start again.
 ## Tests
 
 - `tests/test_signin_page.py`: the rules, the texts and the business system's part.
-- `../outside-reader/test_native.py`: both tools together, outside readers without a name.
+- `../outside-reader/test_native.py`: both tools together, outside readers without a name; `test_page.py` has their page in the three browsers too.
 - `test_native.py` on the pinned authentik, `test_page.py` in Chromium, WebKit and Firefox: `.github/workflows/full-rights-real.yml`.
 
 ## Limits
@@ -127,7 +127,7 @@ Whoever has the page open during `apply` may have to start again.
 - The link "Use email instead" stands in the footer of the whole service: another brand without our style sheet shows it on its pages too. It leads to the page with the name.
 - An administrator who acts as somebody: any proven key ends that login too.
 - The rules for the phones' keys (`app-keys`) are stood in for by rules of the same places and forms in the test; the first real check is `plan` and that tool's own `check` on the test site.
-- Not tried by a test: a real phone, and the QR itself; the outside readers' page in a real browser ("Use email instead" has to show there too).
+- Not tried by a test: a real phone, and the QR itself; a real Windows Hello or Mac.
 - The outside readers' page that stood open for more than a day, or over a restart, does not ask again: it says that it cannot go on, and the person starts at the business system again.
 
 authentik is MIT licensed (https://github.com/goauthentik/authentik); it stays named in "About" and in `docs/open-source.md`.

@@ -365,6 +365,29 @@ def steps_of(slug):
     return FlowStageBinding.objects.filter(target__slug=slug).values('policybindingmodel_ptr')
 
 
+def outside_readers(staff):
+    """For the browsers: the outside readers' own tool beside the page, and one of them with the passkey of a laptop. What the tool does is tried in its own test_native.py."""
+    tool = {'__name__': 'outside_reader'}
+    exec(compile(Path('/outside-reader/outside_reader.py').read_text(), 'outside_reader.py', 'exec'), tool)
+    for aaguid in {*tool['ALLOWED_AAGUIDS'], *tool['PHONE_AAGUIDS']}:
+        WebAuthnDeviceType.objects.get_or_create(aaguid=aaguid, defaults={'description': 'test'})
+    callers, _ = Group.objects.get_or_create(name='Page test callers')
+    PolicyBinding.objects.get_or_create(target=Application.objects.get(slug='page-erp'), group=staff, defaults={'order': 0})
+    tool['apply']({'expect_base_url': BASE, 'site': 'erp.example.com', 'public_key': base64.b64encode(bytes(32)).decode(), 'caller_group': callers.name, 'staff_groups': [staff.name],
+                   'erp_clients': ['page-erp'], 'applications': ['page-erp'], 'signin_flow': OLD}, Path(tempfile.mkdtemp()) / 'outside.json')
+    lena = person('lena@auditfirm.example', Group.objects.get(name='Outside Readers'))
+    key, now = Passkey(FOREIGN).kept_for(lena), int(timezone.now().timestamp())
+    lena.type, lena.attributes = 'external', {'unformat_outside': {'on': True, 'starts': now - 60, 'ends': now + 86400, 'case': 'CASE-1', 'ways': ['laptop'],
+                                                                   'key': str(WebAuthnDevice.objects.get(user=lena).pk)}}
+    lena.save()
+    return key
+
+
+def for_the_page(key):
+    private = key.key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return {'id': base64.b64encode(key.id).decode(), 'key': base64.b64encode(private).decode()}
+
+
 def everything():
     if Flow.objects.filter(slug=OLD).exists():                      # test_page.py's round, after the rules
         staff, old, provider = Group.objects.get(name='Workspace Users'), Flow.objects.get(slug=OLD), OAuth2Provider.objects.get(name='page-erp')
@@ -373,6 +396,8 @@ def everything():
         staff, old, provider, brand = build()
     before = {'css': brand.branding_custom_css, 'links': list(get_current_tenant().footer_links or [])}
     profile = {'expect_base_url': BASE, 'brand_domain': BRAND, 'signin_flow': OLD, 'answer_rules': ['page-handle'], 'login_rules': {'page-eligible': read(ELIGIBLE)}}
+    if BROWSER:
+        readers, profile['outside_readers'] = outside_readers(staff), 'outside-reader'
     receipt = Path(tempfile.mkdtemp()) / 'receipt.json'
     said = module['plan'](profile)
     check(said['problems'] == [] and said['after'] == [], f'the plan has no problem {said["problems"] or said["after"] or ""}')
@@ -386,8 +411,7 @@ def everything():
     key, bens = Passkey().kept_for(ann), Passkey().kept_for(ben)
     if BROWSER:
         module['switch_on'](profile)
-        private = key.key.private_bytes(serialization.Encoding.DER, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
-        print('FOR_THE_PAGE ' + json.dumps({'id': base64.b64encode(key.id).decode(), 'key': base64.b64encode(private).decode()}), flush=True)
+        print('FOR_THE_PAGE ' + json.dumps({**for_the_page(key), 'reader': for_the_page(readers)}), flush=True)
         return
 
     tab = Tab().open()

@@ -66,10 +66,14 @@ return not page or going()[1].get("way") == ["email"]
 
 # A browser the ERP knows as an outside reader's goes into their own flow, which asks for the laptop's own passkey. Without `outside_readers`, or on an error here, WAY sends it to the old flow.
 READER = COMMON + '''
+from authentik.providers.oauth2.views.authorize import SESSION_KEY_LAST_LOGIN_UID
+
 to, asked = going()
 if not str(http.META.get("HTTP_USER_AGENT", "")).startswith("Mozilla/") or http.META.get("HTTP_SEC_FETCH_SITE") != "same-origin" or asked.get("way") != ["email"]:
     return False
 http.session[KEPT] = to         # for "Use email instead" there
+if "login" in " ".join(asked.get("prompt", [])).split() and not http.user.is_authenticated and SESSION_KEY_LAST_LOGIN_UID not in http.session:
+    http.session[SESSION_KEY_LAST_LOGIN_UID] = ""          # as in BEGIN: else authentik asks for the passkey a second time
 return True
 '''
 

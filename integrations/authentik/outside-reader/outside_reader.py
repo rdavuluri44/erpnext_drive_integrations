@@ -309,6 +309,23 @@ def came_from(request):
     return to if isinstance(to, str) and 0 < len(to) < 8000 and to[0] == "/" and to[1:2] != "/" and "\\\\" not in to and to.isprintable() and " " not in to else None
 
 
+def make_room(request, user):
+    """Another person's login still held in this browser ends now, with all that hangs on it, and the new one starts in a session of its own, as on the
+    page for everybody (signin-page, ROOM). Else authentik empties the session while it signs in: its length, and that the passkey was just asked for, would be lost."""
+    from django.contrib.auth import logout
+    from authentik.core.middleware import SESSION_KEY_IMPERSONATE_USER
+    from authentik.flows.views.executor import SESSION_KEY_GET, SESSION_KEY_HISTORY, SESSION_KEY_PLAN
+    from authentik.providers.oauth2.views.authorize import SESSION_KEY_LAST_LOGIN_UID
+    http = request.http_request
+    if not getattr(http.user, "is_authenticated", False) or http.user.pk == user.pk and SESSION_KEY_IMPERSONATE_USER not in http.session:
+        return
+    keep = {name: http.session[name] for name in (SESSION_KEY_GET, SESSION_KEY_HISTORY, SESSION_KEY_LAST_LOGIN_UID) if name in http.session}
+    logout(http)
+    for name, value in keep.items():
+        http.session[name] = value
+    http.session[SESSION_KEY_PLAN] = request.context["flow_plan"]
+
+
 def key(request):
     """After the passkey, before the login: it is the one made for this place. True: go on, as the person's own account."""
     from django.db import transaction
@@ -338,8 +355,9 @@ def key(request):
         if not good:
             return stop(request, "outside_key_phone" if place == "office" else "outside_key", user)
         context["pending_user"] = user
-    if came_from(request):      # kept beside the session: when another person's login was held here, it ends now and the address would be lost with it
+    if came_from(request):
         context.setdefault("redirect", came_from(request))
+    make_room(request, user)
     note(request.http_request, user, result="accepted", where="signin", place=place)
     return True
 
