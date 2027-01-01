@@ -279,9 +279,9 @@ class Person:
 
     def type(self, where, text, sheet=0):
         self.go(where, sheet)
-        self.p.keyboard.type(text)
-        if text.startswith('='):                           # ONLYOFFICE shows its list of function names a moment late, also when the cell is done by then, and the next Enter takes =DATE() from it
-            self.p.wait_for_timeout(1000)                  # (run 53103782373; web-apps, onFormulaCompleteMenu); the whole formula typed, it closes by itself
+        # a formula at a person's pace: with no time between the keys ONLYOFFICE's list of function names stays open behind it, and Enter takes =DATE() from it (0 of 12 right;
+        # from 20 ms a key 12 of 12, run 53114989642, untouched image)
+        self.p.keyboard.type(text, delay=50 if text.startswith('=') else 0)
         self.p.keyboard.press('Enter')
 
     def call(self, where, code, sheet=0):
