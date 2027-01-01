@@ -1,5 +1,5 @@
-// A made-up workbook with two empty sheets
-module.exports = function (tree) {
+// A made-up workbook with two empty sheets, or as many as are named
+module.exports = function (tree, names = ['Sheet1', 'Sheet2']) {
 const {w, bad} = require('./load.js')(tree); if (bad.length) console.log(bad);
 const X = w.AscCommonExcel, C = w.AscCommon, A = w.Asc, H = w.AscCH, nothing = () => {}, soft = new Proxy(function () {}, {get: (t, k) => k === Symbol.toPrimitive ? () => '' : soft, apply: () => undefined});
 const api = {isDocumentLoadComplete: true, asc_getLocale: () => 1033, handlers: {trigger: nothing}, sendEvent: nothing};
@@ -9,7 +9,7 @@ require('./classes.js')(w, wb);
 C.History.init(wb);
 const co = C.CollaborativeEditing = api.collaborativeEditing = new X.CCollaborativeEditing(new X.asc_CHandlersList());
 C.sendClientLog = (l, t) => console.log('   log:', String(t).slice(0, 600));
-const sheets = ['Sheet1', 'Sheet2'].map((n, i) => { const s = new X.Worksheet(wb, i); s.sName = n; wb.aWorksheets.push(s); wb.aWorksheetsById[s.getId()] = s; return s; }); wb.nActive = 0;
+const sheets = names.map((n, i) => { const s = new X.Worksheet(wb, i); s.sName = n; wb.aWorksheets.push(s); wb.aWorksheetsById[s.getId()] = s; return s; }); wb.nActive = 0;
 C.History.TurnOff();
 { const D = X.g_oDefaultFormat; D.Font = D.Font || new X.Font(); D.Num = D.NumAbs = D.Num || new X.Num({f: 'General'}); D.xfs = D.xfs || new X.CellXfs(); D.Align = D.AlignAbs = D.Align || new X.Align({}); }
 const at = t => { const m = t.match(/^([A-Z])(\d+)(?::([A-Z])(\d+))?$/); const c = m[1].charCodeAt(0) - 65, r = m[2] - 1; return new A.Range(c, r, m[3] ? m[3].charCodeAt(0) - 65 : c, m[4] ? m[4] - 1 : r); };

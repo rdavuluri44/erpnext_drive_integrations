@@ -6,7 +6,7 @@
     undo_trial.py attached              a merged area, a link and a coloured rule keep to their cells
     undo_trial.py more                  the notice of a refused undo; redo; point 7 of #4044; one person still has the script as published
     undo_trial.py notes                 comments; what a colleague puts into new rows, columns and cells: they are not taken out any more
-    undo_trial.py speed                 2,499 blocks of rows deleted in one step and taken back: how long A, B and the save are at it
+    undo_trial.py speed                 2,499 blocks of rows, of the table and of the sheet, deleted in one step and taken back: how long A, B and the save are at it
     undo_trial.py open                  does a page always get ready: opened many times, with the service worker, without it, and blocked by the browser
     undo_trial.py random SEED MINUTES   mixes of both people's steps and undos, compared with what the sheet should be
 
@@ -575,6 +575,7 @@ def cases(part):
                     b.js('()=>{Asc.editor.asc_setActiveNamedSheetView("View2")}')
                     b.only('C1', 'x')
             before = [p.seen() for p in (a, b) if p]
+            hides = not view or before == ['1 3 5 7', '2 4 6 8'][:len(before)]       # else the filter, or what asks for hidden rows, does nothing
             first(a)
             wait()
             middle = a.read(), a.table()
@@ -583,7 +584,7 @@ def cases(part):
                 wait()
             a.undo()
             wait()
-            return {'middle': middle, 'table': a.table(), 'before': before, 'after': [p.seen() for p in (a, b) if p]}
+            return {'middle': middle, 'table': a.table(), 'hides': hides, 'before': before, 'after': [p.seen() for p in (a, b) if p]}
         return steps
 
     def in_rows(where, what):
@@ -593,7 +594,7 @@ def cases(part):
 
     def back(s, e, m):
         """Everything as before, for both, and each still sees the same rows."""
-        return s == e and m['middle'] != (e, m['table']) and m['before'] == m['after']
+        return s == e and m['middle'] != (e, m['table']) and m['before'] == m['after'] and m['hides']
 
     def large(a, b, wait):
         took = []
@@ -872,11 +873,13 @@ def notes(case):
 BUSY = """()=>{window.BUSY=[0,0];new PerformanceObserver(l=>l.getEntries().forEach(e=>{window.BUSY[0]+=e.duration;window.BUSY[1]=Math.max(window.BUSY[1],e.duration)}))
     .observe({entryTypes:['longtask']})}"""
 LIMIT = 3                                                  # seconds that a page may stand still for an undo
+WORK = 10                                                  # seconds that the other person's page may be at work for it, also in short pieces
 
 
 def speed():
-    """5,000 records, a filter by one word, all but one of the shown rows deleted in one step (2,499 blocks), undo. The case of the filter's trial."""
-    bad = []
+    """5,000 records, a filter by one word, all but one of the shown rows deleted in one step (2,499 blocks), undo. The case of the filter's trial.
+    Rows of the table, and whole rows of the sheet."""
+    bad, WHOLE = [], 'whole rows of the sheet'
 
     def rest(a, people):
         """Until no page is busy any more: seconds at work, and the longest time without a break, of each."""
@@ -900,7 +903,11 @@ def speed():
         """Every name with its cells, tables too, and what stands beside the table: a refused undo must not have touched them."""
         return p.js("""end=>JSON.stringify([Asc.editor.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.All).map(n=>n.asc_getName()+' '+n.asc_getRef()).sort(),
             Asc.editor.getJsApi().GetActiveSheet().GetRange('G1:H'+end).GetFormula()])""", rows + 1)
-    for title, kind, between, must in (('nobody else', 'blocks', None, True), ('B types beside it', 'blocks', lambda b: b.type('F3', 'by B'), True),
+
+    def word(b):
+        b.type('F3', 'by B')
+    for title, kind, between, must in ((WHOLE, 'blocks', None, True), (WHOLE + ', B types beside them', 'blocks', word, True),       # row 3 is above the first deleted one
+                                       ('nobody else', 'blocks', None, True), ('B types beside it', 'blocks', word, True),
                                        ('B puts in a row above', 'blocks', lambda b: b.call('1:1', insert('insrow')), False),
                                        ('each record has a formula beside it', 'large', None, False),
                                        ('50 blocks, 100 formulas beside them', 'large 100 2', None, True),
@@ -920,11 +927,14 @@ def speed():
             a.only('C1', 'y')
             a.p.wait_for_timeout(4000)
             start, seen, called = values(a), shows(a), names(a)
+            every = int(kind.split()[2]) if ' ' in kind else 2
+            if seen != ' '.join(str(n) for n in range(1, rows + 1) if n % every == 1):       # else nothing below says anything about hidden rows
+                wrong.append('the filter does not hide the other rows')
             for p in (a, b):
                 p.js(BUSY)
             a.go('A4:A%d' % (rows + 1))
             began = time.time()
-            a.js("()=>{Asc.editor.asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)}")
+            a.js('()=>{Asc.editor.%s}' % (delete('delrow') if title.startswith(WHOLE) else "asc_deleteCellsInTable('Data',Asc.c_oAscDeleteOptions.DeleteRows)"))
             took = time.time() - began
             print('      %s\n      deleted: %.1f s; A and B, seconds at work and longest standstill: %s' % (title, took, rest(a, (a, b))), flush=True)
             left = shows(a)
@@ -951,12 +961,16 @@ def speed():
                 wrong.append('names, tables or formulas are not as before')
             if said and busy[1][1] > .5:
                 wrong.append('the other page stood still for a refused undo')
-            if not said and not back and not (between and not must):
+            if not said and not back and (not between or must):
                 wrong.append('not all back, and nothing said')
             if must and not back:
                 wrong.append('this undo must work')
             if max(n[1] for n in busy) > LIMIT:
                 wrong.append('a page stood still for more than %d seconds' % LIMIT)
+            if busy[1][0] > WORK:
+                wrong.append('the other page was at work for more than %d seconds' % WORK)
+            if between == word and [p.js("()=>String(Asc.editor.getJsApi().GetActiveSheet().GetRange('F3').GetValue())") for p in (a, b)] != ['by B'] * 2:
+                wrong.append("B's word is not on both pages")
             if between and not must and values(a) != values(b):
                 wrong.append('the two see different cells')
             began = time.time()
@@ -970,6 +984,8 @@ def speed():
                 if back and ([kept.cell(r, 1).value for r in range(2, rows + 2)] != list(range(1, rows + 1)) or
                              ' '.join(str(kept.cell(r, 1).value) for r in range(2, rows + 2) if not kept.row_dimensions[r].hidden) != seen):
                     wrong.append('the server saved something else')
+                if between == word and kept['F3'].value != 'by B':
+                    wrong.append("B's word is not in the saved file")
             else:
                 wrong.append('not saved within ten minutes')
         except Exception as e:

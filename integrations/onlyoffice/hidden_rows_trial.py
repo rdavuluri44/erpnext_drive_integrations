@@ -125,6 +125,8 @@ def page():
     U.browser = sync_playwright().start().chromium.launch()
     folder, was, wrong = pathlib.Path('out'), in_file(book()), []
     folder.mkdir(exist_ok=True)
+    if was['hidden rows'] != sorted(HIDDEN):
+        raise SystemExit('the workbook has no hidden rows as it should: %s' % was['hidden rows'])
     for kind, right in (('before', was), ('deleted', after(was)), ('deleted and taken back', was), ('deleted, taken back and done again', after(was))):
         U.FILE.update(data=book(), version=U.FILE['version'] + 1, saved=None)
         a, name = U.Person('A'), 'hidden-rows-' + kind.replace(',', '').replace(' ', '-')

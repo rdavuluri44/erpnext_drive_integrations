@@ -77,12 +77,17 @@ discussion that led to a decision is not repeated here.
 - **The second of two requests steps back in the browser,** also for ordinary steps. **Alternative, not taken:** compare places on the server; the server's program is not changed by this patch.
 - **The source of a drop-down list is repaired in a patch of its own** (`42-lists-follow.patch`, register OFFICE-30), and the two are released together only. **Why:** it is ONLYOFFICE's fault without any undo, and it can
   be dropped alone when they repair it; without it an undo of lists would sometimes end with a wrong source.
+- **After a colleague's whole rows or columns, the noted state of a list goes along with them before the undo puts it back** (register OFFICE-30). **Why:** refusing was safe, but on a sheet with a list nearly every undo of rows was
+  refused as soon as somebody else had put in or deleted a row. Single cells moved, lines right beside or inside one's own, a changed list, and deleted rows or columns that only the noted list has still refuse (a colleague's undo of such a deletion can't be told from new rows). **Alternative, not taken:** following every kind of move; it can't
+  always be told where the list belongs then.
 - **Each reference in the text of a list or condition is judged alone and written the way most of its cells need it** (register OFFICE-30, with the table of cases). **Why:** one decision for the whole text left `F10<$A$5` on the old
   cell when row 5 was deleted, because `F10` is not fixed; and following the reference of the first cell alone turned the whole list into `#REF!`. **Alternatives, not taken:** a list for each different text (it would tear lists
   apart), and the way of ONLYOFFICE's coming release (`#REF!` for all cells as soon as the first one loses its source). An undo that can't be certain about such a source is refused.
 - **Looking for the places of an undo may take 3 seconds** (register OFFICE-24; 1.5 before). **Why:** a right undo after a few seconds is better for people than a refusal. The search itself was made faster too.
 - **An undo that would have to write too many formulas anew is refused before it starts** (register OFFICE-24): more than 20,000, each counted once for each deleted block. **Why:** the page stood still for minutes and
   then refused all the same. The number can go up when deleting many blocks writes fewer notes.
+- **A formula that an undo writes again from the middle of a step is checked by playing the step forward** (register OFFICE-24): it has to end at the text that was noted, or the undo is refused. **Why:** a wrong formula that nobody is told of is the worst outcome of all; one had come back that way.
+- **An undo of more than 25 blocks of whole rows or columns asks for one lock around them all** (register OFFICE-24). **Why:** the colleague's page draws everything again for each lock and stood still for two minutes with 2,499 blocks. Refusing the undo while a colleague works between the blocks is the smaller harm; there is no refusal by size.
 - **On a site:** server and browsers change together, with no file open, every tab loaded anew. **Way back:** the script of before, in the same way.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
 - **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.

@@ -318,6 +318,75 @@ class KeptStartTests(unittest.TestCase):
         self.assertFalse((box / 'kit').exists())
 
 
+class StartCountTests(unittest.TestCase):
+    """The count of start_trial.py: what an opening is counted as, and the rule that was set down before the count."""
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('start_trial', ROOT / 'integrations/onlyoffice/start_trial.py')
+        self.trial = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.trial)
+
+    def test_what_came_of_an_opening(self):
+        gone = {'did not load': ['a.js: net::ERR_ABORTED, the page, after 0.1 s']}
+        for opened, errors, more, what in ((True, [], gone, 'opened'), (False, ['Script error for "a"'], gone, self.trial.MISSING), (False, ['Load timeout for modules: a'], {}, self.trial.MISSING),
+                                           (False, [], gone, self.trial.MISSING), (False, ['x.extend is not a function'], gone, 'a script came too early'), (False, [], {}, 'no error told')):
+            self.assertEqual(self.trial.went({'opened': opened, 'errors': errors, **more}), what, (errors, more))
+
+    def kinds(self, tries=100, more=()):
+        t = self.trial
+        return {**{(t.CHOSEN, way, 'opened'): tries for way in t.WAYS}, **{(t.CHOSEN, way, 'a script came too early'): 5 for way in t.WAYS}, **{key: 1 for key in more}}
+
+    def test_what_decides(self):
+        t = self.trial
+        kept, waited, just = [(t.CHOSEN, way, t.MISSING) for way in t.WAYS]
+        for more, good, starts in (((kept, just), False, 'a repair is due'), (((t.FILLING, t.KEPT, t.MISSING),), False, 'a repair is due'), ((waited, just), False, 'not decided: it happens after'),
+                                   ((just,), True, "the trial's own doing"), ((), True, 'it did not come again'), ((just, (t.FILLING, t.KEPT, t.SILENT)), False, 'not decided: files did not open')):
+            said = t.decided(self.kinds(more=more))
+            self.assertEqual((said[0], said[1].startswith(starts)), (good, True), (more, said))
+
+    def test_too_few_tries_decide_nothing(self):
+        t = self.trial
+        self.assertFalse(t.decided({})[0])
+        for way in t.WAYS:
+            for more in ((), ((t.CHOSEN, t.JUST, t.MISSING),)):
+                kinds = {**self.kinds(more=more), (t.CHOSEN, way, 'opened'): 98, (t.FILLING, way, 'opened'): 900}
+                self.assertEqual(t.decided(kinds)[0], False, (way, more))
+                self.assertIn('not decided: fewer than 100', t.decided(kinds)[1])
+        self.assertIn('a repair is due', t.decided({(t.CHOSEN, t.KEPT, t.MISSING): 1})[1], 'a failure without clearing needs no number')
+
+    def test_all_jobs_are_read_together(self):
+        t, folder = self.trial, Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder)
+        for side in ('ours', 'image'):
+            for job in (1, 2, 3):
+                (folder / f'source-{side}-loads{job}').mkdir()
+                (folder / f'source-{side}-loads{job}/loads.txt').write_text('Chrome 1\n' + ''.join(f'COUNT {t.CHOSEN}; {way}; opened: 40\n' for way in t.WAYS), encoding='utf-8')
+        with mock.patch('builtins.print') as told:
+            self.assertEqual(t.decide(folder), 0)
+            self.assertIn('0 of 120', told.call_args[0][0])
+            (folder / 'source-ours-loads2/loads.txt').unlink()
+            self.assertEqual(t.decide(folder), 1, 'one job is gone: 80 tries')
+            shutil.rmtree(folder / 'source-image-loads1'), shutil.rmtree(folder / 'source-image-loads2'), shutil.rmtree(folder / 'source-image-loads3')
+            self.assertEqual(t.decide(folder), 1)
+            self.assertIn('not counted', told.call_args[0][0])
+
+    def test_a_script_is_named_whatever_stopped_the_opening(self):
+        said = {'opened': False, 'errors': ['x.extend is not a function', 'y is not a function', 'Script error for "common/a", needed by: b'], 'did not load': ['common/a.js: net::ERR_ABORTED']}
+        self.assertEqual(self.trial.went(said), self.trial.MISSING, 'the third error counts too')
+        self.assertEqual(self.trial.scripts_missed(said), ['common/a', 'common/a.js: net::ERR_ABORTED'])
+
+    def test_both_faults_in_one_opening_are_told(self):
+        t, gone, early, missed = self.trial, ['a.js: net::ERR_ABORTED'], 'x.extend is not a function', 'Script error for "a"'
+        for opened, errors, more, both in ((False, [early, missed], {}, True), (False, [early], {'did not load': gone}, True), (False, [missed], {'did not load': gone}, False),
+                                           (False, [early], {}, False), (True, [early], {'did not load': gone}, False)):
+            self.assertEqual(t.two_faults({'opened': opened, 'errors': errors, **more}), both, (opened, errors, more))
+        good, says = t.decided({**self.kinds(), (t.BOTH, t.KEPT, t.MISSING): 2})
+        self.assertEqual((good, says.endswith('in the same opening: 2')), (True, True), 'it is told, and counted nowhere else')
+
+    def test_each_part_is_left_out_in_all_three_ways(self):
+        self.assertEqual([{(part * 3 + n) % 3 for n in range(3)} for part in range(len(self.trial.LATE))], [{0, 1, 2}] * len(self.trial.LATE))
+        self.assertEqual(len(self.trial.WAYS), 3)
+
+
 class RenderTests(unittest.TestCase):
     """What tools/prepare_runtime.py refuses to put on a site."""
     def setUp(self):
