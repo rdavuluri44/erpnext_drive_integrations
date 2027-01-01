@@ -653,6 +653,18 @@ class DeskSide(unittest.TestCase):
         self.assertEqual(phone.end('unlocked'), {})        # no sign-in runs any more: nothing is told
         self.assertEqual(phone.result(), {'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'})
 
+    def test_the_servers_exact_accepted_false_is_not_accepted(self):
+        # the server's reviewer, 1 January 2027: exactly {"state": "ended", "accepted": false} through read_state
+        for message, told in (({'ok': True, 'state': 'ended', 'accepted': False}, 'not_accepted'),
+                              ({'ok': True, 'state': 'ended'}, 'not_accepted'),
+                              ({'ok': True, 'state': 'ended', 'accepted': True}, 'accepted')):
+            phone = self.signed_in_here()
+            answer = tcphone.read_state(200, json.dumps({'message': message}).encode())
+            self.answers(phone, [answer])
+            phone.end('unlocked')
+            self.assertEqual(self.ends('unlocked'), 1, message)
+            self.assertEqual(phone.result()['told'], told, message)
+
     def test_end_is_never_sent_more_than_end_tries(self):
         phone = self.signed_in_here()
         self.answers(phone, [{'result': 'none'}])

@@ -30,6 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import test_thinclient_lock as base  # noqa: E402  (its fakes; imported as a module, so its tests run once, there)
 
 tclock, lockd = base.tclock, base.lockd
+import tcphone  # noqa: E402  (the helper's own reading of the server's answer)
 ORIGIN = 'https://sso.example.org'
 EXECUTOR = ORIGIN + '/api/v3/flows/executor/computer-unlock/'
 END = ORIGIN + '/api/v3/flows/executor/default-invalidation-flow/'
@@ -339,8 +340,19 @@ class LockPhoneTest(unittest.TestCase):
         self.assertIn('lock: the ERP accepted the code unlock', self.said)
 
     def test_accepted_false_stays_locked(self):
-        # the helper's not_accepted: accepted false, or a refusal
-        self.typed_while({'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'})
+        # the server's exact {"state": "ended", "accepted": false}, read by the real helper, then told to the lock
+        phone = tcphone.Phone(None, lambda: 'locked')
+        phone.signin = {'start': tcphone.Start(b'\x01' * 8, 'r', 0.0), 'note': None, 'since': 0.0, 'failed': False,
+                        'ended': False}
+        phone.spawn = lambda call: call()
+        phone.asker = mock.Mock()
+        phone.asker.state.return_value = tcphone.read_state(
+            200, json.dumps({'message': {'ok': True, 'state': 'ended', 'accepted': False}}).encode())
+        phone.log = lambda line: None
+        phone.end('unlocked')
+        told = phone.result()
+        self.assertEqual(told, {'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'})
+        self.typed_while(told)
         self.assert_not_signed_in()
 
     def test_not_available_for_30_seconds_stays_locked(self):
