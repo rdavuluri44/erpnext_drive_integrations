@@ -43,11 +43,14 @@ ERPNext calls the day that counts in the books "Posting Date". On a Purchase Rec
 | Arrival after today | The arrival can't be in the future. |
 | Arrival, gate pass, slip or weight changed after the first save | What was entered at the gate can't be changed. |
 | A role corrects it without a reason | Enter the reason for the correction. |
+| First save, and the arrival is longer ago than the days for a late paper allow (day closing, P417) | Arrival Date is more than 5 days ago. Ask the person who may correct it. |
 | A role is named for it and the person lacks it | You can't enter arrivals. / You can't accept material. / You can't see the figures of each person. |
 | A Purchase Invoice with "Update Stock" for goods | Enter the material at the gate first. |
 
 What was left empty at the gate may be filled in later. A wrong entry is corrected by a role named for it, with a reason, also when the days for a late paper are
-over. Who, when, the old and the new value and the reason stay on the receipt under "Corrections". A draft deleted and entered again is a new paper, and its
+over. An arrival that is too old at the first save takes two saves: first with today's date, then with the true arrival and the reason.
+Until a role is named for corrections, nobody can do that.
+Who, when, the old and the new value and the reason stay on the receipt under "Corrections". A draft deleted and entered again is a new paper, and its
 days count again.
 
 ## The rules

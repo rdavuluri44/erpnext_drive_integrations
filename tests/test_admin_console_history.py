@@ -411,6 +411,7 @@ class Gaps(unittest.TestCase):
         'Outside Access Event', 'Outside Access Person', 'Outside Access Project',  # P414: written by the server only; the first is the trail itself
         'Field Missing Attendance',  # P416: written by the server only; the Activity Log has each act, a version would show HR's reason
         'Outside Access Browser',  # P415: written by the server only
+        'Purchase Date Right',  # P418: rows of Purchase Date Settings, whose history shows them
         'Unsaved Form',  # a person's own unsaved form, encrypted; nobody else reads it
         'Outside Access Note',  # P414: the reader's own words, encrypted; nobody of the company reads them
         'Owner Record',  # P398: one sealed text; every change of it is a line in the Activity Log
