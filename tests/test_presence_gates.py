@@ -62,6 +62,9 @@ class Cache:
     def __init__(self):
         self.data = {}
 
+    def ping(self):
+        return True
+
     def get_value(self, key, use_local_cache=True):
         return self.data.get(key)
 

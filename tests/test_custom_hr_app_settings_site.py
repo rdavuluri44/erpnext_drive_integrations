@@ -83,6 +83,9 @@ def install(site, owners=OWNERS, limiter=True):
     class Cache:
         store = {}
 
+        def ping(self):
+            return True
+
         def get_value(self, key, use_local_cache=True):
             return self.store.get(key)
 

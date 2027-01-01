@@ -124,8 +124,16 @@ def _limited(calls):
 
 def _cached(key):
     """From Redis itself. Frappe answers a second look in one request from its own copy: what another request ended meanwhile, also while
-    this one waited for the lock, would be as it was before, and a write that was lost would look done."""
-    return frappe.cache.get_value(key, use_local_cache=False)
+    this one waited for the lock, would be as it was before, and a write that was lost would look done. Frappe also answers None while
+    Redis is away: that is no "not there", so the PC is told to ask again."""
+    value = frappe.cache.get_value(key, use_local_cache=False)
+    if value is None:
+        try:
+            frappe.cache.ping()
+        except Exception:  # noqa: BLE001
+            raise No('not_available') from None
+        value = frappe.cache.get_value(key, use_local_cache=False)          # it may have come back in between
+    return value
 
 
 def _count(kind, what, most):
@@ -237,10 +245,11 @@ def tick():
         _alert(ALERT, 'Sign-in by phone code is off', 'The sign-in service does not confirm its rules for it. Run the check of '
                'integrations/authentik/phone-signin there. QR sign-in works as before.', state='resolved' if ok else 'open')
     for row in frappe.get_all(LOG, filters={'result': 'Open', 'started_at': ['<', _ago(seconds=300)]}, fields=['name', 'number_hash', 'heard_at', 'typed_at']):
-        it = _load(row['number_hash'])
-        if it and it.get('result') in GOOD:          # it is in; only this list missed it
-            _book(it)
-            continue
+        with _locked():
+            it = _load(row['number_hash'])
+            if it and it.get('result') in GOOD:          # it is in; only this list missed it
+                _book(it)
+                continue
         frappe.db.set_value(LOG, row['name'], 'result', 'Not finished' if row['typed_at'] else 'Time over' if row['heard_at'] else 'No computer',
                             update_modified=False)
 
@@ -571,7 +580,10 @@ def _end_now(user):
 
 def ended_on_the_phone(user, signed_in_at):
     """For `portal.sso`, at a new session on a computer: it comes from a sign-in made before the person pressed "Sign out"."""
-    at = _cached(CACHE + 'out:' + _hash(user))
+    try:
+        at = _cached(CACHE + 'out:' + _hash(user))
+    except No:          # Redis is away: no reason to refuse anybody's login
+        return False
     return at is not None and int(signed_in_at or 0) <= int(at)
 
 

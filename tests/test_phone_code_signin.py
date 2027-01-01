@@ -5,6 +5,7 @@ Every guard is tried twice (`guard`): as it stands, where the attack fails, and 
 attack must get through. So a test can't pass for another reason. Written with AI assistance (Claude).
 """
 import base64
+import contextlib
 import copy
 import datetime
 import hashlib
@@ -84,14 +85,20 @@ class Site:
         frappe.generate_hash = lambda length=10: self._new()
         self.redis = True
 
+        def ping():
+            if not self.redis:
+                raise ConnectionError
+
         def get_value(key, use_local_cache=True):
+            if not self.redis:
+                return None          # as Frappe: no word of it
             assert not (use_local_cache and key.startswith('p422:')), "Frappe's own copy of this request may be old: " + key
             return copy.deepcopy(self._kept(key))
 
         def set_value(key, value, expires_in_sec=None):
             if self.redis:          # Frappe says nothing when it is lost
                 self.cache[key] = (copy.deepcopy(value), self.now + expires_in_sec)
-        frappe.cache = types.SimpleNamespace(get_value=get_value, set_value=set_value)
+        frappe.cache = types.SimpleNamespace(get_value=get_value, set_value=set_value, ping=ping)
         frappe.get_doc = self._doc
         frappe.get_all = self._get_all
         frappe.db = types.SimpleNamespace(get_value=self._get_value, set_value=self._set_value, commit=lambda: None, rollback=lambda: None,
@@ -1025,15 +1032,60 @@ class Unlocking(Case):
             self.at(s, RAVI)
             r, secret, characters = s.ready(place='locked')
             s.type(s.one, secret, characters)
-            s.redis = False
+            keep, lost = s.frappe.cache.set_value, []
+
+            def drop(key, value, expires_in_sec=None):          # the connection breaks just at this write
+                if isinstance(value, dict) and value.get('state') == 'ended' and not lost:
+                    return lost.append(key)
+                keep(key, value, expires_in_sec=expires_in_sec)
+            s.frappe.cache.set_value = drop
             said = s.m.state(secret=secret, end='unlocked')
-            s.redis = True
             if said.get('accepted'):
                 return True
             self.assertEqual((said, s.errors), ({'ok': False, 'code': 'not_available'}, []))
             self.assertTrue(s.m.state(secret=secret, end='unlocked')['accepted'], 'asked again, it is')
             return False
         self.guard('the cache lost it', attack, ("        if not kept or kept.get('result') != it['result']:\n", '        if False:\n'))
+
+    def test_while_redis_is_away(self):
+        """The PC hears "ask again", not that the window isn't its own, and its sign-in goes on afterwards."""
+        def attack(s):
+            r, secret, characters = s.ready()
+            s.type(s.one, secret, characters)
+            s.redis = False
+            said = [s.m.state(secret=secret), s.m.state(secret=secret, end='signed_in'), s.type(s.one, secret, characters), s.phone(RAVI, 'get', r)]
+            self.assertFalse(s.m.ended_on_the_phone(RAVI, s.now), "nobody's login is refused for it")
+            s.m.sweep()
+            s.redis = True
+            if [one.get('code') for one in said] != ['not_available'] * 4:
+                return True
+            self.assertEqual(s.errors, [])
+            self.assertTrue(s.m.state(secret=secret, end='signed_in')['accepted'])
+            return False
+        self.guard('Redis is away', attack, ("            raise No('not_available') from None\n", '            pass\n'))
+
+    def test_a_missed_good_end_is_booked_under_the_lock(self):
+        def attack(s):
+            _, secret, characters = s.ready()
+            s.type(s.one, secret, characters)
+            book, locked, inside, seen = s.m._book, s.m._locked, [], []
+            s.m._book = lambda it: None
+            self.assertTrue(s.m.state(secret=secret, end='signed_in')['accepted'])
+
+            @contextlib.contextmanager
+            def watched():
+                with locked():
+                    inside.append(1)
+                    try:
+                        yield
+                    finally:
+                        inside.pop()
+            s.m._locked, s.m._book = watched, lambda it: (seen.append(bool(inside)), book(it))
+            s.now += 301
+            s.m.tick()
+            self.assertEqual((len(seen), s.rows()[-1]['result']), (1, 'Signed in'))
+            return not seen[0]
+        self.guard('booked outside the lock', attack, ("        with _locked():\n            it = _load(row['number_hash'])", "        if True:\n            it = _load(row['number_hash'])"))
 
     def test_a_list_that_missed_a_good_end(self):
         for again in ('the PC repeats it', 'the scheduled job'):

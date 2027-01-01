@@ -46,6 +46,10 @@ Keep the default names of the flows and `name`: the tool of the phones' keys kno
 
 `rollback(receipt_path)` removes all of it.
 
+## Known limit
+
+The business system counts calls for each PC and window by reading and then writing. Two calls at the same instant can count as one. It is only a brake against floods; an exact count would need Redis' own counter.
+
 ## Tests
 
 `test_guards.py` runs on a throwaway authentik with the real tools beside it, never on one in use. With `/app-keys` mounted it takes the real rules of the phones' keys, otherwise stand-ins.

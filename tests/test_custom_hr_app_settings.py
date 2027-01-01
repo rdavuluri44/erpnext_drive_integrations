@@ -479,6 +479,9 @@ class FakeCache:
     def __init__(self):
         self.store = {}
 
+    def ping(self):
+        return True
+
     def get_value(self, key, use_local_cache=True):
         return self.store.get(key)
 
