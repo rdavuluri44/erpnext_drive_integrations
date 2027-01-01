@@ -170,10 +170,24 @@ jobs:
             -v "$PWD/integrations/authentik/app-keys:/app-keys:ro" -v "$PWD/integrations/authentik/outside-reader:/outside-reader:ro" "$(image server)" server
           for _ in $(seq 120); do docker exec server ak healthcheck >/dev/null 2>&1 && exit 0; sleep 5; done
           docker logs --tail 60 server; exit 1
+      - name: Before the rule, a program with a name and an app password passes authentik's gateway
+        run: |
+          docker exec server ak shell -c "PART = 'seed'; exec(open('/app-keys/test_gateway.py').read())" > seed.txt 2>&1 || true
+          grep -v '^{' seed.txt | cut -c1-600; grep -q '^NATIVE_OK' seed.txt
+          docker restart server
+          for _ in $(seq 60); do docker exec server ak healthcheck >/dev/null 2>&1 && break; sleep 5; done
+          docker exec server ak shell -c "PART = 'on'; exec(open('/app-keys/test_gateway.py').read())" > on.txt 2>&1 || true
+          grep -v '^{' on.txt | cut -c1-600; grep -q '^NATIVE_OK' on.txt
       - name: The tool, a full apply, app passwords stay, outside readers stay, only the ERP may call, the way back
         run: |
           docker exec server ak shell -c "exec(open('/app-keys/test_apply.py').read())" > apply.txt 2>&1 || true
           grep -v '^{' apply.txt | cut -c1-900; grep -q '^NATIVE_OK' apply.txt
+      - name: After the apply the gateway no longer reads the header
+        run: |
+          docker restart server
+          for _ in $(seq 60); do docker exec server ak healthcheck >/dev/null 2>&1 && break; sleep 5; done
+          docker exec server ak shell -c "PART = 'off'; exec(open('/app-keys/test_gateway.py').read())" > off.txt 2>&1 || true
+          grep -v '^{' off.txt | cut -c1-600; grep -q '^NATIVE_OK' off.txt
       - name: The gates, a key's way in, suspension, one second device, a computer's lock
         if: ${{ !cancelled() }}
         run: |

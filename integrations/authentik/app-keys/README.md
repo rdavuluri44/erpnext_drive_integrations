@@ -75,6 +75,8 @@ against the key authentik just stored (same credential, same public key, same ce
 - `CONTRACT.md`: exactly what the app sends, and what the ERP's sign-up service sends.
 - `test_native.py`: the gates inside a real authentik, in a transaction that is rolled back.
 - `test_apply.py`: `apply`, `check` and `rollback` on a throwaway authentik, and the calls over HTTP. Never on a real one.
+- `test_gateway.py`: a program with a name and an app password at authentik's own gateway, before and after an apply, on the
+  same throwaway one.
 - `smoke.sh`, `smoke_flows.py`, `smoke_device.py`: end-to-end refusals through the live flow API, on a test
   service only, with throwaway accounts that are removed afterwards.
 - `testvectors.py`: made-up attestations with a fake root, for the tests only.

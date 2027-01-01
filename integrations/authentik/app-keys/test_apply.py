@@ -131,7 +131,8 @@ def everything_here():
     to_app = Flow.objects.create(slug="to-app", name="to-app", title="x", designation=FlowDesignation.AUTHORIZATION)
     for slug in ("erp", "mail"):
         provider = OAuth2Provider.objects.create(
-            name=slug, client_id=slug, grant_types=["authorization_code"], authorization_flow=to_app,
+            name=slug, client_id=slug, authorization_flow=to_app,
+            grant_types=["authorization_code"] + ["refresh_token"] * (slug == "mail"),
             redirect_uris=[RedirectURI(RedirectURIMatchingMode.STRICT, "https://x.example.com/back")])
         PolicyBinding.objects.create(target=Application.objects.create(slug=slug, name=slug, provider=provider),
                                      group=staff, order=0)
@@ -143,6 +144,12 @@ def everything_here():
     program = OAuth2Provider.objects.create(name="trial-program", client_id="trial-program", authorization_flow=to_app,
                                             grant_types=["authorization_code", "client_credentials", "password"])
     Application.objects.create(slug="trial-program", name="trial-program", provider=program)
+    for scope, expression in (("openid", "return {}"),
+                              ("profile", 'return {"preferred_username": request.user.username}')):
+        mapping, _ = ScopeMapping.objects.get_or_create(name="trial " + scope,
+                                                        defaults={"scope_name": scope, "expression": expression})
+        gateway.property_mappings.add(mapping)
+        program.property_mappings.add(mapping)
 
     # ---------- an outside reader, by their own tool ----------
     signer = Ed25519PrivateKey.generate()
@@ -362,6 +369,11 @@ def everything_here():
                       Client().get(me, HTTP_AUTHORIZATION="Bearer " + given).status_code == 200)
     for name, opened in found.items():
         print("FACT", "OPENS " if opened else "closed", name)
+    check(sorted(name for name, opened in found.items() if opened) == sorted(
+        ["the sign-in service's own API: API token as Bearer"]
+        + [name for name in found if name.startswith(("trial-proxy", "trial-program"))]),
+        "an older API token still opens the sign-in service's own API, and an older app password gets a token only from an "
+        "application whose grants allow it; no application's sign-in page and no flow opens with either")
 
     # ---------- the way back ----------
     kept_file = Path(tempfile.mkdtemp()) / "before.json"
