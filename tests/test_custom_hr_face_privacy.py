@@ -405,6 +405,8 @@ class LookAlike(Base):
         face_service.now_datetime = lambda: 'NOW'
 
         def get_value(doctype, name, fields=None, as_dict=False):
+            if fields == 'date_of_birth':
+                return '1990-01-02'
             if doctype == 'Employee' and as_dict:
                 return types.SimpleNamespace(name='EMP-NEW', employee_name='New', status='Active')
             return 'Twin Other'

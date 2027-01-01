@@ -395,6 +395,8 @@ engineer assignment changes.
     `mobile_minimum_app_version` (`number.number.number`). An app below it shows "update needed". Without the
     setting, or with a mistyped one, it is `0.0.0` and no app is turned away. The app applies it; the server does
     not refuse calls by version.
+  - `mobile_age_codes_from_version` (site config, `number.number.number`, default none; P421): the first app version that knows
+    the codes `under_18` and `birth_date_missing`. Only from it on does `team_request` answer them (`age_rules.app_knows`).
   - Whoever changes a mobile-facing function renews the fingerprint in the same change and says in the pull
     request whether older apps still work. If they do not, the release raises `mobile_minimum_app_version`.
 - **What the server tells the app about itself (P158, `handshake.py`):** `bootstrap` answers

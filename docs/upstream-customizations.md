@@ -1377,6 +1377,16 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   opens with other prices.
 - **Tests:** `tools/form_copy_trial/`, `tests/test_form_copy.py`.
 
+### ERPNEXT-5 Nobody under 18 on Employee (P421)
+
+- **What and why:** ERPNext asks for a date of birth and refuses only one in the future; we refuse one under 18 (owner, 31 December 2026).
+- **How:** `custom_hr/age_rules.py`, from our `validate` hook on Employee (`custom_hr/guards.py`); nothing of ERPNext is changed.
+- **Relies on:** Employee's `date_of_birth`, `status` (Active, Inactive, Suspended, Left) and `user_id`; every form, API call and import saving the record through `validate`;
+  Frappe's Data Import rolling back a refused row alone and keeping only its message in Data Import Log.
+- **Made against:** Frappe v16.63.1, ERPNext v16.62.0.
+- **Upgrade:** **re-check** (the "New site" workflow tries the form's call, an import and a direct save).
+- **Tests:** `tests/test_nobody_under_18.py`, `tools/new_site/ages.py`.
+
 ## HRMS (Frappe HR)
 
 Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.

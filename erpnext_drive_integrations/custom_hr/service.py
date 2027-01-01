@@ -203,6 +203,8 @@ def notify(user,title,entry=None):
 def enroll_employee(employee,site,supervisor,machine_required=False,initial=False,locked=False):
     if not initial:require_manager()
     worker=lock_employee(employee)
+    from erpnext_drive_integrations.custom_hr import age_rules
+    age_rules.check(employee,age_rules.APPROVE)   # P421: nobody under 18
     location=lock_doc('Field Site',site)
     frappe.db.sql('SELECT name FROM `tabUser` WHERE name=%s FOR UPDATE',(supervisor,))
     if not location.enabled or worker.company!=location.company or not eligible_supervisor(site,supervisor):

@@ -40,6 +40,7 @@ always sees attendance that did not come from the worker's own team.
    the worker's department at this project. Add a remark when it helps. Send the request.
    - A new worker created or imported with a first site and supervisor on their employee record gets the request
      made by itself; check that it is there.
+   - Nobody under 18 gets a team ([nobody under 18](nobody-under-18.md)).
 3. The approver is told ("A new worker's team needs your approval"). Until it is approved, the worker cannot be
    marked (`no_team`). Their face can be registered meanwhile.
 

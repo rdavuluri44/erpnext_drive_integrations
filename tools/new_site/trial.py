@@ -257,6 +257,10 @@ def over_the_web(stamp):
     import closing
     closing.tried(check, in_the_site)
 
+    print('Nobody under 18')
+    import ages
+    ages.tried(check, in_the_site, Browser, Browser(FIRST, password))
+
     print('Files in a mail, with several calls at the same moment')
     import mail_links
     mail_links.tried(check, in_the_site)
