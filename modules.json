@@ -1204,6 +1204,22 @@
       ]
     },
     {
+      "id": "error-reports",
+      "title": "Report error",
+      "summary": "A person who is stopped tells the administrators with one button (P107, in the making). So far the grey rule: what of a picture, a sentence and a log may leave a device, as one data file with a reader in Python and one in JavaScript.",
+      "readme": "erpnext_drive_integrations/error_reports/README.md",
+      "paths": [
+        "erpnext_drive_integrations/error_reports/**",
+        "tests/test_grey_rule.py",
+        "tests/grey_examples.js"
+      ],
+      "depends_on": [],
+      "tests": [
+        "tests/test_grey_rule.py"
+      ],
+      "upstream": []
+    },
+    {
       "id": "fault-logs",
       "title": "Fault reports of our PCs",
       "summary": "A thin client or Windows client reports by itself when something hangs, crashes or does not start: fixed codes and cleaned technical lines, no words of a person. The ERP groups the same fault into one numbered problem for the administrators (P198).",

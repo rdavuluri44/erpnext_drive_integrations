@@ -1,0 +1,194 @@
+# "Report error": a stopped person tells the administrators
+
+One guide for the button "Report error" on the Desk, the Windows client, the thin client and, later, the phone app (P107). Written with AI assistance (Claude).
+
+**State, 1 January 2027: in the making.** Built: the grey rule (section 5). Not built yet: the calls, the cases, the administrators' page and the button itself. Where the cases are kept and
+the form of their number are still to be decided; the calls below don't depend on it.
+
+## Workflow
+
+1. A person is stopped: a page does not open, or the sign-in does not work. The page says so, with the button "Report error".
+2. The person presses. The client takes a picture, covers what is private, adds its cleaned log and sends a case. The person reads "Sent. Case T-1042.", or "Will be sent." without a connection.
+3. The administrators get an alert, read the case with the picture and the log, and solve it.
+4. The person reads "Case T-1042 solved." and can open the same case again.
+
+## Logic
+
+| Rule | Decided |
+|:--|:--|
+| The button stands only where a person is stopped and can't go on; faults in sending report themselves | owner, 30 December 2026 |
+| A letter and a number that the person sees; the same case can be opened again | owner, 29 December 2026 |
+| The administrators get the person, the device, the page, the picture, the log and an error code. The person never sees the code | owner, 29 December 2026 |
+| The middle way, the same on all clients: a sentence stays readable, only a name or an amount in it is grey; the content of a private page or of one that can't be identified is grey, its buttons and the error sentence stay; the log keeps every line, without what is quoted from the server; passwords and keys never go | owner, 30 December 2026 |
+| On the phone one mask covers every page: only the app's own words show | owner, 30 December 2026 |
+| Somebody who is not signed in reports with an SMS from their own phone. It proves a number, not a person, and changes nothing by itself | owner, 29 December 2026 |
+| Every page of ours is named as open or private in one file. Without a name it counts as private, so a forgotten page shows nothing | design, 1 January 2027 |
+| On a grey page buttons and sentence are drawn again as text from a fixed list, never cut out of the picture | design, 1 January 2027 |
+
+## Code
+
+- `erpnext_drive_integrations/error_reports/grey.json`, `grey.py`, `grey.js`: the grey rule. The thin client carries the first two unchanged.
+- `integrations/desktop-client/CONTRACT.md`, section 24: the Desk and the Windows client.
+- Tests: `tests/test_grey_rule.py` with `tests/grey_examples.js`. They run every example in both languages, take each rule out once, and fail when a page of ours is not named.
+
+**A new page** is named in `grey.json` in the same change: under `open` when it shows no pay, bank details, amounts, mail, chat, task notes, codes, keys or documents, else under `private` with the reason.
+**A new button** whose word should stay readable on a grey page goes under `labels`.
+
+# What a client and the server say to each other
+
+## 0. When there is a button
+
+- Only where a person is stopped and can't go on: a page does not open, no sign-in. Not on a page that works, not beside something that is still being sent.
+- A client asks first what the site can do: `GET offer` (no sign-in) answers `{"ok": true, "on": true, "sms": false}`.
+  - `on` false, or no answer of this form (an older server): no button.
+  - Nobody is signed in and `sms` is false: no button and no QR code, because nothing could be sent.
+  - A client without a connection uses the last answer it had; without one, no button.
+
+All calls stand under `/api/method/erpnext_drive_integrations.error_reports.api.<name>`; Frappe wraps an answer in `message`. Bodies are JSON.
+
+## 1. Opening a case: `POST open`
+
+Body: `{"report": "<JSON text>", ...one proof}`.
+
+| Proof | Who uses it |
+|:--|:--|
+| the person's session, with its CSRF token | the Desk, the Windows client |
+| `"ticket"`: the ticket of the thin client's session, as in fault reports | the thin client |
+| `"token"`: from section 2, after the SMS has arrived | nobody is signed in |
+
+Exactly one proof. The server takes the person from it, never from the report.
+
+`report` is a JSON text of at most 8 KB with these fields and no others:
+
+| Field | Form | Must |
+|:--|:--|:--|
+| `v` | 1 | yes |
+| `id` | 32 characters 0-9 a-f, random, made once when the person presses | yes |
+| `client` | `thin`, `windows`, `desk` | yes |
+| `name` | the PC's name; with a ticket it must be the ticket's thin client | `thin`, `windows` |
+| `version` | the client's version, 1 to 40 of `A-Za-z0-9._-`, first a letter or digit | yes |
+| `kind` | `page_not_open`, `sign_in_failed`, `start_failed`, `other` | yes |
+| `page` | the page's code: 2 to 60 of `a-z0-9_.-`; `unknown` when not known. Never an address, a record's name or a title | yes |
+| `code` | the error code: 3 to 40 of `A-Z0-9_`, first a letter. One the server does not know is kept, not refused | no |
+| `message` | the sentence the person read, at most 300 characters, **after the grey rule** (section 5) | no |
+| `ago_s` | seconds since the press, 0 to 604800, counted again at every try | yes |
+| `fault` | the `id` of the automatic fault report of the same moment | no |
+
+Answer: `{"ok": true, "case": "T-1042", "state": "open", "joined": false}`
+
+- `case`: an opaque text, at most 32 characters. Its first letter is the place: `T` thin client, `W` Windows client, `D` Desk in a browser. `M` (mobile app) and `F` (files and mail) exist too. Show it as it is.
+- `state`: `open` or `solved`.
+- `joined` true: the same person already has an open case for the same `page` and `code`, not older than 24 hours. The report was added to it. With a `token` nothing is joined.
+
+Refusals, always `{"ok": false, "code": "..."}`:
+
+| Code | HTTP | Meaning | The client |
+|:--|:--|:--|:--|
+| `bad_request` | 400 | a field is missing, unknown or has a wrong form; not exactly one proof | gives up, writes the code in its log |
+| `too_big` | 413 | over a limit | gives up (a picture: sends the rest without it) |
+| `not_known` | 403 | the proof does not hold or ran out | keeps it until the same person is signed in again; with a `token`: gives up |
+| `id_taken` | 409 | this `id` came from somebody else | gives up |
+| `off` | 404 | switched off | keeps it, asks `offer` again later |
+| `too_many` | 429 | a limit of section 4; `wait_s` says how long | keeps it, waits that long |
+| `not_available` | 503 | the server can't just now | tries again |
+
+No answer, or any other: tries again after 1, 5, 15, then every 60 minutes. Never "Sent" before `ok` true.
+
+## 2. Nobody is signed in: the SMS
+
+Used only while `offer` says `sms` true. At first it is **false on every site**, because no phone receives these SMS yet. A client may build this part, but must behave as in section 0 meanwhile.
+
+1. `POST sms_begin` with `{"ask": "<JSON text>", "key": ..., "signature": ...}`.
+   - `ask`: `{"v": 1, "for": "report-error-sms", "id": "<the report's id>", "client": "thin", "name": "<PC name>"}`. Nothing about the fault is in it.
+   - `key` and `signature`: the PC's own key signs `ask` exactly as it signs the text of a fault report today. So only an approved PC can begin; any other gets `not_known`.
+   - Answer: `{"ok": true, "token": "...", "number": "+...", "text": "REPORT ABCD2345", "qr": "SMSTO:+...:REPORT ABCD2345", "ends_s": 900}`. The same `id` again within that time gives the same answer.
+2. The client draws `qr` **as it came**. It is no web address: the phone's camera opens the phone's own SMS page with number and text filled in, and the person presses send. The phone needs no app and no access to our site. Beside it stand `number` and `text`, for a phone that can't read the code.
+3. `POST sms_state` with `{"token"}` every 5 seconds: `{"ok": true, "state": "waiting" | "arrived" | "ended"}`. After 5 minutes of `waiting` the page offers "Send again" and shows the same code. `ended`: begin again.
+4. Only after `arrived`: `open` and `attach` with the `token`. It serves this one `id`, for 24 hours from `arrived`.
+
+- Before the SMS has arrived nothing about the fault leaves the PC.
+- The SMS proves a telephone number, not a person. The case is marked "Not signed in", and it unlocks, resets or changes nothing.
+- A number nobody here has gets the same answers as a known one.
+
+## 3. The picture and the log: `POST attach`
+
+After `open` said `ok`. One call for each part: `{"id", "part": "picture" | "log", "sha256", "data": "<base64>", ...the same kind of proof}`. Answer `{"ok": true}`; refusals as above.
+
+| | Picture | Log |
+|:--|:--|:--|
+| Form | PNG, JPEG or WebP; one picture | UTF-8 text, lines `YYYY-MM-DD HH:MM:SS text`, the newest last |
+| At most | 2 MB before base64, 8192 pixels a side | 256 KB before base64; the older lines are cut |
+| Before it leaves | covered (section 5) | cleaned (section 5), and cleaned again by the server |
+
+- The cover is painted **before the picture is written to a disk or sent**. An uncovered picture is never kept. If it can't be covered, no picture goes; the case is opened all the same.
+- Accepted until 24 hours after `open`. A part that fails does not undo the case.
+- **On the server:** encrypted in a private folder, never in the public files. Administrators read both on their page; nobody else, and no other call gives them out.
+- **Kept:** picture and log 14 days, the case 1 year (both are settings). **On the client:** unsent reports 7 days, 5 at most, readable only by the client's own service; a sent one is deleted at once. What can't survive a restart of a thin client is lost with it, and that is not reported as sent.
+- Before a sign-out with something unsent the person reads "1 report not sent yet."
+
+## 4. The same report twice, and limits
+
+**Twice is once.** The `id` is made at the press and is the same at every try.
+- `open` again with the same `id` and the same sender answers with the same `case`, whatever else changed, and counts against no limit. The server holds a lock on the `id`, so two tries at the same moment make one case too.
+- `attach` again with the same `sha256`: `ok`, nothing is stored twice. Another `sha256` for a part that is there: `bad_request`.
+- A second press by the person while the first is being sent sends nothing new.
+
+**Limits** (settings; these are the defaults):
+
+| | Signed in | Nobody signed in |
+|:--|:--|:--|
+| A person | 6 an hour, 20 a day | |
+| A PC | the person's limit counts | `sms_begin`: 6 an hour, 20 a day |
+| A telephone number | | 3 a day |
+| The whole site | | 200 a day, and a store of its own of 128 MB |
+| Calls from one address | 120 a minute | 60 a minute |
+
+Reports without a sign-in can't use up what signed-in people have: counts and store are apart. A reached limit answers `too_many` and keeps nothing.
+
+## 5. The grey rule, one for all clients
+
+One file, `erpnext_drive_integrations/error_reports/grey.json`, holds the rule as data: what counts as a password or key, an amount, a mail address, a telephone number, a quotation; which log lines lose their text; which pages are open; and **examples with the result expected**. Beside it stand two small readers, `grey.py` and `grey.js`, without Frappe and without anything to install. The thin client carries `grey.json` and `grey.py` unchanged; the Windows client and the Desk use `grey.js`; the server uses `grey.py`. Each client's tests run all examples of the file, so the readers can't drift apart.
+
+| | Rule |
+|:--|:--|
+| A sentence | stays readable; a name or an amount in it becomes `▇▇▇`. Whoever makes the sentence names its private words. An **empty list** means nothing is private in it; **no list** makes the whole sentence grey |
+| Passwords, keys, tokens, sign-in codes | removed everywhere, always |
+| A log line | stays, with its time and place. In a fault's text what stands in quotation marks goes. A fault from reading data (JSON, a number, a date) loses its whole text |
+| A page | `grey.json` names every page of ours as open or private. Private, or without an entry (a new one, ERPNext's own forms): all grey, then the buttons and the error sentence are drawn again as text (section 6) |
+| A page that is named there | the full picture, without the places the Desk gives as boxes (a name or an amount in the error sentence) |
+
+`grey.py`: `sentence(text, private)` (a list, or None for no list), `log(text)`, `private_page(code)`.
+
+## 6. Between the Desk and the thin client
+
+The Desk runs in the thin client's browser and knows which page is in front; the thin client takes the picture, covers it, keeps it and sends it. Messages go as in section 17 of the Desk client contract (the Desk's own window, its own address and top frame only).
+
+**Who can do it:** a thin client that has `report` in the `can` list of its `tc-info`. Without that word the Desk sends the case itself, without a picture or a log.
+
+| From | Message | Meaning |
+|:--|:--|:--|
+| Desk | `{source: 'desk', type: 'report', id, kind, page, code, message, all, boxes, message_box, labels}` | the person pressed. `all` true: everything grey. `boxes`: at most 32 `[x, y, w, h]`, painted solid grey. `message_box` and `labels`: below |
+| Thin client | `{source: 'thinclient', type: 'report-taken', id}` | the picture is taken. Until then, 2 seconds at most, the Desk paints nothing new, so that the boxes fit |
+| Thin client | `{source: 'thinclient', type: 'report-state', id, state, case}` | `sent` with `case`, `waiting` (kept, goes by itself), or `failed` |
+
+- **Everything is grey unless the Desk says otherwise.** It sends `all: false` only for a page named in `pages.open`; for every other one, and when it can't tell, `all: true`.
+- **The thin client checks the same itself:** it paints everything when `all` is not exactly `false`, when `grey.private_page(page)` is true, when there are more than 32 boxes (the number of "Get help"), or when one is not of this form.
+- **Words drawn again.** First everything that is to be grey is painted. Only then, and only as text that the client draws itself, never as a piece of the picture:
+  - `labels`: at most 32 of `{"text", "box": [x, y, w, h]}`, the buttons that show. `text` has 1 to 40 characters and must stand **exactly** so in `grey.json` under `labels`. One that does not is left out: its place stays grey, and the rest of the report goes on.
+  - `message_box`: one `[x, y, w, h]` or `null`, the place of the error sentence. Drawn there is `message`, the same text that goes to the server (after the grey rule, at most 300 characters, broken into lines), and nothing else. `▇` is drawn as a solid block.
+  - A text that does not fit its box is made smaller, then cut; never drawn outside it. A box of a wrong form or outside the picture: that text is left out. More than 32 labels: none is drawn.
+  - Both may come with `all: false` too; the client uses them only when it covers everything.
+- **Units** are those of section 17: pixels of the whole screen, that is the Desk window's position plus CSS pixels, times `devicePixelRatio`, rounded outwards.
+- **The Windows client** has the same under its own names: `report` in `desktopClient.can`, `desktopClient.report({...})` in place of the message and of `report-taken`, and the event `report` for the state. Its picture is its own window's page area, as in section 17.
+
+A page of the thin client's own (start, sign-in, no connection) needs no Desk: the thin client fills the report itself. Where such a page shows a person's name, that place is grey.
+
+Texts for these states: "Sent. Case T-1042.", "Will be sent.", "No SMS yet." with "Send again".
+
+## 7. Re-opening
+
+`GET my_cases` (session): the newest 50 of the person's own: `case`, `state`, `page`, `opened_at`, `changed_at`, `may_reopen`. `POST reopen` (session) with `{"case", "id"}`: the same case is open again, with its history; the same `id` twice is once. Somebody else's case and one that does not exist both answer `case_unknown` (404). The Desk shows both; the thin client has nothing to do for it.
+
+## Setup checklist
+
+Nothing to set up yet. It is filled in with the calls.

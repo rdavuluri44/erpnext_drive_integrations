@@ -4,6 +4,18 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### "Report error": one grey rule for every client (P107; owner, 29 and 30 December 2026)
+
+- **Decided (owner):** a person who is stopped gets the button "Report error"; the administrators get a picture and the log. 30 December 2026, "go with the middle way": a sentence stays readable and only
+  a name or an amount in it is grey; the content of private pages and of those that can't be identified is grey; the log keeps its lines without what is quoted from the server; passwords and keys never go.
+- **The rule is one data file** with its examples, read by a small reader in Python and one in JavaScript. Alternative: the rule written twice in code; then the two would drift apart unseen.
+- **Every page of ours is named as open or private,** and a test fails when one is missing. Without a name a page is grey. Alternative: only private pages are listed; then a forgotten page shows what it holds.
+- **Buttons and the error sentence are drawn again as text** on a grey page, buttons only from a fixed list. Alternative: leave their places uncovered; then a wrong place shows a piece of the page.
+- **Named private beyond the decided kinds:** pages with codes, keys, faces, camera pictures, documents, and websites of others.
+- **Mail addresses, telephone numbers and amounts go from the log also when nobody quoted them.** Names that stand there without quotation marks can't be told and stay.
+- **State:** the grey rule is built; the calls, the cases and the button are not.
+- **Where:** guide `docs/guides/report-error.md`; `erpnext_drive_integrations/error_reports/`; `integrations/desktop-client/CONTRACT.md` section 24; tests `tests/test_grey_rule.py`. AI-assisted by Claude Code.
+
 ### A mail with a program is not accepted (P17; owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.

@@ -1,0 +1,62 @@
+// The grey rule of "Report error" (docs/guides/report-error.md): this only reads grey.json, where the rule stands. For the Windows client and the
+// Desk; grey.py is the same for the thin client and the server. What cannot be told is grey. Written with AI assistance (Claude).
+'use strict';
+(function (give) {
+  function greyRule(rules) {
+    const { grey, text_gone: gone, log: logs, labels } = rules, open = rules.pages.open;
+    const rule = (r, flags) => [new RegExp(r.find, flags), (...m) => r.put.replace(/\$([1-9])/g, (_, n) => m[Number(n)] || '')];
+    const secrets = rules.secrets.map(r => rule(r, 'gi')), personal = rules.personal.map(r => rule(r, 'gi')), links = logs.links.map(r => rule(r, 'gi'));
+    const places = logs.places.map(r => rule(r, '')), reading = rule(logs.reading, ''), time = new RegExp(logs.time), quoted = new RegExp(logs.quoted, 'g');
+    const all = (list, text) => list.reduce((t, [find, put]) => t.replace(find, put), text);
+
+    // words: the private ones; [] for none; anything else, or a word that is not in the sentence: all grey.
+    function sentence(text, words) {
+      if (typeof text !== 'string' || !Array.isArray(words)) return grey;
+      const covered = new Array(text.length).fill(false);
+      for (const word of words) {
+        if (typeof word !== 'string' || !text.includes(word)) return grey;
+        for (let at = word ? text.indexOf(word) : -1; at >= 0; at = text.indexOf(word, at + 1)) covered.fill(true, at, at + word.length);
+      }
+      let out = '';
+      for (let i = 0; i < text.length; i++) { if (!covered[i]) out += text[i]; else if (!covered[i - 1]) out += grey; }
+      return all(personal, all(secrets, out));
+    }
+
+    // The line, and whether a quotation in it has no end: then the next line is still part of it.
+    function inside(line) {
+      let unfinished = false;
+      line = line.replace(quoted, found => {
+        const whole = found.replace(/^[bBuUrRfF]{1,2}/, '');
+        unfinished = unfinished || whole.length < 2 || whole[whole.length - 1] !== logs.closes[whole[0]] || whole[whole.length - 2] === '\\';
+        return grey;
+      });
+      return [all(personal, all(links, line)), unfinished];
+    }
+
+    // Every line stays, with its time and place; secrets, quoted texts, and the whole text of a fault from reading data go.
+    function log(text) {
+      const out = [];
+      let unfinished = false;
+      for (let line of all(secrets, text).split(/\r\n|\r|\n/)) {
+        const at = time.exec(line);
+        let head = '';
+        if (at) { head = at[0]; line = line.slice(head.length); unfinished = false; } else {
+          const place = places.find(([find]) => find.test(line));
+          if (place) { out.push(line.replace(place[0], place[1])); unfinished = false; continue; }
+        }
+        const fault = reading[0].exec(line);
+        if (fault && (head || !unfinished)) { out.push(head + inside(line.slice(0, fault.index))[0] + reading[1](...fault)); unfinished = true; }
+        else if (unfinished && /[^ \t]/.test(line)) out.push(gone);
+        else { let cleaned; [cleaned, unfinished] = inside(line); out.push(head + cleaned); }
+      }
+      return out.join('\n');
+    }
+
+    // Is this page covered whole? Yes for every one that the file does not name as open.
+    const privatePage = page => typeof page !== 'string' || !open.includes(page);
+    // May this word be drawn again on a grey page? Only a button's label from the fixed list.
+    const label = text => typeof text === 'string' && labels.includes(text);
+    return { sentence, log, privatePage, label };
+  }
+  give(greyRule);
+})(typeof module === 'object' && module.exports ? f => { module.exports = f; } : f => { globalThis.greyRule = f; });

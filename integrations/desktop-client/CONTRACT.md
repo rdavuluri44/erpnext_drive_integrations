@@ -118,6 +118,7 @@ Set by the app before any page script, in the top frame of the Desk's own origin
   `false`), `update` (`{version}`: an update is ready; sent again after each load of the Desk while one waits)
 - `restartForUpdate()`
 - `can` has `full-rights` when the settings have a `sign_in_site`; only then `rights` is there (section 22)
+- `can` has `report` when the app can take "Report error" (section 24)
 
 A missing function never breaks the Desk: it checks before each call. The app checks every value it is given
 (type, length, range) and accepts calls only from that origin's top frame. The Desk is recognised by this object alone:
@@ -871,3 +872,16 @@ The program tells the ERP by itself when something unusual happened. The guide's
 - **The call:** `POST /api/method/erpnext_drive_integrations.fault_logs.api.report` with `report`, `key`, `signature`; at most 80 KB, `report` at most 32 KB.
 - **The signature:** the node signs three lines of its own: `pc-fault-v1`, the ERP's origin, the SHA-256 of `report`. It takes only the SHA-256 from the app (section 1), and its helper port has no such call.
 - **Not sent is not lost:** what waits stays on the PC for 7 days, 20 reports at most.
+
+## 24. "Report error" (P107)
+
+The fields, answers, limits and the grey rule stand in `docs/guides/report-error.md`; here is only what the app and the Desk say to each other.
+
+- `desktopClient.report({id, kind, page, code, message, all, boxes, message_box, labels})`: the person pressed "Report error". Gives a promise: `{ok: true}` once the picture is taken and covered, `{ok: false, code}` with `bad_request` or `not_now`. Until the answer, 2 seconds at most, the Desk paints nothing new.
+- `all` and `boxes` as in section 17: pixels of the window's page area, at most 32 boxes. The app covers everything when `all` is not exactly `false`, when the page is not named as open in `grey.json`, or when a box is not of this form. An uncovered picture is never written to the disk.
+- When everything is covered, the app draws two things again as text, never from the picture: `labels`, at most 32 of `{text, box}`, only words that stand in the list `labels` of `grey.json`; and `message` at `message_box`.
+- The app adds its log, cleaned by the same rule, keeps the report and sends it in the person's session. `on("report", fn)` tells `{id, state, case}`: `sent` with the case's number, `waiting`, or `failed`.
+- At most 5 unsent reports stay for 7 days, readable by this Windows user only. One goes only while the person who made it is signed in. Before a sign-out the Desk says how many are not sent.
+- Without `report` in `can` the Desk sends the case itself, without a picture or a log.
+
+Not built yet (1 January 2027).
