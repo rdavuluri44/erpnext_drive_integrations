@@ -179,7 +179,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (93a905c 2026-12-29); do not edit. -->
+<!-- Generated from the owner's working agreements (0b8310a 2027-01-01); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -347,6 +347,38 @@ the owner's private operations. A project's own rules above add what is specific
      about the last one.
   7. **A mistake gets a check.** When a mistake is found, I look for an automatic check that would have caught it, and
      propose it. If none is possible, I say so.
+- **One decision at a time, never a list** (owner, 30 December 2026: "give one after one / give with full context and
+  your suggestion", after the owner had asked for it many times; and the same day: "pl stop cryptic msgs this way / i
+  need to ask you for explanation all the time?").
+  - **One message asks for one decision about one thing.** Several things are never put into one question, one "go" or
+    one "go merge", also when they are small, alike or ready together. The next one comes only after the answer.
+  - **Each comes with its full story,** in plain words: what it is, what happens today with an example, what changes for
+    people, what was checked and what was not, my suggestion with the reason, then the one question.
+  - **Nothing is named only by its number.** A pull request or work item is described by what it does for people; the
+    number may follow for the record.
+  - **"Anything waiting on me?"** gets the most important one, told this way. How many others wait may be said in one
+    short line, without listing them, unless the owner asks for the list.
+  - **An unanswered question is not repeated in full** at the end of other messages: one plain line, or nothing.
+  - Where another rule asks for a recommendation "for each item", it means each item in its own turn.
+- **Questions as yellow lines, each in its own window** (owner, 1 January 2027: "give something like this for every
+  question you expecting an answer from me. make it cliclable and when i click it, open the question in separate window";
+  after trying it: "this is nice / put this in working-agreements for my all future projects we can do like this").
+  It holds for every project.
+  - **One line per question:** a yellow square and the topic in plain words, as a link. A click opens a new window that
+    knows the question's full story and talks about nothing else. The owner answers there and closes it.
+  - **Each question has its own file** in the project's private notes, with the story, an example, the choices, the
+    recommendation and what was not checked. "One decision at a time" holds inside that window.
+  - **Yellow turns green.** In the next message after the answer, the topic stands there with a green square and what
+    the owner decided. A line already on the screen can't be changed.
+  - **The whole list, when the owner asks for it** ("give me a list of yellows"): every open question as such a line,
+    numbered, the most urgent first, grouped by subject, with today's answers in green below. Without being asked, only
+    new questions are shown, and open ones aren't repeated.
+  - **Before acting on an answer from such a window,** the main session checks the owner's own typed words in that
+    session's record. Another session's message alone is not the owner's word.
+  - **Between separate topics in one message** stands a plain line of equals signs, then the topic's name in bold
+    (owner, the same day: "just a series of '=' will do").
+  - Claude Code: the rules for that window, the form of the file and the link stand in `claude/questions/README.md`. An
+    agent or terminal without clickable links shows the same lines without a link, and the owner answers by number.
 - **What was agreed earlier and is not followed is told, always** (owner, 29 December 2026: "when collaborating, make
   sure the repo maintainer is told that whatever agreed earlier isn't followed. this line always should come along with
   the agent's recommendation. this will ensure the maintainer either accept the change or find other options"). The
