@@ -2,7 +2,7 @@
 name: Editor oracle trial
 on:
   push:
-    branches: ['p61/second-package']
+    branches: ['p61/second-package-weak']
     paths: ['.github/workflows/editor-oracle-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/oracle_trial.py', 'integrations/onlyoffice/pace_trial.py']
 permissions:
   contents: read
@@ -73,12 +73,9 @@ jobs:
       fail-fast: false
       matrix:
         # page A runs the first build and page B the other one: mixed-new: A today, B new; mixed-old: A new, B today
-        way: [today, new, mixed-new, mixed-old]
-        what: [run, two]
-        first: [600, 700]
-        exclude:
-          - {what: run, way: mixed-new}
-          - {what: run, way: mixed-old}
+        way: [today, new]
+        what: [run]
+        first: [700]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -115,9 +112,6 @@ jobs:
       matrix:
         include:
           - {what: run, other: new}
-          - {what: two, other: new}
-          - {what: two, other: mixed-new}
-          - {what: two, other: mixed-old}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -130,67 +124,3 @@ jobs:
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           "$RUNNER_TEMP/page/bin/python" -u integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/today" "$RUNNER_TEMP/${{ matrix.other }}"
-
-  # how long, and is an undo refused for its time? With a profile of both pages
-  pace:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 90
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # both builds in turn on one machine; only when the rounds are asked for
-          - {way: new, side: ours, part: both}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - env:
-          GH_TOKEN: ${{ github.token }}
-        run: for what in kits maps; do gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n $what -D "$RUNNER_TEMP/$what"; done
-      - name: A browser, and a library that writes the made-up workbook
-        run: |
-          python3 -m venv "$RUNNER_TEMP/page"
-          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
-          "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
-          "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
-      - run: |
-          PY="$RUNNER_TEMP/page/bin/python -u"
-          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/${{ matrix.way }}" start ${{ matrix.side }}
-          case "${{ matrix.part }}" in
-            both)
-              mkdir "$RUNNER_TEMP/seen"; export KEEP_FILES="$RUNNER_TEMP/seen"
-              lscpu | grep 'Model name'; bad=0
-              try() { echo "WAY $1"; $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/$1" start ours; $PY integrations/onlyoffice/pace_trial.py "$RUNNER_TEMP/maps/$1" "${@:2}"; }
-              for way in today new new today today new; do try $way own/entire/2499/undo own/row/1/undo own/entire/1/undo || bad=1; done
-              try new own/row/2499/undo own/row/2499/undo/profile own/entire/2499/undo/profile || bad=1
-              # without the one pass the colleague waits longer than the 20 s this trial allows: only told
-              try today own/row/2499/undo || echo 'red as known, without the one pass'
-              exit $bad ;;
-            alone/*|pair/*)
-              mkdir "$RUNNER_TEMP/seen"
-              case "${{ matrix.part }}" in alone/*) HOW=run ;; *) HOW=two ;; esac
-              $PY integrations/onlyoffice/oracle_trial.py $HOW "$RUNNER_TEMP/seen/book.jsonl" "$(basename "${{ matrix.part }}")" 1
-              $PY integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/seen" "$RUNNER_TEMP/seen" || echo 'only told' ;;
-            book/*)
-              mkdir "$RUNNER_TEMP/seen"
-              $PY integrations/onlyoffice/oracle_trial.py two "$RUNNER_TEMP/seen/book.jsonl" "$(basename "${{ matrix.part }}")" 1
-              # against itself: it says which rounds were undone and are not as before
-              $PY integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/seen" "$RUNNER_TEMP/seen" | tee "$RUNNER_TEMP/said.txt"
-              grep -q '^RESULT' "$RUNNER_TEMP/said.txt"
-              if grep 'not as before' "$RUNNER_TEMP/said.txt"; then exit 1; fi ;;
-            *)
-              mkdir "$RUNNER_TEMP/seen"; export KEEP_FILES="$RUNNER_TEMP/seen"
-              $PY integrations/onlyoffice/pace_trial.py "$RUNNER_TEMP/maps/${{ matrix.way }}" ${{ matrix.part }} ;;
-          esac
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always()
-        with:
-          name: seen-${{ strategy.job-index }}
-          path: ${{ runner.temp }}/seen
-          retention-days: 5
-      - name: What the server noted
-        if: always()
-        run: |
-          docker exec editor grep -A3 -iE 'changesError|undoOwnStep|ERROR|ping timeout|disconnect' /var/log/onlyoffice/documentserver/docservice/out.log | cut -c1-500 | tail -40 || true

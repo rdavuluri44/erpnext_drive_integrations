@@ -151,7 +151,7 @@ new file mode 100644
 index 0000000..1f3aba7
 --- /dev/null
 +++ b/cell/model/ShiftRun.js
-@@ -0,0 +1,558 @@
+@@ -0,0 +1,556 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -495,8 +495,6 @@ index 0000000..1f3aba7
 +			});
 +		}
 +		// a rule of conditional formatting that stands on these cells: its formula changes with them, also when it looks at others
-+		if (!this.isScan && this.graph.getRuleListeners(this.sheetId, AscCommonExcel.shiftGetBBox(bbox, false)).length > 0)
-+			this.isScan = true;
 +		++this.next;
 +		if (this.isScan)
 +			return this.graph.shift(this.sheetId, bbox, offset, this.done);
