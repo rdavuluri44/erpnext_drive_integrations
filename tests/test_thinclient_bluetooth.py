@@ -200,11 +200,11 @@ class BluetoothOn(unittest.TestCase):
         real_open = open
 
         def sticky_open(path, mode='r', *args, **kwargs):
-            handle = real_open(path, mode, *args, **kwargs)
             if str(path).endswith('soft') and 'w' in mode:
-                handle.close()
-                return real_open(os.devnull, 'w', *args, **kwargs)   # the write goes nowhere: still blocked
-            return handle
+                # the write goes nowhere: still blocked. The real file is not opened for writing at all: mode 'w'
+                # would empty it, and the read-back would then see no block
+                return real_open(os.devnull, mode, *args, **kwargs)
+            return real_open(path, mode, *args, **kwargs)
         self.mod.open = sticky_open
         try:
             self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 100.0),

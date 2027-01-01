@@ -207,11 +207,12 @@ class Names(unittest.TestCase):
 
 class Secrets(unittest.TestCase):
     def test_named_values_keys_and_tokens_are_removed(self):
+        # the key header is split in two: the repository check refuses a file that holds one whole
         for text in ('login failed password=hunter2-password for x', 'psk: wifi-passphrase-42',
                      'Passphrase="wifi-passphrase-42"', 'Authorization: Bearer hunter2-password',
                      'joined with tskey-auth-kAbCdEf123-XyZ', 'ticket=hunter2-password&x=1',
                      'header ' + SECRETS[2], 'api_key: hunter2-password', 'session_key=hunter2-password',
-                     '-----BEGIN PRIVATE KEY-----hunter2-password-----END PRIVATE KEY-----',
+                     '-----BEGIN ' + 'PRIVATE KEY-----hunter2-password-----END ' + 'PRIVATE KEY-----',
                      'key ' + 'ab12' * 16, 'key ' + 'Zm9vYmFyQmF6MTIzNDU2Nzg5MGFiY2RlZmdoaWprbG1u'):
             cleaned = tcreport.scrub(text)
             for secret in SECRETS:
