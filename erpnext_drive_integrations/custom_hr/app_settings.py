@@ -150,9 +150,10 @@ SETTINGS = (
     Setting('location_max_age_minutes', 5, 'number', 'Minutes a location may be old at a capture',
             'the server refuses an older one', 1, 30),
     # Late saves (owner, 6 December 2026, OUT-1 item 3; late_save.py): a write kept on the phone without signal.
-    Setting('late_save_max_days', 5, 'number', 'Days a paper made on the phone may still be sent',
-            'also tasks and site times; counted from when it was made; an older one is refused; decisions have their own, '
-            'shorter limits', 1, 30),
+    # One limit for everything that comes later (owner, 30 December 2026), papers typed in at a computer too (P417: day_closing).
+    Setting('late_save_max_days', 5, 'number', 'Days a late paper may still be entered or sent from the phone',
+            'also tasks and site times; an older one is refused; decisions have their own, shorter limits; leave, journal entries, till bills, '
+            'subcontracting receipts and stock reconciliations have no limit', 1, 30),
     # P416 (owner, 29 December 2026): the daily attendance closing (attendance_closing.py). Whether HR enters a day on the
     # phone is the owner's (HR records a day in the Attendance screen: 1 and 14 December 2026).
     Setting('attendance_closing', 'yes', 'yes_no', 'List the people without attendance every day',
@@ -167,6 +168,14 @@ SETTINGS = (
             '12: at noon; also for a mark that arrived after HR entered the day', 12, 23, phone=False),
     Setting('attendance_closing_on_phone', 'no', 'yes_no', 'HR may enter a missing day on the key phone',
             'while no, HR enters it on the computer and the phone shows the list only', phone=False, owner_only=True),
+    # P417 (owner, 30 December 2026: a day closing for every department): day_closing/service.py. What the owner has not decided is a
+    # choice here with the proposal as its default: how long HR enters a day, and who closes Saturday (docs/guides/day-closing.md).
+    Setting('attendance_closing_hr_until', 'payroll', 'choice', 'HR may enter a missing day',
+            'payroll: until payroll is done; limit: only within the days for a late paper', choices=('payroll', 'limit'), phone=False),
+    Setting('day_closing', 'yes', 'yes_no', 'List the unfinished papers every morning',
+            'at the morning hour above; who sees them is chosen in Unfinished Paper Type, and until then nobody does', phone=False),
+    Setting('closing_next_working_day', 'no', 'yes_no', 'The noon of the next day waits for a working day',
+            'no: always the very next day; yes: by the company\'s holiday list, for attendance and papers', phone=False),
     # MDD-3, MDD-3b (10 December 2026): while this is no, a face capture can only be rejected (approve_off).
     Setting('face_approve_on_phone', 'no', 'yes_no', 'The project manager may approve a face capture on the key phone',
             'while no, a face capture can only be rejected (approvals happen only on the key phone): the server '

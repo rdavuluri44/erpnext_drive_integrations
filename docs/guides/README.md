@@ -48,6 +48,7 @@ a page there and a guide disagree, the guide holds.
 |:--|:--|
 | [Field attendance](field-attendance.md) | Own check-in, team marking, faces, teams, approvals and exceptions |
 | [Site boundaries](site-boundary.md) | The site's area for check-ins: walking its edge, zones, corner points, drawing on the map, and who approves it (P177, P215, P298, P302) |
+| [The day closing of papers](day-closing.md) | Every morning the unfinished papers of yesterday, settled by noon; how long a late paper is taken (P417: built, not released) |
 | [The phone app](phone-app.md) | Sign-in, the start answer, settings, alerts, the outbox and downloads |
 | [Reports from phones](test-phone-reports.md) | The app's log and screen picture for the agents, without a cable (P331) |
 

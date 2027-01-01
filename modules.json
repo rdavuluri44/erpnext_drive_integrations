@@ -1260,6 +1260,35 @@
       ]
     },
     {
+      "id": "day-closing",
+      "title": "The day closing of papers",
+      "summary": "Every morning the unfinished papers of the day before are listed, to be settled by noon; a paper that is too old is not taken, and one that comes late is marked (P417).",
+      "readme": "erpnext_drive_integrations/day_closing/README.md",
+      "paths": [
+        "erpnext_drive_integrations/day_closing/**",
+        "tests/test_day_closing.py"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "custom-hr"
+      ],
+      "tests": [
+        "tests/test_day_closing.py"
+      ],
+      "upstream": [
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
+        },
+        {
+          "name": "ERPNext",
+          "license": "GPL-3.0",
+          "url": "https://github.com/frappe/erpnext"
+        }
+      ]
+    },
+    {
       "id": "support-help",
       "title": "Help inside the Desk",
       "summary": "A person asks for help on their thin client or Windows client; someone above them or an administrator sees that screen inside the Desk, view only, after the person allowed it on the device itself. The ERP's side: the request, who may help, the device's and the relay's questions, and which pages a helper may see (P198, P347).",

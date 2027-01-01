@@ -15,3 +15,4 @@ Admin Record
 Fault Logs
 Outside Access
 Form Copy
+Day Closing
