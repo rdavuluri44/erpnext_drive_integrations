@@ -29,11 +29,12 @@ Where the number is heard:
 What the desk does with a number (Phone; in thinclient-profile-ctl, root):
 - below the minimum signal: no notice at all;
 - many numbers at once (anyone in range can send made-up ones): a new number is taken only while fewer than
-  ASKING_MOST `heard` questions run, fewer than STARTS_MOST starts are kept and fewer than NEW_PER_MINUTE new numbers
-  were taken in the last 60 seconds; the rest are dropped and not remembered, so a real phone heard again after the
-  flood is taken then. R is kept for REMEMBERED_MOST numbers at most. The host passes FORWARD_NEW_PER_MINUTE new
-  numbers a minute at most to its desks. No thread to be had: that start goes, not remembered; an error while passing
-  a number on closes our listener's socket (listening is false) and it opens again;
+  ASKING_MOST `heard` questions run, fewer than STARTS_MOST starts are kept and there is room for a new number (Room:
+  NEW_BURST at once, then one more every NEW_EVERY seconds); the rest are dropped and not remembered, so a real phone
+  heard again during or after the flood is taken as soon as room comes back. R is kept for REMEMBERED_MOST numbers at
+  most. The host passes new numbers to its desks the same way (FORWARD_NEW_BURST, then one every FORWARD_NEW_EVERY
+  seconds). No thread to be had: that start goes, not remembered; an error while passing a number on closes our
+  listener's socket (listening is false) and it opens again;
 - each number once: R = SHA-256(N) is remembered for REMEMBER_SECONDS (the contract: a used number cannot be used again
   for 15 minutes); N itself is kept only while its start is live, in memory. N is never logged, never written to disk,
   never sent to a server: only R goes to the ERP;
@@ -172,10 +173,14 @@ FORWARD_EVERY = 0.5                 # the host passes one number to the desks at
 # Many numbers at once (anyone in range can send made-up ones): what one desk takes, fixed, no setting. A number over
 # these limits is dropped and not remembered, so the same phone heard again a moment later is taken then.
 ASKING_MOST = 4                     # `heard` questions running at once (each a thread, a signature and ERP calls)
-NEW_PER_MINUTE = 20                 # new numbers taken in any 60 seconds (a busy office sees a few)
+NEW_BURST = 20                      # new numbers taken at once (a busy office sees a few) ...
+NEW_EVERY = 3                       # ... then room for one more every 3 s (20 a minute, coming back steadily)
 STARTS_MOST = 32                    # starts kept at once (dark, asking, open or signing in)
-REMEMBERED_MOST = 400               # R kept at most (20 a minute for 15 minutes is 300); past it the soonest to go goes
-FORWARD_NEW_PER_MINUTE = 120        # the host passes this many new numbers to its desks in any 60 seconds (6 desks' 20)
+REMEMBERED_MOST = 400               # R kept at most (20, then 20 a minute for 15 minutes, is 320); past it the soonest
+                                    # to go goes
+FORWARD_NEW_BURST = 20              # the host passes this many new numbers to its desks at once ...
+FORWARD_NEW_EVERY = 1               # ... then one more every second (3 times a desk's pace: the host also passes
+                                    # numbers its desks drop, too weak or already used)
 TICK = 1.0
 QR_MOST_SECONDS = 300               # a QR step whose end was never told (page gone) counts as over after this (the
                                     # page's own longest hold of a passkey question is 5 minutes too)
@@ -336,6 +341,27 @@ def command_status(packet, opcode):
     return None
 
 
+class Room:
+    """Room that comes back steadily (a token bucket): `most` at once, then one more every `every` seconds, never more
+    than `most`. has(now) says whether there is room; take(now) uses it."""
+
+    def __init__(self, most, every, now):
+        self.most, self.every = most, every
+        self.left, self.at = float(most), now
+
+    def has(self, now):
+        if now > self.at:
+            self.left = min(float(self.most), self.left + (now - self.at) / self.every)
+            self.at = now
+        return self.left >= 1 - 1e-9
+
+    def take(self, now):
+        if not self.has(now):
+            return False
+        self.left = max(0.0, self.left - 1)
+        return True
+
+
 class HostScan:
     """The host's scanner, given to tcbt.Share: the commands that start scanning, and the numbers in what the
     controller sends meanwhile. on_number(n, rssi) is called on the Share's thread. `heard` counts numbers (never which)."""
@@ -361,15 +387,15 @@ class HostScan:
 
 class Forward:
     """The host's rules for passing numbers to its desks: only to desks that asked within LISTEN_FRESH and run; one
-    number at most every FORWARD_EVERY seconds unless it came stronger. What it keeps of a number is in memory and
-    goes after a minute without hearing it."""
+    number at most every FORWARD_EVERY seconds unless it came stronger; new numbers with their own Room. What it keeps
+    of a number is in memory and goes after a minute without hearing it."""
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.asked_at = {}      # desk -> when it last asked for numbers
         self.sent = {}          # number -> (when, rssi) last passed on
         self.told = {}          # desk -> whether it was last told the host scans
-        self.new_at = []        # when new numbers were passed on (the last 60 seconds)
+        self.new = Room(FORWARD_NEW_BURST, FORWARD_NEW_EVERY, clock())    # for numbers not passed on lately
         self.pruned_at = -1e9
 
     def asked(self, desk):
@@ -390,21 +416,18 @@ class Forward:
         return sorted(d for d, t in self.asked_at.items() if now - t < LISTEN_FRESH and d in running)
 
     def due(self, number, rssi):
-        """Whether to pass this number on now. A number not passed on within the last minute is new: at most
-        FORWARD_NEW_PER_MINUTE new ones in any 60 seconds; the rest are dropped and not kept."""
+        """Whether to pass this number on now. A number not passed on within the last minute is new and needs room
+        for a new one (FORWARD_NEW_BURST, then one every FORWARD_NEW_EVERY s). Without room it is dropped and not
+        kept, and passed on when heard again with room."""
         now = self.clock()
         if now - self.pruned_at >= 1:
             self.pruned_at = now
             self.sent = {n: v for n, v in self.sent.items() if now - v[0] < 60}
-            self.new_at = [t for t in self.new_at if now - t < 60]
         last = self.sent.get(number)
         if last is not None and now - last[0] < FORWARD_EVERY and rssi <= last[1]:
             return False
-        if last is None:
-            self.new_at = [t for t in self.new_at if now - t < 60]
-            if len(self.new_at) >= FORWARD_NEW_PER_MINUTE:
-                return False
-            self.new_at.append(now)
+        if last is None and not self.new.take(now):
+            return False
         self.sent[number] = (now, rssi)
         return True
 
@@ -871,7 +894,7 @@ class Phone:
         self.untyped = []           # when windows closed here with nothing typed (the last QUIET_WITHIN seconds)
         self.quiet_until = 0.0      # no window opens by itself until then
         self.told = None            # the last end told: {'end', 'told': telling | accepted | not_accepted}
-        self.new_at = []            # when new numbers were taken (the last 60 seconds; NEW_PER_MINUTE)
+        self.new = Room(NEW_BURST, NEW_EVERY, clock())   # room for new numbers
         self.crowded = False        # numbers are being dropped now (said once in the log)
 
     def listening(self):
@@ -1000,13 +1023,11 @@ class Phone:
 
     def _room(self, now):
         """Whether a new number may be taken now (the lock is held): fewer than ASKING_MOST questions running, fewer
-        than STARTS_MOST starts kept and fewer than NEW_PER_MINUTE new numbers in the last 60 seconds. Taken: counted.
-        Not taken: dropped and not remembered (said once in the log, never which)."""
-        self.new_at = [t for t in self.new_at if now - t < 60]
-        room = (len(self.new_at) < NEW_PER_MINUTE and len(self.starts) < STARTS_MOST
-                and self._asking() < ASKING_MOST)
+        than STARTS_MOST starts kept and room for a new number (NEW_BURST, then one every NEW_EVERY seconds). Taken:
+        the room is used. Not taken: dropped and not remembered (said once in the log, never which)."""
+        room = (len(self.starts) < STARTS_MOST and self._asking() < ASKING_MOST and self.new.has(now))
         if room:
-            self.new_at.append(now)
+            self.new.take(now)
         elif not self.crowded:
             self.log('many phones\' numbers at once: some are not taken for now')
         self.crowded = not room

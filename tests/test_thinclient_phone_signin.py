@@ -258,22 +258,46 @@ class DeskSide(unittest.TestCase):
         self.assertEqual(len(self.asker.of('heard')), 2)    # another number is another start
 
     # -- many numbers at once --
-    def test_a_thousand_made_up_numbers_then_a_real_one_a_minute_later(self):
+    def test_a_thousand_made_up_numbers_then_a_real_one_when_room_comes_back(self):
         phone = self.make()
         self.asker.show = False                              # the ERP knows none of them
         for i in range(1000):
             phone.number(struct.pack('>Q', 0x1000 + i), -50)
-        self.assertEqual(len(self.asker.of('heard')), tcphone.NEW_PER_MINUTE)
+        self.assertEqual(len(self.asker.of('heard')), tcphone.NEW_BURST)
         self.assertLessEqual(len(phone.starts), tcphone.STARTS_MOST)
-        self.assertEqual(len(phone.remembered), tcphone.NEW_PER_MINUTE)   # the dropped ones are not remembered
+        self.assertEqual(len(phone.remembered), tcphone.NEW_BURST)   # the dropped ones are not remembered
         self.assertEqual(sum('not taken' in line for line in self.logs), 1)   # said once, never which
         phone.number(N1, -50)                                # a real phone during the flood: not taken yet
         self.assertNotIn(R1, phone.remembered)
-        self.clock.now += 60
+        self.clock.now += tcphone.NEW_EVERY
         self.asker.show = True
-        phone.number(N1, -50)                                # heard again a minute later: taken
+        phone.number(N1, -50)                                # heard again once room came back: taken
         self.assertEqual(self.asker.of('heard')[-1], ('heard', R1, 'out'))
         self.assertTrue(phone.window()['show'])
+
+    def test_room_for_new_numbers_comes_back_one_every_few_seconds(self):
+        self.assertTrue(1 <= tcphone.NEW_EVERY <= 3)
+        phone = self.make()
+        self.asker.show = False
+        made = iter(range(0x4000, 0x10000))
+
+        def flood(count=50):
+            for _ in range(count):
+                phone.number(struct.pack('>Q', next(made)), -50)
+        flood(1000)
+        self.assertEqual(len(self.asker.of('heard')), tcphone.NEW_BURST)
+        self.clock.now += tcphone.NEW_EVERY / 2
+        flood()
+        self.assertEqual(len(self.asker.of('heard')), tcphone.NEW_BURST)    # not yet
+        self.clock.now += tcphone.NEW_EVERY / 2
+        for step in range(1, 21):                            # the flood goes on: one new number every NEW_EVERY s
+            flood()
+            self.assertEqual(len(self.asker.of('heard')), tcphone.NEW_BURST + step)
+            self.clock.now += tcphone.NEW_EVERY
+        self.clock.now += tcphone.NEW_BURST * tcphone.NEW_EVERY * 10   # a long quiet: the burst is back, no more
+        before = len(self.asker.of('heard'))
+        flood(1000)
+        self.assertEqual(len(self.asker.of('heard')) - before, tcphone.NEW_BURST)
 
     def test_at_most_four_questions_at_once(self):
         phone = self.make()
@@ -1029,16 +1053,23 @@ class HostRules(unittest.TestCase):
         clock.now += tcphone.FORWARD_EVERY
         self.assertTrue(forward.due(N1, -80))
 
-    def test_the_host_passes_a_limited_number_of_new_numbers_a_minute(self):
+    def test_the_host_passes_new_numbers_a_burst_then_one_every_second(self):
         clock = Clock()
         forward = tcphone.Forward(clock)
+        burst = tcphone.FORWARD_NEW_BURST
         passed = sum(forward.due(struct.pack('>Q', 0x3000 + i), -60) for i in range(1000))
-        self.assertEqual(passed, tcphone.FORWARD_NEW_PER_MINUTE)
-        self.assertEqual(len(forward.sent), tcphone.FORWARD_NEW_PER_MINUTE)   # the dropped ones are not kept
+        self.assertEqual(passed, burst)
+        self.assertEqual(len(forward.sent), burst)         # the dropped ones are not kept
         self.assertFalse(forward.due(N1, -60))             # a real phone during the flood
+        clock.now += tcphone.FORWARD_NEW_EVERY
+        self.assertTrue(forward.due(N1, -60))              # room came back: passed on
+        made = iter(range(0x5000, 0x10000))
+        for _ in range(10):                                # the flood goes on: one new number every FORWARD_NEW_EVERY
+            clock.now += tcphone.FORWARD_NEW_EVERY
+            self.assertEqual(sum(forward.due(struct.pack('>Q', next(made)), -60) for _ in range(100)), 1)
         clock.now += 60
-        self.assertTrue(forward.due(N1, -60))              # a minute later: passed on
-        self.assertEqual(len(forward.sent), 1)
+        forward.due(N2, -60)
+        self.assertEqual(len(forward.sent), 1)             # a minute without passing them on: forgotten
 
     def test_the_desks_are_told_whether_the_host_scans(self):
         clock = Clock()

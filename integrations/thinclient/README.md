@@ -1297,10 +1297,12 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   live. N is never logged, written to disk or sent to a server (only R goes to the ERP). Below the minimum signal a
   number is not taken at all.
 - **Many numbers at once** (anyone in range can send made-up ones): a desk takes a new number only while fewer than 4
-  `heard` questions run, fewer than 32 starts are kept and fewer than 20 new numbers came in the last minute
-  (`tcphone.ASKING_MOST`, `STARTS_MOST`, `NEW_PER_MINUTE`); the rest are dropped and not remembered, so a real phone
-  is taken once the flood stops. R is kept for 400 numbers at most; the host passes 120 new numbers a minute at most
-  to its desks. Fixed, no setting. An error while passing a number on closes the listener's socket (no line
+  `heard` questions run, fewer than 32 starts are kept and there is room for a new number: 20 at once, then room for
+  one more every 3 s (`tcphone.ASKING_MOST`, `STARTS_MOST`, `NEW_BURST`, `NEW_EVERY`: room comes back steadily, so a
+  real phone heard again is taken within seconds, during a flood too); the rest are dropped and not remembered. R is
+  kept for 400 numbers at most. The host passes new numbers to its desks the same way, 20 at once and then one every
+  second (`FORWARD_NEW_BURST`, `FORWARD_NEW_EVERY`: it also passes numbers its desks drop). Fixed, no setting. An
+  error while passing a number on closes the listener's socket (no line
   meanwhile) and it opens again after 5 seconds.
 - **A dark screen has not heard the phone** (every monitor off, sway's outputs): it keeps the number and asks nothing.
   A touch of its mouse or keys (swayidle's resume, `thinclient-profile-ctl seat active`) while the number was heard at
