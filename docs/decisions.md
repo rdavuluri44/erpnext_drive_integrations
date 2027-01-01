@@ -7,7 +7,8 @@ discussion that led to a decision is not repeated here.
 ### Thin clients: signing in and unlocking with a code from the phone, one interface (P422; 1 January 2027)
 
 - **Decided:** the thin client's part of P422 is one desk helper (`tcphone.Phone` in `thinclient-profile-ctl`) with
-  one set of requests (`phone-offered`, `phone-window`, `phone-typed`, `phone-result`, `phone-end`, `phone-qr`). The
+  one set of requests (`phone-offered`, `phone-window`, `phone-typed`, `phone-result`, `phone-end`, `phone-qr`,
+  `phone-wake`). The
   sign-in page asks them through the consent helper, the lock (`thinclient-lock`) on `thinclient-profile-ctl`'s
   socket. Nothing is pushed: the page and the lock ask `phone-window` once a second.
 - **Why one helper:** a second `Phone` in the lock would listen on the same radio and tell the ERP `heard` twice for
@@ -22,8 +23,11 @@ discussion that led to a decision is not repeated here.
 - **From contract draft 6:** the PC itself keeps quiet for 5 minutes after 3 windows within 5 minutes with nothing
   typed; `end` is sent again once a second until the ERP answers (at most for the 15 minutes it keeps the secret).
 - **The page after an unclear last step:** it asks who is signed in in that browser before it says "Not signed in";
-  nobody or not known, the sign-in service's cookies are emptied, which needs the extension's `cookies` permission
-  (not given yet).
+  nobody or not known, the page itself ends that half login with the sign-in service's invalidation flow (a GET in the
+  same browser, as the lock does), then "Not signed in". No `cookies` permission (decided on review, 1 January 2027).
+- **The line is plain text, a button only while quiet:** "Initiate login on your phone" can be pressed only while the
+  PC keeps quiet (same words, a real button, Tab and Enter); a press only ends the quiet (`phone-wake`). At all other
+  times it is not a button and not focusable, so nobody thinks it starts something on the phone. The same on the lock.
 - **Where:** `docs/guides/thin-clients.md`, section "Signing in with a code from the phone (P422)";
   `integrations/thinclient/README.md`.
 

@@ -62,7 +62,9 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   shows "Initiate login on your phone" and "Show QR" (today's Unlock: the sign-in service's passkey page, for
   everybody). While the helper says a start was heard (place "locked"), the page shows a field for two characters
   and a bar; the page puts what was typed after its fragment (k=, tclock.typed_in), which this service reads from the
-  browser-level control channel. This service then runs the sign-in service's computer-unlock flow itself, in a
+  browser-level control channel. The line is plain text; only while phone-window says the PC keeps quiet (three
+  windows with nothing typed within 5 minutes) it is a button with the same words, and a press (z=, tclock.woken_in)
+  asks phone-wake, which ends the quiet. This service then runs the sign-in service's computer-unlock flow itself, in a
   cookie jar of its own that lives only in memory for this one run (tclock.code_unlock; the helper gives the note and
   N), asks "who am I" with the login it got, and ends that login at once at the sign-in service (its invalidation
   flow, also after an error or a time-out). Its requests go the lock browser's way: no proxy, the sign-in host by name
@@ -1006,7 +1008,7 @@ class Locker:
             self._phone_qr(False)
         self.phone_qr = False
         self.phone_gen = getattr(self, 'phone_gen', 0) + 1
-        self.phone_on = self.phone_field = self.phone_running = False
+        self.phone_on = self.phone_field = self.phone_running = self.phone_quiet = False
         self.phone_done = None
         self.phone_asked = self.phone_offered_at = None
 
@@ -1330,6 +1332,7 @@ class Locker:
             self._find_signin()
         view = self._phone_view(phone)
         self.phone_field = bool(view and view.get('seconds'))
+        self.phone_quiet = bool(view and view.get('quiet') is True and not view.get('seconds') and not view.get('busy'))
         self.away_since = None
         if self.phone_qr:                   # the passkey page is gone: the helper may listen again
             self._phone_qr(False)
@@ -1366,15 +1369,22 @@ class Locker:
         self.phone_qr = on
         self.system.phone('phone-qr', {'on': on})
 
-    def _field_seconds(self):
-        """The seconds left of a start the helper heard for this locked desk, or 0 (none, another place, or no
-        answer)."""
+    def _phone_window(self):
+        """(seconds, quiet): the seconds left of a start the helper heard for this locked desk, or 0 (none, another
+        place, or no answer); and whether the PC keeps quiet now (then, and only then, the line is a button)."""
         answer = self.system.phone('phone-window', {})
         seconds = answer.get('seconds_left')
         if answer.get('show') is True and answer.get('place') == 'locked' and isinstance(seconds, int) \
                 and not isinstance(seconds, bool) and 0 < seconds <= tclock.PHONE_FIELD_MOST:
-            return seconds
-        return 0
+            return seconds, False
+        return 0, answer.get('quiet') is True
+
+    def _phone_wake(self):
+        """The line was pressed while the PC keeps quiet: the quiet ends (phone-wake), and the line is plain text
+        again."""
+        self.system.phone('phone-wake', {})
+        self.phone_asked = None
+        self._show('locked')
 
     def _phone_round(self, s):
         """Each round while locked, at rest (the lock page in front, no passkey page, no unlock or end on its way)."""
@@ -1396,11 +1406,13 @@ class Locker:
         if not self.phone_on or (self.phone_asked is not None and now - self.phone_asked < PHONE_ASK_SECONDS):
             return
         self.phone_asked = now
-        seconds = self._field_seconds()
+        seconds, quiet = self._phone_window()
         if seconds and not self.phone_field:
             self._show('locked', {'seconds': seconds})
         elif not seconds and self.phone_field:
-            self._show('locked')                # typed on another PC, or the time is over: at rest again
+            self._show('locked', {'quiet': True} if quiet else None)   # typed elsewhere, or the time is over: at rest
+        elif not seconds and quiet != self.phone_quiet:
+            self._show('locked', {'quiet': True} if quiet else None)   # the PC keeps quiet, or no more: the line
 
     def _phone_typed(self, characters):
         """The two characters were typed on the lock page: the bar, and the code sign-in in its own thread (it waits
@@ -1535,6 +1547,10 @@ class Locker:
                 characters = tclock.typed_in(url)
                 if characters and self.phone_on and self.phone_field and not self.phone_running:
                     self._phone_typed(characters)
+                    return
+                # the line pressed while the PC keeps quiet (z=1): the quiet ends
+                if tclock.woken_in(url) and self.phone_on and self.phone_quiet and not self.phone_running:
+                    self._phone_wake()
                     return
                 continue
             if not url or url == 'about:blank':

@@ -234,6 +234,67 @@ class LockPhoneTest(unittest.TestCase):
             self.tick(0.5)
         self.assertLessEqual(self.system.verbs().count('phone-window') - asked, 3)
 
+    # ---------- the line: plain text, a button only while the PC keeps quiet ----------
+
+    def test_at_rest_the_line_is_plain_text(self):
+        self.lock()
+        self.system.window = {'show': False, 'seconds_left': 0, 'place': '', 'quiet': False}
+        self.tick()
+        self.assertNotIn('q', fragment(self.system.started_urls[0]))
+        self.assertEqual(self.pages(), [])              # nothing to draw again
+        self.assertFalse(self.locker.phone_quiet)
+
+    def test_while_quiet_the_line_is_a_button_and_a_press_ends_the_quiet(self):
+        self.lock()
+        self.system.window = {'show': False, 'seconds_left': 0, 'place': '', 'quiet': True}
+        self.tick()
+        q = fragment(self.pages()[-1])
+        self.assertEqual(q['q'], ['1'])
+        self.assertEqual(q['i'], ['Initiate login on your phone'])     # the same words
+        self.assertNotIn('c', q)
+        self.system.window = {'show': False, 'seconds_left': 0, 'place': '', 'quiet': False}
+        main = self.locker.main
+        self.system.cdp.page(main, self.pages()[-1] + '&z=1')          # the press
+        self.tick()
+        self.assertIn(('phone-wake', {}), self.system.calls)
+        self.assertNotIn('q', fragment(self.pages()[-1]))              # plain text again
+        self.assert_still_locked()
+
+    def test_a_press_while_not_quiet_asks_nothing(self):
+        self.lock()
+        self.system.cdp.page(self.locker.main, self.system.started_urls[0] + '&z=1')
+        self.tick()
+        self.assertNotIn('phone-wake', self.system.verbs())
+        self.assert_still_locked()
+
+    def test_the_quiet_ending_by_itself_makes_the_line_plain_text(self):
+        self.lock()
+        self.system.window = {'show': False, 'seconds_left': 0, 'place': '', 'quiet': True}
+        self.tick()
+        self.system.window = {'show': False, 'seconds_left': 0, 'place': '', 'quiet': False}
+        self.tick()
+        self.assertNotIn('q', fragment(self.pages()[-1]))
+        self.assertNotIn('phone-wake', self.system.verbs())
+
+    def test_the_page_address_gives_the_button_only_at_rest(self):
+        url = tclock.page_url('locked', 'Asha', base.SIGNIN, {'quiet': True})
+        self.assertEqual(fragment(url)['q'], ['1'])
+        for view in ({'quiet': True, 'seconds': 14}, {'quiet': True, 'busy': True}, {}, {'quiet': 'yes'}):
+            self.assertNotIn('q', fragment(tclock.page_url('locked', 'Asha', base.SIGNIN, view)), view)
+        self.assertNotIn('q', fragment(tclock.page_url('locked', 'Asha', base.SIGNIN, None)))
+        self.assertTrue(tclock.woken_in(url + '&z=1'))
+        for other in (url, url + '&z=2', url + '&z=1&z=1', 'https://elsewhere.example.org/#z=1', None):
+            self.assertFalse(tclock.woken_in(other), other)
+
+    def test_the_lock_page_has_the_button_hidden_and_reachable_by_keys(self):
+        page = (base.RFS / 'usr/share/thinclient/pages/lock.html').read_text(encoding='utf-8')
+        self.assertIn('<button class="wake" id="wake" type="button" hidden></button>', page)
+        self.assertIn('<p id="line" hidden></p>', page)                 # the line itself is never a control
+        self.assertIn("if (!open && q.get('y') !== '1' && q.get('q') === '1') {", page)
+        self.assertIn("location.replace('#' + location.hash.slice(1) + '&z=1');", page)
+        self.assertIn("if (e.target === wake && !wake.hidden && (e.key === 'Enter' || e.key === ' ')) return;", page)
+        self.assertIn("if (e.key === 'Tab' && !wake.hidden) return;", page)
+
     def test_the_right_code_of_the_signed_in_person_unlocks(self):
         self.system.me = ME
         self.lock()

@@ -8012,7 +8012,7 @@ the thin client's whole part. It has three pieces that talk through one interfac
 | It did not work | Not signed in. Start again on your phone. | start again on the phone |
 | Off, no radio, no answer within 3 seconds, an error | today's page, unchanged | as today |
 | Somebody else's locked desk | at rest; no field | |
-| Three windows with nothing typed within 5 minutes | at rest; no field opens by itself for 5 minutes | start on the phone again later, or Show QR |
+| Three windows with nothing typed within 5 minutes (quiet) | the same line, now a button; no field opens by itself for 5 minutes | press the line (then start on the phone), or Show QR |
 
 ### Logic
 
@@ -8035,9 +8035,10 @@ the thin client's whole part. It has three pieces that talk through one interfac
 | A desk that waits calls nothing but `offered`; `state` once a second only while a field is open or a sign-in runs | contract | no load on the ERP from idle PCs |
 | How it ended (`state` with `end`) is sent again once a second until the ERP answers, 900 times at most (the ERP forgets the secret after 15 minutes) | contract draft 6, change 7 | "Not signed in" on the phone is then true |
 | After 3 windows within 5 minutes that closed with nothing typed anywhere, no window opens by itself for 5 minutes; fixed, not a setting. A code typed at another PC does not count | contract draft 6, change 6 (the PC counts); what counts as "nothing typed" is ours | somebody who keeps starting in a busy office |
+| The line "Initiate login on your phone" is plain text, not a button and not focusable, at all times but one: while the PC keeps quiet it is a real button with the same words (Tab and Enter reach it), and a press only ends the quiet (`phone-wake`). The same on the lock | contract draft 6 ("a press on 'Initiate login on your phone' ends the PC's quiet time"); review of 1 January 2027 | nobody thinks the line starts something on the phone |
 | The flow's GET only after both characters | contract, "F is fetched only when the two characters are there" | the GET replaces the running sign-in plan in that browser; Show QR would break |
 | N and the note only in a request's body, never an address, the history, a log or the console | contract, "Who brings what" | |
-| After a time-out or an unreadable answer to the page's last step, the page asks who is signed in in that browser: somebody, on to the Desk; nobody or not known, the sign-in service's cookies of that host are emptied (only with the extension's cookies permission, not given today), then "Not signed in" | server's review, 1 January 2027 | the page never says "Not signed in" while a login stands behind it |
+| After a time-out or an unreadable answer to the page's last step, the page asks who is signed in in that browser: somebody, on to the Desk; nobody or not known, the page itself runs the sign-in service's end of a session (`default-invalidation-flow`, a GET in that browser with its cookies, as the lock ends its own login), then "Not signed in" and today's sign-in page anew. No `cookies` permission | server's review and review of 1 January 2027 | the page never says "Not signed in" while a login stands behind it, and no half login stays behind |
 | The lock runs `computer-unlock` itself, in a cookie jar in memory, asks "who am I", compares the person as after a passkey, and ends that login at once | contract draft 6, change 3 | the lock browser has no extension and its pipe cannot run a page's script |
 | Every doubt about **who** it is keeps the desk locked. When only the **end** of the lock's login fails (the invalidation call, or "who am I" still answering after it), it is tried once more, then the same person is unlocked all the same, with one log line | contract side, 1 January 2027 | the person is proven and the jar is emptied; the sign-in service keeps that login one minute at most and it opens nothing |
 | The 15 seconds are not a setting | owner, 1 January 2027 | |
@@ -8055,11 +8056,16 @@ and O, small letters as large ones, and no keys after its seconds. After both ch
 `browser`); `phone-typed` with the characters and F, and after `wait` `phone-result` once a second; POST
 `{component: "ak-stage-prompt", browser: F, note, number: N}`. `xak-flow-redirect`: on to the flow page's own `next`,
 the Desk's ordinary sign-in. A refusal: today's sign-in page anew, with the text. A time-out (20 s), an error or an
-unreadable answer: "who am I" first (`/api/v3/core/users/me/`), as in the table above.
+unreadable answer: "who am I" first (`/api/v3/core/users/me/`), as in the table above; nobody or not known: GET
+`/api/v3/flows/executor/default-invalidation-flow/` in that browser (5 s at most), then "Not signed in". While
+`phone-window` says `quiet`, the line is a button (`wake`, the same words) and the plain line is hidden; a press
+sends `phone-wake` and the line is plain text again at once.
 
 **The lock in detail.** It draws the field on its own page (`lock.html`). Its browser runs without extensions and
 its control pipe is browser level only, so the page puts the typed characters after its fragment (`k=`,
 `location.replace`, no history entry) and `thinclient-lock` reads them from the pipe's `Target.targetInfoChanged`.
+While the PC keeps quiet the page gets `q=1` and shows the line as a button; a press puts `z=1` after the fragment
+(`tclock.woken_in`), and `thinclient-lock` asks `phone-wake` and draws the line as plain text again.
 It then runs `computer-unlock` (the same steps and fields as `computer-signin`; the ERP's note says what it is for,
 and each flow refuses the other's note) in a cookie jar in memory made for this one run (`tclock.code_unlock`). F comes
 from this run's own GET. It asks "who am I" with the login it got, then ends that login at the sign-in service
@@ -8090,7 +8096,7 @@ with two sets of secrets. So there is one `Phone` a desk, and the lock is one mo
 
 | Where | What |
 |---|---|
-| `rootfs/usr/local/lib/thinclient/tcphone.py` | the number in the air (`ad_number`, `hci_reports`, `mgmt_reports`), the host's scan (`scan_commands`, `HostScan`, `Forward`), the one-desk listener (`LocalListener`), the dark screen (`screen_dark`), the ERP's answers (`read_offered`, `read_heard`, `read_typed`, `read_state`), the calls (`Asker`), the desk's side (`Phone`: `window`, `typed`, `result`, `end` and `_tell_end`, `qr`, `quiet`, `poll_once`) |
+| `rootfs/usr/local/lib/thinclient/tcphone.py` | the number in the air (`ad_number`, `hci_reports`, `mgmt_reports`), the host's scan (`scan_commands`, `HostScan`, `Forward`), the one-desk listener (`LocalListener`), the dark screen (`screen_dark`), the ERP's answers (`read_offered`, `read_heard`, `read_typed`, `read_state`), the calls (`Asker`), the desk's side (`Phone`: `window`, `typed`, `result`, `end` and `_tell_end`, `qr`, `quiet`, `wake`, `poll_once`) |
 | `rootfs/usr/local/lib/thinclient/tcproof.py` | `heard_text` (`tc-heard-v1`, six lines) and `typed_text` (`tc-typed-v1`, seven lines), signed with `sign_with_session_key` |
 | `rootfs/usr/local/lib/thinclient/tcbt.py` | `Share.listen`, `_listen_switch`, `_command`; the reset before a desk borrows a listening controller |
 | `rootfs/usr/local/sbin/thinclient-host` | `phone_number`, `phone_send`, `phone_round`; the desk's `{"phone": "listen"}` (`tchost.parse_agent_line`) |
@@ -8098,12 +8104,12 @@ with two sets of secrets. So there is one `Phone` a desk, and the lock is one mo
 | `rootfs/usr/local/sbin/thinclient-profile-ctl` | `phone_place`, the `phone-*` requests, `seat active` -> `Phone.woken` |
 | `rootfs/usr/local/sbin/thinclient-consent-host` | `phone_answer`: the page part's six messages, each with its own fields only |
 | `consent-extension/phone-signin-main.js` | the page's world: holds `navigator.credentials.get` until Show QR, the radio going, or no "on" within 3 s |
-| `consent-extension/phone-signin.js` | the card (line, field, bar, Show QR), the `phone-offered` and `phone-window` asks, the flow, "who am I" after an unclear end, the texts at rest after a reload |
-| `consent-extension/background.js` | `phonePage`, `phoneFromPage`, `phoneWindow`, `phoneAnswer`, `phoneForget`: the relay to `thinclient-consent-host`, for our sign-in host's flow pages only |
+| `consent-extension/phone-signin.js` | the card (line, the line's button while quiet, field, bar, Show QR), the `phone-offered` and `phone-window` asks, the flow, "who am I" and `endHere` after an unclear end, `setQuiet` and `wakeUp`, the texts at rest after a reload |
+| `consent-extension/background.js` | `phonePage`, `phoneFromPage`, `phoneWindow`, `phoneAnswer`: the relay to `thinclient-consent-host`, for our sign-in host's flow pages only |
 | `consent-extension/manifest.json` | the two scripts, top frame, at document start; the page's one after `bluetooth-main.js` |
-| `rootfs/usr/local/sbin/thinclient-lock` | `_phone_round`, `_field_seconds`, `_phone_qr`, `_phone_typed`, `_phone_run`, `_phone_note`, `_phone_finish`; `System.phone` (`thinclient-profile-ctl`'s socket) and `System.code_unlock` |
-| `rootfs/usr/local/lib/thinclient/tclock.py` | `PHONE_TEXTS`, `PHONE_ALPHABET`, `page_url`'s phone part, `code_chars`, `typed_in`; `code_unlock`, `computer_unlock`, `end_signin` (`END_TRIES`), `flow_opener`, `UNLOCK_EXECUTOR`, `END_EXECUTOR`, the headers |
-| `rootfs/usr/share/thinclient/pages/lock.html` | the lock page's line, field, bar and texts |
+| `rootfs/usr/local/sbin/thinclient-lock` | `_phone_round`, `_phone_window`, `_phone_wake`, `_phone_qr`, `_phone_typed`, `_phone_run`, `_phone_note`, `_phone_finish`; `System.phone` (`thinclient-profile-ctl`'s socket) and `System.code_unlock` |
+| `rootfs/usr/local/lib/thinclient/tclock.py` | `PHONE_TEXTS`, `PHONE_ALPHABET`, `page_url`'s phone part, `code_chars`, `typed_in`, `woken_in`; `code_unlock`, `computer_unlock`, `end_signin` (`END_TRIES`), `flow_opener`, `UNLOCK_EXECUTOR`, `END_EXECUTOR`, the headers |
+| `rootfs/usr/share/thinclient/pages/lock.html` | the lock page's line (a button only with `q=1`), field, bar and texts |
 | `tcsettings.py` (`DEFAULTS['phone_signin']`, `LIMITS`, `RETIRED`, `files`), `thinclient.py` (`merged`, `leave_out_defaults`) | the settings and `/etc/thinclient/phone-signin.json` (group `phone_signin`: nothing restarts) |
 
 **The ERP's calls** (`POST .../erpnext_drive_integrations.private_network.phone_signin.<call>`, `offered` a GET;
@@ -8118,15 +8124,16 @@ checked against the ERP's own `phone_signin.py` on 1 January 2027): `offered` ->
 | Request | Answer |
 |---|---|
 | `phone-offered` {wait} | {sign_in, unlock, listening} or {unknown: true, listening: false}; without `wait` from memory only |
-| `phone-window` | {show, seconds_left, place}: `place` `out` is the sign-in page's, `locked` the lock's |
+| `phone-window` | {show, seconds_left, place, quiet}: `place` `out` is the sign-in page's, `locked` the lock's; `quiet`: the PC keeps quiet (never with a field, a sign-in or the QR step) |
 | `phone-typed` {characters, browser} | {result: note, note, number} \| {result: wait} \| {result: a refusal, busy or failed} |
 | `phone-result` | {state: none, waiting, note, ended or failed; note and number with note} |
 | `phone-end` {end} | {}: signed_in, unlocked, other_way or failed |
 | `phone-qr` {on} | {}: the QR step runs (true) or is over; over by itself after 5 minutes or when the kiosk starts again |
+| `phone-wake` | {}: the line was pressed while quiet: the quiet ends |
 | `phone-listen`, `phone-number` {n, rssi}, `phone-host` {listening} | root only, for `thinclient-desk` |
 
 The background keeps only each answer's own fields and gives the page {sign_in, listening}, {show, seconds_left}
-(`place` `out` only) and {note, number} | {wait: true} | {code}; `phone-forget` it answers itself ({forgotten}).
+(`place` `out` only) and `quiet`, and {note, number} | {wait: true} | {code}.
 
 **Settings** (in the signed file; who changes them: the company's administrator; left out of the file at their
 defaults):
@@ -8167,11 +8174,8 @@ page's scripts, in Node with a fake page), `tests/test_thinclient_phone_signin_l
 - That `default-invalidation-flow` ends only the jar's own login on our sign-in service (our blueprint carries an
   edited copy of it): not checked live. Section 25's statement that the passkey check leaves the Desk's sign-in as it
   was stays; the sign-in service's side is making it true for the phone-key rules (P173's session gate).
-- The extension has no `cookies` permission (and no host permission for the sign-in host), so after an unclear end
-  with nobody known the page cannot empty the sign-in service's cookies: `phone-forget` answers `forgotten: false`.
-  Adding the permission is a decision of its own.
-- "A press on 'Initiate login on your phone' ends the PC's quiet time" (the contract's busy-office rule): the line is
-  not a button; the quiet ends only after its 5 minutes.
+- That the page's own `default-invalidation-flow` GET ends the half login in that browser on our sign-in service
+  (the same call the lock makes in its jar): not checked live.
 - Whether our listener and Chromium's own QR search work at the same moment on a one-desk PC (`phone-qr` closes ours
   meanwhile); how strongly phones arrive across a room; which controllers take the extended scan commands; that
   Chromium reports the lock page's fragment change over the browser-level pipe; the card's place over authentik's

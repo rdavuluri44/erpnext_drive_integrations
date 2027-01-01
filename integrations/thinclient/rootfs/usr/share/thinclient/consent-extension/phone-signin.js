@@ -28,18 +28,23 @@
 // - The POST timed out (POST_MS), failed or gave an unreadable answer (server's review, 1 January 2027): the page never
 //   says "Not signed in" while a login stands behind it. It first asks the sign-in service in this browser who is
 //   signed in (ME_PATH). Somebody (the logged-out desk had nobody before): end "signed_in", on to the Desk's ordinary
-//   sign-in. Nobody, or it cannot be told: the background is asked to empty the sign-in service's cookies for this host
-//   ("phone-forget"; it can only while the extension has the cookies permission for that host), then end "failed".
+//   sign-in. Nobody, or it cannot be told: the sign-in service's own end of a session (END_PATH, its invalidation
+//   flow, as thinclient-lock ends its own login) in this browser with its cookies, so no half login stays behind;
+//   then end "failed" and today's sign-in page anew.
+// - The line "Initiate login on your phone" is plain text (no button, not focusable), so nobody thinks it starts
+//   something on the phone. Only while the PC keeps quiet (phone-window's quiet: three windows with nothing typed
+//   within 5 minutes, contract draft 6) it is a real button with the same words (Tab and Enter reach it); a press
+//   ends the quiet ("phone-wake") and the line is plain text again.
 // - N and the note are never put into an address, the history, a log or the console; they live in this function's
 //   memory only, and go to the sign-in service in a request's body.
 //
 // The helper's side (thinclient-consent-host and thinclient-profile-ctl, tcphone's requests), through the background,
 // which keeps only their own fields: "phone-offered" {wait} -> {sign_in, listening}, asked at the page's load (wait:
 // true, the helper asks the server when it keeps no answer) and every OFFERED_EVERY_MS from memory; "phone-window" ->
-// {show, seconds_left}, asked every WINDOW_EVERY_MS while our line stands (nothing is pushed); "phone-typed"
+// {show, seconds_left, quiet}, asked every WINDOW_EVERY_MS while our line stands (nothing is pushed); "phone-typed"
 // {characters, browser} -> {note, number}, {wait: true} or {code}; after wait "phone-result" -> the same, once every
 // RESULT_EVERY_MS; "phone-end" {end: signed_in | failed}; "phone-qr" {on} while the QR step runs (so no field opens
-// and the helper leaves this desk's Bluetooth to Chromium).
+// and the helper leaves this desk's Bluetooth to Chromium); "phone-wake" when the line is pressed while quiet.
 (() => {
   if (window !== window.top || !/^\/if\/flow\//.test(location.pathname)) return;
   const root = document.documentElement;
@@ -71,7 +76,8 @@
   const EXECUTOR = '/api/v3/flows/executor/computer-signin/';
   const ME_PATH = '/api/v3/core/users/me/';   // the sign-in service's "who am I" (as thinclient-lock's)
   const POST_MS = 20000;            // the flow's last step at most; then who is signed in is asked
-  const FORGET_MS = 3000;           // the background's emptying of the sign-in service's cookies at most
+  const END_PATH = '/api/v3/flows/executor/default-invalidation-flow/';   // the sign-in service's end of a session
+  const END_MS = 5000;              // that end at most
   const QR_NOW = 'thinclient-phone-qr-now';   // session storage: the next load's passkey step starts at once
   const SAID = 'thinclient-phone-said';       // session storage: the next load says why the last try did not work
 
@@ -85,6 +91,7 @@
   let parts = null;
   let windowTimer = null;           // "phone-window" asked once a second while our card stands
   let windowAsking = false;
+  let quiet = false;                // the PC keeps quiet: the line is a button
 
   let qrNow = false;
   let said = '';
@@ -184,11 +191,18 @@
       '.bar.busy>i{width:35%;animation:go 1.2s ease-in-out infinite}' +
       '@keyframes go{from{transform:translateX(-100%)}to{transform:translateX(290%)}}' +
       'button{font:inherit;padding:10px 28px;border:0;border-radius:6px;background:#1a73e8;color:#fff;cursor:pointer}' +
+      'button.wake{padding:2px 6px;background:none;color:#1a73e8;text-decoration:underline}' +
+      'button:focus{outline:3px solid #6ea8fe;outline-offset:2px}' +
       '[hidden]{display:none!important}';
     const card = document.createElement('div');
     card.className = 'card';
     const line = document.createElement('p');
     line.textContent = TEXTS.line;
+    const wake = document.createElement('button');   // the same words, pressable only while the PC keeps quiet
+    wake.type = 'button';
+    wake.className = 'wake';
+    wake.textContent = TEXTS.line;
+    wake.hidden = true;
     const field = document.createElement('input');
     field.maxLength = 2;
     field.autocomplete = 'off';
@@ -210,13 +224,15 @@
     field.hidden = bar.hidden = busy.hidden = true;
     note.hidden = !TEXTS[said] || (said !== 'wrong' && said !== 'failed');
     if (!note.hidden) note.textContent = TEXTS[said];
-    card.append(line, field, bar, busy, note, qr);
+    card.append(line, wake, field, bar, busy, note, qr);
     shadow.append(style, card);
     // the page's own keys (Enter on its form) never see what is typed here
     card.addEventListener('keydown', (e) => e.stopPropagation());
     field.addEventListener('input', typedIn);
     qr.addEventListener('click', showQr);
-    parts = {field, bar, fill, busy, note, qr};
+    wake.addEventListener('click', wakeUp);
+    parts = {shadow, line, wake, field, bar, fill, busy, note, qr};
+    quiet = false;
     (document.body || document.documentElement).append(host);
     windowTimer = setInterval(askWindow, WINDOW_EVERY_MS);
     askWindow();
@@ -247,6 +263,21 @@
     link.dispatchEvent(new CustomEvent('thinclient-phone-release', {detail: JSON.stringify({id})}));
   }
 
+  // ---- the line: plain text, a button only while the PC keeps quiet ----
+  function setQuiet(on) {
+    quiet = on && !fieldOpen && !running;
+    if (!parts) return;
+    const had = parts.shadow.activeElement === parts.wake;   // the card's shadow root is closed to the page
+    parts.line.hidden = quiet;
+    parts.wake.hidden = !quiet;      // hidden: no button, not focusable
+    if (had && !quiet) parts.qr.focus();
+  }
+  function wakeUp(e) {
+    if (!e.isTrusted || !quiet || running) return;
+    setQuiet(false);
+    chrome.runtime.sendMessage({type: 'phone-wake'}, () => void chrome.runtime.lastError);
+  }
+
   // ---- the field ----
   // Asked once a second while our line stands (and no QR or sign-in runs); one question at a time.
   function askWindow() {
@@ -258,6 +289,7 @@
       const s = a && a.show === true ? a.seconds_left : 0;
       if (Number.isInteger(s) && s > 0 && s <= FIELD_MOST) openField(s);
       else if (!running) closeField();
+      setQuiet(!!a && a.quiet === true);
     });
   }
   function openField(seconds) {
@@ -325,6 +357,24 @@
       if (timer !== null) clearTimeout(timer);
     }
   }
+  // The sign-in service's own end of a session (its invalidation flow) in this browser: no half login stays behind.
+  async function endHere() {
+    let timer = null;
+    const init = {method: 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
+                  headers: {Accept: 'application/json'}};
+    if (typeof AbortController === 'function') {
+      const stop = new AbortController();
+      init.signal = stop.signal;
+      timer = setTimeout(() => stop.abort(), END_MS);
+    }
+    try {
+      await fetch(location.origin + END_PATH, init);
+    } catch (err) {
+      /* nothing of it is written anywhere */
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
   // Who is signed in at the sign-in service in this browser now: 'someone', 'nobody' (401 or 403) or 'unknown'.
   async function whoIsIn() {
     try {
@@ -347,6 +397,7 @@
   async function signIn(characters) {
     running = true;
     closeField();
+    setQuiet(false);
     parts.busy.hidden = false;
     parts.qr.hidden = true;
     let ok = false;
@@ -379,7 +430,7 @@
     }
     if (unclear) {
       if (await whoIsIn() === 'someone') ok = true;          // the login stands: on to the Desk
-      else await toHost({type: 'phone-forget'}, FORGET_MS);  // nobody, or not known: no half login stays behind
+      else await endHere();                                   // nobody, or not known: no half login stays behind
     }
     chrome.runtime.sendMessage({type: 'phone-end', end: ok ? 'signed_in' : 'failed'}, () => void chrome.runtime.lastError);
     if (ok) { goOn(); return; }

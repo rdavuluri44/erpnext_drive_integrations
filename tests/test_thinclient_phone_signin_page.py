@@ -12,8 +12,10 @@ characters; N comes with the note from the helper; N and the note go only in a r
 the history, a log or the console; no field while the QR shows. The helper pushes nothing: the page asks
 "phone-window" once a second while its line stands, and "phone-result" after a "wait". After a time-out or an
 unreadable answer to the flow's last step, the page asks who is signed in in this browser: somebody, on to the Desk;
-nobody or not known, the background is asked to empty the sign-in service's cookies, then "Not signed in". The JS is read from the image's files and run in Node
-with a small fake page (as test_thinclient_bt_share.py does). Written with AI assistance (Claude).
+nobody or not known, the sign-in service's own end of a session (its invalidation flow) in this browser, then "Not
+signed in". The line "Initiate login on your phone" is plain text, and a real button (same words) only while the PC
+keeps quiet; a press ends the quiet (phone-wake). The JS is read from the image's files and run in Node with a small
+fake page (as test_thinclient_bt_share.py does). Written with AI assistance (Claude).
 """
 import json
 import re
@@ -77,14 +79,27 @@ class Static(unittest.TestCase):
         self.assertIn("phoneAnswer(msg.state === 'waiting' ? 'wait' : msg.state, msg)", BACKGROUND)
         self.assertIn("port.postMessage({type: 'phone-offered', wait: msg.wait === true});", BACKGROUND)
 
-    def test_the_cookies_are_emptied_only_with_the_permission_and_for_the_senders_host(self):
-        body = BACKGROUND[BACKGROUND.index('function phoneForget('):BACKGROUND.index('// Whether the field shows')]
-        self.assertIn("!signinHosts.includes(host) || !chrome.cookies", body)
-        self.assertIn('chrome.cookies.getAll({domain: host}', body)
-        self.assertIn("c.domain.replace(/^\\./, '') === host || c.domain.endsWith('.' + host)", body)
-        self.assertIn("if (msg.type === 'phone-forget') { phoneForget(sender, reply); return; }", BACKGROUND)
-        # not given today: without it the answer is {forgotten: false} (see the report of P422's integration)
+    def test_no_cookies_permission_the_page_ends_its_own_login(self):
+        # review of 1 January 2027: no cookies permission; the page's own invalidation GET instead
         self.assertNotIn('cookies', MANIFEST['permissions'])
+        self.assertNotIn('phone-forget', OWN + BACKGROUND)
+        self.assertNotIn('chrome.cookies', OWN + BACKGROUND)
+        self.assertIn("const END_PATH = '/api/v3/flows/executor/default-invalidation-flow/';", OWN)
+        self.assertIn('await fetch(location.origin + END_PATH, init);', OWN)
+        unclear = OWN[OWN.index('    if (unclear) {'):OWN.index("chrome.runtime.sendMessage({type: 'phone-end'")]
+        self.assertIn('else await endHere();', unclear)
+
+    def test_the_line_is_plain_text_and_a_button_only_while_quiet(self):
+        self.assertIn("const line = document.createElement('p');", OWN)
+        self.assertNotIn('line.tabIndex', OWN)
+        self.assertNotIn("line.setAttribute('role'", OWN)
+        self.assertIn("const wake = document.createElement('button');", OWN)
+        self.assertIn("wake.type = 'button';", OWN)
+        self.assertIn('wake.textContent = TEXTS.line;', OWN)      # the same words
+        self.assertIn('wake.hidden = true;', OWN)                  # hidden: not focusable
+        self.assertIn("setQuiet(!!a && a.quiet === true);", OWN)
+        self.assertIn("quiet: !show && msg.quiet === true", BACKGROUND)
+        self.assertIn("port.postMessage({type: 'phone-wake'});", BACKGROUND)
 
     def test_only_on_flow_pages_in_the_top_frame_and_only_real_calls(self):
         for script in (MAIN, OWN):
@@ -109,7 +124,7 @@ class Static(unittest.TestCase):
         self.assertIn('fetch(location.origin + EXECUTOR, init)', OWN)
         self.assertIn("const ME_PATH = '/api/v3/core/users/me/';", OWN)
         self.assertIn('fetch(location.origin + ME_PATH, {method: \'GET\'', OWN)
-        self.assertEqual(OWN.count('fetch('), 2)
+        self.assertEqual(OWN.count('fetch('), 3)
         self.assertIn('init.body = JSON.stringify(body);', OWN)
         for line in OWN.splitlines():
             if 'location.' in line and ('.note' in line or '.number' in line):
@@ -192,10 +207,13 @@ const chrome = {runtime: {lastError: undefined, onMessage: {addListener: (f) => 
       setImmediate(() => cb(out.results < 2 ? {wait: true} : {note: 'NOTE-1', number: '00112233aabbccdd'}));
       return;
     }
-    if (m.type === 'phone-forget') { out.forget = (out.forget || 0) + 1; setImmediate(() => cb({forgotten: false})); return; }
     if (cb) setImmediate(() => cb(null)); }}};
 const fetch = (url, init) => {
   out.fetched.push({url, method: init.method, body: init.body || null, csrf: (init.headers || {})['X-authentik-CSRF'] || ''});
+  if (url.endsWith('/api/v3/flows/executor/default-invalidation-flow/')) {   // the page's own end of a session
+    out.ended = (out.ended || 0) + 1;
+    return Promise.resolve({status: 200, json: () => Promise.resolve({component: 'xak-flow-redirect', to: '/'})});
+  }
   if (url.endsWith('/api/v3/core/users/me/')) {     // who is signed in, after an unclear last step
     if (how === 'post-timeout-someone') return Promise.resolve({status: 200, json: () => Promise.resolve({user: {pk: 7}})});
     if (how === 'post-unreadable-nobody') return Promise.resolve({status: 403, json: () => Promise.resolve({})});
@@ -223,9 +241,10 @@ ctx.setInterval = (f, ms) => { const h = setInterval(f, Math.min(ms, 20)); inter
 vm.runInNewContext(fs.readFileSync(mainScript, 'utf-8'), ctx);
 vm.runInNewContext(fs.readFileSync(ownScript, 'utf-8'), ctx);
 const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+const I = {line: 0, wake: 1, field: 2, bar: 3, busy: 4, note: 5, qr: 6};   // the card's children
 const card = () => { const host = body.children.find((c) => c.shadow); return host ? host.shadow.children[1] : null; };
 const click = (el) => el.dispatchEvent({type: 'click', isTrusted: true});
-const type = (text) => { const f = card().children[1]; f.value = text; f.dispatchEvent({type: 'input', target: f}); };
+const type = (text) => { const f = card().children[I.field]; f.value = text; f.dispatchEvent({type: 'input', target: f}); };
 (async () => {
   let settled = false;
   navigator.credentials.get({publicKey: {challenge: 1}}).then(() => { settled = true; });
@@ -236,14 +255,16 @@ const type = (text) => { const f = card().children[1]; f.value = text; f.dispatc
   out.card = !!c;
   out.settled = settled;
   if (c) {
-    out.line = c.children[0].textContent;
-    out.button = c.children[5].textContent;
-    out.fieldAtRest = !c.children[1].hidden;
-    out.said = c.children[4].hidden ? '' : c.children[4].textContent;
+    out.line = c.children[I.line].textContent;
+    out.lineAtRest = !c.children[I.line].hidden;
+    out.wakeAtRest = !c.children[I.wake].hidden;
+    out.button = c.children[I.qr].textContent;
+    out.fieldAtRest = !c.children[I.field].hidden;
+    out.said = c.children[I.note].hidden ? '' : c.children[I.note].textContent;
   }
   if (how === 'on' || how === 'field-then-qr') {
-    if (how === 'field-then-qr') { await openWindow(); out.fieldOpen = !card().children[1].hidden; }
-    click(card().children[5]);
+    if (how === 'field-then-qr') { await openWindow(); out.fieldOpen = !card().children[I.field].hidden; }
+    click(card().children[I.qr]);
     await wait(20);
     out.cardAfterQr = !!card();
     await openWindow();
@@ -268,18 +289,42 @@ const type = (text) => { const f = card().children[1]; f.value = text; f.dispatc
     out.cardNext = !!card();
     out.secondSettled = second;
   }
-  if (how === 'stale') { now += 5 * 60 * 1000 + 1; click(card().children[5]); await wait(20); out.store = store; }
+  if (how === 'stale') { now += 5 * 60 * 1000 + 1; click(card().children[I.qr]); await wait(20); out.store = store; }
+  if (how === 'quiet') {
+    windowAnswer = {show: false, seconds_left: 0, quiet: true};
+    await wait(40);
+    const w = card().children[I.wake];
+    out.quietLine = !card().children[I.line].hidden;
+    out.quietWake = !w.hidden;
+    out.wake = {tag: w.tag, type: w.type, text: w.textContent};
+    w.dispatchEvent({type: 'click', isTrusted: false});      // not a person's press: nothing
+    out.wakesUntrusted = out.asked.filter((t) => t === 'phone-wake').length;
+    windowAnswer = {show: false, seconds_left: 0, quiet: false};   // the helper ends the quiet at the press
+    click(w);
+    out.wakeAfter = !w.hidden;
+    out.lineAfter = !card().children[I.line].hidden;
+    await wait(40);
+    out.wakes = out.asked.filter((t) => t === 'phone-wake').length;
+    out.wakeLater = !card().children[I.wake].hidden;
+  }
+  if (how === 'quiet-then-field') {
+    windowAnswer = {show: false, seconds_left: 0, quiet: true};
+    await wait(40);
+    await openWindow();                                        // a field: never a button beside it
+    out.wakeWithField = !card().children[I.wake].hidden;
+    out.fieldShown = !card().children[I.field].hidden;
+  }
   if (how === 'window-closed') {
     await openWindow();
-    out.fieldOpen = !card().children[1].hidden;
+    out.fieldOpen = !card().children[I.field].hidden;
     windowAnswer = {show: false, seconds_left: 0};
     await wait(40);
-    out.fieldAfter = !card().children[1].hidden;
+    out.fieldAfter = !card().children[I.field].hidden;
   }
   if (['typed', 'refused', 'wrong', 'late', 'wait', 'post-timeout-someone', 'post-unreadable-nobody',
        'post-500-unknown'].includes(how)) {
     await openWindow();
-    out.fieldShown = !card().children[1].hidden;
+    out.fieldShown = !card().children[I.field].hidden;
     out.fetchedBeforeTyping = out.fetched.length;
     type('k');
     out.fetchedAfterOne = out.fetched.length;
@@ -388,26 +433,51 @@ class Page(unittest.TestCase):
         self.assertEqual(out['end'], 'signed_in')
         self.assertEqual(out['assigned'], ['/application/o/authorize/?a=1'])
         self.assertEqual(out['reloads'], 0)
-        self.assertNotIn('forget', out)
+        self.assertNotIn('ended', out)              # a login that stands is never ended
 
-    def test_an_unclear_last_step_with_nobody_empties_the_cookies_and_fails(self):
+    def test_an_unclear_last_step_with_nobody_ends_the_login_here_and_fails(self):
         out = self.run_page('post-unreadable-nobody')
-        self.assertEqual(out['fetched'][-1]['url'], 'https://sso.example.org/api/v3/core/users/me/')
-        self.assertEqual(out['forget'], 1)
+        self.assertEqual([f['url'].rsplit('/api/v3/', 1)[1] for f in out['fetched']][-2:],
+                         ['core/users/me/', 'flows/executor/default-invalidation-flow/'])
+        self.assertEqual(out['fetched'][-1]['method'], 'GET')
+        self.assertEqual(out['ended'], 1)
         self.assertEqual(out['end'], 'failed')
         self.assertEqual(out['store'], {'thinclient-phone-said': 'failed'})
+        self.assertEqual(out['reloads'], 1)                  # today's sign-in page anew
         self.assertEqual(out['assigned'], [])
 
-    def test_an_unclear_last_step_that_cannot_be_told_empties_the_cookies_and_fails(self):
+    def test_an_unclear_last_step_that_cannot_be_told_ends_the_login_here_and_fails(self):
         out = self.run_page('post-500-unknown')
-        self.assertEqual(out['forget'], 1)
+        self.assertEqual(out['ended'], 1)
         self.assertEqual(out['end'], 'failed')
         self.assertEqual(out['reloads'], 1)
 
     def test_a_clear_refusal_asks_nobody_who_is_in(self):
         out = self.run_page('refused')
-        self.assertNotIn('forget', out)
+        self.assertNotIn('ended', out)
         self.assertEqual(len(out['fetched']), 2)
+
+    def test_at_rest_the_line_is_plain_text(self):
+        out = self.run_page('on')
+        self.assertTrue(out['lineAtRest'])
+        self.assertFalse(out['wakeAtRest'])                  # no button, nothing to focus
+        self.assertNotIn('phone-wake', out['asked'])
+
+    def test_while_quiet_the_line_is_a_button_and_a_press_ends_the_quiet(self):
+        out = self.run_page('quiet')
+        self.assertFalse(out['quietLine'])
+        self.assertTrue(out['quietWake'])
+        self.assertEqual(out['wake'], {'tag': 'button', 'type': 'button', 'text': 'Initiate login on your phone'})
+        self.assertEqual(out['wakesUntrusted'], 0)
+        self.assertFalse(out['wakeAfter'])                   # plain text again at once
+        self.assertTrue(out['lineAfter'])
+        self.assertEqual(out['wakes'], 1)
+        self.assertFalse(out['wakeLater'])
+
+    def test_a_field_never_stands_beside_the_button(self):
+        out = self.run_page('quiet-then-field')
+        self.assertTrue(out['fieldShown'])
+        self.assertFalse(out['wakeWithField'])
 
     def test_the_right_code_signs_this_browser_in(self):
         out = self.run_page('typed')

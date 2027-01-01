@@ -46,7 +46,9 @@ What the desk does with a number (Phone; in thinclient-profile-ctl, root):
 - Quiet (contract draft 6, change 6: kept by the PC itself, fixed, no setting): after QUIET_WINDOWS windows within
   QUIET_WITHIN seconds that closed with nothing typed anywhere (the time ran out, or the start ended or was refused
   without a code typed; a code typed at another PC does not count), no window opens by itself for QUIET_SECONDS: the
-  numbers heard meanwhile are not asked about and not remembered.
+  numbers heard meanwhile are not asked about and not remembered. Only meanwhile the page's line "Initiate login on
+  your phone" can be pressed (phone-window's quiet); a press (phone-wake) ends the quiet at once (draft 6: "a press
+  on 'Initiate login on your phone' ends the PC's quiet time"). At all other times the line is plain text.
 
 Is the way on? `offered` (GET, unsigned, no cookie) is asked by this root helper only, never by the page: when the
 sign-in page or the lock opens and every OFFERED_EVERY seconds while one stands there; its last answer is kept in
@@ -63,9 +65,11 @@ lock calls them itself). Every answer is an object:
                                    the page shows today's sign-in, with no line. Without wait the answer comes from
                                    memory and asks nobody, so the page asks it again every few seconds to follow the
                                    radio (our listener starts within a second or two once the way is on).
-  phone-window {}               -> {show, seconds_left, place}: show the field for two characters now (place "out" on
-                                   the sign-in page, "locked" on the lock), with the seconds left of the newest start;
-                                   show false: no field (nothing heard, time over, typed elsewhere, a sign-in runs).
+  phone-window {}               -> {show, seconds_left, place, quiet}: show the field for two characters now (place
+                                   "out" on the sign-in page, "locked" on the lock), with the seconds left of the
+                                   newest start; show false: no field (nothing heard, time over, typed elsewhere, a
+                                   sign-in runs). quiet: the PC keeps quiet now (above); only then may the line be
+                                   pressed.
   phone-typed {characters, browser}
                                 -> {result: "note", note, number}: the note and the matched start's N (16 lower-case
                                    hex digits) for the browser's flow; {result: "wait"}: ask phone-result;
@@ -82,6 +86,8 @@ lock calls them itself). Every answer is an object:
                                    several desks stops the host's scan anyway while the QR's desk has borrowed the
                                    controller. A QR whose end is never told counts as over after QR_MOST_SECONDS, and
                                    when the kiosk starts again.
+  phone-wake {}                 -> {}: the line was pressed while quiet: the quiet ends now, and the next number heard
+                                   opens a window again.
 Root only: phone-listen {} -> {listen} (thinclient-desk: whether to ask the host for numbers), phone-number
 {n, rssi} (thinclient-desk: a number the host heard) and phone-host {listening} (thinclient-desk: whether the host
 scans now).
@@ -873,6 +879,14 @@ class Phone:
         """After QUIET_WINDOWS windows with nothing typed within QUIET_WITHIN seconds: no window opens by itself."""
         return self.clock() < self.quiet_until
 
+    def wake(self):
+        """phone-wake: the line "Initiate login on your phone" was pressed while quiet: the quiet ends now."""
+        with self.lock:
+            was = self.quiet()
+            self.untyped, self.quiet_until = [], 0.0
+        if was:
+            self.log('the line was pressed: the quiet is over')
+
     def _untyped(self, start):
         """An open window closed with nothing typed (the lock is held): counted, and quiet after the third."""
         now = self.clock()
@@ -967,15 +981,16 @@ class Phone:
         return [s for s in self.starts.values() if s.state == 'open' and now < s.ends_at + late]
 
     def window(self):
-        """phone-window: {show, seconds_left, place}."""
+        """phone-window: {show, seconds_left, place, quiet}."""
         now = self.clock()
         with self.lock:
             open_ = self._open(now)
+            quiet = self.quiet() and self.signin is None and not self.qr_running()
             if not open_ or self.signin is not None or self.qr_running():
-                return {'show': False, 'seconds_left': 0, 'place': ''}
+                return {'show': False, 'seconds_left': 0, 'place': '', 'quiet': quiet}
             newest = max(open_, key=lambda s: s.opened_at)
             left = max(s.ends_at for s in open_) - now
-            return {'show': True, 'seconds_left': max(1, math.ceil(left)), 'place': newest.place}
+            return {'show': True, 'seconds_left': max(1, math.ceil(left)), 'place': newest.place, 'quiet': False}
 
     def typed(self, characters, browser):
         """phone-typed: the two characters typed at this desk, and F of this browser's flow."""
@@ -1169,6 +1184,9 @@ class Phone:
         if verb == 'phone-qr':
             self.qr(args.get('on') is True)
             return {}
+        if verb == 'phone-wake':
+            self.wake()
+            return {}
         if verb in ROOT_VERBS and not root:
             raise PermissionError(verb)
         if verb == 'phone-listen':
@@ -1187,6 +1205,6 @@ class Phone:
         raise KeyError(verb)
 
 
-VERBS = ('phone-offered', 'phone-window', 'phone-typed', 'phone-result', 'phone-end', 'phone-qr', 'phone-listen',
-         'phone-number', 'phone-host')
+VERBS = ('phone-offered', 'phone-window', 'phone-typed', 'phone-result', 'phone-end', 'phone-qr', 'phone-wake',
+         'phone-listen', 'phone-number', 'phone-host')
 ROOT_VERBS = ('phone-listen', 'phone-number', 'phone-host')

@@ -270,7 +270,7 @@ class DeskSide(unittest.TestCase):
         phone.asker.heard = lambda r, place: (self.asker.calls.append(('heard', r)), answers.pop(0))[1]
         phone.number(N1, -50)
         self.assertEqual(len(self.asker.of('heard')), 2)
-        self.assertEqual(phone.window(), {'show': True, 'seconds_left': 12, 'place': 'out'})
+        self.assertEqual(phone.window(), {'show': True, 'seconds_left': 12, 'place': 'out', 'quiet': False})
 
     # -- who takes numbers --
     def test_signed_in_nobody_takes_and_a_locked_desk_needs_unlocking(self):
@@ -495,6 +495,46 @@ class DeskSide(unittest.TestCase):
         self.assertEqual(len(self.asker.of('heard')), heard + 1)
         self.assertEqual((tcphone.QUIET_WINDOWS, tcphone.QUIET_WITHIN, tcphone.QUIET_SECONDS), (3, 300, 300))
         self.assertNotIn('quiet', json.dumps(tcsettings.DEFAULTS['phone_signin']))   # fixed, not a setting
+
+    def quiet_now(self, phone):
+        for i in range(1, tcphone.QUIET_WINDOWS + 1):
+            phone.number(bytes([0x40 + i]) * 8, -50)
+            self.clock.now += tcphone.CODE_SECONDS + tcphone.LATE_SECONDS
+            phone.poll_once()
+        self.assertTrue(phone.quiet())
+
+    def test_the_window_says_whether_the_pc_keeps_quiet(self):
+        phone = self.make()
+        self.assertEqual(phone.window(), {'show': False, 'seconds_left': 0, 'place': '', 'quiet': False})
+        self.quiet_now(phone)
+        self.assertEqual(phone.request('phone-window', {}, False),
+                         {'show': False, 'seconds_left': 0, 'place': '', 'quiet': True})
+        phone.request('phone-qr', {'on': True}, False)       # the QR runs: nothing to press
+        self.assertFalse(phone.window()['quiet'])
+        phone.request('phone-qr', {'on': False}, False)
+        self.assertTrue(phone.window()['quiet'])
+        self.clock.now += tcphone.QUIET_SECONDS
+        self.assertFalse(phone.window()['quiet'])            # over by itself
+
+    def test_a_press_on_the_line_ends_the_quiet(self):
+        phone = self.make()
+        self.quiet_now(phone)
+        heard = len(self.asker.of('heard'))
+        self.assertEqual(phone.request('phone-wake', {}, False), {})   # the page's or the lock's, not root
+        self.assertFalse(phone.quiet())
+        self.assertFalse(phone.window()['quiet'])
+        self.assertIn('the line was pressed: the quiet is over', self.logs)
+        phone.number(N2, -50)                                # the phone still sends: a window opens again
+        self.assertEqual(len(self.asker.of('heard')), heard + 1)
+        self.assertTrue(phone.window()['show'])
+        self.assertIn('phone-wake', tcphone.VERBS)
+        self.assertNotIn('phone-wake', tcphone.ROOT_VERBS)
+
+    def test_a_press_while_not_quiet_changes_nothing(self):
+        phone = self.make()
+        phone.request('phone-wake', {}, False)
+        self.assertFalse(phone.quiet())
+        self.assertNotIn('the line was pressed: the quiet is over', self.logs)
 
     def test_a_code_typed_at_another_pc_does_not_count_for_the_quiet(self):
         phone = self.make()
@@ -813,12 +853,24 @@ class ConsentHelper(unittest.TestCase):
         self.assertEqual(seen, [('phone-qr', {'on': True})])
         self.assertEqual(got, {'type': 'phone-qr'})
 
+    def test_the_window_carries_quiet_and_the_press_no_field(self):
+        seen = []
+
+        def call(verb, args):
+            seen.append((verb, args))
+            return {'show': False, 'seconds_left': 0, 'place': '', 'quiet': True, 'other': 1}
+        self.assertEqual(self.helper.phone_answer({'type': 'phone-window'}, call),
+                         {'type': 'phone-window', 'show': False, 'seconds_left': 0, 'place': '', 'quiet': True})
+        self.assertEqual(self.helper.phone_answer({'type': 'phone-wake', 'on': True}, call), {'type': 'phone-wake'})
+        self.assertEqual(seen[-1], ('phone-wake', {}))
+
     def test_no_answer(self):
         def call(verb, args):
             raise OSError('not running')
         self.assertEqual(self.helper.phone_answer({'type': 'phone-offered'}, call),
                          {'type': 'phone-offered', 'unknown': True, 'listening': False})
         self.assertEqual(self.helper.phone_answer({'type': 'phone-window'}, call)['show'], False)
+        self.assertIs(self.helper.phone_answer({'type': 'phone-window'}, call)['quiet'], False)   # no button
         self.assertEqual(self.helper.phone_answer({'type': 'phone-typed'}, call)['result'], 'failed')
 
 

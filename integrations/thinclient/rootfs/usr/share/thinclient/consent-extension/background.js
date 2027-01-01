@@ -24,13 +24,11 @@ const btWaiters = [];
 // answers each with the same type; nothing is pushed, the page asks:
 //   "phone-offered" {wait}           -> {sign_in, listening} (listening: this PC's Bluetooth works and is on); an
 //                                       unknown or off answer is sign_in false: exactly today's page
-//   "phone-window"                   -> {show, seconds_left, place}: asked once a second while the page's line stands
+//   "phone-window"                   -> {show, seconds_left, quiet}: asked once a second while the page's line stands
+//                                       (the field for place "out" only; quiet: only then the line can be pressed)
 //   "phone-typed" {characters, browser} -> {note, number} | {wait: true} | {code}
 //   "phone-result"                   -> {note, number} | {wait: true} | {code} (after wait, once a second)
-//   "phone-end" {end}, "phone-qr" {on} -> nothing the page needs
-// and one the background answers itself: "phone-forget" -> {forgotten}: after an unclear end of the page's sign-in,
-// the sign-in service's cookies of the sender's host (and its subdomains, never a parent domain) are removed, with
-// chrome.cookies; false when the extension has no cookies permission for that host (the manifest gives none today).
+//   "phone-end" {end}, "phone-qr" {on}, "phone-wake" -> nothing the page needs
 // The note and N pass through here unread, to the page that asked, and are kept and logged nowhere.
 const phoneOfferedWaiters = [];
 const phoneWindowWaiters = [];
@@ -347,7 +345,7 @@ function connect() {
       if (reply) reply(phoneAnswer(msg.state === 'waiting' ? 'wait' : msg.state, msg));
       return;
     }
-    if (msg && (msg.type === 'phone-end' || msg.type === 'phone-qr')) return;   // P422: nothing to pass on
+    if (msg && (msg.type === 'phone-end' || msg.type === 'phone-qr' || msg.type === 'phone-wake')) return;   // P422: nothing to pass on
     if (msg && msg.type === 'volume') {   // 22 December 2026: the sound level, for the Desk bar's speaker
       const reply = volumeWaiters.shift();
       if (reply) reply({ok: msg.ok === true, available: msg.available === true, level: msg.level});
@@ -672,36 +670,12 @@ function phoneAnswer(word, msg) {
   if (typeof word === 'string' && /^[a-z_]{1,32}$/.test(word)) return {code: word};
   return null;
 }
-// P422: the sign-in service's cookies of the sender's own host, removed (its own host and subdomains only: getAll's
-// domain; a parent domain's cookies, which other sites of ours may share, stay). Only with the cookies permission.
-function phoneForget(sender, reply) {
-  let host = '';
-  try { host = new URL(sender.url).hostname.toLowerCase(); } catch (e) { host = ''; }
-  if (!host || !signinHosts.includes(host) || !chrome.cookies || typeof chrome.cookies.getAll !== 'function') {
-    reply({forgotten: false});
-    return;
-  }
-  chrome.cookies.getAll({domain: host}, (cookies) => {
-    void chrome.runtime.lastError;
-    const list = (cookies || []).filter((c) => c && typeof c.name === 'string' && typeof c.domain === 'string' &&
-      (c.domain.replace(/^\./, '') === host || c.domain.endsWith('.' + host)));
-    let left = list.length;
-    if (!left) { reply({forgotten: true}); return; }
-    list.forEach((c) => {
-      const url = 'https://' + c.domain.replace(/^\./, '') + (c.path || '/');
-      chrome.cookies.remove({url, name: c.name, storeId: c.storeId}, () => {
-        void chrome.runtime.lastError;
-        left -= 1;
-        if (!left) reply({forgotten: true});
-      });
-    });
-  });
-}
-// Whether the field shows on this sign-in page now: place "out" only (a locked desk's field is the lock's own).
+// Whether the field shows on this sign-in page now: place "out" only (a locked desk's field is the lock's own); and
+// whether the PC keeps quiet (three windows with nothing typed), when alone the line can be pressed.
 function phoneWindow(msg) {
   const s = msg.seconds_left;
   const show = msg.show === true && msg.place === 'out' && Number.isInteger(s) && s > 0 && s <= 60;
-  return {show, seconds_left: show ? s : 0};
+  return {show, seconds_left: show ? s : 0, quiet: !show && msg.quiet === true};
 }
 function phoneFromPage(msg, sender, reply) {
   if (!phonePage(sender)) { reply(null); return; }     // any other page: exactly as today
@@ -724,11 +698,12 @@ function phoneFromPage(msg, sender, reply) {
     port.postMessage({type: 'phone-typed', characters: msg.characters, browser: msg.browser});
     return;
   }
-  if (msg.type === 'phone-forget') { phoneForget(sender, reply); return; }
   if (msg.type === 'phone-end' && PHONE_ENDS.includes(msg.end)) {
     if (port) port.postMessage({type: 'phone-end', end: msg.end});
   } else if (msg.type === 'phone-qr' && typeof msg.on === 'boolean') {
     if (port) port.postMessage({type: 'phone-qr', on: msg.on});
+  } else if (msg.type === 'phone-wake') {
+    if (port) port.postMessage({type: 'phone-wake'});
   }
   reply(null);
 }

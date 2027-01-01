@@ -187,7 +187,9 @@ def page_url(state, name, unlock_url='', phone=None):
     "Unlock" link (when there is somewhere to go) and, with the phone code way on (phone: a dict, P422), its line
     "Initiate login on your phone", the button's word "Show QR" (it opens the same passkey page as Unlock), and what
     goes below the line: the field with its seconds left (seconds), a bar after the code was typed (busy) or a text at
-    rest (say: 'wrong' or 'failed'). phone=None: exactly today's page. Neither N nor the note is ever given here."""
+    rest (say: 'wrong' or 'failed'). At rest while the PC keeps quiet (quiet: True, q=1), and only then, the line is a
+    button with the same words; a press ends the quiet (woken_in). phone=None: exactly today's page. Neither N nor the
+    note is ever given here."""
     text = TEXTS.get(state, TEXTS['locked']).format(name=name or '')
     if state in ('locked', 'other') and not name:
         text = TEXTS[state + '_no_name']
@@ -204,6 +206,8 @@ def page_url(state, name, unlock_url='', phone=None):
             parts['y'] = '1'
         elif phone.get('say') in ('wrong', 'failed'):
             parts['w'] = PHONE_TEXTS[phone['say']]
+        if phone.get('quiet') is True and 'c' not in parts and 'y' not in parts:
+            parts['q'] = '1'
     return PAGE + '#' + urllib.parse.urlencode(parts, quote_via=urllib.parse.quote)
 
 
@@ -223,6 +227,14 @@ def typed_in(url):
         return ''
     values = urllib.parse.parse_qs(url.split('#', 1)[1]).get('k') or []
     return code_chars(values[-1]) if len(values) == 1 else ''
+
+
+def woken_in(url):
+    """P422: whether the lock page says its line was pressed while the PC keeps quiet (it puts z=1 after its own
+    fragment, with location.replace). Only the lock page's own address counts."""
+    if not isinstance(url, str) or not url.startswith(PAGE + '#'):
+        return False
+    return (urllib.parse.parse_qs(url.split('#', 1)[1]).get('z') or []) == ['1']
 
 
 # ---------- the sign-in service ----------

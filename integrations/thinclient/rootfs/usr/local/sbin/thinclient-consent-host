@@ -109,19 +109,21 @@ next load tells it. After the Desk has
 loaded (the extension's "report-back", contract section 24), the same "report-state" for each report of the person
 signed in whose end no Desk heard yet; the extension's "report-heard" {ids} says which ends a Desk page took.
 
-P422 (owner, 1 January 2027: signing in on a computer with a two-character code from the phone). Six messages of our
+P422 (owner, 1 January 2027: signing in on a computer with a two-character code from the phone). Seven messages of our
 extension's own part on the sign-in page go to thinclient-profile-ctl (tcphone.Phone) and come back with the same
 type; only their own fields are passed, checked again here:
 - {"type": "phone-offered", "wait"} -> {sign_in, unlock, listening} or {unknown: true}: whether the page shows our
   part (nothing kept and no answer: unknown, exactly today's page; listening false: no working Bluetooth now, no line);
-- {"type": "phone-window"} -> {show, seconds_left, place}: the field for two characters, and its seconds (the page
-  asks once a second while its line stands: profile-ctl pushes nothing);
+- {"type": "phone-window"} -> {show, seconds_left, place, quiet}: the field for two characters, and its seconds (the
+  page asks once a second while its line stands: profile-ctl pushes nothing); quiet: the PC keeps quiet, and only
+  then the line can be pressed;
 - {"type": "phone-typed", "characters", "browser"} -> {result: "note", note, number} | {result: "wait"} |
   {result: <code>}: the note and the matched start's number N for the browser's own flow, in our extension only;
 - {"type": "phone-result"} -> {state, note, number}: after "wait";
 - {"type": "phone-end", "end"} -> {}: how the browser's sign-in ended;
 - {"type": "phone-qr", "on"} -> {}: today's QR passkey step runs (true) or is over (false): meanwhile no field opens
-  and the PC's Bluetooth is left to Chromium.
+  and the PC's Bluetooth is left to Chromium;
+- {"type": "phone-wake"} -> {}: the line was pressed while quiet: the quiet ends.
 A profile-ctl that does not answer is {unknown: true}, {show: false}, {result: "failed"}, {state: "none"} and {}.
 Nothing of them is logged here."""
 import json
@@ -232,13 +234,13 @@ SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk
 FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', '/run/thinclient/faults.sock')   # P198: thinclient-faults
 # P422: the page part's messages and the fields each may carry (tcphone.Phone.request)
 PHONE_FIELDS = {'phone-offered': ('wait',), 'phone-window': (), 'phone-typed': ('characters', 'browser'),
-                'phone-result': (), 'phone-end': ('end',), 'phone-qr': ('on',)}
-PHONE_ANSWERS = {'phone-offered': ('sign_in', 'unlock', 'unknown', 'listening'), 'phone-window': ('show', 'seconds_left', 'place'),
+                'phone-result': (), 'phone-end': ('end',), 'phone-qr': ('on',), 'phone-wake': ()}
+PHONE_ANSWERS = {'phone-offered': ('sign_in', 'unlock', 'unknown', 'listening'), 'phone-window': ('show', 'seconds_left', 'place', 'quiet'),
                  'phone-typed': ('result', 'note', 'number'), 'phone-result': ('state', 'note', 'number'),
-                 'phone-end': (), 'phone-qr': ()}
-PHONE_NO_ANSWER = {'phone-offered': {'unknown': True, 'listening': False}, 'phone-window': {'show': False, 'seconds_left': 0, 'place': ''},
+                 'phone-end': (), 'phone-qr': (), 'phone-wake': ()}
+PHONE_NO_ANSWER = {'phone-offered': {'unknown': True, 'listening': False}, 'phone-window': {'show': False, 'seconds_left': 0, 'place': '', 'quiet': False},
                    'phone-typed': {'result': 'failed'}, 'phone-result': {'state': 'none'}, 'phone-end': {},
-                   'phone-qr': {}}
+                   'phone-qr': {}, 'phone-wake': {}}
 PHONE_SECONDS = 15        # profile-ctl's answer to typed may wait for the ERP twice (tcphone.ASK_SECONDS each)
 
 

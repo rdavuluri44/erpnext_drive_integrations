@@ -1305,16 +1305,18 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   the ERP's `phone_signin.py` (1 January 2027).
 - **Quiet in a busy office:** after 3 windows within 5 minutes that closed with nothing typed (the time over, or the
   phone stopped), the desk opens no window by itself for 5 minutes (`tcphone.QUIET_*`, fixed). A code typed at
-  another PC does not count.
+  another PC does not count. Only meanwhile the line "Initiate login on your phone" is a button (same words, Tab and
+  Enter reach it); a press ends the quiet (`phone-wake`). At all other times it is plain text, not focusable. The
+  same on the lock (`q=1` in its page's address; a press puts `z=1` after the fragment, `tclock.woken_in`).
 - **While the QR step runs** (`phone-qr` {on}, from the page's Show QR or the lock's today's unlock page), no field
   opens on that desk, numbers are not taken and our own listener closes, so Chromium's QR search has the radio. It is
   over with `phone-qr` {on: false}, after 5 minutes, or when the kiosk starts again.
 - **The requests** (`thinclient-profile-ctl`; the consent helper passes them for our extension with each message's
   own fields only; the lock asks on the socket itself): `phone-offered` {wait} -> {sign_in, unlock, listening} or
-  {unknown: true, listening: false}; `phone-window` -> {show, seconds_left, place}, asked once a second while a field
-  may open; `phone-typed` {characters, browser} -> {result: note, note, number} | {result: wait} | {result: a refusal,
+  {unknown: true, listening: false}; `phone-window` -> {show, seconds_left, place, quiet}, asked once a second while a
+  field may open; `phone-typed` {characters, browser} -> {result: note, note, number} | {result: wait} | {result: a refusal,
   busy or failed}; `phone-result` -> {state: none, waiting, note, ended or failed; note, number}; `phone-end` {end};
-  `phone-qr` {on}. Root only, for `thinclient-desk`: `phone-listen`, `phone-number`, `phone-host`.
+  `phone-qr` {on}; `phone-wake`. Root only, for `thinclient-desk`: `phone-listen`, `phone-number`, `phone-host`.
 - The 15 seconds are not a setting (`tcphone.CODE_SECONDS`). `lock.phone_unlock` is retired; `phone_signin.unlock`
   is the switch for the lock.
 - **The sign-in page** stays today's page. `phone-signin-main.js` (the page's world, loaded after `bluetooth-main.js`)
@@ -1330,13 +1332,13 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   note, number}`. `xak-flow-redirect`: on to the flow page's own `next` (the Desk's ordinary sign-in). A refusal: the
   page loads anew and says "Wrong code. Start again on your phone." or "Not signed in. Start again on your phone.".
   A time-out (20 s), an error or an unreadable answer: the page first asks who is signed in in that browser
-  (`/api/v3/core/users/me/`); somebody: on to the Desk (`end` `signed_in`); nobody or not known: the background is
-  asked to empty the sign-in service's cookies of that host (`phone-forget`; only with the extension's `cookies`
-  permission, which it does not have yet, so today it answers `forgotten: false`), then "Not signed in". N and the
+  (`/api/v3/core/users/me/`); somebody: on to the Desk (`end` `signed_in`); nobody or not known: the page itself
+  ends that half login in the same browser (GET `/api/v3/flows/executor/default-invalidation-flow/`, as the lock
+  ends its own; no `cookies` permission), then "Not signed in" and today's sign-in page anew. N and the
   note are in no address, history, log or console.
 - **The background** (`background.js`) passes the requests above between those pages and `thinclient-consent-host`,
   for the top frame of our sign-in host's flow pages only, and gives the page only what it uses: {sign_in,
-  listening}, {show, seconds_left} (place `out` only), {note, number} | {wait} | {code}.
+  listening}, {show, seconds_left, quiet} (the field for place `out` only), {note, number} | {wait} | {code}.
 - **The lock:** see "Unlocking with the phone's code" in the session lock's section.
 - **Texts:** "Initiate login on your phone" (the owner's), "Show QR", "Wrong code. Start again on your phone.",
   "Not signed in. Start again on your phone.", and a bar. Ours, on the owner's review list (owner, 1 January 2027:
@@ -1699,7 +1701,7 @@ Later builds record theirs in the release record.
   admin screen that lists the nodes (P196).
 - P422 on a real thin client: the sign-in service's `computer-signin` and `computer-unlock` flows (built on the server
   side, not installed on ours; whether the executor takes the lock's POST without a browser's headers is being tried
-  there), the extension's missing `cookies` permission for emptying the sign-in service's cookies after an unclear end,
+  there), that the page's own invalidation GET ends a half login after an unclear end,
   that `default-invalidation-flow` ends only the lock's own login,
   the held passkey call with authentik's own step, the card's place on the page, and that Chromium reports the lock
   page's fragment change over the browser-level pipe (`Target.targetInfoChanged`).
