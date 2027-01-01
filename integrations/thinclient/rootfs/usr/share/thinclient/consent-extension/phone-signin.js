@@ -27,7 +27,7 @@
 //   "Wrong code. Start again on your phone." or "Not signed in. Start again on your phone." at rest.
 // - The POST timed out (POST_MS), failed or gave an unreadable answer (server's review, 1 January 2027): the page never
 //   says "Not signed in" while a login stands behind it. It first asks the sign-in service in this browser who is
-//   signed in (ME_PATH). Somebody (the logged-out desk had nobody before): end "signed_in", on to the Desk's ordinary
+//   signed in (ME_PATH, ME_MS at most; no answer by then counts as not known). Somebody (the logged-out desk had nobody before): end "signed_in", on to the Desk's ordinary
 //   sign-in. Nobody, or it cannot be told: the sign-in service's own end of a session (END_PATH, its invalidation
 //   flow, as thinclient-lock ends its own login) in this browser with its cookies, so no half login stays behind;
 //   then end "failed" and today's sign-in page anew.
@@ -75,6 +75,7 @@
   const FIELD_MOST = 60;            // seconds left a field may be opened with (the code lives 15)
   const EXECUTOR = '/api/v3/flows/executor/computer-signin/';
   const ME_PATH = '/api/v3/core/users/me/';   // the sign-in service's "who am I" (as thinclient-lock's)
+  const ME_MS = 5000;               // "who am I" at most; no answer by then: it cannot be told
   const POST_MS = 20000;            // the flow's last step at most; then who is signed in is asked
   const END_PATH = '/api/v3/flows/executor/default-invalidation-flow/';   // the sign-in service's end of a session
   const END_MS = 5000;              // that end at most
@@ -375,18 +376,33 @@
       if (timer !== null) clearTimeout(timer);
     }
   }
-  // Who is signed in at the sign-in service in this browser now: 'someone', 'nobody' (401 or 403) or 'unknown'.
+  // Who is signed in at the sign-in service in this browser now: 'someone', 'nobody' (401 or 403) or 'unknown' (also
+  // when no whole answer came within ME_MS: the question is stopped then).
   async function whoIsIn() {
+    let timer = null;
+    let stop = null;
+    if (typeof AbortController === 'function') stop = new AbortController();
+    const late = new Promise((resolve) => {
+      timer = setTimeout(() => { if (stop) stop.abort(); resolve('unknown'); }, ME_MS);
+    });
+    const asked = (async () => {
+      try {
+        const answer = await fetch(location.origin + ME_PATH, {method: 'GET', credentials: 'same-origin',
+          cache: 'no-store', redirect: 'error', headers: {Accept: 'application/json'},
+          signal: stop ? stop.signal : undefined});
+        if (answer.status === 401 || answer.status === 403) return 'nobody';
+        if (answer.status !== 200) return 'unknown';
+        const me = await answer.json();
+        const user = me && typeof me === 'object' ? me.user : null;
+        return user && typeof user === 'object' && (user.pk || user.username) ? 'someone' : 'unknown';
+      } catch (err) {
+        return 'unknown';
+      }
+    })();
     try {
-      const answer = await fetch(location.origin + ME_PATH, {method: 'GET', credentials: 'same-origin',
-        cache: 'no-store', redirect: 'error', headers: {Accept: 'application/json'}});
-      if (answer.status === 401 || answer.status === 403) return 'nobody';
-      if (answer.status !== 200) return 'unknown';
-      const me = await answer.json();
-      const user = me && typeof me === 'object' ? me.user : null;
-      return user && typeof user === 'object' && (user.pk || user.username) ? 'someone' : 'unknown';
-    } catch (err) {
-      return 'unknown';
+      return await Promise.race([asked, late]);
+    } finally {
+      clearTimeout(timer);
     }
   }
   function browserOf(challenge) {

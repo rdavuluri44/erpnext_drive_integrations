@@ -60,6 +60,7 @@ class Static(unittest.TestCase):
         self.assertIn('const OFFERED_MS = 3000;', OWN)
         self.assertIn('const OFFERED_EVERY_MS = 5000;', OWN)
         self.assertIn('const HOLD_MOST_MS = 5 * 60 * 1000;', OWN)
+        self.assertIn('const ME_MS = 5000;', OWN)
         self.assertIn('const ASK_MS = 3500;', MAIN)
 
     def test_on_needs_the_server_and_the_radio(self):
@@ -217,10 +218,11 @@ const fetch = (url, init) => {
   if (url.endsWith('/api/v3/core/users/me/')) {     // who is signed in, after an unclear last step
     if (how === 'post-timeout-someone') return Promise.resolve({status: 200, json: () => Promise.resolve({user: {pk: 7}})});
     if (how === 'post-unreadable-nobody') return Promise.resolve({status: 403, json: () => Promise.resolve({})});
+    if (how === 'me-hangs') return new Promise(() => {});    // never answers: the page's own time limit ends it
     return Promise.reject(new Error('gone'));
   }
   if (init.method === 'POST' && how === 'post-timeout-someone') return Promise.reject(new Abort('aborted', 'AbortError'));
-  if (init.method === 'POST' && how === 'post-unreadable-nobody') {
+  if (init.method === 'POST' && (how === 'post-unreadable-nobody' || how === 'me-hangs')) {
     return Promise.resolve({status: 200, json: () => Promise.reject(new SyntaxError('not JSON'))});
   }
   if (init.method === 'POST' && how === 'post-500-unknown') return Promise.resolve({status: 500, json: () => Promise.resolve({})});
@@ -322,7 +324,7 @@ const type = (text) => { const f = card().children[I.field]; f.value = text; f.d
     out.fieldAfter = !card().children[I.field].hidden;
   }
   if (['typed', 'refused', 'wrong', 'late', 'wait', 'post-timeout-someone', 'post-unreadable-nobody',
-       'post-500-unknown'].includes(how)) {
+       'post-500-unknown', 'me-hangs'].includes(how)) {
     await openWindow();
     out.fieldShown = !card().children[I.field].hidden;
     out.fetchedBeforeTyping = out.fetched.length;
@@ -449,6 +451,13 @@ class Page(unittest.TestCase):
     def test_an_unclear_last_step_that_cannot_be_told_ends_the_login_here_and_fails(self):
         out = self.run_page('post-500-unknown')
         self.assertEqual(out['ended'], 1)
+        self.assertEqual(out['end'], 'failed')
+        self.assertEqual(out['reloads'], 1)
+
+    def test_who_is_in_that_never_answers_counts_as_not_known(self):
+        out = self.run_page('me-hangs')
+        self.assertIn('core/users/me/', [f['url'].rsplit('/api/v3/', 1)[1] for f in out['fetched']])
+        self.assertEqual(out['ended'], 1)                    # stopped after its time: the login here is ended
         self.assertEqual(out['end'], 'failed')
         self.assertEqual(out['reloads'], 1)
 
