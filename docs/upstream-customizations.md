@@ -4184,6 +4184,8 @@ on the pinned image 26 November 2026).
   Where no way of looking has a majority (few rows, or every row cut to another length), the rule is right for a part of its cells only: look at it then. The same at the very edge of the sheet, where an area
   goes round to the other end and no text can say it. When two people move cells at the same instant, their pages can choose differently until the file is opened again.
   A page that still runs the older script keeps a place of the rule whose cells are deleted until it opens the file again.
+  **So no file may be open on the day of the change, and every tab is loaded anew.** Each page moves the formula by itself, and the older script does it otherwise: when such a page cuts cells onto the rule F29:G32 with `$A29>1` and
+  takes that back, a page with the new script says `$A2>1` afterwards, without a word.
   When a part of a rule's cells is pasted over, ONLYOFFICE makes the rule smaller and leaves a relative formula as it was (not changed here).
 - **Tests:** `undo_trial.py rule`, and `undo_trial.py onto` for cells cut onto a rule, in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image. `source/rule_oracle.js` (in the build, without a
   browser): 20,000 random rules and moves; ONLYOFFICE's own function moves the formula of each cell by itself, and the rule must say what more than half of them say, else what the untouched editor says.
