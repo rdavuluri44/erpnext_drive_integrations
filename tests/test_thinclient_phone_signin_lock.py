@@ -1,12 +1,14 @@
 """P422 (owner, 1 January 2027): unlocking the thin client's lock with the two characters the company phone app shows.
 
-The lock draws the field on its own page only with lock.phone_unlock on and the root helper's last "offered" answer
-saying unlock; otherwise exactly today's page. The lock service runs the sign-in service's computer-unlock flow
+The lock draws the field on its own page only while thinclient-profile-ctl's phone-offered says unlock and listening
+(that answer holds our switch phone_signin.unlock, with sign_in, and the server's unlock); otherwise exactly today's
+page. It asks profile-ctl's phone requests (tcphone.Phone: phone-offered, phone-window, phone-typed, phone-result,
+phone-end, phone-qr) as the sign-in page's part does; while the passkey page is open the helper is told (phone-qr). The lock service runs the sign-in service's computer-unlock flow
 itself (tclock.code_unlock), only after both characters were typed, in a cookie jar in memory, asks "who am I", ends
 that login at once at the sign-in service (its invalidation flow, also after an error or a time-out) and compares the
 person exactly as after a passkey (tclock.same_person). Its requests take the lock browser's way (no proxy, the hosts
-file, so the sign-in gate). A failure never unlocks: the only unlock stays _unlock, and only for the same person with
-the login ended. F, N and the note are in no address, no file, no command line and no log. "Show QR" (today's Unlock)
+file, so the sign-in gate). Every doubt about who it is keeps it locked: the only unlock stays _unlock, only for the
+same person; when only the end of that login failed (tried twice), the same person is unlocked all the same. F, N and the note are in no address, no file, no command line and no log. "Show QR" (today's Unlock)
 stands for everybody. The service and its library are imported for
 real; the helper, the sign-in service, sway and Chromium are faked (test_thinclient_lock's fakes). Written with AI
 assistance (Claude).
@@ -47,10 +49,10 @@ class PhoneSystem(base.FakeSystem):
 
     def __init__(self):
         super().__init__()
-        self.offered = {'unlock': True, 'listening': True}
-        self.field = {}
-        self.typed = {'note': NOTE, 'number': N}
-        self.states = []
+        self.offered = {'sign_in': True, 'unlock': True, 'listening': True}
+        self.window = {}
+        self.typed = {'result': 'note', 'note': NOTE, 'number': N}
+        self.results = []
         self.calls = []
         self.flow = ('signed_in', 'authentik_session=s1')
         self.flow_asked = []
@@ -58,17 +60,20 @@ class PhoneSystem(base.FakeSystem):
         self.me = None
         self.note_answer = 'not asked'
 
-    def phone(self, verb, args=None):
+    def phone(self, verb, args=None, seconds=None):
         self.calls.append((verb, dict(args or {})))
         if verb == 'phone-offered':
             return dict(self.offered)
-        if verb == 'phone-field':
-            return dict(self.field)
+        if verb == 'phone-window':
+            return dict(self.window)
         if verb == 'phone-typed':
             return dict(self.typed)
-        if verb == 'phone-state':
-            return dict(self.states.pop(0)) if self.states else {}
+        if verb == 'phone-result':
+            return dict(self.results.pop(0)) if self.results else {}
         return {}
+
+    def verbs(self):
+        return [v for v, _ in self.calls]
 
     def code_unlock(self, origin, characters, ask_note):
         # the fake sign-in service of this run gives F; "who am I" and the end belong to tclock.code_unlock (FlowTest)
@@ -95,7 +100,7 @@ class LockPhoneTest(unittest.TestCase):
         self.state = tmp.name + '/locked'
         self.now = [1000.0]
         self.system = PhoneSystem()
-        self.s = dict(tclock.DEFAULTS, phone_unlock=True)
+        self.s = dict(tclock.DEFAULTS)
         self.locker = lockd.Locker(self.system, clock=lambda: self.now[0], settings=lambda: dict(self.s),
                                    state=self.state)
         self.locker.pause = lambda seconds: self.now.__setitem__(0, self.now[0] + seconds)
@@ -116,7 +121,7 @@ class LockPhoneTest(unittest.TestCase):
         return [p['url'] for m, p in self.system.cdp.sent if m == 'Target.createTarget']
 
     def open_field(self, seconds=14):
-        self.system.field = {'seconds_left': seconds}
+        self.system.window = {'show': True, 'seconds_left': seconds, 'place': 'locked'}
         self.tick()
         self.assertEqual(fragment(self.pages()[-1])['c'], [str(seconds)])
         return self.locker.main
@@ -135,37 +140,48 @@ class LockPhoneTest(unittest.TestCase):
 
     # ---------- off: exactly today ----------
 
-    def test_switch_off_is_exactly_todays_page_and_asks_nothing(self):
-        self.s['phone_unlock'] = False
-        self.lock()
-        self.system.field = {'seconds_left': 14}
-        for _ in range(3):
-            self.tick()
-        self.assertEqual(self.system.calls, [])
-        self.assertEqual(self.system.started_urls[0], tclock.page_url('locked', 'Asha', base.SIGNIN))
-        self.assertEqual(self.pages(), [])
-
-    def test_server_off_or_unknown_is_todays_page(self):
-        for offered in ({'unlock': False, 'listening': True}, {'unlock': True, 'listening': False}, {'unlock': True},
-                        {'unknown': True}, {}):
+    def test_switch_off_is_exactly_todays_page_and_asks_for_no_field(self):
+        # phone_signin.unlock off (or sign_in off): profile-ctl's phone-offered says unlock false from its settings
+        for offered in ({'sign_in': True, 'unlock': False, 'listening': True},
+                        {'sign_in': False, 'unlock': False, 'listening': False}):
             self.fresh()
             self.system.offered = offered
             self.lock()
-            self.system.field = {'seconds_left': 14}
+            self.system.window = {'show': True, 'seconds_left': 14, 'place': 'locked'}
+            for _ in range(3):
+                self.tick()
+            self.assertEqual(set(self.system.verbs()), {'phone-offered'})
+            self.assertEqual(self.system.started_urls[0], tclock.page_url('locked', 'Asha', base.SIGNIN))
+            self.assertEqual(self.pages(), [])
+
+    def test_the_old_lock_switch_is_not_read(self):
+        # lock.phone_unlock is retired (tcsettings.RETIRED): the lock's own settings carry no switch for this
+        self.assertNotIn('phone_unlock', tclock.DEFAULTS)
+        source = (base.RFS / 'usr/local/sbin/thinclient-lock').read_text(encoding='utf-8')
+        self.assertNotIn("'phone_unlock'", source)
+
+    def test_server_off_or_unknown_is_todays_page(self):
+        for offered in ({'sign_in': True, 'unlock': False, 'listening': True},
+                        {'sign_in': True, 'unlock': True, 'listening': False}, {'unlock': True},
+                        {'unknown': True, 'listening': False}, {}):
+            self.fresh()
+            self.system.offered = offered
+            self.lock()
+            self.system.window = {'show': True, 'seconds_left': 14, 'place': 'locked'}
             self.tick()
             self.assertEqual(self.system.started_urls[0], tclock.page_url('locked', 'Asha', base.SIGNIN), offered)
-            self.assertNotIn('phone-field', [v for v, _ in self.system.calls])
+            self.assertNotIn('phone-window', self.system.verbs())
 
     def test_a_radio_that_comes_back_brings_the_line_back_at_rest(self):
         # 1 January 2027: no working or switched-on Bluetooth: today's lock page; when it comes back, the line too
-        self.system.offered = {'unlock': True, 'listening': False}
+        self.system.offered = {'sign_in': True, 'unlock': True, 'listening': False}
         self.lock()
         self.assertNotIn('i', fragment(self.system.started_urls[0]))
-        self.system.offered = {'unlock': True, 'listening': True}
+        self.system.offered = {'sign_in': True, 'unlock': True, 'listening': True}
         for _ in range(lockd.PHONE_OFFERED_SECONDS):
             self.tick()
         self.assertEqual(fragment(self.pages()[-1])['i'], ['Initiate login on your phone'])
-        self.system.offered = {'unlock': True, 'listening': False}
+        self.system.offered = {'sign_in': True, 'unlock': True, 'listening': False}
         for _ in range(lockd.PHONE_OFFERED_SECONDS):
             self.tick()
         self.assertNotIn('i', fragment(self.pages()[-1]))
@@ -175,7 +191,7 @@ class LockPhoneTest(unittest.TestCase):
         self.lock()
         self.system.cdp.page(self.locker.main, base.SIGNIN)     # Show QR pressed: the passkey page
         self.tick()
-        self.system.offered = {'unlock': True, 'listening': False}
+        self.system.offered = {'sign_in': True, 'unlock': True, 'listening': False}
         for _ in range(2 * lockd.PHONE_OFFERED_SECONDS):
             self.tick()
         self.assertEqual(self.pages(), [])
@@ -190,17 +206,33 @@ class LockPhoneTest(unittest.TestCase):
         self.assertEqual(q['b'], ['Show QR'])
         self.assertEqual(q['u'], [base.SIGNIN])           # Show QR opens today's passkey page, for everybody
         self.assertNotIn('c', q)
-        self.assertEqual(self.system.calls[0], ('phone-offered', {}))
+        self.assertEqual(self.system.calls[0], ('phone-offered', {'wait': True}))   # at the lock: asked now if needed
 
     def test_the_field_opens_while_a_start_is_heard_and_goes_again(self):
         self.lock()
         self.open_field(14)
-        self.assertIn(('phone-field', {'place': 'locked'}), self.system.calls)
-        self.system.field = {}
+        self.assertIn(('phone-window', {}), self.system.calls)
+        self.system.window = {'show': False, 'seconds_left': 0, 'place': ''}
         self.tick()
         q = fragment(self.pages()[-1])
         self.assertNotIn('c', q)
         self.assertEqual(q['i'], ['Initiate login on your phone'])
+
+    def test_a_window_for_another_place_or_without_show_opens_no_field(self):
+        self.lock()
+        for window in ({'show': True, 'seconds_left': 14, 'place': 'out'},
+                       {'show': False, 'seconds_left': 14, 'place': 'locked'}, {'seconds_left': 14},
+                       {'show': True, 'seconds_left': 99, 'place': 'locked'}):
+            self.system.window = window
+            self.tick()
+            self.assertEqual(self.pages(), [], window)
+
+    def test_the_window_is_asked_at_most_once_a_second_at_rest(self):
+        self.lock()
+        asked = self.system.verbs().count('phone-window')
+        for _ in range(6):
+            self.tick(0.5)
+        self.assertLessEqual(self.system.verbs().count('phone-window') - asked, 3)
 
     def test_the_right_code_of_the_signed_in_person_unlocks(self):
         self.system.me = ME
@@ -209,15 +241,15 @@ class LockPhoneTest(unittest.TestCase):
         self.type_code('K7')
         self.assertFalse(self.locker.locked)
         self.assertEqual(self.system.flow_asked, [(ORIGIN, 'K7')])     # the sign-in service's origin, never the Desk
-        self.assertIn(('phone-typed', {'characters': 'K7', 'browser': F, 'place': 'locked'}), self.system.calls)
+        self.assertIn(('phone-typed', {'characters': 'K7', 'browser': F}), self.system.calls)
         self.assertIn(('phone-end', {'end': 'unlocked'}), self.system.calls)
         self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk')
         self.assertIsNone(tclock.locked_pid(self.state))
 
     def test_the_note_after_wait_comes_from_state(self):
         self.system.me = ME
-        self.system.typed = {'wait': True}
-        self.system.states = [{'state': 'waiting'}, {'note': NOTE, 'number': N}]
+        self.system.typed = {'result': 'wait'}
+        self.system.results = [{'state': 'waiting'}, {'state': 'note', 'note': NOTE, 'number': N}]
         self.lock()
         self.open_field()
         self.type_code()
@@ -226,14 +258,33 @@ class LockPhoneTest(unittest.TestCase):
 
     def test_a_note_that_never_comes_is_a_failure(self):
         self.system.me = ME
-        self.system.typed = {'wait': True}
-        self.system.states = [{'state': 'waiting'}] * 100
+        self.system.typed = {'result': 'wait'}
+        self.system.results = [{'state': 'waiting'}] * 100
         self.lock()
         self.open_field()
         self.type_code()
         self.assertIsNone(self.system.note_answer)
-        self.assertLessEqual(len([v for v, _ in self.system.calls if v == 'phone-state']),
-                             lockd.PHONE_NOTE_SECONDS + 1)
+        self.assertLessEqual(self.system.verbs().count('phone-result'), lockd.PHONE_NOTE_SECONDS + 1)
+
+    def test_a_result_that_ended_or_failed_is_no_note(self):
+        for last in ({'state': 'ended'}, {'state': 'failed'}, {'state': 'none'}, {}):
+            self.fresh()
+            self.system.me = ME
+            self.system.typed = {'result': 'wait'}
+            self.system.results = [{'state': 'waiting'}, last]
+            self.lock()
+            self.open_field()
+            self.type_code()
+            self.assertIsNone(self.system.note_answer, last)   # tclock.computer_unlock then posts nothing (FlowTest)
+
+    def test_a_refusal_of_the_typed_code_comes_as_its_code(self):
+        for code in ('wrong_code', 'too_late', 'busy', 'failed'):
+            self.fresh()
+            self.system.typed = {'result': code}
+            self.lock()
+            self.open_field()
+            self.type_code()
+            self.assertEqual(self.system.note_answer, {'code': code})
 
     def test_no_typing_while_the_field_is_shut(self):
         self.lock()
@@ -245,12 +296,29 @@ class LockPhoneTest(unittest.TestCase):
         self.lock()
         self.system.cdp.page(self.locker.main, base.SIGNIN)     # Show QR pressed: the passkey page
         self.tick()
+        self.assertIn(('phone-qr', {'on': True}), self.system.calls)      # the helper opens no field meanwhile
         asked = len(self.system.calls)
-        self.system.field = {'seconds_left': 14}
+        self.system.window = {'show': True, 'seconds_left': 14, 'place': 'locked'}
         self.tick()
         self.tick()
-        self.assertNotIn('phone-field', [v for v, _ in self.system.calls[asked:]])
+        self.assertNotIn('phone-window', [v for v, _ in self.system.calls[asked:]])
         self.assertEqual(self.pages(), [])
+
+    def test_the_helper_hears_when_the_passkey_page_is_gone(self):
+        self.lock()
+        self.system.cdp.page(self.locker.main, base.SIGNIN)
+        self.tick()
+        self.tick(self.s['unlock_seconds'] + 1)          # not finished in time: the lock page again
+        self.assertEqual(self.system.calls.count(('phone-qr', {'on': True})), 1)
+        self.assertIn(('phone-qr', {'on': False}), self.system.calls)
+        self.assertFalse(self.locker.phone_qr)
+
+    def test_no_qr_told_while_the_way_is_off(self):
+        self.system.offered = {'sign_in': True, 'unlock': False, 'listening': True}
+        self.lock()
+        self.system.cdp.page(self.locker.main, base.SIGNIN)
+        self.tick()
+        self.assertNotIn('phone-qr', self.system.verbs())
 
     # ---------- a failure never unlocks ----------
 
@@ -269,7 +337,7 @@ class LockPhoneTest(unittest.TestCase):
         self.assertNotIn('c', q)
 
     def test_a_wrong_code(self):
-        self.system.typed = {'code': 'wrong_code'}
+        self.system.typed = {'result': 'wrong_code'}
         self.system.flow = ('wrong_code', '')
         self.check_failure('wrong')
 
@@ -299,24 +367,40 @@ class LockPhoneTest(unittest.TestCase):
         self.system.me = {'user': {'pk': 9, 'email': 'asha@example.org'}}
         self.check_failure(other=True)
 
-    def test_the_same_person_whose_login_was_not_ended_stays_locked(self):
-        self.system.me = ME
+    def test_the_same_person_is_unlocked_when_only_the_end_of_the_login_failed(self):
+        # contract side, 1 January 2027: the person is proven and the jar is emptied; tclock.end_signin tried twice
         for ended in (False, None, 'yes', 1):
             with self.subTest(ended=ended):
                 self.fresh()
                 self.system.me, self.system.ended = ME, ended
-                self.check_failure('failed')
-                self.assertIn('lock: the code sign-in could not be ended at the sign-in service; still locked',
-                              self.said)
+                self.lock()
+                self.open_field()
+                self.type_code()
+                self.assertFalse(self.locker.locked)
+                self.assertIn(('phone-end', {'end': 'unlocked'}), self.system.calls)
+                line = [x for x in self.said if 'could not be ended' in x]
+                self.assertEqual(line, ['lock: the code sign-in could not be ended at the sign-in service (tried '
+                                        'twice); unlocked all the same, the jar is emptied'])
+
+    def test_a_failed_end_never_helps_a_doubt_about_who(self):
+        for me in ({'user': {'pk': 8, 'email': 'ravi@example.org'}}, dict(ME, original={'pk': 1})):
+            with self.subTest(me=me):
+                self.fresh()
+                self.system.me, self.system.ended = me, False
+                self.check_failure(other=True)
+        self.fresh()
+        self.system.me, self.system.ended = None, False
+        self.check_failure('failed')
 
     def test_f_comes_from_this_run_never_from_the_helper_or_the_page(self):
         self.system.me = ME
         self.lock()
-        self.system.field = {'seconds_left': 14, 'browser': 'f' * 32, 'note': NOTE, 'number': N}
+        self.system.window = {'show': True, 'seconds_left': 14, 'place': 'locked', 'browser': 'f' * 32,
+                              'note': NOTE, 'number': N}
         self.tick()
         self.type_code('K7')
         typed = [a for v, a in self.system.calls if v == 'phone-typed']
-        self.assertEqual(typed, [{'characters': 'K7', 'browser': F, 'place': 'locked'}])
+        self.assertEqual(typed, [{'characters': 'K7', 'browser': F}])
         self.assertNotIn('f' * 32, ' '.join(self.pages()))
 
     def test_a_late_outcome_after_the_lock_went_is_never_taken(self):
@@ -337,7 +421,7 @@ class LockPhoneTest(unittest.TestCase):
         finish = source[source.index('    def _phone_finish'):source.index('    def _note_account')]
         self.assertEqual(finish.count('self._unlock()'), 1)
         self.assertLess(finish.index('tclock.same_person('), finish.index('self._unlock()'))
-        self.assertLess(finish.index('ended is True'), finish.index('self._unlock()'))
+        self.assertIn("if outcome == 'signed_in' and tclock.same_person(self.user, me, known):", finish)
         run = source[source.index('    def _phone_run'):source.index('    def _phone_finish')]
         self.assertNotIn('_unlock', run)
         self.assertNotIn('sway', run)
@@ -526,14 +610,28 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(list(jar), [])
 
     def test_ended_only_when_the_service_then_says_nobody(self):
+        twice = [(200, {}), (200, ME)]                  # the second try does not take either
         cases = [(((200, {}), (403, {})), True), (((200, {}), (401, {})), True),
-                 (((200, {}), (200, ME)), False), (((500, {}), (200, ME)), False),
-                 (((200, {}), (OSError('gone'), {})), False), (((200, {}), (500, {})), False)]
+                 (((200, {}), (200, ME), *twice), False), (((500, {}), (200, ME), *twice), False),
+                 (((200, {}), (OSError('gone'), {}), *twice), False), (((200, {}), (500, {}), *twice), False)]
         for after, ended in cases:
             with self.subTest(after=after):
                 out, calls, jar, _, _ = self.unlock(self.signed_in() + list(after))
                 self.assertEqual(out, ('signed_in', ME, ended))
                 self.assertEqual(list(jar), [])
+
+    def test_the_end_is_tried_once_more_and_no_more(self):
+        # the first end did not take; the second does
+        out, calls, jar, _, _ = self.unlock(self.signed_in() + [(500, {}), (200, ME), (200, {}), (403, {})])
+        self.assertEqual(out, ('signed_in', ME, True))
+        self.assertEqual(calls[3:], [('GET', END), ('GET', WHO), ('GET', END), ('GET', WHO)])
+        self.assertEqual(list(jar), [])
+        # neither takes: two tries, then the jar is emptied all the same
+        out, calls, jar, _, _ = self.unlock(self.signed_in() + [(200, {}), (200, ME)] * 3)
+        self.assertEqual(out, ('signed_in', ME, False))
+        self.assertEqual(tclock.END_TRIES, 2)
+        self.assertEqual(calls[3:], [('GET', END), ('GET', WHO)] * tclock.END_TRIES)
+        self.assertEqual(list(jar), [])
 
     def test_nothing_to_end_when_the_service_gave_no_cookie(self):
         out, calls, _, _, _ = self.unlock([(200, {'component': 'ak-stage-access-denied'})], jar=Jar())

@@ -376,6 +376,8 @@ def merged(profile):
                 raise ProfileError(key + ' must be an object')
             if key == 'boot':   # network boot is retired: its old keys are ignored, not an error
                 value = {k: v for k, v in value.items() if k not in RETIRED_BOOT_KEYS}
+            # settings removed from the thin client (tcsettings.RETIRED, such as lock.phone_unlock): ignored, not an error
+            value = {k: v for k, v in value.items() if k not in tcsettings.RETIRED.get(key, ())}
             extra = set(value) - set(DEFAULTS[key])
             if extra:
                 raise ProfileError(f'unknown {key} settings: ' + ', '.join(sorted(extra)))

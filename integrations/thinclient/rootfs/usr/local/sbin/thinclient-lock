@@ -55,9 +55,10 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   nothing else in Chromium 156 closes its last window. If the lock window still ends, the session ends, as above.
 - Each desk VM of a PC with several desks runs its own kiosk, sway and this service: each desk locks on its own.
 - P422 (owner, 1 January 2027): unlocking with the two characters the company phone app shows. It replaces Decision
-  2's two digits (22 December 2026), which nothing answered. Only with lock.phone_unlock on ("unlocking by it", off)
-  and the root helper's last "offered" answer saying unlock and listening (the Bluetooth works and is on); otherwise
-  exactly today's lock page. Then the lock page
+  2's two digits (22 December 2026), which nothing answered. Only while thinclient-profile-ctl's phone-offered says
+  unlock and listening: that answer already holds our own switch phone_signin.unlock ("unlocking by it", off; it needs
+  phone_signin.sign_in), the server's unlock, and whether the Bluetooth works and is on. Otherwise exactly today's
+  lock page. Then the lock page
   shows "Initiate login on your phone" and "Show QR" (today's Unlock: the sign-in service's passkey page, for
   everybody). While the helper says a start was heard (place "locked"), the page shows a field for two characters
   and a bar; the page puts what was typed after its fragment (k=, tclock.typed_in), which this service reads from the
@@ -66,20 +67,27 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   N), asks "who am I" with the login it got, and ends that login at once at the sign-in service (its invalidation
   flow, also after an error or a time-out). Its requests go the lock browser's way: no proxy, the sign-in host by name
   through the hosts file, so through the sign-in gate (P193). The person is compared exactly as after a passkey
-  (tclock.same_person). Only the same person, with the login ended, unlocks, through _unlock; every other outcome
-  keeps the screen locked and shows "Wrong code. Start again on your phone." or "Not signed in. Start again on your
-  phone." (another person: Table 6's text). The lock never signs in to the business system. F, N, the note and the
-  jar are in no address, no page, no file, no command line and no log.
+  (tclock.same_person). Only the same person unlocks, through _unlock; every doubt about who it is keeps the screen
+  locked and shows "Wrong code. Start again on your phone." or "Not signed in. Start again on your phone." (another
+  person: Table 6's text). When only the end of that login fails (the invalidation call, or the "who am I" after it
+  still answering), tclock.end_signin has tried it a second time; the same person is then unlocked all the same, with
+  one log line: the person is proven and the jar is emptied (contract side, 1 January 2027). The lock never signs in
+  to the business system. F, N, the note and the jar are in no address, no page, no file, no command line and no log.
 
-  The root helper (P422 part A) on PHONE_SOCK, one JSON request per connection (tcweb's header), each answered
-  {ok: true, ...}; no answer counts as nothing (the field stays shut, the way stays off):
-    phone-offered {}                        -> {unlock, listening} (its last answer of the server, at most 15
-                                               minutes old; listening: this PC's Bluetooth works and is on) or
-                                               {unknown: true}
-    phone-field {place: "locked"}           -> {seconds_left: n} while a start is heard and the server said show; {}
-    phone-typed {characters, browser, place} -> {note, number} | {wait: true} | {code} (the ERP's refusal)
-    phone-state {}                          -> {note, number} | {state} | {code}
-    phone-end {end}                         -> {} (signed_in, unlocked, other_way or failed)
+  The desk's phone side is thinclient-profile-ctl's (tcphone.Phone, one for this desk, which knows the desk is
+  locked): the lock asks it on PROFILE_SOCK with the same requests as the sign-in page's part (tcweb's header, one
+  request per connection); no answer counts as nothing (the field stays shut, the way stays off). A second Phone
+  here would listen and ask the ERP a second time for the same desk, so none is made here.
+    phone-offered {wait}                    -> {sign_in, unlock, listening} (the kept answer of the server, at most 15
+                                               minutes old, with our own switches; wait: at the lock, the server is
+                                               asked now, 3 s at most, when nothing is kept) or {unknown: true}
+    phone-window {}                         -> {show, seconds_left, place}: asked once a second at rest; the field
+                                               shows only for show true and place "locked"
+    phone-typed {characters, browser}       -> {result: "note", note, number} | {result: "wait"} | {result: <code>}
+    phone-result {}                         -> {state: "note", note, number} | {state: waiting | none | ended |
+                                               failed}: after "wait", once a second
+    phone-end {end}                         -> {} (unlocked or failed)
+    phone-qr {on}                           -> {}: the passkey page (Show QR) is open in the lock window, or no more
 
     thinclient-lock serve        the service (root)
     thinclient-lock now          lock at once (the kiosk user)
@@ -167,10 +175,12 @@ PICTURE_PROGRAM = '/usr/local/lib/thinclient/tclock-wait'
 # ended at the lock as End is, so nothing of ours stays drawn over or beside the lock window
 FROZEN_PROGRAM = '/usr/local/sbin/thinclient-desk-box'
 END_GONE_SECONDS = 1.0  # at the lock: the longest wait for End to be gone after it was killed
-# P422: the root helper that hears the phone and signs the desk's calls at the ERP (part A); its interface is in the
+# P422: the desk's phone side in thinclient-profile-ctl (tcphone.Phone), asked on PROFILE_SOCK; its requests are in the
 # docstring above.
-PHONE_SOCK = os.environ.get('THINCLIENT_PHONE_SOCK', os.path.join(tcweb.RUN, 'phone.sock'))
 PHONE_CALL_SECONDS = 3      # each call of the helper at most (it answers from memory; the contract's 3 seconds)
+PHONE_WAIT_SECONDS = 5      # phone-offered with wait (the server asked, tcphone.OFFERED_WAIT 3 s, and a little)
+PHONE_TYPED_SECONDS = 15    # phone-typed (the helper may ask the ERP twice, tcphone.ASK_SECONDS each; as the consent
+# helper's PHONE_SECONDS)
 PHONE_ASK_SECONDS = 1       # how often the lock asks whether a start was heard, while locked and at rest
 PHONE_OFFERED_SECONDS = 5   # how often the helper's last "offered" answer is read again while locked (a radio
 # that comes back brings the line back)
@@ -840,11 +850,11 @@ class System:
     def whoami(self, origin, cookie):
         return tclock.whoami(origin, cookie)
 
-    def phone(self, verb, args=None):
-        """P422: one call of the root helper (part A); its answer, or {} when it does not answer, refuses or is not
-        there (then the field stays shut and the way counts as off)."""
+    def phone(self, verb, args=None, seconds=PHONE_CALL_SECONDS):
+        """P422: one phone request of thinclient-profile-ctl (tcphone.Phone); its answer, or {} when it does not
+        answer, refuses or is not there (then the field stays shut and the way counts as off)."""
         try:
-            answer, _stream = tcweb.Client(PHONE_SOCK, timeout=PHONE_CALL_SECONDS).call(verb, args or {})
+            answer, _stream = tcweb.Client(PROFILE_SOCK, timeout=seconds).call(verb, args or {})
         except (CtlError, OSError, ValueError):
             return {}
         return answer if isinstance(answer, dict) else {}
@@ -988,9 +998,13 @@ class Locker:
             self.cover_done = None      # when the cover last finished a round (while on)
         self.url = ''               # the lock page's address (for the lock browser's one restart)
         self.restarted = False
-        # P422: the phone code way on this lock (lock.phone_unlock and the helper's "offered" unlock), the field shown,
-        # a code sign-in running and its outcome (taken by the round), and when the helper was last asked. phone_gen
-        # is raised at every reset, so a code sign-in that comes back after the lock was let go is never taken.
+        # P422: the phone code way on this lock (the helper's phone-offered unlock), the field shown, a code sign-in
+        # running and its outcome (taken by the round), and when the helper was last asked. phone_gen is raised at
+        # every reset, so a code sign-in that comes back after the lock was let go is never taken. phone_qr: the
+        # helper was told that the passkey page (Show QR) is open; told "over" at the reset too.
+        if getattr(self, 'phone_qr', False):
+            self._phone_qr(False)
+        self.phone_qr = False
         self.phone_gen = getattr(self, 'phone_gen', 0) + 1
         self.phone_on = self.phone_field = self.phone_running = False
         self.phone_done = None
@@ -1050,8 +1064,9 @@ class Locker:
             self._picture_on()
             self._find_signin()
             # P422: the way decided before the page opens, so "Show QR" and the line never come and go (the helper
-            # answers from memory, at most PHONE_CALL_SECONDS); with the switch off nothing is asked
-            self.phone_on = s.get('phone_unlock') is True and self._phone_offered()
+            # answers from memory, or asks the server now when it keeps nothing, at most PHONE_WAIT_SECONDS); with our
+            # own switch off it answers no at once and asks nobody
+            self.phone_on = self._phone_offered(wait=True)
             self.phone_offered_at = self.clock()
             try:
                 self.url = tclock.page_url('locked', self.name, self.signin, self._phone_view())
@@ -1316,6 +1331,8 @@ class Locker:
         view = self._phone_view(phone)
         self.phone_field = bool(view and view.get('seconds'))
         self.away_since = None
+        if self.phone_qr:                   # the passkey page is gone: the helper may listen again
+            self._phone_qr(False)
         result, others = self.cdp.call('Target.createTarget',
                                        {'url': tclock.page_url(state, self.name, self.signin, view)})
         new = (result or {}).get('targetId')
@@ -1330,19 +1347,32 @@ class Locker:
         """What the lock page shows of the phone code way: None (the way is off: exactly today's page) or a dict."""
         return dict(extra or {}) if self.phone_on else None
 
-    def _phone_offered(self):
-        # on only while the server offers unlocking AND this PC's Bluetooth listens (works and is switched on):
-        # without it today's lock page (1 January 2027); asked again every PHONE_OFFERED_SECONDS at rest
-        answer = self.system.phone('phone-offered')
+    def _phone_offered(self, wait=False):
+        # on only while unlocking is offered (our phone_signin.unlock with sign_in, and the server's unlock) AND this
+        # PC's Bluetooth listens (works and is switched on): without it today's lock page (1 January 2027); asked again
+        # every PHONE_OFFERED_SECONDS at rest, from the helper's memory
+        if wait:
+            answer = self.system.phone('phone-offered', {'wait': True}, PHONE_WAIT_SECONDS)
+        else:
+            answer = self.system.phone('phone-offered', {})
         return answer.get('unlock') is True and answer.get('listening') is True
 
     def _phone_end(self, end):
         self.system.phone('phone-end', {'end': end})
 
+    def _phone_qr(self, on):
+        """The passkey page (Show QR) is open in the lock window, or no more: meanwhile the helper opens no field and
+        leaves the Bluetooth to Chromium (phone-qr)."""
+        self.phone_qr = on
+        self.system.phone('phone-qr', {'on': on})
+
     def _field_seconds(self):
-        """The seconds left of a start the helper heard for this locked desk, or 0 (none, or no answer)."""
-        seconds = self.system.phone('phone-field', {'place': 'locked'}).get('seconds_left')
-        if isinstance(seconds, int) and not isinstance(seconds, bool) and 0 < seconds <= tclock.PHONE_FIELD_MOST:
+        """The seconds left of a start the helper heard for this locked desk, or 0 (none, another place, or no
+        answer)."""
+        answer = self.system.phone('phone-window', {})
+        seconds = answer.get('seconds_left')
+        if answer.get('show') is True and answer.get('place') == 'locked' and isinstance(seconds, int) \
+                and not isinstance(seconds, bool) and 0 < seconds <= tclock.PHONE_FIELD_MOST:
             return seconds
         return 0
 
@@ -1356,12 +1386,7 @@ class Locker:
         if self.phone_running or self.seen is None or self.away_since is not None:
             return                              # the QR step runs, or a code sign-in: no field opens meanwhile
         now = self.clock()
-        if s.get('phone_unlock') is not True:
-            if self.phone_on:                   # switched off while locked: today's page again
-                self.phone_on = False
-                self._show('locked')
-            return
-        if now - (self.phone_offered_at or 0) >= PHONE_OFFERED_SECONDS:
+        if now - (self.phone_offered_at or 0) >= PHONE_OFFERED_SECONDS:   # switched off or on while locked, too
             self.phone_offered_at = now
             on = self._phone_offered()
             if on != self.phone_on and not self.phone_field:
@@ -1386,17 +1411,34 @@ class Locker:
         tclock.log('lock: a code was typed; asking the sign-in service')
         self.spawn(lambda: self._phone_run(gen, origin, characters))
 
+    @staticmethod
+    def _note_of(answer):
+        """{note, number} from the helper's "note" answer, or None."""
+        note, number = answer.get('note'), answer.get('number')
+        if isinstance(note, str) and isinstance(number, str):
+            return {'note': note, 'number': number}
+        return None
+
     def _phone_note(self, characters, browser):
-        """The helper's note for these characters and this flow (F): {note, number} or {code}; None for anything else.
-        After {wait: true} the helper is asked "state" once a second, at most PHONE_NOTE_SECONDS."""
-        answer = self.system.phone('phone-typed', {'characters': characters, 'browser': browser, 'place': 'locked'})
+        """The helper's note for these characters and this flow (F), for tclock.computer_unlock: {note, number} or
+        {code} (the ERP's refusal, wrong_code among them); None for anything else. After {result: "wait"} the helper is
+        asked "phone-result" once a second, at most PHONE_NOTE_SECONDS."""
+        answer = self.system.phone('phone-typed', {'characters': characters, 'browser': browser}, PHONE_TYPED_SECONDS)
+        result = answer.get('result')
+        if result == 'note':
+            return self._note_of(answer)
+        if result != 'wait':
+            return {'code': result} if isinstance(result, str) and result else None
         end = self.clock() + PHONE_NOTE_SECONDS
-        while not ('note' in answer or 'code' in answer) and self.clock() < end:
-            if answer.get('wait') is not True and answer.get('state') not in ('waiting', 'typed'):
-                return None                     # ended, or no answer: nobody is signed in
+        while self.clock() < end:
             self.pause(1)
-            answer = self.system.phone('phone-state', {})
-        return answer if ('note' in answer or 'code' in answer) else None
+            answer = self.system.phone('phone-result', {})
+            state = answer.get('state')
+            if state == 'note':
+                return self._note_of(answer)
+            if state != 'waiting':
+                return None                     # ended, failed, none, or no answer: nobody is signed in
+        return None
 
     def _phone_run(self, gen, origin, characters):
         """The code unlock (in its own thread in the service): the flow, "who am I" with the login it got, and the end
@@ -1414,22 +1456,24 @@ class Locker:
                 self.phone_done = (outcome, me, ended)
 
     def _phone_finish(self):
-        """The code sign-in's outcome: only the signed-in person, compared as after a passkey, whose login at the
-        sign-in service was ended, unlocks (_unlock). Every other answer and every doubt keeps the screen locked."""
+        """The code sign-in's outcome: only the signed-in person, compared as after a passkey, unlocks (_unlock).
+        Every doubt about who it is keeps the screen locked. When only the end of that login failed (tclock.end_signin
+        tried it twice; `ended` not True), the same person is unlocked all the same, with one log line: the person is
+        proven and the jar is emptied (contract side, 1 January 2027)."""
         outcome, me, ended = self.phone_done
         self.phone_done, self.phone_running = None, False
         known = self.accounts.get(self.session) if self.session else None
-        if outcome == 'signed_in' and ended is True and tclock.same_person(self.user, me, known):
+        if outcome == 'signed_in' and tclock.same_person(self.user, me, known):
             self._note_account(me, known)
             self._phone_end('unlocked')
+            if ended is not True:
+                tclock.log('lock: the code sign-in could not be ended at the sign-in service (tried twice); '
+                           'unlocked all the same, the jar is emptied')
             tclock.log('lock: the code sign-in named the signed-in person')
             self._unlock()
             return
         self._phone_end('failed')
-        if outcome == 'signed_in' and ended is not True:
-            tclock.log('lock: the code sign-in could not be ended at the sign-in service; still locked')
-            self._show('locked', {'say': 'failed'})
-        elif outcome == 'signed_in' and me is not None:
+        if outcome == 'signed_in' and me is not None:
             tclock.log('lock: the code sign-in named another person; still locked')
             self._show('other')
         elif outcome == 'wrong_code':
@@ -1498,6 +1542,8 @@ class Locker:
             if self.origin and tclock.origin_of(url) == self.origin:
                 if self.away_since is None:
                     self.away_since = self.clock()
+                    if self.phone_on and not self.phone_qr:
+                        self._phone_qr(True)    # P422: the passkey page (Show QR): no field, the Bluetooth is its
                 if tclock.at_me(url, self.origin):
                     self._verify()
                     return

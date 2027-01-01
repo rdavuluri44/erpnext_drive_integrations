@@ -76,11 +76,13 @@ class TextsTest(unittest.TestCase):
         self.assertEqual(text, tclock.TEXTS['other_no_name'])
 
     def test_the_phone_unlock_is_off_by_default_and_the_two_digits_are_gone(self):
-        # P422 (1 January 2027): the two-character code replaces Decision 2's two digits; the switch stays, off
+        # P422 (1 January 2027): the two-character code replaces Decision 2's two digits; its one switch is
+        # phone_signin.unlock, off; the old lock.phone_unlock is retired (accepted, never used)
         self.assertFalse(hasattr(tclock, 'TEXT_PENDING_OWNER'))
         self.assertFalse(hasattr(tclock, 'phone_digits'))
-        self.assertIs(tcsettings.DEFAULTS['lock']['phone_unlock'], False)
-        self.assertIs(tclock.settings('/nonexistent')['phone_unlock'], False)
+        self.assertIs(tcsettings.DEFAULTS['phone_signin']['unlock'], False)
+        self.assertNotIn('phone_unlock', tcsettings.DEFAULTS['lock'])
+        self.assertNotIn('phone_unlock', tclock.settings('/nonexistent'))
         url = tclock.page_url('locked', 'Asha', SIGNIN)
         for key in ('p=', 'i=', 'c=', 'y=', 'w=', 'k='):
             self.assertNotIn('&' + key, url)
@@ -441,6 +443,11 @@ class FakeSystem:
         if self.cur == 'no answer':
             raise lockd.CtlError('failed', 'thinclient-profile-ctl did not answer', 502)
         return self.cur
+
+    def phone(self, verb, args=None, seconds=None):
+        # P422: thinclient-profile-ctl's phone side; no answer here, so the way is off: exactly today's lock page
+        # (test_thinclient_phone_signin_lock has the helper)
+        return {}
 
     on_end = None                   # a test's look at the moment the session ends (before the kiosk restarts)
 
@@ -2438,27 +2445,39 @@ class ConsentHostTest(unittest.TestCase):
 class SettingsTest(unittest.TestCase):
     def test_defaults_and_ranges(self):
         s = tcsettings.check({})
-        self.assertEqual(s['lock'], {'idle_minutes': 15, 'unlock_seconds': 120, 'phone_unlock': False,
-                                     'stuck_restart_seconds': 300})
+        self.assertEqual(s['lock'], {'idle_minutes': 15, 'unlock_seconds': 120, 'stuck_restart_seconds': 300})
         self.assertEqual(tcsettings.LIMITS['lock.stuck_restart_seconds'], (60, 3600))
         self.assertEqual(tclock.LIMITS['stuck_restart_seconds'], (60, 3600))
         self.assertEqual(s['web']['idle_minutes'], 60)
         self.assertEqual(tcsettings.LIMITS['web.idle_minutes'], (5, 240))
         for bad in ({'idle_minutes': 0}, {'idle_minutes': 121}, {'unlock_seconds': 29}, {'unlock_seconds': 601},
-                    {'phone_unlock': 'yes'}, {'idle_minutes': True}, {'stuck_restart_seconds': 59},
+                    {'idle_minutes': True}, {'stuck_restart_seconds': 59},
                     {'stuck_restart_seconds': 3601}, {'stuck_restart_seconds': 300.0}):
             with self.assertRaises(tcsettings.SettingsError):
                 tcsettings.check({'lock': bad})
         with self.assertRaises(tcsettings.SettingsError):
             tcsettings.check({'lock': {'nope': 1}})
 
+    def test_the_retired_phone_unlock_still_passes_and_is_not_used(self):
+        # P422: a signed file, a PC's kept copy or a profile written while lock.phone_unlock existed (Decision 2,
+        # 22 December 2026) still passes; the one switch is phone_signin.unlock
+        for value in (True, False, 'yes'):
+            out = tcsettings.check({'lock': {'phone_unlock': value, 'idle_minutes': 10}})
+            self.assertNotIn('phone_unlock', out['lock'])
+            self.assertEqual(out['lock']['idle_minutes'], 10)
+            self.assertIs(out['phone_signin']['unlock'], False)
+            profile = tc.merged({'lock': {'phone_unlock': value}})
+            self.assertNotIn('phone_unlock', profile['lock'])
+        text, _group = tcsettings.files(tcsettings.check({'lock': {'phone_unlock': True}}))['etc/thinclient/lock.json']
+        self.assertNotIn('phone_unlock', text)
+
     def test_the_lock_file(self):
         s = tcsettings.check({'lock': {'idle_minutes': 10}, 'web': {'idle_minutes': 90}})
         text, group = tcsettings.files(s)['etc/thinclient/lock.json']
         self.assertEqual(group, 'lock')
         data = json.loads(text)
-        self.assertEqual(data, {'idle_minutes': 10, 'unlock_seconds': 120, 'phone_unlock': False,
-                                'stuck_restart_seconds': 300, 'session_minutes': 90, 'save_seconds': 60})
+        self.assertEqual(data, {'idle_minutes': 10, 'unlock_seconds': 120, 'stuck_restart_seconds': 300,
+                                'session_minutes': 90, 'save_seconds': 60})
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'lock.json')
             Path(path).write_text(text, encoding='utf-8')

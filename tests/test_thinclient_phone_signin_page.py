@@ -9,7 +9,10 @@ go on at once, and one that comes back brings the line back; "Show QR" lets toda
 longer than five minutes loads the page anew instead, with no hold on that load; the field shows only while a start
 was heard, takes only the code's 31 characters and no keys after its seconds; the flow's GET comes only after both
 characters; N comes with the note from the helper; N and the note go only in a request's body, never in an address,
-the history, a log or the console; no field while the QR shows. The JS is read from the image's files and run in Node
+the history, a log or the console; no field while the QR shows. The helper pushes nothing: the page asks
+"phone-window" once a second while its line stands, and "phone-result" after a "wait". After a time-out or an
+unreadable answer to the flow's last step, the page asks who is signed in in this browser: somebody, on to the Desk;
+nobody or not known, the background is asked to empty the sign-in service's cookies, then "Not signed in". The JS is read from the image's files and run in Node
 with a small fake page (as test_thinclient_bt_share.py does). Written with AI assistance (Claude).
 """
 import json
@@ -61,6 +64,28 @@ class Static(unittest.TestCase):
         self.assertIn('offered = !!(a && a.sign_in === true && a.listening === true);', OWN)
         self.assertIn('listening: msg.listening === true', BACKGROUND)
 
+    def test_the_field_is_asked_never_pushed(self):
+        # part A's phone-window, once a second while the line stands (the helper is local); nothing is pushed
+        self.assertIn('const WINDOW_EVERY_MS = 1000;', OWN)
+        self.assertIn('const RESULT_EVERY_MS = 1000;', OWN)
+        self.assertNotIn('onMessage', OWN)
+        self.assertNotIn('phone-field', OWN + BACKGROUND)
+        self.assertIn("chrome.runtime.sendMessage({type: 'phone-window'}", OWN)
+        self.assertIn("toHost({type: 'phone-result'}", OWN)
+        # the background keeps only each answer's own fields, and the field only for place "out"
+        self.assertIn("msg.show === true && msg.place === 'out'", BACKGROUND)
+        self.assertIn("phoneAnswer(msg.state === 'waiting' ? 'wait' : msg.state, msg)", BACKGROUND)
+        self.assertIn("port.postMessage({type: 'phone-offered', wait: msg.wait === true});", BACKGROUND)
+
+    def test_the_cookies_are_emptied_only_with_the_permission_and_for_the_senders_host(self):
+        body = BACKGROUND[BACKGROUND.index('function phoneForget('):BACKGROUND.index('// Whether the field shows')]
+        self.assertIn("!signinHosts.includes(host) || !chrome.cookies", body)
+        self.assertIn('chrome.cookies.getAll({domain: host}', body)
+        self.assertIn("c.domain.replace(/^\\./, '') === host || c.domain.endsWith('.' + host)", body)
+        self.assertIn("if (msg.type === 'phone-forget') { phoneForget(sender, reply); return; }", BACKGROUND)
+        # not given today: without it the answer is {forgotten: false} (see the report of P422's integration)
+        self.assertNotIn('cookies', MANIFEST['permissions'])
+
     def test_only_on_flow_pages_in_the_top_frame_and_only_real_calls(self):
         for script in (MAIN, OWN):
             self.assertIn("if (window !== window.top || !/^\\/if\\/flow\\//.test(location.pathname)) return;", script)
@@ -82,7 +107,9 @@ class Static(unittest.TestCase):
         self.assertNotIn('faultTell', phone)
         self.assertIn("const EXECUTOR = '/api/v3/flows/executor/computer-signin/';", OWN)
         self.assertIn('fetch(location.origin + EXECUTOR, init)', OWN)
-        self.assertEqual(OWN.count('fetch('), 1)
+        self.assertIn("const ME_PATH = '/api/v3/core/users/me/';", OWN)
+        self.assertIn('fetch(location.origin + ME_PATH, {method: \'GET\'', OWN)
+        self.assertEqual(OWN.count('fetch('), 2)
         self.assertIn('init.body = JSON.stringify(body);', OWN)
         for line in OWN.splitlines():
             if 'location.' in line and ('.note' in line or '.number' in line):
@@ -91,8 +118,8 @@ class Static(unittest.TestCase):
                 self.assertNotIn('note', line.split('setItem', 1)[1])
 
     def test_n_comes_with_the_note_not_with_the_field(self):
-        self.assertIn("step({component: 'ak-stage-prompt', browser, note: a.note, number: a.number})", OWN)
-        field = OWN[OWN.index("chrome.runtime.onMessage.addListener"):OWN.index('function openField')]
+        self.assertIn("step({component: 'ak-stage-prompt', browser, note: a.note, number: a.number}, POST_MS)", OWN)
+        field = OWN[OWN.index("function askWindow"):OWN.index('function openField')]
         self.assertNotIn('number', field)
 
     def test_the_get_comes_only_after_both_characters(self):
@@ -140,6 +167,8 @@ const location = {pathname: how === 'not-flow' ? '/' : '/if/flow/login/', origin
   assign: (u) => { out.assigned.push(u); }};
 const navigator = {credentials: {get: (o) => { out.calls.push(o.mediation || 'modal'); return Promise.resolve('cred'); }}};
 let toPage = null;
+let windowAnswer = {show: false, seconds_left: 0};
+const openWindow = () => { windowAnswer = {show: true, seconds_left: 14}; return wait(40); };
 let offered = {sign_in: true, listening: true, desk: 'https://erp.example.org/app'};
 if (how === 'off') offered = {sign_in: false, listening: true};
 if (how === 'no-radio') offered = {sign_in: true, listening: false};
@@ -150,14 +179,33 @@ const chrome = {runtime: {lastError: undefined, onMessage: {addListener: (f) => 
     if (m.type === 'phone-typed') out.typed = m;
     if (m.type === 'phone-end') out.end = m.end;
     if (m.type === 'phone-qr') out.qr.push(m.on);
-    if (m.type === 'phone-offered') { const a = offered; if (a !== undefined) setImmediate(() => cb(a)); return; }
+    if (m.type === 'phone-offered') { out.offeredWait = out.offeredWait || []; out.offeredWait.push(m.wait);
+      const a = offered; if (a !== undefined) setImmediate(() => cb(a)); return; }
+    if (m.type === 'phone-window') { const a = windowAnswer; setImmediate(() => cb(a)); return; }
     if (m.type === 'phone-typed') {
-      setImmediate(() => cb(how === 'wrong' ? {code: 'wrong_code'} : {note: 'NOTE-1', number: '00112233aabbccdd'}));
+      setImmediate(() => cb(how === 'wrong' ? {code: 'wrong_code'} : how === 'wait' ? {wait: true}
+                            : {note: 'NOTE-1', number: '00112233aabbccdd'}));
       return;
     }
+    if (m.type === 'phone-result') {
+      out.results = (out.results || 0) + 1;
+      setImmediate(() => cb(out.results < 2 ? {wait: true} : {note: 'NOTE-1', number: '00112233aabbccdd'}));
+      return;
+    }
+    if (m.type === 'phone-forget') { out.forget = (out.forget || 0) + 1; setImmediate(() => cb({forgotten: false})); return; }
     if (cb) setImmediate(() => cb(null)); }}};
 const fetch = (url, init) => {
   out.fetched.push({url, method: init.method, body: init.body || null, csrf: (init.headers || {})['X-authentik-CSRF'] || ''});
+  if (url.endsWith('/api/v3/core/users/me/')) {     // who is signed in, after an unclear last step
+    if (how === 'post-timeout-someone') return Promise.resolve({status: 200, json: () => Promise.resolve({user: {pk: 7}})});
+    if (how === 'post-unreadable-nobody') return Promise.resolve({status: 403, json: () => Promise.resolve({})});
+    return Promise.reject(new Error('gone'));
+  }
+  if (init.method === 'POST' && how === 'post-timeout-someone') return Promise.reject(new Abort('aborted', 'AbortError'));
+  if (init.method === 'POST' && how === 'post-unreadable-nobody') {
+    return Promise.resolve({status: 200, json: () => Promise.reject(new SyntaxError('not JSON'))});
+  }
+  if (init.method === 'POST' && how === 'post-500-unknown') return Promise.resolve({status: 500, json: () => Promise.resolve({})});
   const answer = init.method === 'GET'
     ? {component: 'ak-stage-prompt', fields: [{field_key: 'browser', initial_value: '0123456789abcdef0123456789abcdef'}]}
     : {component: how === 'refused' ? 'ak-stage-access-denied' : 'xak-flow-redirect', to: '/elsewhere'};
@@ -166,7 +214,8 @@ class Abort extends Error { constructor(m, n) { super(m); this.name = n; } }
 const intervals = [];
 const ctx = {window, document, navigator, chrome, EventTarget: Target, CustomEvent: Custom, DOMException: Abort,
   location, sessionStorage, performance: {now: () => perf}, Date: {now: () => now}, JSON, Promise, URLSearchParams,
-  requestAnimationFrame: () => 0, fetch, clearTimeout, setImmediate, Math, Number, Object, Array, String, Set,
+  requestAnimationFrame: () => 0, fetch, clearTimeout, clearInterval, setImmediate, Math, Number, Object, Array,
+  String, Set, AbortController, SyntaxError, Error,
   decodeURIComponent, console: {log: () => { out.console = true; }, error: () => { out.console = true; },
                                 warn: () => { out.console = true; }, info: () => { out.console = true; }}};
 ctx.setTimeout = (f, ms) => setTimeout(f, Math.min(ms, 30));     // 3 s become 30 ms; every answer here is quicker
@@ -193,11 +242,11 @@ const type = (text) => { const f = card().children[1]; f.value = text; f.dispatc
     out.said = c.children[4].hidden ? '' : c.children[4].textContent;
   }
   if (how === 'on' || how === 'field-then-qr') {
-    if (how === 'field-then-qr') { toPage({type: 'phone-field', seconds_left: 14}); out.fieldOpen = !card().children[1].hidden; }
+    if (how === 'field-then-qr') { await openWindow(); out.fieldOpen = !card().children[1].hidden; }
     click(card().children[5]);
     await wait(20);
     out.cardAfterQr = !!card();
-    toPage({type: 'phone-field', seconds_left: 14});
+    await openWindow();
     out.cardAfterField = !!card();
     out.settledAfterQr = settled;
   }
@@ -220,14 +269,23 @@ const type = (text) => { const f = card().children[1]; f.value = text; f.dispatc
     out.secondSettled = second;
   }
   if (how === 'stale') { now += 5 * 60 * 1000 + 1; click(card().children[5]); await wait(20); out.store = store; }
-  if (['typed', 'refused', 'wrong', 'late'].includes(how)) {
-    toPage({type: 'phone-field', seconds_left: 14});
+  if (how === 'window-closed') {
+    await openWindow();
+    out.fieldOpen = !card().children[1].hidden;
+    windowAnswer = {show: false, seconds_left: 0};
+    await wait(40);
+    out.fieldAfter = !card().children[1].hidden;
+  }
+  if (['typed', 'refused', 'wrong', 'late', 'wait', 'post-timeout-someone', 'post-unreadable-nobody',
+       'post-500-unknown'].includes(how)) {
+    await openWindow();
+    out.fieldShown = !card().children[1].hidden;
     out.fetchedBeforeTyping = out.fetched.length;
     type('k');
     out.fetchedAfterOne = out.fetched.length;
     if (how === 'late') perf = 15000;
     type('k7');
-    await wait(80);
+    await wait(150);
     out.store = store;
   }
   intervals.forEach(clearInterval);
@@ -310,8 +368,50 @@ class Page(unittest.TestCase):
         self.assertEqual(out['calls'], ['modal'])
         self.assertEqual(out['qr'], [True, False])
 
+    def test_the_field_follows_the_helpers_window(self):
+        out = self.run_page('window-closed')
+        self.assertTrue(out['fieldOpen'])
+        self.assertFalse(out['fieldAfter'])          # typed elsewhere or the time is over: at rest again
+        self.assertEqual(out['offeredWait'][0], True)   # only the load's ask may wait for the server
+        self.assertFalse(any(out['offeredWait'][1:]))
+
+    def test_the_note_after_wait_comes_from_the_result(self):
+        out = self.run_page('wait')
+        self.assertEqual(out['results'], 2)
+        self.assertEqual(json.loads(out['fetched'][1]['body'])['note'], NOTE)
+        self.assertEqual(out['end'], 'signed_in')
+
+    def test_an_unclear_last_step_with_somebody_signed_in_goes_on(self):
+        out = self.run_page('post-timeout-someone')
+        self.assertEqual([f['url'].rsplit('/api/v3/', 1)[1] for f in out['fetched']],
+                         ['flows/executor/computer-signin/', 'flows/executor/computer-signin/', 'core/users/me/'])
+        self.assertEqual(out['end'], 'signed_in')
+        self.assertEqual(out['assigned'], ['/application/o/authorize/?a=1'])
+        self.assertEqual(out['reloads'], 0)
+        self.assertNotIn('forget', out)
+
+    def test_an_unclear_last_step_with_nobody_empties_the_cookies_and_fails(self):
+        out = self.run_page('post-unreadable-nobody')
+        self.assertEqual(out['fetched'][-1]['url'], 'https://sso.example.org/api/v3/core/users/me/')
+        self.assertEqual(out['forget'], 1)
+        self.assertEqual(out['end'], 'failed')
+        self.assertEqual(out['store'], {'thinclient-phone-said': 'failed'})
+        self.assertEqual(out['assigned'], [])
+
+    def test_an_unclear_last_step_that_cannot_be_told_empties_the_cookies_and_fails(self):
+        out = self.run_page('post-500-unknown')
+        self.assertEqual(out['forget'], 1)
+        self.assertEqual(out['end'], 'failed')
+        self.assertEqual(out['reloads'], 1)
+
+    def test_a_clear_refusal_asks_nobody_who_is_in(self):
+        out = self.run_page('refused')
+        self.assertNotIn('forget', out)
+        self.assertEqual(len(out['fetched']), 2)
+
     def test_the_right_code_signs_this_browser_in(self):
         out = self.run_page('typed')
+        self.assertTrue(out['fieldShown'])
         self.assertEqual((out['fetchedBeforeTyping'], out['fetchedAfterOne']), (0, 0))   # the GET after both only
         get, post = out['fetched']
         executor = 'https://sso.example.org/api/v3/flows/executor/computer-signin/'

@@ -198,11 +198,8 @@ DEFAULTS = {
         'idle_minutes': 15,          # no key, mouse or touchpad input for this long: the screen locks
         'unlock_seconds': 120,       # an unlock (the sign-in service's passkey page) not finished within this: back
                                      # to the lock screen with "Unlock did not work. The screen is still locked."
-        # "Unlocking by it" (P422, owner, 1 January 2027): unlock with the two characters the company phone app shows,
-        # as on the sign-in page, when the server's "offered" also says unlock. Replaces Decision 2's two digits
-        # (22 December 2026: "build but dont apply until mobile app is ready"). Off until the phone app's code way and
-        # its server part are live.
-        'phone_unlock': False,
+        # "Unlocking by it" (P422, owner, 1 January 2027) is phone_signin.unlock below; lock.phone_unlock (Decision 2's
+        # switch, 22 December 2026, never on) is retired (RETIRED).
         # owner, 1 January 2027: "yes, restart it by itself and report why": a kiosk that did not end at the session's
         # end even when killed is waited for this many seconds more (the screens covered), then a fault report
         # (kiosk_not_ended) and the PC restarts
@@ -379,7 +376,10 @@ DEFAULTS = {
 # Settings that were removed: a file (or a PC's kept copy) that still carries one passes, and the value is left out
 # without a word. host.desk_keys (P295): the desks' keys service was removed completely (owner, 19 December 2026:
 # "remove it completely"); each desk of a multi-desk PC enrols with its own one-time approval code.
-RETIRED = {'host': ('desk_keys',)}
+# lock.phone_unlock (Decision 2, 22 December 2026, off by default): since P422 (1 January 2027) the one switch
+# for unlocking with the phone's code is phone_signin.unlock. A signed file or a profile that still carries the old name
+# passes, and its value is not used.
+RETIRED = {'host': ('desk_keys',), 'lock': ('phone_unlock',)}
 LIMITS = {
     'allowed_hosts': (0, 40), 'printers': (0, 10), 'display_scale': (0.5, 3.0), 'printer_retry_seconds': (15, 3600),
     'update_max_kbps': (0, 1000000), 'vnc_port': (1024, 65535), 'consent_timeout_seconds': (10, 120),
@@ -764,8 +764,6 @@ def check(raw, ignored=None):
     _int(errors, 'lock.idle_minutes', s['lock']['idle_minutes'])     # the session lock
     _int(errors, 'lock.unlock_seconds', s['lock']['unlock_seconds'])
     _int(errors, 'lock.stuck_restart_seconds', s['lock']['stuck_restart_seconds'])
-    if not isinstance(s['lock']['phone_unlock'], bool):
-        errors.append('lock.phone_unlock must be true or false')
     for key in ('sign_in', 'unlock'):     # P422: the phone's code
         if not isinstance(s['phone_signin'][key], bool):
             errors.append(f'phone_signin.{key} must be true or false')

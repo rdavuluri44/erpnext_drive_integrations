@@ -13,25 +13,33 @@
 //   it this way"). Our card goes, and no field opens on this page any more. A call held longer than HOLD_MOST_MS (the
 //   sign-in service's question may have run out) is not let go: the page loads again and that load's passkey step
 //   starts at once, with no hold.
-// - While the helper says a start was heard ("phone-field" {seconds_left}), a field for two characters and a bar for
-//   the seconds left show below the line. Letters and digits only, small ones count as large: 2 to 9 and A to Z
+// - While the helper says a start was heard (its "phone-window", asked once a second while our line stands: show, place
+//   "out", seconds_left), a field for two characters and a bar for the seconds left show below the line. Letters and digits only, small ones count as large: 2 to 9 and A to Z
 //   without I, L and O. After the seconds the field takes no keys and goes.
 // - Two characters typed: a bar, and only now (the flow's start replaces the running sign-in plan in this browser, so
 //   never earlier) GET the sign-in service's computer-signin flow, in this browser with its cookies: F is the initial
 //   value of its field "browser". The characters and F go to the helper ("phone-typed"), which asks the ERP; its
-//   answer is the note and N, 16 small hex digits, of the start the note belongs to (with two people near one PC it
+//   answer (or, after {wait}, its "phone-result" asked once a second) is the note and N, 16 small hex digits, of the
+//   start the note belongs to (with two people near one PC it
 //   may not be the start the field opened for, so N comes only from that answer). Then POST {component, browser: F,
 //   note, number: N} to the same address, in the body. xak-flow-redirect: this browser is signed in; on to the Desk's
-//   ordinary sign-in (the flow page's own "next"). Anything else: the page loads anew (today's sign-in page) and says
+//   ordinary sign-in (the flow page's own "next"). A refusal: the page loads anew (today's sign-in page) and says
 //   "Wrong code. Start again on your phone." or "Not signed in. Start again on your phone." at rest.
+// - The POST timed out (POST_MS), failed or gave an unreadable answer (server's review, 1 January 2027): the page never
+//   says "Not signed in" while a login stands behind it. It first asks the sign-in service in this browser who is
+//   signed in (ME_PATH). Somebody (the logged-out desk had nobody before): end "signed_in", on to the Desk's ordinary
+//   sign-in. Nobody, or it cannot be told: the background is asked to empty the sign-in service's cookies for this host
+//   ("phone-forget"; it can only while the extension has the cookies permission for that host), then end "failed".
 // - N and the note are never put into an address, the history, a log or the console; they live in this function's
 //   memory only, and go to the sign-in service in a request's body.
 //
-// The helper's side (thinclient-consent-host, P422 part A), through the background: "phone-offered" -> {sign_in,
-// listening}, asked at the page's load and every OFFERED_EVERY_MS;
-// "phone-field" {seconds_left} to the page (0: over); "phone-typed" {characters, browser} -> {note, number} or {code},
-// after the helper's own {wait} and "state" asks; "phone-end" {end: signed_in | failed}; "phone-qr" {on} while the QR
-// step runs (so the helper knows this desk's Bluetooth is lent for it).
+// The helper's side (thinclient-consent-host and thinclient-profile-ctl, tcphone's requests), through the background,
+// which keeps only their own fields: "phone-offered" {wait} -> {sign_in, listening}, asked at the page's load (wait:
+// true, the helper asks the server when it keeps no answer) and every OFFERED_EVERY_MS from memory; "phone-window" ->
+// {show, seconds_left}, asked every WINDOW_EVERY_MS while our line stands (nothing is pushed); "phone-typed"
+// {characters, browser} -> {note, number}, {wait: true} or {code}; after wait "phone-result" -> the same, once every
+// RESULT_EVERY_MS; "phone-end" {end: signed_in | failed}; "phone-qr" {on} while the QR step runs (so no field opens
+// and the helper leaves this desk's Bluetooth to Chromium).
 (() => {
   if (window !== window.top || !/^\/if\/flow\//.test(location.pathname)) return;
   const root = document.documentElement;
@@ -57,8 +65,13 @@
   const OFFERED_EVERY_MS = 5000;    // asked again this often while the page stands (the helper answers from memory)
   const HOLD_MOST_MS = 5 * 60 * 1000;   // a held passkey question older than this may have run out: load the page anew
   const NOTE_MS = 35000;            // from the typing to the note at most (the contract's 30 s, and a little)
+  const WINDOW_EVERY_MS = 1000;     // the field's state, asked of the helper (local) while our line stands
+  const RESULT_EVERY_MS = 1000;     // after "wait": the note asked for again (the helper asks the server once a second)
   const FIELD_MOST = 60;            // seconds left a field may be opened with (the code lives 15)
   const EXECUTOR = '/api/v3/flows/executor/computer-signin/';
+  const ME_PATH = '/api/v3/core/users/me/';   // the sign-in service's "who am I" (as thinclient-lock's)
+  const POST_MS = 20000;            // the flow's last step at most; then who is signed in is asked
+  const FORGET_MS = 3000;           // the background's emptying of the sign-in service's cookies at most
   const QR_NOW = 'thinclient-phone-qr-now';   // session storage: the next load's passkey step starts at once
   const SAID = 'thinclient-phone-said';       // session storage: the next load says why the last try did not work
 
@@ -70,6 +83,8 @@
   let until = 0;
   let host = null;                  // our card (below)
   let parts = null;
+  let windowTimer = null;           // "phone-window" asked once a second while our card stands
+  let windowAsking = false;
 
   let qrNow = false;
   let said = '';
@@ -86,9 +101,12 @@
   let offered = null;               // null: not known yet; then true or false
   let desk = '';
   const whenOffered = [];
+  let firstAsk = true;
   function askOffered() {
     if (running) return;
-    chrome.runtime.sendMessage({type: 'phone-offered'}, (a) => {
+    const wait = firstAsk;          // only the load's ask waits for the server (3 s at most) when nothing is kept
+    firstAsk = false;
+    chrome.runtime.sendMessage({type: 'phone-offered', wait}, (a) => {
       void chrome.runtime.lastError;
       offered = !!(a && a.sign_in === true && a.listening === true);
       if (a && typeof a.desk === 'string') desk = a.desk;
@@ -200,9 +218,12 @@
     qr.addEventListener('click', showQr);
     parts = {field, bar, fill, busy, note, qr};
     (document.body || document.documentElement).append(host);
+    windowTimer = setInterval(askWindow, WINDOW_EVERY_MS);
+    askWindow();
   }
   function hide() {
     closeField();
+    if (windowTimer !== null) { clearInterval(windowTimer); windowTimer = null; }
     if (host) { host.remove(); host = null; parts = null; }
   }
 
@@ -227,12 +248,18 @@
   }
 
   // ---- the field ----
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (!msg || msg.type !== 'phone-field') return;
-    const s = msg.seconds_left;
-    if (Number.isInteger(s) && s > 0 && s <= FIELD_MOST) openField(s);
-    else if (!running) closeField();
-  });
+  // Asked once a second while our line stands (and no QR or sign-in runs); one question at a time.
+  function askWindow() {
+    if (windowAsking || !parts || heldId === null || released || running) return;
+    windowAsking = true;
+    chrome.runtime.sendMessage({type: 'phone-window'}, (a) => {
+      void chrome.runtime.lastError;
+      windowAsking = false;
+      const s = a && a.show === true ? a.seconds_left : 0;
+      if (Number.isInteger(s) && s > 0 && s <= FIELD_MOST) openField(s);
+      else if (!running) closeField();
+    });
+  }
   function openField(seconds) {
     if (!parts || heldId === null || released || running) return;   // the QR or a sign-in runs: no field
     until = performance.now() + seconds * 1000;
@@ -274,7 +301,7 @@
     const hit = document.cookie.split('; ').find((c) => c.startsWith(name + '='));
     return hit ? decodeURIComponent(hit.slice(name.length + 1)) : '';
   }
-  async function step(body) {
+  async function step(body, ms) {
     const init = {method: body ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store', redirect: 'error',
                   headers: {Accept: 'application/json'}};
     if (body) {
@@ -283,10 +310,34 @@
       if (csrf) init.headers['X-authentik-CSRF'] = csrf;
       init.body = JSON.stringify(body);
     }
-    const answer = await fetch(location.origin + EXECUTOR, init);   // the flow's own address, never a query
-    if (answer.status !== 200) return null;
-    const parsed = await answer.json();
-    return parsed && typeof parsed === 'object' ? parsed : null;
+    let timer = null;
+    if (ms && typeof AbortController === 'function') {
+      const stop = new AbortController();
+      init.signal = stop.signal;
+      timer = setTimeout(() => stop.abort(), ms);
+    }
+    try {
+      const answer = await fetch(location.origin + EXECUTOR, init);   // the flow's own address, never a query
+      if (answer.status !== 200) return null;
+      const parsed = await answer.json();
+      return parsed && typeof parsed === 'object' ? parsed : null;
+    } finally {
+      if (timer !== null) clearTimeout(timer);
+    }
+  }
+  // Who is signed in at the sign-in service in this browser now: 'someone', 'nobody' (401 or 403) or 'unknown'.
+  async function whoIsIn() {
+    try {
+      const answer = await fetch(location.origin + ME_PATH, {method: 'GET', credentials: 'same-origin',
+        cache: 'no-store', redirect: 'error', headers: {Accept: 'application/json'}});
+      if (answer.status === 401 || answer.status === 403) return 'nobody';
+      if (answer.status !== 200) return 'unknown';
+      const me = await answer.json();
+      const user = me && typeof me === 'object' ? me.user : null;
+      return user && typeof user === 'object' && (user.pk || user.username) ? 'someone' : 'unknown';
+    } catch (err) {
+      return 'unknown';
+    }
   }
   function browserOf(challenge) {
     if (!challenge || challenge.component !== 'ak-stage-prompt' || !Array.isArray(challenge.fields)) return '';
@@ -300,20 +351,35 @@
     parts.qr.hidden = true;
     let ok = false;
     let wrong = false;
+    let unclear = false;              // the last step gave no readable answer: who is signed in is asked
     try {
       const browser = browserOf(await step(null));
       if (browser) {
-        const a = await toHost({type: 'phone-typed', characters, browser}, NOTE_MS);
+        let a = await toHost({type: 'phone-typed', characters, browser}, NOTE_MS);
+        for (let i = 0; a && a.wait === true && i < NOTE_MS / RESULT_EVERY_MS; i += 1) {
+          await new Promise((resolve) => setTimeout(resolve, RESULT_EVERY_MS));
+          a = await toHost({type: 'phone-result'}, RESULT_EVERY_MS * 3);
+        }
         if (a && a.code === 'wrong_code') {
           wrong = true;
         } else if (a && typeof a.note === 'string' && a.note.length >= 1 && a.note.length <= 1000 &&
                    typeof a.number === 'string' && /^[0-9a-f]{16}$/.test(a.number)) {
-          const last = await step({component: 'ak-stage-prompt', browser, note: a.note, number: a.number});
+          let last = null;
+          try {
+            last = await step({component: 'ak-stage-prompt', browser, note: a.note, number: a.number}, POST_MS);
+          } catch (err) {
+            last = null;              // a time-out or a broken connection: nothing of it is written anywhere
+          }
           ok = !!last && last.component === 'xak-flow-redirect';   // its "to" is not followed
+          unclear = !last;
         }
       }
     } catch (err) {
       ok = false;   // nothing of it is written anywhere
+    }
+    if (unclear) {
+      if (await whoIsIn() === 'someone') ok = true;          // the login stands: on to the Desk
+      else await toHost({type: 'phone-forget'}, FORGET_MS);  // nobody, or not known: no half login stays behind
     }
     chrome.runtime.sendMessage({type: 'phone-end', end: ok ? 'signed_in' : 'failed'}, () => void chrome.runtime.lastError);
     if (ok) { goOn(); return; }

@@ -20,13 +20,22 @@ const restartWaiters = [];
 // P281: a page's asks about the PC's shared Bluetooth (bluetooth.js), answered by the helper in order.
 const btWaiters = [];
 // P422 (owner, 1 January 2027): the phone code way on the sign-in page (phone-signin.js), for the top frame of a page
-// on our own sign-in host only (desk.json's signin_hosts). To the helper: "phone-offered", "phone-typed" {characters,
-// browser}, "phone-end" {end}, "phone-qr" {on}. From it: "phone-offered" {sign_in, unlock, listening} (listening: this
-// PC's Bluetooth works and is on) or {unknown}, "phone-field"
-// {seconds_left} (sent on to those pages), "phone-typed" {wait} (not yet the answer), then {note, number} or {code}.
+// on our own sign-in host only (desk.json's signin_hosts). The helper (thinclient-consent-host, tcphone's requests)
+// answers each with the same type; nothing is pushed, the page asks:
+//   "phone-offered" {wait}           -> {sign_in, listening} (listening: this PC's Bluetooth works and is on); an
+//                                       unknown or off answer is sign_in false: exactly today's page
+//   "phone-window"                   -> {show, seconds_left, place}: asked once a second while the page's line stands
+//   "phone-typed" {characters, browser} -> {note, number} | {wait: true} | {code}
+//   "phone-result"                   -> {note, number} | {wait: true} | {code} (after wait, once a second)
+//   "phone-end" {end}, "phone-qr" {on} -> nothing the page needs
+// and one the background answers itself: "phone-forget" -> {forgotten}: after an unclear end of the page's sign-in,
+// the sign-in service's cookies of the sender's host (and its subdomains, never a parent domain) are removed, with
+// chrome.cookies; false when the extension has no cookies permission for that host (the manifest gives none today).
 // The note and N pass through here unread, to the page that asked, and are kept and logged nowhere.
 const phoneOfferedWaiters = [];
+const phoneWindowWaiters = [];
 const phoneTypedWaiters = [];
+const phoneResultWaiters = [];
 const PHONE_CODE = /^[2-9A-HJKMNP-Z]{2}$/;   // the code's 31 characters: 2 to 9, A to Z without I, L and O
 const PHONE_ENDS = ['signed_in', 'other_way', 'failed'];
 let signinHosts = [];
@@ -323,13 +332,22 @@ function connect() {
       if (reply) reply({sign_in: msg.sign_in === true, listening: msg.listening === true});
       return;
     }
-    if (msg && msg.type === 'phone-field') { phoneField(msg); return; }   // P422: a start was heard (or is over)
-    if (msg && msg.type === 'phone-typed') {   // P422: the answer to the typed characters
-      if (msg.wait === true) return;           // the helper asks the ERP again; the answer comes later
-      const reply = phoneTypedWaiters.shift();
-      if (reply) reply(phoneAnswer(msg));
+    if (msg && msg.type === 'phone-window') {    // P422: whether a start was heard, and its seconds
+      const reply = phoneWindowWaiters.shift();
+      if (reply) reply(phoneWindow(msg));
       return;
     }
+    if (msg && msg.type === 'phone-typed') {     // P422: the answer to the typed characters
+      const reply = phoneTypedWaiters.shift();
+      if (reply) reply(phoneAnswer(msg.result, msg));
+      return;
+    }
+    if (msg && msg.type === 'phone-result') {    // P422: after "wait"
+      const reply = phoneResultWaiters.shift();
+      if (reply) reply(phoneAnswer(msg.state === 'waiting' ? 'wait' : msg.state, msg));
+      return;
+    }
+    if (msg && (msg.type === 'phone-end' || msg.type === 'phone-qr')) return;   // P422: nothing to pass on
     if (msg && msg.type === 'volume') {   // 22 December 2026: the sound level, for the Desk bar's speaker
       const reply = volumeWaiters.shift();
       if (reply) reply({ok: msg.ok === true, available: msg.available === true, level: msg.level});
@@ -376,7 +394,9 @@ function connect() {
     restartWaiters.splice(0).forEach((reply) => reply(null));
     btWaiters.splice(0).forEach((reply) => reply(null));
     phoneOfferedWaiters.splice(0).forEach((reply) => reply(null));   // P422: no answer: exactly today's page
+    phoneWindowWaiters.splice(0).forEach((reply) => reply(null));    // no field
     phoneTypedWaiters.splice(0).forEach((reply) => reply(null));     // and nobody signed in
+    phoneResultWaiters.splice(0).forEach((reply) => reply(null));
     volumeWaiters.splice(0).forEach((reply) => reply(null));
     lockWaiters.splice(0).forEach((reply) => reply({ok: false, error: 'failed'}));
     switchWaiters.splice(0).forEach((reply) => reply({ok: false, error: 'failed'}));
@@ -637,30 +657,64 @@ function phonePage(sender) {
     return false;
   }
 }
-// The helper's answer to typed characters, with only its own fields: {note, number} or {code}; null for anything else.
-function phoneAnswer(msg) {
-  if (typeof msg.note === 'string' && msg.note.length >= 1 && msg.note.length <= 1000 &&
-      typeof msg.number === 'string' && /^[0-9a-f]{16}$/.test(msg.number)) {
-    return {note: msg.note, number: msg.number};
+// The helper's answer to typed characters (its "result") or after "wait" (its "state"), with only its own fields:
+// "note" with a good note and N -> {note, number}; "wait" -> {wait: true}; any other word (a refusal, busy, failed,
+// none, ended) -> {code}; null for anything else.
+function phoneAnswer(word, msg) {
+  if (word === 'note') {
+    if (typeof msg.note === 'string' && msg.note.length >= 1 && msg.note.length <= 1000 &&
+        typeof msg.number === 'string' && /^[0-9a-f]{16}$/.test(msg.number)) {
+      return {note: msg.note, number: msg.number};
+    }
+    return null;
   }
-  if (typeof msg.code === 'string' && /^[a-z_]{1,32}$/.test(msg.code)) return {code: msg.code};
+  if (word === 'wait') return {wait: true};
+  if (typeof word === 'string' && /^[a-z_]{1,32}$/.test(word)) return {code: word};
   return null;
 }
-// A start heard (seconds_left) or over (none): to the top frame of every tab on our sign-in host's flow pages.
-function phoneField(msg) {
+// P422: the sign-in service's cookies of the sender's own host, removed (its own host and subdomains only: getAll's
+// domain; a parent domain's cookies, which other sites of ours may share, stay). Only with the cookies permission.
+function phoneForget(sender, reply) {
+  let host = '';
+  try { host = new URL(sender.url).hostname.toLowerCase(); } catch (e) { host = ''; }
+  if (!host || !signinHosts.includes(host) || !chrome.cookies || typeof chrome.cookies.getAll !== 'function') {
+    reply({forgotten: false});
+    return;
+  }
+  chrome.cookies.getAll({domain: host}, (cookies) => {
+    void chrome.runtime.lastError;
+    const list = (cookies || []).filter((c) => c && typeof c.name === 'string' && typeof c.domain === 'string' &&
+      (c.domain.replace(/^\./, '') === host || c.domain.endsWith('.' + host)));
+    let left = list.length;
+    if (!left) { reply({forgotten: true}); return; }
+    list.forEach((c) => {
+      const url = 'https://' + c.domain.replace(/^\./, '') + (c.path || '/');
+      chrome.cookies.remove({url, name: c.name, storeId: c.storeId}, () => {
+        void chrome.runtime.lastError;
+        left -= 1;
+        if (!left) reply({forgotten: true});
+      });
+    });
+  });
+}
+// Whether the field shows on this sign-in page now: place "out" only (a locked desk's field is the lock's own).
+function phoneWindow(msg) {
   const s = msg.seconds_left;
-  const out = {type: 'phone-field', seconds_left: Number.isInteger(s) && s > 0 && s <= 60 ? s : 0};
-  deskReady.then(() => chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
-    if (!phonePage({frameId: 0, tab: t, url: t.url || ''})) return;
-    chrome.tabs.sendMessage(t.id, out, {frameId: 0}, () => void chrome.runtime.lastError);
-  })));
+  const show = msg.show === true && msg.place === 'out' && Number.isInteger(s) && s > 0 && s <= 60;
+  return {show, seconds_left: show ? s : 0};
 }
 function phoneFromPage(msg, sender, reply) {
   if (!phonePage(sender)) { reply(null); return; }     // any other page: exactly as today
   if (msg.type === 'phone-offered') {
     if (!port) { reply(null); return; }
     phoneOfferedWaiters.push((a) => reply(a ? Object.assign({desk}, a) : null));
-    port.postMessage({type: 'phone-offered'});
+    port.postMessage({type: 'phone-offered', wait: msg.wait === true});
+    return;
+  }
+  if (msg.type === 'phone-window' || msg.type === 'phone-result') {
+    if (!port) { reply(null); return; }
+    (msg.type === 'phone-window' ? phoneWindowWaiters : phoneResultWaiters).push(reply);
+    port.postMessage({type: msg.type});
     return;
   }
   if (msg.type === 'phone-typed') {
@@ -670,6 +724,7 @@ function phoneFromPage(msg, sender, reply) {
     port.postMessage({type: 'phone-typed', characters: msg.characters, browser: msg.browser});
     return;
   }
+  if (msg.type === 'phone-forget') { phoneForget(sender, reply); return; }
   if (msg.type === 'phone-end' && PHONE_ENDS.includes(msg.end)) {
     if (port) port.postMessage({type: 'phone-end', end: msg.end});
   } else if (msg.type === 'phone-qr' && typeof msg.on === 'boolean') {

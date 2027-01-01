@@ -59,8 +59,8 @@ EMAIL = re.compile(r'^[^\s@]{1,64}@[^\s@]{1,253}$')
 # stuck_restart_seconds (owner, 1 January 2027: "yes, restart it by itself and report why"): a kiosk that did not end
 # at the session's end even when killed is waited for this much longer, the screens covered; then a fault report and
 # the PC restarts. 60 to 3600 (our own numbers: at least a minute for a slow PC, at most an hour behind a grey screen).
-DEFAULTS = {'idle_minutes': 15, 'unlock_seconds': 120, 'phone_unlock': False, 'session_minutes': 60,
-            'save_seconds': 60, 'stuck_restart_seconds': 300}
+DEFAULTS = {'idle_minutes': 15, 'unlock_seconds': 120, 'session_minutes': 60, 'save_seconds': 60,
+            'stuck_restart_seconds': 300}
 LIMITS = {'idle_minutes': (1, 120), 'unlock_seconds': (30, 600), 'session_minutes': (5, 240),
           'save_seconds': (10, 300), 'stuck_restart_seconds': (60, 3600)}
 
@@ -80,9 +80,10 @@ TEXTS = {
 }
 # P422 (owner, 1 January 2027): unlocking with the two characters the company phone app shows, the same way as the
 # sign-in page (the consent extension's phone-signin.js). It replaces Decision 2's two digits (22 December 2026:
-# "build but dont apply until mobile app is ready"), which were never switched on and which nothing answered; the
-# switch stays lock.phone_unlock ("unlocking by it"), off. It shows only with the switch on AND the server's "offered"
-# answer saying unlock (the root helper keeps it). "Initiate login on your phone" is the owner's line; the rest are our
+# "build but dont apply until mobile app is ready"), which were never switched on and which nothing answered. Its
+# switch is phone_signin.unlock ("unlocking by it", off; the old lock.phone_unlock is retired, tcsettings.RETIRED): it
+# shows only while thinclient-profile-ctl's phone-offered says unlock, which holds that switch, phone_signin.sign_in and
+# the server's "offered" unlock. "Initiate login on your phone" is the owner's line; the rest are our
 # own short texts (owner, 1 January 2027: "skip checking texts with me. keep them short and relevant"), listed for the
 # owner's review. "Show QR" starts exactly today's unlock, the sign-in service's passkey page, for everybody (owner,
 # 1 January 2027: "normal qr continues to work until android app is launched / apple users will get eventually /
@@ -136,8 +137,6 @@ def settings(path=SETTINGS):
             value = data.get(key)
             if isinstance(value, int) and not isinstance(value, bool) and low <= value <= high:
                 out[key] = value
-        if isinstance(data.get('phone_unlock'), bool):
-            out['phone_unlock'] = data['phone_unlock']
     return out
 
 
@@ -427,19 +426,28 @@ def _nobody(origin, opener, timeout):
     return False
 
 
+END_TRIES = 2      # the end of the lock's login: tried once more when it did not take (contract side, 1 January 2027)
+
+
 def end_signin(origin, opener, jar, timeout=10):
     """P422 (contract side, 1 January 2027): the login a code unlock made is ended at once, with the sign-in service's
     own end of a session: its invalidation flow (END_EXECUTOR), asked in the same jar. authentik's logout stage ends
     the session of the request it runs in, so only this jar's login goes: never the Desk's sign-in behind the lock,
-    nor the phone's. The jar is emptied afterwards, whatever happened. True only when the service then says nobody is
-    signed in in the jar; True also for a jar the service never gave a cookie (there is nothing to end).
-    (Today's passkey unlock does not do this: it only deletes the lock browser's cookies, and its login stays at the
-    sign-in service until it lapses.)"""
+    nor the phone's. When the service does not then say that nobody is signed in in the jar (the invalidation call
+    failed, or "who am I" still answers), both are asked once more (END_TRIES). The jar is emptied afterwards, whatever
+    happened. True only when the service says nobody is signed in in the jar; True also for a jar the service never
+    gave a cookie (there is nothing to end). False does not keep the desk locked by itself: the person is proven, the
+    jar is emptied and the login lasts 60 seconds at most at the sign-in service (thinclient-lock then unlocks the same
+    person all the same, with a log line). (Today's passkey unlock does not do this: it only deletes the lock browser's
+    cookies, and its login stays at the sign-in service until it lapses.)"""
     try:
         if not any(True for _ in jar):
             return True
-        _flow_step(opener, origin + END_EXECUTOR, None, '', timeout)
-        return _nobody(origin, opener, timeout)
+        for _ in range(END_TRIES):
+            _flow_step(opener, origin + END_EXECUTOR, None, '', timeout)
+            if _nobody(origin, opener, timeout):
+                return True
+        return False
     finally:
         jar.clear()
 
@@ -450,7 +458,7 @@ def code_unlock(origin, characters, ask_note, opener=None, jar=None, timeout=10)
     an http.cookiejar.CookieJar in memory, made here for this one run and emptied at its end: no file, no log, no
     other process (no command line) ever holds F, N, the note or a cookie. (outcome, me, ended): outcome as
     computer_unlock's; me, the answer of "who am I" or None; ended, end_signin's answer. The caller unlocks only for
-    'signed_in', ended True and the same person."""
+    'signed_in' and the same person; ended False alone (the end failed twice) does not keep the desk locked."""
     jar = http.cookiejar.CookieJar() if jar is None else jar
     opener = opener or flow_opener(jar)
     outcome, me, ended = 'failed', None, False
