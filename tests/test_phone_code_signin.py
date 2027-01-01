@@ -70,6 +70,7 @@ class Site:
         self.now, self.user, self.device = START, None, 'phone'
         self.cache, self.tables, self.jobs, self.errors, self.alerts, self.ended = {}, {}, [], [], [], []
         self.service, self.struck, self.off, self.paused, self.outside = True, [], set(), set(), set()
+        self.logins, self.coming, self.over = set(), set(), []          # at the sign-in service: a code's login that stands; one on its way; those a strike ended
         self.values = {'computer_sign_in': 'yes', 'computer_unlock': 'yes'}
         self.number = 0
         frappe = self.frappe = Frappe('frappe')
@@ -180,8 +181,12 @@ class Site:
         self.m._key().public_key().verify(base64.b64decode(got['proof']), text)
         assert abs(int(got['issued']) - self.now) < 2
         if got['kind'] == 'strike':
-            self.struck.append(got['number_hash'])
-            return {'passing': True}
+            r = got['number_hash']
+            self.struck.append(r)
+            if r in self.logins:
+                self.logins.remove(r)
+                self.over.append(r)
+            return {'passing': r not in self.coming}
         return {'passing': self.service}
 
     # ---------- the phone and the PCs ----------
@@ -300,6 +305,9 @@ class TheWay(Case):
         exec(rule, space)
         said = space['note_of'](note)
         self.assertEqual((said['number_hash'], said['browser'], said['device'], said['purpose'], said['at']), (r, 'e' * 32, s.one.name, 'sign_in', s.now))
+        self.assertEqual((said['person'], said['uid']), (RAVI, ''), 'who started it here; the sign-in service compares that with the finger')
+        s._insert({'doctype': 'User Social Login', 'parent': 'Ravi@X', 'parenttype': 'User', 'provider': s.signin.PROVIDER, 'userid': 'u1'})
+        self.assertEqual(s.m._whose('Ravi@X'), {'person': RAVI, 'uid': 'u1'}, 'as `signin_service.account` finds the account')
         space['SITE'] = 'test.example.com'
         self.assertIsNone(space['note_of'](note), 'a copy of this site signs for itself only')
 
@@ -538,12 +546,27 @@ class Guards(Case):
         s.now += 551
         self.assertTrue(s.begin()[1]['ok'])
 
+    def test_a_lost_answer_to_start(self):
+        s = self.s
+        for _ in range(4):
+            s.begin()
+        r, first = s.begin(n='mine')
+        s.now += 3
+        self.assertEqual(s.begin(n='mine'), (r, {'ok': True, 'seconds_left': 27}), 'the same start, what is left, and it counts once')
+        self.assertEqual(len(s.rows()), 5)
+        s.hear(s.one, r)
+        s.now += 2
+        self.assertEqual(s.begin(n='mine')[1], {'ok': True, 'seconds_left': 13}, 'heard meanwhile')
+        self.assertEqual(s.begin(SITA, 'mine')[1]['code'], 'too_late', "another person's repeat is none")
+        s.phone(RAVI, 'refuse', r)
+        self.assertEqual(s.begin(n='mine')[1]['code'], 'too_late', 'over stays over')
+
     def test_a_number_once(self):
         def attack(s):
             s.begin(RAVI, 'same')
             s.now += 120
             return s.begin(SITA, 'same')[1]['ok']
-        self.guard('the number of an earlier start', attack, ('if _load(number_hash): ', 'if False: '))
+        self.guard('the number of an earlier start', attack, ('        if known:          # in use', '        if False:          # in use'))
 
     def test_bad_fields(self):
         s = self.s
@@ -564,7 +587,7 @@ class Stopping(Case):
             r, secret, characters = s.ready()
             s.phone(RAVI, 'refuse', r)
             return s.type(s.one, secret, characters)['ok']
-        self.guard('a note after the person stopped', attack, ("        _end(it, 'Stopped')\n    if given:", "        pass\n    if given:"))
+        self.guard('a note after the person stopped', attack, ("        _end(it, 'Stopped', strike=not given)\n", '        pass\n'))
         s = self.s
         r, secret, _ = s.ready()
         self.assertEqual(s.phone(RAVI, 'refuse', r), {'ok': True})
@@ -577,7 +600,7 @@ class Stopping(Case):
         r, secret, characters = s.ready()
         s.type(s.one, secret, characters)
         s.phone(RAVI, 'refuse', r)
-        self.assertEqual((s.struck, s.ended), ([r], [('here', RAVI), ('there', RAVI)]), 'at once, and the browser may have been quicker')
+        self.assertEqual((s.struck, s.ended, s.jobs), ([r], [('here', RAVI), ('there', RAVI)], []), 'at once, and the browser may have been quicker')
 
     def test_leaving_the_page_afterwards_signs_nobody_out(self):
         s = self.s
@@ -603,39 +626,80 @@ class Stopping(Case):
         self.assertEqual(s.phone(RAVI, 'sign_out', r), {'ok': True}, 'also hours later')
         self.assertIsNotNone(s.rows()[0]['signed_out_at'])
 
-    def test_sign_out_when_the_strike_gets_through_late(self):
+    def test_sign_out_at_the_same_instant_as_the_login(self):
+        """The proof is used and the login not there yet: the strike goes on until it found it, and ends that one only."""
+        s = self.s
+        r, secret, characters = s.ready()
+        s.type(s.one, secret, characters)
+        s.coming.add(r)
+        self.assertEqual(s.phone(RAVI, 'sign_out', r), {'ok': True})
+        self.assertEqual((s.over, s.ended, len(s.jobs)), ([], [('here', RAVI), ('there', RAVI)], 1))
+        s.work()
+        self.assertEqual((s.over, len(s.jobs)), ([], 1), 'queued again, behind the jobs of others')
+        s.coming.clear()
+        s.logins.update({r, 'a later one'})
+        s.work()
+        self.assertEqual((s.over, s.logins, s.jobs), ([r], {'a later one'}, []))
+        self.assertEqual(len(s.ended), 2, 'what the person opened since stays')
+
+    def test_sign_out_while_the_sign_in_service_is_away(self):
         s = self.s
         r, secret, characters = s.ready()
         s.type(s.one, secret, characters)
         s.service = None
         self.assertEqual(s.phone(RAVI, 'sign_out', r), {'ok': True})
-        self.assertEqual((s.struck, len(s.ended)), ([], 2))
-        answers = iter([None, None, True])
-        real = s.m._command
-
-        def slowly(kind, number=''):
-            s.service = next(answers)
-            return real(kind, number)
-        s.m._command = slowly
-        s.jobs = [job for job in s.jobs if job[0].endswith('end_again')]
-        self.assertEqual(len(s.jobs), 1)
+        for _ in range(30):
+            s.work()
+        self.assertEqual((s.struck, len(s.jobs)), ([], 1), 'not given up after thirty tries without an answer')
+        s.service = True
         s.work()
-        self.assertEqual((s.struck, len(s.ended)), ([r], 4), 'tried again until it was answered, then ended once more')
+        self.assertEqual((s.struck, s.jobs, s.errors), ([r], [], []))
 
-    def test_a_strike_gives_up_when_the_proof_is_too_old(self):
+    def test_a_strike_never_waits_in_the_queue(self):
         s = self.s
         s.service = None
+        before = s.now
         self.assertFalse(s.m.strike_out('a' * 64, s.now + 95))
-        self.assertEqual(s.struck, [])
+        self.assertLessEqual(s.now - before, 1, 'the jobs of others go on')
+        while s.jobs:
+            s.work()
+        self.assertLess(s.now - before, 120, 'and it ends')
+        self.assertEqual(len(s.errors), 1, 'never reached: written down, without whose')
+        s = Site(self)
+        s.coming.add('b' * 64)
+        s.m.strike_out('b' * 64, s.now + 95)
+        while s.jobs:
+            s.work()
+        self.assertEqual((len(s.struck), s.errors), (10, []), 'used, and no login came of it')
+
+    def test_not_signed_in_is_true(self):
+        """However a typed start ends without success, a login it did make ends, and no other."""
+        def how(end, left=0):
+            def attack(s):
+                r, secret, characters = s.ready()
+                s.type(s.one, secret, characters)
+                s.logins.update({r, 'by QR meanwhile'})          # the browser was in, whatever the PC says
+                if end:
+                    s.m.state(secret=secret, end=end)
+                s.now += left
+                s.m.sweep()
+                s.work()
+                self.assertIn('by QR meanwhile', s.logins)
+                return r in s.logins
+            return attack
+        for end in ('failed', 'other_way', 'unlocked'):
+            self.guard(end, how(end), ('    if strike and result not in GOOD:', '    if False:'))
+        self.guard('nobody asks for a minute', how(None, 90), ('        with _locked():\n            _live()\n', '        pass\n'))
 
     def test_a_pc_that_never_says_how_it_ended(self):
         s = self.s
         r, secret, characters = s.ready()
         s.type(s.one, secret, characters)
+        s.logins.add(r)
         s.now += 31
         self.assertEqual(s.phone(RAVI, 'get', r), {'ok': False, 'code': 'too_late'})
         s.work()
-        self.assertEqual((sorted(set(s.struck)), s.ended), ([r], [('here', RAVI), ('there', RAVI)]), '"Not signed in" on the phone is made true')
+        self.assertEqual((s.struck, s.over), ([r], [r]), '"Not signed in" on the phone is made true')
         self.assertEqual(s.rows()[0]['result'], 'Not finished')
 
 
@@ -673,6 +737,44 @@ class Question(Case):
                 s.work()
                 self.assertIn(r, s.struck)
         self.assertEqual(self.s.phone(RAVI, 'answer', 'a' * 64), {'ok': False, 'code': 'bad_request'}, 'a yes is said, never assumed')
+
+    def test_the_pc_gives_up_while_the_phone_is_asked(self):
+        def attack(s):
+            r, secret, _ = self.suspicious(s)
+            s.m.state(secret=secret, end='failed')
+            return s.phone(RAVI, 'answer', r, yes=True)['ok']
+        self.guard('a yes after the PC gave up', attack, ("        if it['state'] == 'confirm' and here and end:", '        if False:'))
+        s = self.s
+        r, secret, _ = self.suspicious(s)
+        self.assertEqual(s.m.state(secret=secret, end='signed_in'), {'ok': True, 'state': 'ended'}, 'it has no note, so it signed nobody in')
+        self.assertEqual(s.rows()[-1]['result'], 'Failed')
+        self.assertEqual(s.phone(RAVI, 'get', r), {'ok': False, 'code': 'too_late'})
+        s.work()
+        self.assertIn(r, s.struck)
+
+    def test_allowed_again_at_the_yes(self):
+        cut = ('        if not ready() or not _allowed(user):          # it may', '        if False:          # it may')
+        for group in ('off', 'paused', 'outside'):
+            def attack(s, group=group):
+                r, secret, _ = self.suspicious(s)
+                person = s.m._person
+                getattr(s, group).add(RAVI)
+                s.m._person = lambda: RAVI          # it changes right after the call's first look
+                try:
+                    s.phone(RAVI, 'answer', r, yes=True)
+                finally:
+                    s.m._person = person
+                return 'note' in s.m.state(secret=secret)
+            self.guard(f'{group} while the phone was asked', attack, cut)
+
+        def red(s):
+            r, secret, _ = self.suspicious(s)
+            s.service = False
+            s.m.standing()
+            s.phone(RAVI, 'answer', r, yes=True)
+            s.service = True
+            return 'note' in s.m.state(secret=secret)
+        self.guard('the check went red while the phone was asked', red, cut)
 
     def test_it_is_not_skipped(self):
         def attack(s):
@@ -786,8 +888,25 @@ class Unlocking(Case):
         s = self.s
         r, secret, characters = s.ready()
         s.type(s.one, secret, characters)
+        s.logins.add(r)
         s.m.state(secret=secret, end='unlocked')
         self.assertEqual(s.rows()[0]['result'], 'Failed')
+        s.work()
+        self.assertEqual(s.over, [r], 'and the login is ended')
+
+
+class RuleTexts(unittest.TestCase):
+    def test_every_rule_of_the_sign_in_service_compiles(self):
+        """Else the install fails there; and an error while it runs is a no that says nothing."""
+        space = {'__name__': 'phone_signin'}
+        exec(compile(TOOL, 'phone_signin.py', 'exec'), space)
+        tool = str(ROOT / 'integrations/authentik/signin-page/signin_page.py')
+        p = space['checked']({'signin_flow': 'today', 'expect_base_url': 'https://signin.example', 'site': 'x', 'public_key': 'A' * 43 + '=', 'caller_group': 'g', 'signin_page_tool': tool})
+        made = space['texts'](p, types.SimpleNamespace(pk='0' * 32))
+        self.assertEqual(len(made), 6)
+        for name, text in made.items():
+            compile('def rule():\n' + ''.join('    ' + line for line in text.splitlines(True)), name, 'exec')
+            self.assertIn('except Exception', text, name + ': what was typed never reaches an event')
 
 
 class NothingSecret(Case):
@@ -816,6 +935,34 @@ class NothingSecret(Case):
         self.assertEqual(len(s.errors), 1)
         self.assertNotIn(secret, str(s.errors))
         self.assertIn('typed: RuntimeError', str(s.errors))
+
+    def test_one_sender_cannot_close_the_way_for_a_gate(self):
+        s = self.s
+        limited = s.frappe.RateLimitExceededError
+        s.frappe.local.request_ip = '10.0.0.1'
+        r, _ = s.begin()
+        with self.assertRaises(limited):
+            for _ in range(601):
+                self.assertEqual(s.hear(s.two, r, signature='0' * 128)['code'], 'not_proven')
+        with self.assertRaises(limited):
+            s.m.state(secret='f' * 64)
+        self.assertTrue(s.hear(s.one, r)['show'], 'a proven PC behind the same gate')
+        with self.assertRaises(limited):
+            for _ in range(601):
+                s.hear(s.one, r)
+        self.assertTrue(s.hear(s.two, r)['show'], 'one PC that calls too often stops itself only')
+        s.now += 60
+        r, secret, characters = s.ready()
+        self.assertEqual(s.m.state(secret=secret)['state'], 'waiting')
+        self.assertEqual(s.errors, [])
+
+    def test_what_is_no_text_writes_no_error(self):
+        s = self.s
+        _, secret, _ = s.ready()
+        for end in (['failed'], {'a': 1}, 5):
+            self.assertEqual(s.m.state(secret=secret, end=end), {'ok': False, 'code': 'bad_request'})
+            self.assertEqual(s.m.state(secret=end), {'ok': False, 'code': 'bad_request'})
+        self.assertEqual(s.errors, [])
 
     def test_who_may_call_what(self):
         m = self.s.m

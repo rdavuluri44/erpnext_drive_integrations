@@ -17,6 +17,8 @@ discussion that led to a decision is not repeated here.
 - **The sign-in service stays the judge.** It lets a browser in only with the phone's fresh fingerprint, a number heard by Bluetooth, the business system's signed note for that one browser, and every guard of today's sign-in. Alternative: the
   business system signs people in by itself; then whoever gets into it could be anybody.
 - **It closes by itself** when a guard changed or the rules of the phones' keys (P173) are missing, and the switch can't be turned on then. Alternative: only a daily check; then it could stand open for a day.
+- **"Not signed in" on the phone is made true:** a start that ends without success after the typing also ends a sign-in that did happen, and only that one. Alternative: end all computer sign-ins of the person; then one by QR code meanwhile would go too.
+- **One try for each desk,** also where three desks are one PC. Alternative: one for the PC; then a neighbour's mistyping closes other people's fields, and the limit of three tries for each start is the same.
 - **A locked thin client has a flow of its own,** with a login of one minute that opens nothing. Alternative: the same flow; then the rule "one computer sign-in for each person" would end the session behind the lock.
 - **State:** server side built, off by default, not on the test site.
 - **Where:** guide `docs/guides/phone-code-signin.md`; SOP `docs/sop/phone-code-misuse.md`; `erpnext_drive_integrations/private_network/phone_signin.py`; `integrations/authentik/phone-signin/`. AI-assisted by Claude Code.

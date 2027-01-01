@@ -10,7 +10,11 @@
 | the application `phone-signin-commands` | the business system: strike a proof out, ask whether the guards stand |
 
 **The guards are today's.** All steps and rules of today's sign-in stand in these flows, with the same stages and policies. `apply` keeps one fingerprint of them. If a guard changes or a rule of the phones' keys is
-missing (`app-keys-handle`, `app-keys-signin`, `app-keys-suspended`, `app-keys-session`), this way closes at once, until `apply` ran again. Today's sign-in goes on.
+missing (`app-keys-handle`, `app-keys-signin`, `app-keys-suspended`, `app-keys-session`), this way closes at once, until `apply` ran again. It is also closed while the login claim doesn't name
+`computer-signin`. Today's sign-in goes on. Other findings of `check` don't close it by themselves.
+
+**The strike** ends the proof and the login that was made with it: the login keeps the proof's hash (`unformat_code`) among its details, so no other login of the person is touched. It answers no while a
+used proof's login can't be found yet, and is asked again.
 
 ## Profile
 

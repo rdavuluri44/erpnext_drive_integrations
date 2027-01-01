@@ -44,11 +44,14 @@ The person types the two characters at the one they mean and is signed in there.
 | Somebody who uses another person's code commits serious misconduct | owner, 1 January 2027 | a technical hurdle for everybody |
 | One computer sign-in for each person | unchanged | |
 | A computer may match only starts that it reported itself, desk by desk | ours | |
+| One try for each desk, not for each PC: the desks of one PC are different people's, and a neighbour's mistyping must not close their field. Three tries for each start is the limit however many desks or PCs there are, and the count over 30 days is for the whole PC | ours | |
+| Who started it and who gave the fingerprint are the same person. The signed note names the person, and the sign-in service compares | ours | |
+| "Not signed in" on the phone is true: however a start ends without success after the code was typed, a sign-in that did happen ends too. Only that one; a sign-in by QR code meanwhile stays | ours | |
 | The switch can't be turned on, and the way closes by itself, while the sign-in service doesn't confirm all guards of today's sign-in, the rules of the phones' keys (P173) by name among them | ours | |
 
 **What is actually exchanged.** The two characters only choose the computer. The app makes a secret number, proves the person to the sign-in service with the phone's key for the
 hash of that number, and sends the number by Bluetooth only. The business system knows the hash, never the number. The sign-in service lets a browser in only when four things meet:
-the fingerprint some seconds ago, the number heard near the phone, the business system's signed note for that one browser, and all guards of today's sign-in. None of the three sides can sign somebody in alone.
+the fingerprint some seconds ago, the number heard near the phone, the business system's signed note for that one browser and that one person, and all guards of today's sign-in. None of the three sides can sign somebody in alone.
 
 **What stays possible.** Somebody who reads the characters over the person's shoulder and types them first at another computer nearby is signed in as that person. The person sees the
 wrong computer's name and presses "Sign out". Every approval still needs their own fingerprint. The owner accepted this on 1 January 2027; the [SOP](../sop/phone-code-misuse.md) says what follows.
@@ -67,7 +70,7 @@ wrong computer's name and presses "Sign out". Every approval still needs their o
 
 | Call | Who | What |
 |---|---|---|
-| `start`, `get`, `answer`, `refuse`, `sign_out` | the person, on their own key phone | begin; what the phone shows now, once a second; the question's answer; stop; end the computer sign-in |
+| `start`, `get`, `answer`, `refuse`, `sign_out` | the person, on their own key phone | begin; what the phone shows now, once a second; the question's answer; stop; end the computer sign-in. The app sends the number by Bluetooth only after `start` said ok. `start` sent again with the same number by the same person gets the same answer with the seconds that are left, and counts once; after the code was typed or the start is over, `too_late` |
 | `offered` | anybody | whether the way is on, and the weakest Bluetooth signal |
 | `heard`, `typed` | an approved computer, signed with its own key | it heard a phone; the characters typed there |
 | `state` | whoever holds the secret of that field | how the start stands, and how it ended at the computer |
@@ -93,6 +96,11 @@ wrong computer's name and presses "Sign out". Every approval still needs their o
 
 Fixed: the 15 seconds, one try for each computer and start, three for each start, 30 days of counting. A computer that opened its field three times in 5 minutes with nothing typed stays quiet for a while; it counts that itself.
 
+**Calls in a minute, fixed** (then HTTP 429): 600 for each PC or desk and for each field, counted after its signature or secret was right; 600 wrong ones for each address, counted apart, so a stranger
+behind the same gate doesn't close the way for the PCs there; 30000 of any kind for each address, against a flood.
+
+**When the sign-in service doesn't answer** while a sign-in must end, a job asks again each second for 95 seconds. After that the error log says "a strike did not reach the sign-in service"; an administrator then ends that person's sessions.
+
 **Clearing the count:** an administrator who looked into it deletes the rows of that computer or person in "Computer Sign-in Wrong Code".
 
 ## Setup checklist
@@ -105,6 +113,9 @@ Fixed: the 15 seconds, one try for each computer and start, three for each start
 6. Turn `computer_unlock` on and try a locked thin client: the desk's work must still be there.
 7. Tell everybody the rule of the [SOP](../sop/phone-code-misuse.md).
 
-After every change of a flow, a policy or the sign-in service's version, run `check` again. Until it is empty this way is closed and the QR code is there.
+After every change of a flow, a policy or the sign-in service's version, run `check` again.
+
+**The way closes by itself** when a guard of today's sign-in or a rule of the phones' keys changed or is gone, or when the login claim doesn't name `computer-signin`. The QR code is there meanwhile.
+`check` finds more than that, for example a changed field or a changed stage of this way's own flows. Such a finding doesn't close the way: turn `computer_sign_in` off until `check` is empty again.
 
 Written with AI assistance (Claude Code).

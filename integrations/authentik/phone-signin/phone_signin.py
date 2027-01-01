@@ -23,6 +23,7 @@ fingerprint, and each use compares it with what stands there now. So a change of
 import json
 import os
 import re
+import textwrap
 from pathlib import Path
 
 HEAD = '# Made by integrations/authentik/phone-signin/phone_signin.py; do not edit here.\n'
@@ -85,7 +86,14 @@ def standing():
     from authentik.core.models import Application
     kept = (Application.objects.filter(slug=APP).values_list("meta_description", flat=True).first() or "").strip()
     now, missing = fingerprint()
-    return not missing and bool(kept) and kept == now
+    return not missing and bool(kept) and kept == now and claimed()
+
+
+def claimed():
+    """The business system hears of a sign-in through this way as it does of today's (login-claim/)."""
+    from authentik.core.models import PropertyMapping
+    text = PropertyMapping.objects.filter(name="unformat-login-claim").values_list("expression", flat=True).first()
+    return any(quote + FLOWS[2] + quote in (text or "") for quote in ("'", '"'))
 
 
 def staff(person):
@@ -127,7 +135,7 @@ def keep():
 
 ADMIT = CORE + '''
 plan = request.context["flow_plan"]
-given = plan.context.get("prompt_data") or {}
+given = plan.context.pop("prompt_data", None) or {}          # gone from the plan, on a yes and on a no: authentik writes the plan into the event of any rule that breaks later
 
 
 def note_of(text):
@@ -139,6 +147,18 @@ def note_of(text):
     Ed25519PublicKey.from_public_bytes(base64.b64decode(KEY)).verify(base64.b64decode(mark, validate=True), raw)
     said = json.loads(raw)
     return said if said["kind"] == "unformat-computer-signin-1" and said["site"] == SITE else None
+
+
+def theirs(person, said):
+    """The one who started it at the business system gave the fingerprint: its own rule for whose account this is (signin_service.account)."""
+    from authentik.core.models import User
+    name, uid = said["person"], said["uid"]
+    if not isinstance(name, str) or not name:
+        return False
+    if person.username.strip().lower() == name:
+        return True
+    return (bool(uid) and person.uid == uid and (person.email or "").strip().lower() == name
+            and not User.objects.filter(username__iexact=name).exists())
 
 
 def admit():
@@ -159,19 +179,44 @@ def admit():
         return False
     if not standing():                                                               # the guards are still today's
         return False
-    if not cache.add(slot("used-" + said["number_hash"]), True, 10 * KEPT):          # once, and not struck out
-        return False
     device = WebAuthnDevice.objects.filter(pk=proof["device"], user_id=proof["person"], confirmed=True).select_related("user").first()
     if device is None or not staff(device.user):                                     # both still there
+        return False
+    if not theirs(device.user, said):
+        return False
+    if not cache.add(slot("used-" + said["number_hash"]), proof["person"], 10 * KEPT):          # once, and not struck out
         return False
     device.sign_count = proof["count"]                                               # of that signature, not of a later one
     plan.context["pending_user"] = device.user
     plan.context["auth_method"] = proof["method"]
-    plan.context["auth_method_args"] = {**proof["args"], "mfa_devices": [device]}
+    plan.context["auth_method_args"] = {**proof["args"], "mfa_devices": [device], "unformat_code": said["number_hash"]}      # so a strike finds this very login
     return True
 '''
 
 COMMAND = CORE + '''
+def strike(r):
+    """True: no browser gets in with this proof any more, and the login it made, if any, has ended. False: it was used, and no login of it is
+    there (yet): ask again."""
+    from authentik.core.models import AuthenticatedSession
+    from authentik.events.signals import get_login_event
+    from authentik.providers.oauth2.models import DeviceToken, RefreshToken
+    mine = slot("used-" + r)
+    first = cache.add(mine, "struck", 10 * KEPT)          # before the proof goes: whoever reads it now still has to take this place
+    cache.delete(slot(r))
+    person = None if first else cache.get(mine)
+    if first or person == "struck":
+        return True
+    for row in AuthenticatedSession.objects.filter(user_id=person).select_related("session"):
+        context = getattr(get_login_event(row), "context", None) or {}
+        if (context.get("auth_method_args") or {}).get("unformat_code") == r:
+            RefreshToken.objects.filter(session=row).delete()          # authentik would keep these two
+            DeviceToken.objects.filter(session=row).delete()
+            row.delete()          # authentik's own logout: the apps hear of it
+            cache.set(mine, "struck", 10 * KEPT)
+            return True
+    return False
+
+
 def command():
     """The business system's call, in the form of integrations/authentik/full-rights. Anything else that evaluates this application is refused."""
     import base64
@@ -192,9 +237,7 @@ def command():
     if abs(time.time() - int(issued)) > 120:
         return False
     if kind == "strike" and re.fullmatch("[0-9a-f]{64}", r):
-        cache.set(slot("used-" + r), True, 10 * KEPT)          # first: whoever reads the proof now still has to take this place
-        cache.delete(slot(r))
-        return True
+        return strike(r)
     return kind == "standing" and standing()
 '''
 
@@ -265,7 +308,7 @@ def texts(p, old):
     room = space['ROOM'].replace('target__slug="OLD-FLOW"', f'target__pk="{old.pk}"')
     return {**{f"{p['name']}-{fn}": head + text + QUIET % fn for fn, text in (('asked', ASKED), ('keep', KEEP), ('command', COMMAND))},
             **{f"{p['name']}-{name}": head + f'PURPOSE = "{purpose}"\n' + ADMIT + QUIET % 'admit' for name, purpose in (('admit', 'sign_in'), ('admit-unlock', 'unlock'))},
-            f"{p['name']}-room": HEAD + room}
+            f"{p['name']}-room": HEAD + 'def room():\n' + textwrap.indent(room, '    ') + (QUIET % 'room').replace('return False', 'return True')}        # its yes refuses
 
 
 def _fields(p):

@@ -18,7 +18,9 @@ import urllib.error  # noqa: E402
 import urllib.request  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
 
+from authentik.core.models import PropertyMapping  # noqa: E402
 from authentik.policies.engine import PolicyEngine  # noqa: E402
+from authentik.stages.user_logout.models import UserLogoutStage  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: E402
 from django.core.cache import cache  # noqa: E402
 from django.db import connection  # noqa: E402
@@ -119,8 +121,11 @@ def signed(*parts):
     return base64.b64encode(SIGNER.sign(json.dumps(list(parts), separators=(',', ':')).encode())).decode()
 
 
+STARTED = {}            # {R: who started it at the business system}
+
+
 def note(r, f, purpose='sign_in', at=0, signer=SIGNER, **other):
-    raw = json.dumps({'kind': 'unformat-computer-signin-1', 'purpose': purpose, 'site': SITE, 'number_hash': r, 'browser': f, 'device': 'pc-2', 'at': time.time() + at, **other}).encode()
+    raw = json.dumps({'person': STARTED.get(r, ''), 'uid': '', 'kind': 'unformat-computer-signin-1', 'purpose': purpose, 'site': SITE, 'number_hash': r, 'browser': f, 'device': 'pc-2', 'at': time.time() + at, **other}).encode()
     return base64.b64encode(raw).decode() + '.' + base64.b64encode(signer.sign(raw)).decode()
 
 
@@ -150,6 +155,7 @@ def finger(name, key, n=None):
     n = n or os.urandom(8).hex()
     numbers.append(n)
     r, phone, asked = hashlib.sha256(bytes.fromhex(n)).hexdigest(), Browser(OUTSIDE, PHONE), False
+    STARTED.setdefault(r, name.lower())
     phone.step('computer-proof')
     said = phone.step('computer-proof', {'component': 'ak-stage-prompt', 'number_hash': r})
     if said.get('component') == 'ak-stage-identification':
@@ -284,12 +290,15 @@ def guards():
         ExpressionPolicy.objects.filter(pk=policy.pk).update(expression=policy.expression)
         check(got is not None, f'and without it, it would get through: {name}')
 
-    def without(binding, name, way):
-        """A rule of today's: taken out everywhere, and the fingerprint made anew, as an operator would."""
+    def without(binding, name, way, *more):
+        """A rule of today's: taken out everywhere, and the fingerprint made anew, as an operator would. `more`: the others that refuse the same."""
         check(way() is None, f'refused: {name}')
-        rules = PolicyBinding.objects.filter(policy__name=binding, enabled=True)
-        pks = list(rules.values_list('pk', flat=True))
-        PolicyBinding.objects.filter(pk__in=pks).update(enabled=False)
+        policies = list(ExpressionPolicy.objects.filter(name__in=[binding, *more]))
+        for policy in policies:
+            place = PolicyBinding.objects.filter(policy=policy, enabled=True).first()
+            refuses = DenyStage.objects.filter(pk=FlowStageBinding.objects.get(policybindingmodel_ptr=place.target_id).stage_id).exists()
+            # Made harmless, not switched off: a step that refuses and has no rule left refuses everybody.
+            ExpressionPolicy.objects.filter(pk=policy.pk).update(expression=f'return {not refuses or place.negate}')
         check(go(ben, bens) is None, f'a rule of today\'s is gone ({binding}): the whole way closes by itself')
         kept = {q.pk: q.expression for q in ExpressionPolicy.objects.filter(name__startswith='phone-signin-')}
         for pk, text in kept.items():
@@ -297,7 +306,8 @@ def guards():
         check(way() is not None, f'and without that rule it would get through: {name}')
         for pk, text in kept.items():
             ExpressionPolicy.objects.filter(pk=pk).update(expression=text)
-        PolicyBinding.objects.filter(pk__in=pks).update(enabled=True)
+        for policy in policies:
+            ExpressionPolicy.objects.filter(pk=policy.pk).update(expression=policy.expression)
         check(go(ben, bens) == ben.username, 'and all is as before')
 
     def has(user, **attributes):
@@ -312,7 +322,10 @@ def guards():
         user.attributes = {k: v for k, v in user.attributes.items() if k != name}
         user.save(update_fields=['attributes'])
 
-    attack('an ordinary passkey of the same person', lambda: go(ann, ordinary), ('str(devices[0].aaguid) != APP_KEY or args.get("unformat_device") != "qr" or', ''), 'keep')
+    if REAL_KEYS:       # two guards refuse it: theirs comes first, ours is tried with the stand-ins
+        check(go(ann, ordinary) is None and (told()[1] or {}).get('gate') == 'signin', f'refused by the rules of the phones\' keys: an ordinary passkey of the same person {told()[1]}')
+    else:
+        attack('an ordinary passkey of the same person', lambda: go(ann, ordinary), ('str(devices[0].aaguid) != APP_KEY or args.get("unformat_device") != "qr" or', ''), 'keep')
     odd = AppKey(ann, step=1)
     odd.count = 0
     attack('an odd counter: the app signing itself in', lambda: (setattr(odd, 'count', odd.count + odd.count % 2), go(ann, odd))[1],
@@ -345,6 +358,25 @@ def guards():
            ('    Ed25519PublicKey.from_public_bytes(base64.b64decode(KEY)).verify(base64.b64decode(mark, validate=True), raw)\n', ''))
     attack('a note for unlocking', lambda: at_pc(lambda r, f: note(r, f, 'unlock')), 'said["purpose"] != PURPOSE')
     check(at_pc(lambda r, f: 'x') is None, 'refused: no note')
+    attack('another person started it at the business system', lambda: at_pc(lambda r, f: note(r, f, person=ben.username)), 'not theirs(device.user, said)')
+    ann.refresh_from_db()
+    check(at_pc(lambda r, f: note(r, f, person=ben.username, uid=ann.uid)) is None, 'refused: the same with her account\'s number')
+
+    other = person('name-of-its-own@staff.example', staff)
+    others = AppKey(other)
+    User.objects.filter(pk=other.pk).update(email='Other@staff.example')
+    other.refresh_from_db()
+
+    def by_number(uid):
+        n, r, _, _ = finger(other.username, others)
+        pc = Browser()
+        typed(pc, n, r, lambda r, f: note(r, f, person='other@staff.example', uid=uid))
+        return pc.who()
+    check(by_number(other.uid) == other.username, 'an account under another name: known by its number and its address')
+    check(by_number(ann.uid) is None and by_number('') is None, 'refused: another number, or none')
+    holder = person('other@staff.example', staff)
+    check(by_number(other.uid) is None, 'refused: the address is another account\'s name')
+    holder.delete()
 
     def age(r):
         cache.set('unformat-phone-signin-' + r, {**cache.get('unformat-phone-signin-' + r), 'until': time.time() - 1}, 60)
@@ -370,7 +402,7 @@ def guards():
         check(one.who() == ann.username, 'the first computer is in')
         typed(two, n, r)
         return two.who()
-    once = 'not cache.add(slot("used-" + said["number_hash"]), True, 10 * KEPT)'
+    once = 'not cache.add(slot("used-" + said["number_hash"]), proof["person"], 10 * KEPT)'
     attack('the same proof on a second computer', twice, once)
 
     def at_once(many=4):
@@ -418,7 +450,7 @@ def guards():
             return go(gone, its, has(gone, **{SUSPENDED: {'at': 'now', 'reason': 'test'}}))
         finally:
             lacks(gone, SUSPENDED)
-    without('app-keys-suspended', 'suspended in between', suspended_between)
+    without('app-keys-suspended', 'suspended in between', suspended_between, *(['app-keys-session'] if REAL_KEYS else []))
 
     stranger = person('stranger@staff.example')
     theirs = AppKey(stranger)
@@ -492,15 +524,16 @@ def guards():
     mine = [row for row in AuthenticatedSession.objects.filter(user=ann).select_related('session') if row.pk != behind.pk and (row.session.expires - timezone.now()).total_seconds() < 61]
     check(len(mine) == 1, 'that login lasts a minute at most')
     check(AuthenticatedSession.objects.filter(pk=behind.pk).exists() and desk.who() == ann.username, 'the session behind the lock goes on')
-    invalidate = Flow.objects.filter(designation='invalidation').order_by('slug').values_list('slug', flat=True)
+    if not Flow.objects.filter(slug='default-invalidation-flow').exists():          # authentik's own, which this throwaway one has not made yet
+        ends = Flow.objects.create(slug='default-invalidation-flow', name='x', title='x', designation='invalidation')
+        FlowStageBinding.objects.create(target=ends, stage=UserLogoutStage.objects.create(name='guards-logout'), order=0)
     ask(f'/api/v3/flows/executor/default-invalidation-flow/')
-    check(not AuthenticatedSession.objects.filter(pk=mine[0].pk).exists() and desk.who() == ann.username, f'ended at once by default-invalidation-flow, and the desk still goes on {list(invalidate)}')
+    check(not AuthenticatedSession.objects.filter(pk=mine[0].pk).exists() and desk.who() == ann.username, 'ended at once by default-invalidation-flow, and the desk still goes on')
     _, who, _, _ = unlock('sign_in')
     check(who in (401, 403), 'a note for a sign-in unlocks nothing')
     _, who, _, _ = unlock('unlock', 'computer-signin')
     check(who in (401, 403), 'and a note for an unlock signs nobody in')
-    if REAL_KEYS:
-        check(go(ann, key) == ann.username and desk.who() is None, 'while a second computer sign-in does end the first')
+    check(go(ann, key) == ann.username and desk.who() == ann.username, 'a login alone ends no other one; the rules of the phones\' keys do that when it opens an application')
 
     # ---------- the strike ----------
     def struck(r):
@@ -517,6 +550,24 @@ def guards():
     early = hashlib.sha256(bytes.fromhex(n)).hexdigest()
     struck(early)
     check(finger(ann.username, key, n)[2].get('component') == 'ak-stage-access-denied', 'refused: struck out before the finger was given')
+
+    # ---------- a strike after the login: that login ends, and no other ----------
+    by_code, by_qr = Browser(), None
+    n, r, _, _ = finger(ann.username, key)
+    typed(by_code, n, r)
+    tab = Tab().open().on(None, qr)
+    by_qr = tab.who()
+    check(by_code.who() == ann.username and by_qr == ann.username, 'in by code, and by QR in another browser')
+    check(command(erp, 'strike', r) and by_code.who() is None and tab.who() == ann.username, 'the strike ends the login this code made, and leaves the other')
+    check(command(erp, 'strike', r), 'asked again: done')
+    n, r, _, _ = finger(ann.username, key)
+    late = Browser()
+    typed(late, n, r)
+    kept = ExpressionPolicy.objects.get(name='phone-signin-command')
+    ExpressionPolicy.objects.filter(pk=kept.pk).update(expression=kept.expression.replace('.get("unformat_code") == r', '.get("unformat_code") == "not there yet"'))
+    check(not command(erp, 'strike', r) and late.who() == ann.username, 'used, and its login not found yet: no yes, so it is asked again')
+    ExpressionPolicy.objects.filter(pk=kept.pk).update(expression=kept.expression)
+    check(command(erp, 'strike', r) and late.who() is None, 'and then it ends')
 
     def not_struck(*args, **more):
         return go(ann, key, lambda r: check(not command(*args, r=r, **more), 'this call is not heard')) == ann.username
@@ -536,6 +587,43 @@ def guards():
     print('the open page goes on after it:', {k: answer.get(k) for k in ('component', 'response_errors')}, '| signed in:', tab.who(), flush=True)
     check(Tab().open().on(None, qr).who() == ann.username, 'opened anew it works')
 
+    # ---------- the login claim is part of it ----------
+    claim = PropertyMapping.objects.get(name='unformat-login-claim').scopemapping
+    type(claim).objects.filter(pk=claim.pk).update(expression=claim.expression.replace("computer-signin", "x"))
+    check(go(ann, key) is None and not command(erp, 'standing'), 'the login claim does not name our flow: closed')
+    type(claim).objects.filter(pk=claim.pk).update(expression=claim.expression)
+    check(go(ann, key) == ann.username, 'and open with it')
+
+    # ---------- a guard after ours that breaks: what was typed is in no event ----------
+    broken = rule('breaks-later', 'raise ValueError("made up")', FlowStageBinding.objects.get(target=old, stage__name='page-block'), False, False)
+    module['apply'](page, places / 'page.json')
+    phone['apply'](profile, places / 'phone.json')
+
+    def written():
+        Event.objects.filter(action='policy_exception').delete()
+        n, r, _, _ = finger(ben.username, bens)
+        typed(Browser(), n, r)
+        found = json.dumps([e.context for e in Event.objects.filter(action='policy_exception')], default=str)
+        Event.objects.filter(action='policy_exception').delete()
+        return n, 'made up' in found, n in found or 'unformat-computer-signin' in found
+    _, broke, holds = written()
+    check(broke and not holds, 'a rule after ours breaks, authentik writes it down, and the number and the note are not in it')
+    ours = ExpressionPolicy.objects.get(name='phone-signin-admit')
+    check('plan.context.pop("prompt_data", None)' in ours.expression, 'the line stands in the rule')
+    ExpressionPolicy.objects.filter(pk=ours.pk).update(expression=ours.expression.replace('plan.context.pop("prompt_data", None)', 'plan.context.get("prompt_data")'))
+    n, broke, holds = written()
+    check(broke and holds, 'and without that line the number would be')
+    numbers.remove(n)            # that one stands in the log on purpose
+    ExpressionPolicy.objects.filter(pk=ours.pk).update(expression=ours.expression)
+    broken.delete()
+    module['apply'](page, places / 'page.json')
+    phone['apply'](profile, places / 'phone.json')
+    room = ExpressionPolicy.objects.get(name='phone-signin-room')
+    ExpressionPolicy.objects.filter(pk=room.pk).update(expression=room.expression.replace('def room():\n', 'def room():\n    raise ValueError("made up")\n'))
+    check(go(ann, key) is None and not Event.objects.filter(action='policy_exception').exists(), 'our last rule breaks: refused, and nothing is written')
+    ExpressionPolicy.objects.filter(pk=room.pk).update(expression=room.expression)
+    check(go(ann, key) == ann.username, 'and whole again it works')
+
     # ---------- a change of today's sign-in closes the way, and apply opens it again ----------
     extra = rule('new-rule', 'return False', FlowStageBinding.objects.get(target=old, stage__name='page-block'), False, False)
     check(go(ann, key) is None and not command(erp, 'standing') and phone['check'](profile) != [], 'a new rule on today\'s sign-in: closed, and the check says so')
@@ -549,8 +637,8 @@ def guards():
     phone['apply'](profile, places / 'phone.json')
 
     # ---------- the rules of the phones' keys rolled back and applied again: theirs never waits for ours, and ours stays closed ----------
-    row = FlowStageBinding.objects.filter(target__slug='computer-signin', policybinding__policy__name='phone-signin-admit').select_related('stage').first()
-    guard = PolicyBinding.objects.get(target=row, policy__name='phone-signin-admit')
+    row = FlowStageBinding.objects.filter(target__slug='computer-signin', policies__name='phone-signin-admit').select_related('stage').first()
+    guard = PolicyBinding.objects.get(target=row.pbm_uuid, policy__name='phone-signin-admit')
     check((guard.enabled, guard.negate, guard.failure_result, row.policy_engine_mode, row.re_evaluate_policies) == (True, True, True, 'all', True)
           and DenyStage.objects.filter(pk=row.stage_id).exists(), 'our own guard has the shape app-keys/ looks for')
     ExpressionPolicy.objects.filter(name__startswith='app-keys-').delete()
