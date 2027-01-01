@@ -57,7 +57,7 @@ def act(v, step):
     box = v.frame.locator('#ws-canvas-outer').bounding_box()
     person = {}
     if not came:                                                           # what a person can do: a cell that is on the screen, by mouse; then the lost cell, looked for again
-        person['a visible cell clicked and typed'] = press(v, (box['x'] + box['width'] * .7, box['y'] + box['height'] * .5), 'qB9001z')
+        person['a visible cell clicked and typed'] = press(v, (box['x'] + box['width'] * .4, box['y'] + box['height'] * .5), 'qB9001z')
         v.picture(f'r{shot[0]}-person')
         v.go(step[3])
         v.page.wait_for_timeout(1500)

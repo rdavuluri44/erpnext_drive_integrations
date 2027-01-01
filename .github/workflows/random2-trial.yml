@@ -1,4 +1,4 @@
-# Run only, not for joining (P61): round 792/3 of run 53095037434 again, with that run's own built files and on the untouched image.
+# Run only, not for joining (P61): round 792/3 with the second packed files (as on 0e1f64f57), the same move of rows in a short case, and a table total after an undo.
 name: Random2 trial
 on:
   push:
@@ -9,35 +9,41 @@ permissions:
 jobs:
   again:
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        way: [ours, image]
-        part: [1, 2]
+        part: [round-ours, moved-ours, moved-image, total-ours, total-image]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - if: matrix.way == 'ours'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh run download 53095037434 -R "$GITHUB_REPOSITORY" -n cell-built -D "$RUNNER_TEMP/kit"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 0e1f64f57b364d2ec09dcb51682ab5a29c73dad5
+          path: second
       - run: |
           python3 -m venv "$RUNNER_TEMP/page"
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
       - env:
-          WAY: ${{ matrix.way }}
+          PART: ${{ matrix.part }}
         run: |
-          PY="$RUNNER_TEMP/page/bin/python -u"
-          $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kit" start "$WAY"
-          $PY integrations/onlyoffice/random2_trial.py "$WAY" 50
+          IN=integrations/onlyoffice; PY="$RUNNER_TEMP/page/bin/python -u"; WAY="${PART#*-}"; cp -r "second/$IN/editor" "$RUNNER_TEMP/kit"; cat "$RUNNER_TEMP/kit/build.json"
+          if [ "$WAY" = image ]; then $PY $IN/faults.py start image-bare; else $PY second/$IN/faults.py --kit "$RUNNER_TEMP/kit" start ours; fi
+          case "$PART" in
+            round-ours) $PY $IN/random2_trial.py ours 15 ;;
+            moved-ours) $PY $IN/moved_trial.py moved 5 ;;
+            moved-image) GROUND=untouched $PY $IN/moved_trial.py moved 5 ;;
+            total-ours) $PY $IN/moved_trial.py total ;;
+            total-image) GROUND=untouched $PY $IN/moved_trial.py total ;;
+          esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
-          name: random2-${{ matrix.way }}-${{ matrix.part }}
+          name: random2-${{ matrix.part }}
           path: out
           if-no-files-found: ignore
           retention-days: 5
