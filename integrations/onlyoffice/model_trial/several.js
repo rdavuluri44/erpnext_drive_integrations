@@ -32,9 +32,10 @@ const lines = (w, isRow, o) => {
 	});
 	w.items = w.items.filter(x => x.boxes.length || isRef(x));             // a formula or a name stays, as #REF!
 };
-// what a formula or a name still looks at when cells are pasted over a whole side of its area, or over all of it (Excel LTSC 2021 and ONLYOFFICE alike, 1 January 2027)
+// what a formula or a name still looks at when cells are pasted over a whole side of its area, or over all of it (Excel LTSC 2021 and ONLYOFFICE alike, 1 January 2027).
+// The side goes only when the cells reach beyond it; where they end with it the editor leaves the area whole (parserFormula.shiftCells, untouched). Excel was not asked about that
 const left = (b, t) => [0, 1].reduce((b, i) => !b || t[1 - i] > b[1 - i] || t[3 - i] < b[3 - i] || t[i] > b[i + 2] || t[i + 2] < b[i] ? b : t[i] <= b[i] && t[i + 2] >= b[i + 2] ? null :
-	t[i] <= b[i] ? b.map((x, k) => k === i ? t[i + 2] + 1 : x) : t[i + 2] >= b[i + 2] ? b.map((x, k) => k === i + 2 ? t[i] - 1 : x) : b, b);
+	t[i] < b[i] ? b.map((x, k) => k === i ? t[i + 2] + 1 : x) : t[i + 2] > b[i + 2] ? b.map((x, k) => k === i + 2 ? t[i] - 1 : x) : b, b);
 const without = (b, t) => t[0] > b[2] || t[2] < b[0] || t[1] > b[3] || t[3] < b[1] ? [b] : [[b[0], b[1], t[0] - 1, b[3]], [t[2] + 1, b[1], b[2], b[3]],
 	[Math.max(b[0], t[0]), b[1], Math.min(b[2], t[2]), t[1] - 1], [Math.max(b[0], t[0]), t[3] + 1, Math.min(b[2], t[2]), b[3]]].filter(x => x[0] <= x[2] && x[1] <= x[3]);
 // false: there is no right answer for it by names (a row that it needs is not there)
@@ -358,11 +359,13 @@ for (const [title, items, plan, undos] of [
 	['cut, and pasted over a whole rule', [rule(2, 5), {id: 'y', kind: 'rule', boxes: [[29, 2, 30, 2]]}], [I(cut(rule(2, 5), 0))], 1],
 	['cut, and pasted over a note, a link and merged cells', [rule(2, 5), {id: 'y', kind: 'note', boxes: [[29, 2, 29, 2]]}, {id: 'z', kind: 'link', boxes: [[28, 2, 29, 2]]}, {id: 'q', kind: 'merged', boxes: [[30, 2, 31, 2]]}], [I(cut(rule(2, 5), 0))], 1],
 	['cut, and pasted over a part of a link', [rule(2, 5), {id: 'z', kind: 'link', boxes: [[28, 1, 29, 2]]}], [I(cut(rule(2, 5), 0))], 1],
+	['cut, and pasted over one side of what a sum and a name look at, and beyond it', [rule(2, 5), {id: 'Side', kind: 'name', boxes: [[29, 1, 30, 2]]}, {id: 's9', kind: 'sum', host: 0, cell: ['r38', 'c20'], boxes: [[30, 1, 33, 2]]}], [I({...cut(rule(2, 5), 0), box: [1, 2, 4, 3]})], 1],
+	['the same, and not beyond it', [rule(2, 5), {id: 'Side', kind: 'name', boxes: [[29, 1, 30, 2]]}, {id: 's9', kind: 'sum', host: 0, cell: ['r38', 'c20'], boxes: [[28, 1, 31, 2]]}], [I(cut(rule(2, 5), 0))], 1],
 	['a colleague puts a row in above a note, deletes its row and takes that back', [link(2, 10)], [you(rows(2, 1, true)), you(rows(5)), {isBack: true}, I(rows(7))], 1],
 	['a colleague puts a row in inside, then both of mine back', [merged(2, 10), link(2, 10), rule(2, 10)], [I(rows(10)), you(rows(5, 1, true)), I(rows(9))], 2],
 ]) for (const more of [[], [{id: 'n1', kind: 'note', boxes: [[4, 2, 4, 2]]}, {id: 'n2', kind: 'note', boxes: [[9, 2, 9, 2]]}, {id: 'n3', kind: 'note', boxes: [[11, 2, 11, 2]]},
 	{id: 'Mine', kind: 'name', boxes: [[1, 2, 9, 2]]}, {id: 's1', kind: 'sum', host: 0, cell: ['r38', 'c20'], boxes: [[1, 2, 9, 2]]}, {id: 's2', kind: 'sum', host: 1, cell: ['r38', 'c20'], boxes: [[2, 2, 3, 2]]}]])
-	round(title + (more.length ? ', with notes, sums and a name' : ''), [[...items, ...more.filter(x => x.id !== 's2' || !title.startsWith('the cells of a rule'))], []], plan, undos, true);      // s2 stands where they are cut to
+	round(title + (more.length ? ', with notes, sums and a name' : ''), [[...items, ...more.filter(x => (x.id !== 's2' || !title.startsWith('the cells of a rule')) && !items.some(y => x.cell && y.cell && x.host === y.host))], []], plan, undos, true);      // s2 stands where they are cut to
 
 for (const one of String(seed).split(',')) for (let k = 0; k < +rounds; k++) {
 	if (!k) q = +one * 104729 + 1;
