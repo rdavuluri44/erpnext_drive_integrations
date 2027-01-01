@@ -88,7 +88,7 @@ Refusals, always `{"ok": false, "code": "..."}`:
 |:--|:--|:--|:--|
 | `bad_request` | 400 | a field is missing, unknown or has a wrong form; not exactly one proof | gives up, writes the code in its log |
 | `too_big` | 413 | over a limit | gives up (a picture: sends the rest without it) |
-| `not_known` | 403 | the proof does not hold or ran out | keeps it until the same person is signed in again; with a `token`: gives up |
+| `not_known` | 403 | the proof does not hold or ran out | keeps it until the same person is signed in again ("Whose report it is", section 3); with a `token`: gives up |
 | `id_taken` | 409 | this `id` came from somebody else | gives up |
 | `off` | 404 | switched off | keeps it, asks `offer` again later |
 | `too_many` | 429 | a limit of section 4; `wait_s` says how long | keeps it, waits that long |
@@ -126,6 +126,10 @@ After `open` said `ok`. One call for each part: `{"id", "part": "picture" | "log
 - Accepted until 24 hours after `open`. A part that fails does not undo the case.
 - **On the server:** encrypted in a private folder, never in the public files. Administrators read both on their page; nobody else, and no other call gives them out.
 - **Kept:** picture and log 14 days, the case 1 year (both are settings). **On the client:** unsent reports 7 days, 5 at most, readable only by the client's own service; a sent one is deleted at once. What can't survive a restart of a thin client is lost with it, and that is not reported as sent.
+- **Whose report it is.** A kept report belongs to the person who pressed and is sent only in a session of the same person, never in another's.
+  - Beside it stands `HMAC-SHA256(key, sign-in name in lower case)`, never the name and never a plain hash, because a plain hash of a name can be guessed.
+  - `key`: 32 random bytes that the client makes itself on that PC, in a file of its own that only the client's own service reads. It never leaves the PC and is in no report and no log.
+  - After `not_known`, and at each sign-in, the client compares and sends only what belongs to the person signed in. If the key is lost, the kept reports are deleted: nobody can tell whose they are.
 - Before a sign-out with something unsent the person reads "1 report not sent yet."
 
 ## 4. The same report twice, and limits
@@ -159,7 +163,7 @@ One file, `erpnext_drive_integrations/error_reports/grey.json`, holds the rule a
 | A page | `grey.json` names every page of ours as open or private. Private, or without an entry (a new one, ERPNext's own forms): all grey, then the buttons and the error sentence are drawn again as text (section 6) |
 | A page that is named there | the full picture, without the places the Desk gives as boxes (a name or an amount in the error sentence) |
 
-`grey.py`: `sentence(text, private)` (a list, or None for no list), `log(text, names)`, `private_page(code)`, `label(text)`.
+`grey.py`: `sentence(text, private, names)` (`private`: a list, or None for no list; `names`: what the caller knows, in the sentence or not), `log(text, names)`, `private_page(code)`, `label(text)`.
 
 **Names in the log.** Three steps, because a program can't tell a name from any other word:
 1. Our own programs write no name there: codes and numbers only.
@@ -173,6 +177,13 @@ One file, `erpnext_drive_integrations/error_reports/grey.json`, holds the rule a
 The Desk runs in the thin client's browser and knows which page is in front; the thin client takes the picture, covers it, keeps it and sends it. Messages go as in section 17 of the Desk client contract (the Desk's own window, its own address and top frame only).
 
 **Who can do it:** a thin client that has `report` in the `can` list of its `tc-info`. Without that word the Desk sends the case itself, without a picture or a log.
+
+**Who covers the sentence.** `message` is covered three times, so that a mistake in one place isn't enough:
+1. The Desk runs `sentence(text, private)` with the private words it knows, **before** it hands `message` over.
+2. The client runs `sentence(message, [], names)` with the names it knows: at least the person signed in (sign-in name and full name), and the message's `names`. Only this result is drawn, kept and sent.
+3. The server runs it again with the person's own names.
+
+Running it again changes nothing that is covered already; a test shows it for every example.
 
 | From | Message | Meaning |
 |:--|:--|:--|

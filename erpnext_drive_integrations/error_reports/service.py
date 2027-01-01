@@ -51,6 +51,10 @@ def _hash(person):
     return hashlib.sha256(person.lower().encode('utf-8')).hexdigest()[:32]
 
 
+def _names(person):
+    return [person, frappe.utils.get_fullname(person)]
+
+
 def _locked(what, number, work):
     """One after another for the same person or report (a few share a lock). What the other one wrote is read anew."""
     from frappe.utils.file_lock import LockTimeoutError
@@ -95,6 +99,8 @@ def receive(report, ticket=None):
 
 def _take(kept, person):
     store, now = cases.store(), _now()
+    if kept['message']:         # once more, as the log: a client may be old or wrong
+        kept['message'] = grey.sentence(kept['message'], [], _names(person))[:rules.MESSAGE_MOST]
     before = store.of_report(kept['id'])
     if before:
         if before['person'] != person:
@@ -131,7 +137,7 @@ def _keep(report_id, kind, digest, raw, person):
     if case['came_at'] < _now() - datetime.timedelta(hours=PARTS_HOURS):
         raise rules.Refused('bad_request')
     if kind == 'log':
-        raw = grey.log(rules.text_of(raw), [person, frappe.utils.get_fullname(person)]).encode('utf-8')      # once more: a client may be old
+        raw = grey.log(rules.text_of(raw), _names(person)).encode('utf-8')      # once more: a client may be old
     if files.used() + len(raw) * 2 > setting('error_report_store_mb') * 1024 * 1024:
         raise rules.Refused('not_available')
     files.put(report_id, kind, digest, raw)

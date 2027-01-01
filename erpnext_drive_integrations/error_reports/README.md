@@ -19,7 +19,7 @@ For the grey rule none. For the calls `custom-hr` (the settings), `fault-logs` (
 
 ## Reuse
 
-Copy `grey.json` with one of the two readers. `sentence(text, private)`, `log(text, names)`, `private_page(page)` (`privatePage` in JavaScript) and `label(text)`.
+Copy `grey.json` with one of the two readers. `sentence(text, private, names)`, `log(text, names)`, `private_page(page)` (`privatePage` in JavaScript) and `label(text)`.
 
 ## Configuration
 

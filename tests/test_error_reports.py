@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 APP = 'erpnext_drive_integrations'
 NOW = datetime.datetime(2027, 1, 1, 10, 15)
-ASHA, DEV = 'asha@example.com', 'dev@example.com'
+FIRST, SECOND = 'first@example.com', 'second@example.com'
 SETTINGS = {'error_reports_per_hour': 6, 'error_reports_per_day': 20, 'error_report_parts_days': 14, 'error_report_store_mb': 1024}
 REPORT = {'v': 1, 'client': 'windows', 'name': 'wc-1', 'version': '0.10.0', 'kind': 'page_not_open', 'page': 'desk.mail', 'code': 'NO_ANSWER',
           'message': 'Mail did not open.', 'ago_s': 60}
@@ -67,14 +67,14 @@ class Base(unittest.TestCase):
         self.place = place.name
         names = ('frappe', 'frappe.utils', 'frappe.rate_limiter', 'frappe.utils.password', 'frappe.utils.synchronization', 'frappe.utils.file_lock')
         f, utils, limiter, password, synchronization, file_lock = modules = [types.ModuleType(n) for n in names]
-        f.conf, f.local, f.session = {}, types.SimpleNamespace(response={}), types.SimpleNamespace(user=ASHA)
+        f.conf, f.local, f.session = {}, types.SimpleNamespace(response={}), types.SimpleNamespace(user=FIRST)
         f.commits = []
         f.db = types.SimpleNamespace(commit=lambda: f.commits.append(len(self.held)))
         f.whitelist = lambda **kw: lambda fn: setattr(fn, 'how', kw) or fn
         f.get_site_path = lambda *parts: os.path.join(self.place, *parts)
         f.cache = types.SimpleNamespace(make_key=lambda k: k, expire=lambda *_: None, incr=lambda k: self.counts.__setitem__(k, self.counts.get(k, 0) + 1) or self.counts[k])
         f.utils = utils
-        utils.now_datetime, utils.get_fullname = lambda: self.at, lambda user: {ASHA: 'Asha Rao', DEV: 'Dev Nair'}[user]
+        utils.now_datetime, utils.get_fullname = lambda: self.at, lambda user: {FIRST: 'First Person', SECOND: 'Second Person'}[user]
         limiter.rate_limit = lambda **kw: lambda fn: setattr(fn, 'most', kw) or fn
         password.encrypt, password.decrypt = lambda t: 'sealed:' + t[::-1], lambda t: t.removeprefix('sealed:')[::-1]
         file_lock.LockTimeoutError = type('LockTimeoutError', (Exception,), {})
@@ -108,9 +108,9 @@ class Base(unittest.TestCase):
         self.store = Memory()
         self.cases.store = lambda: self.store
         # The ticket's own check is tried in test_fault_logs; here: this ticket is Dev's, on this thin client.
-        load('fault_logs.service')._by_ticket = lambda found, ticket: (('thinclient-1', DEV) if (found.get('client'), found.get('name'), ticket) == ('thin', 'thinclient-1', 'good') else (None, None))
+        load('fault_logs.service')._by_ticket = lambda found, ticket: (('thinclient-1', SECOND) if (found.get('client'), found.get('name'), ticket) == ('thin', 'thinclient-1', 'good') else (None, None))
 
-    def call(self, name, user=ASHA, **body):
+    def call(self, name, user=FIRST, **body):
         raw = json.dumps(body).encode()
         self.frappe.session.user = user
         self.frappe.request = types.SimpleNamespace(content_length=len(raw), get_data=lambda: raw)
@@ -123,13 +123,13 @@ class Base(unittest.TestCase):
         self.ids += 1
         return json.dumps({k: v for k, v in {**REPORT, 'id': f'{self.ids:032x}', **changes}.items() if v is not None})
 
-    def send(self, user=ASHA, ticket=None, **changes):
+    def send(self, user=FIRST, ticket=None, **changes):
         return self.call('open', user, report=self.text(**changes), **({'ticket': ticket} if ticket is not None else {}))
 
     def refused(self, said, code, status):
         self.assertEqual((said['ok'], said['code'], self.status), (False, code, status))
 
-    def part(self, raw, kind='picture', report_id=f'{1:032x}', user=ASHA, **more):
+    def part(self, raw, kind='picture', report_id=f'{1:032x}', user=FIRST, **more):
         return self.call('attach', user, **{'id': report_id, 'part': kind, 'sha256': hashlib.sha256(raw).hexdigest(), 'data': base64.b64encode(raw).decode(), **more})
 
 
@@ -150,7 +150,7 @@ class Switch(Base):
 class Who(Base):
     def test_the_person_of_the_session_and_the_letter_of_the_client(self):
         self.assertEqual(self.send(), {'ok': True, 'case': 'W-1041', 'state': 'open', 'joined': False})
-        self.assertEqual(self.store.cases[0]['person'], ASHA)
+        self.assertEqual(self.store.cases[0]['person'], FIRST)
         self.assertEqual(self.send(client='desk', name=None, page='desk.chat')['case'], 'D-1042')
 
     def test_nobody_signed_in(self):
@@ -159,17 +159,24 @@ class Who(Base):
 
     def test_a_thin_client_by_its_ticket_only(self):
         self.assertEqual(self.send('Guest', 'good', client='thin', name='thinclient-1')['case'], 'T-1041')
-        self.assertEqual(self.store.cases[0]['person'], DEV)
-        for user, ticket, name in (('Guest', 'bad', 'thinclient-1'), ('Guest', 'good', 'thinclient-2'), (ASHA, 'bad', 'thinclient-1'), (ASHA, None, 'thinclient-1'), (ASHA, 7, 'thinclient-1')):
+        self.assertEqual(self.store.cases[0]['person'], SECOND)
+        for user, ticket, name in (('Guest', 'bad', 'thinclient-1'), ('Guest', 'good', 'thinclient-2'), (FIRST, 'bad', 'thinclient-1'), (FIRST, None, 'thinclient-1'), (FIRST, 7, 'thinclient-1')):
             self.refused(self.send(user, ticket, client='thin', name=name), 'not_known', 403)
         self.assertEqual(len(self.store.cases), 1)
 
 
 class Form(Base):
+    def test_the_sentence_is_covered_once_more(self):
+        said = []
+        real = self.store.open
+        self.store.open = lambda report, *a: said.append(report['message']) or real(report, *a)
+        self.send(message='First Person has no place, password=hunter22.')
+        self.assertEqual(said, ['▇▇▇ has no place, password=[removed]'])
+
     def test_every_field_has_its_form(self):
         wrong = [{'v': 2}, {'v': True}, {'id': 'A' * 32}, {'id': None}, {'client': 'phone'}, {'client': ['thin']}, {'name': None}, {'name': 'a b'}, {'client': 'desk'}, {'version': ''},
-                 {'kind': 'slow'}, {'page': 'Mail'}, {'page': '/desk/employee/Asha Rao'}, {'page': None}, {'code': 'no'}, {'code': 'a_b_c'}, {'message': ''}, {'message': 'x' * 301},
-                 {'message': 'a\nb'}, {'ago_s': -1}, {'ago_s': 604801}, {'ago_s': 1.5}, {'ago_s': True}, {'fault': 'x'}, {'person': DEV}]
+                 {'kind': 'slow'}, {'page': 'Mail'}, {'page': '/desk/employee/First Person'}, {'page': None}, {'code': 'no'}, {'code': 'a_b_c'}, {'message': ''}, {'message': 'x' * 301},
+                 {'message': 'a\nb'}, {'ago_s': -1}, {'ago_s': 604801}, {'ago_s': 1.5}, {'ago_s': True}, {'fault': 'x'}, {'person': SECOND}]
         for change in wrong:
             with self.subTest(change):
                 self.refused(self.send(**change), 'bad_request', 400)
@@ -177,7 +184,7 @@ class Form(Base):
         self.assertTrue(self.send(code=None, message=None)['ok'])
 
     def test_the_body(self):
-        self.refused(self.call('open', report=self.text(), person=DEV), 'bad_request', 400)
+        self.refused(self.call('open', report=self.text(), person=SECOND), 'bad_request', 400)
         self.refused(self.call('open', report='{'), 'bad_request', 400)
         self.refused(self.call('open', report='[' * 5000), 'bad_request', 400)
         self.refused(self.call('open', report={'v': 1}), 'bad_request', 400)
@@ -197,7 +204,7 @@ class OnceOrTwice(Base):
     def test_somebody_elses_id(self):
         text = self.text()
         self.call('open', report=text)
-        self.refused(self.call('open', DEV, report=text), 'id_taken', 409)
+        self.refused(self.call('open', SECOND, report=text), 'id_taken', 409)
 
     def test_two_tries_at_the_same_moment_make_one_case(self):
         kept, real = self.rules.check(json.loads(self.text())), self.store.open
@@ -217,7 +224,7 @@ class OnceOrTwice(Base):
 
     def test_a_lock_that_does_not_come_free(self):
         self.wait = 0.01
-        number = int(hashlib.sha256(ASHA.encode()).hexdigest()[:32], 16) % 256
+        number = int(hashlib.sha256(FIRST.encode()).hexdigest()[:32], 16) % 256
         self.locks[f'error-report-person-{number}'] = lock = threading.Lock()
         lock.acquire()
         self.refused(self.send(), 'not_available', 503)
@@ -228,7 +235,7 @@ class OnceOrTwice(Base):
         self.assertEqual(self.send(), {**first, 'joined': True})
         self.assertFalse(self.send(code='OTHER_CODE')['joined'])
         self.assertFalse(self.send(page='desk.chat')['joined'])
-        self.assertFalse(self.send(DEV)['joined'])
+        self.assertFalse(self.send(SECOND)['joined'])
         self.at += datetime.timedelta(hours=2)
         self.assertFalse(self.send()['joined'])
 
@@ -245,7 +252,7 @@ class HowMany(Base):
         said = self.send()
         self.refused(said, 'too_many', 429)
         self.assertEqual(said['wait_s'], 45 * 60)
-        self.assertTrue(self.send(DEV)['ok'])           # each person for themselves
+        self.assertTrue(self.send(SECOND)['ok'])           # each person for themselves
         self.settings['error_reports_per_hour'] = 60
         for n in range(14):
             self.at += datetime.timedelta(hours=1) if n == 7 else datetime.timedelta()
@@ -257,7 +264,7 @@ class HowMany(Base):
 
     def test_a_person_is_counted_by_a_number(self):
         self.send()
-        self.assertNotIn('asha', str(self.counts))
+        self.assertNotIn('first', str(self.counts))
 
     def test_every_call_is_limited_by_address(self):
         for name in ('offer', 'open', 'attach'):
@@ -286,7 +293,7 @@ class Parts(Base):
         self.assertEqual(len(list(Path(self.place).rglob('*.enc'))), 1)
 
     def test_only_who_sent_the_report(self):
-        self.refused(self.part(png(), user=DEV), 'not_known', 403)
+        self.refused(self.part(png(), user=SECOND), 'not_known', 403)
         self.refused(self.part(png(), user='Guest'), 'not_known', 403)
         self.refused(self.part(png(), report_id='f' * 32), 'not_known', 403)
         self.refused(self.part(png(), report_id='../../x'), 'bad_request', 400)
@@ -312,7 +319,7 @@ class Parts(Base):
         self.refused(self.part(png(), 'file'), 'bad_request', 400)
 
     def test_the_log_is_cleaned_once_more(self):
-        raw = '2027-01-01 10:14:00 token=abcdef12345 for Asha Rao: "Dev Nair" refused\n2027-01-01 10:14:01 page: start'.encode()
+        raw = '2027-01-01 10:14:00 token=abcdef12345 for First Person: "Second Person" refused\n2027-01-01 10:14:01 page: start'.encode()
         self.assertEqual(self.part(raw, 'log'), {'ok': True})
         kept = self.files.get(f'{1:032x}', 'log').decode()
         self.assertEqual(kept, '2027-01-01 10:14:00 token=[removed] for ▇▇▇: ▇▇▇ refused\n2027-01-01 10:14:01 page: start')

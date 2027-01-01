@@ -117,7 +117,7 @@
    "report.app_request_trace",
    "report.face_check_results",
    "thin.lock",
-   "thin.sign_in_failed",
+   "thin.monitors",
    "thin.start",
    "windows.download",
    "windows.no-bluetooth",
@@ -159,11 +159,12 @@
    "desk.web": "a website of others",
    "page.construction_schedule": "task notes",
    "report.mailbox_access_matrix": "mail addresses",
+   "thin.approval": "a code",
    "thin.enrol": "a code",
    "thin.network": "a password can be typed",
    "thin.no_connection": "the last copy of the Inbox and the tasks",
    "thin.personal": "the person's own use",
-   "thin.sign_in": "a typed name",
+   "thin.sign_in": "the sign-in service's page, with a typed name",
    "thin.web": "a website of others",
    "windows.approval": "a code",
    "windows.find": "typed words",
@@ -229,9 +230,9 @@
  "examples": {
   "sentence": [
    {
-    "text": "Claim of Asha Rao for 4500 could not be sent.",
+    "text": "Claim of First Person for 4500 could not be sent.",
     "private": [
-     "Asha Rao",
+     "First Person",
      "4500"
     ],
     "gives": "Claim of ▇▇▇ for ▇▇▇ could not be sent."
@@ -242,7 +243,7 @@
     "gives": "Nothing was sent."
    },
    {
-    "text": "Asha Rao has no place.",
+    "text": "First Person has no place.",
     "private": null,
     "gives": "▇▇▇"
    },
@@ -254,18 +255,18 @@
     "gives": "▇▇▇"
    },
    {
-    "text": "Asha Rao Dev is away.",
+    "text": "First Person Second is away.",
     "private": [
-     "Asha Rao",
-     "Rao Dev"
+     "First Person",
+     "Person Second"
     ],
     "gives": "▇▇▇ is away."
    },
    {
-    "text": "Asha and Asha Rao are away.",
+    "text": "First and First Person are away.",
     "private": [
-     "Asha",
-     "Asha Rao"
+     "First",
+     "First Person"
     ],
     "gives": "▇▇▇ and ▇▇▇ are away."
    },
@@ -275,17 +276,35 @@
     "gives": "password=[removed] is wrong"
    },
    {
-    "text": "Asha Rao is away.",
+    "text": "First Person is away.",
     "private": [
-     "Asha Rao",
+     "First Person",
      ""
     ],
     "gives": "▇▇▇ is away."
    },
    {
-    "text": "Asha is away.",
+    "text": "FIRST PERSON and Second have no place.",
     "private": [
-     "Asha",
+     "Second"
+    ],
+    "names": [
+     "First Person"
+    ],
+    "gives": "▇▇▇ and ▇▇▇ have no place."
+   },
+   {
+    "text": "Nothing was sent.",
+    "private": [],
+    "names": [
+     "First Person"
+    ],
+    "gives": "Nothing was sent."
+   },
+   {
+    "text": "First is away.",
+    "private": [
+     "First",
      7
     ],
     "gives": "▇▇▇"
@@ -297,7 +316,7 @@
     "gives": "2027-01-01 09:10:11 page: did not load, -105"
    },
    {
-    "text": "2027-01-01 09:10:11 save failed: Value \"Asha Rao\" is not allowed for it",
+    "text": "2027-01-01 09:10:11 save failed: Value \"First Person\" is not allowed for it",
     "gives": "2027-01-01 09:10:11 save failed: Value ▇▇▇ is not allowed for it"
    },
    {
@@ -305,39 +324,39 @@
     "gives": "2027-01-01 09:10:11 it didn't open and can't be saved"
    },
    {
-    "text": "2027-01-01 09:10:11 no such person: 'Asha O'Brien' here",
+    "text": "2027-01-01 09:10:11 no such person: 'First O'Person' here",
     "gives": "2027-01-01 09:10:11 no such person: ▇▇▇ here"
    },
    {
-    "text": "2027-01-01 09:10:11 answer b'Asha Rao' came",
+    "text": "2027-01-01 09:10:11 answer b'First Person' came",
     "gives": "2027-01-01 09:10:11 answer ▇▇▇ came"
    },
    {
-    "text": "2027-01-01 09:10:11 no such person: 'Asha\\",
+    "text": "2027-01-01 09:10:11 no such person: 'First\\",
     "gives": "2027-01-01 09:10:11 no such person: ▇▇▇"
    },
    {
-    "text": "2027-01-01 09:10:11 “Asha”, ‘Dev’s’, «Rao» and `Anil` are away",
+    "text": "2027-01-01 09:10:11 “First”, ‘Second’s’, «Person» and `Third` are away",
     "gives": "2027-01-01 09:10:11 ▇▇▇, ▇▇▇, ▇▇▇ and ▇▇▇ are away"
    },
    {
-    "text": "2027-01-01 09:10:11 said \"Asha\nRao lives there\n2027-01-01 09:10:11 window: in front",
+    "text": "2027-01-01 09:10:11 said \"First\nPerson lives there\n2027-01-01 09:10:11 window: in front",
     "gives": "2027-01-01 09:10:11 said ▇▇▇\n[text removed]\n2027-01-01 09:10:11 window: in front"
    },
    {
-    "text": "2027-01-01 09:10:11 said \"Asha'\nRao lives there",
+    "text": "2027-01-01 09:10:11 said \"First'\nPerson lives there",
     "gives": "2027-01-01 09:10:11 said ▇▇▇\n[text removed]"
    },
    {
-    "text": "2027-01-01 09:10:11 said \"Asha\nTraceback (most recent call last):\n  File \"/opt/app/lib/page.py\", line 12, in load",
+    "text": "2027-01-01 09:10:11 said \"First\nTraceback (most recent call last):\n  File \"/opt/app/lib/page.py\", line 12, in load",
     "gives": "2027-01-01 09:10:11 said ▇▇▇\nTraceback (most recent call last):\n  File page.py, line 12, in load"
    },
    {
-    "text": "2027-01-01 09:10:11 json.decoder.JSONDecodeError: Expecting value near Asha Rao",
+    "text": "2027-01-01 09:10:11 json.decoder.JSONDecodeError: Expecting value near First Person",
     "gives": "2027-01-01 09:10:11 json.decoder.JSONDecodeError [text removed]"
    },
    {
-    "text": "Traceback (most recent call last):\n  File \"/opt/app/lib/page.py\", line 12, in load\nValueError: could not read Asha\nRao",
+    "text": "Traceback (most recent call last):\n  File \"/opt/app/lib/page.py\", line 12, in load\nValueError: could not read First\nPerson",
     "gives": "Traceback (most recent call last):\n  File page.py, line 12, in load\nValueError [text removed]\n[text removed]"
    },
    {
@@ -345,28 +364,35 @@
     "gives": "2027-01-01 09:10:11 SyntaxError [text removed]\n    at load desk.js:40"
    },
    {
-    "text": "2027-01-01 09:10:11 GET https://erp.example.com/desk/employee/Asha%20Rao?x=1 failed",
+    "text": "2027-01-01 09:10:11 GET https://erp.example.com/desk/employee/First%20Person?x=1 failed",
     "gives": "2027-01-01 09:10:11 GET https://erp.example.com/▇▇▇ failed"
    },
    {
-    "text": "2027-01-01 09:10:11 cannot open /private/files/asha-pay.pdf now",
+    "text": "2027-01-01 09:10:11 cannot open /private/files/first-pay.pdf now",
     "gives": "2027-01-01 09:10:11 cannot open /private/files/▇▇▇ now"
    },
    {
-    "text": "2027-01-01 09:10:11 cannot open C:\\Users\\asha\\x and /home/asha/x",
+    "text": "2027-01-01 09:10:11 cannot open C:\\Users\\first\\x and /home/first/x",
     "gives": "2027-01-01 09:10:11 cannot open C:\\Users\\▇▇▇\\x and /home/▇▇▇/x"
    },
    {
-    "text": "2027-01-01 09:10:11 sent for Asha Rao, then ASHA (a+b) and rao; raoul stays",
+    "text": "2027-01-01 09:10:11 sent for First Person, then FIRST (a+b) and person; personal stays",
     "names": [
-     "Asha Rao",
+     "First Person",
      "(a+b)",
      "of"
     ],
-    "gives": "2027-01-01 09:10:11 sent for ▇▇▇, then ▇▇▇ ▇▇▇ and ▇▇▇; raoul stays"
+    "gives": "2027-01-01 09:10:11 sent for ▇▇▇, then ▇▇▇ ▇▇▇ and ▇▇▇; personal stays"
    },
    {
-    "text": "2027-01-01 09:10:11 mail to asha.rao@example.com refused",
+    "text": "2027-01-01 09:10:11 first.person and first, see erp.example.com",
+    "names": [
+     "first.person@example.com"
+    ],
+    "gives": "2027-01-01 09:10:11 ▇▇▇ and ▇▇▇, see erp.example.com"
+   },
+   {
+    "text": "2027-01-01 09:10:11 mail to first.person@example.com refused",
     "gives": "2027-01-01 09:10:11 mail to ▇▇▇ refused"
    },
    {
@@ -398,7 +424,7 @@
     "gives": "2027-01-01 09:10:11 with password: [removed] now"
    },
    {
-    "text": "2027-01-01 09:10:11 via socks5://asha:pw@127.0.0.1:1080",
+    "text": "2027-01-01 09:10:11 via socks5://first:pw@127.0.0.1:1080",
     "gives": "2027-01-01 09:10:11 via socks5://[removed]@127.0.0.1:1080"
    },
    {

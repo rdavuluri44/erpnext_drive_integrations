@@ -38,8 +38,9 @@ class Grey:
             text = find.sub(put, text)
         return text
 
-    def sentence(self, text, private):
-        """The sentence with its private words grey. `private`: the words; [] for none; anything else, or a word that is not in the sentence: all grey."""
+    def sentence(self, text, private, names=()):
+        """The sentence with its private words grey. `private`: the words; [] for none; anything else, or a word that is not in the sentence: all grey.
+        `names`: those the caller knows, in the sentence or not, as in `log`. So whoever gets a grey sentence runs it again with [] and its own names."""
         if not isinstance(text, str) or not isinstance(private, list):
             return self.grey
         covered = [False] * len(text)
@@ -57,7 +58,7 @@ class Grey:
             elif not before:
                 out.append(self.grey)
             before = hidden
-        return self._all(self.personal, self._all(self.secrets, ''.join(out)))
+        return self._all(self.personal, self._known(self._all(self.secrets, ''.join(out)), names))
 
     def log(self, text, names=()):
         """Every line stays, with its time and place; secrets, quoted texts, and the whole text of a fault from reading data go. `names`: those the client knows
@@ -87,7 +88,8 @@ class Grey:
         return '\n'.join(out)
 
     def _known(self, text, names):
-        words = {w for name in list(names)[:NAMES_MOST] if isinstance(name, str) for w in (name.strip(), *re.split(r'[ .,_-]+', name)) if len(w) >= 3}
+        # Of a mail address only what stands before the @: its other words are the site's.
+        words = {w for name in list(names)[:NAMES_MOST] if isinstance(name, str) for w in (name.strip(), *re.split(r'[ .,_-]+', name.split('@')[0])) if len(w) >= 3}
         for word in sorted(words, key=lambda w: (-len(w), w)):
             text = re.sub(f'{BEFORE}{re.escape(word)}{AFTER}', self.grey, text, flags=re.I)
         return text

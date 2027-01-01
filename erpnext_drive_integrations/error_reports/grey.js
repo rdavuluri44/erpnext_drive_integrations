@@ -10,7 +10,8 @@
     const all = (list, text) => list.reduce((t, [find, put]) => t.replace(find, put), text);
 
     // words: the private ones; [] for none; anything else, or a word that is not in the sentence: all grey.
-    function sentence(text, words) {
+    // names: those the caller knows, in the sentence or not, as in log. So whoever gets a grey sentence runs it again with [] and its own names.
+    function sentence(text, words, names = []) {
       if (typeof text !== 'string' || !Array.isArray(words)) return grey;
       const covered = new Array(text.length).fill(false);
       for (const word of words) {
@@ -19,7 +20,7 @@
       }
       let out = '';
       for (let i = 0; i < text.length; i++) { if (!covered[i]) out += text[i]; else if (!covered[i - 1]) out += grey; }
-      return all(personal, all(secrets, out));
+      return known(all(personal, all(secrets, out)), names);
     }
 
     // The line, and whether a quotation in it has no end: then the next line is still part of it.
@@ -33,9 +34,9 @@
       return [all(personal, all(links, line)), unfinished];
     }
 
-    // names: each goes, and each of its words of three letters or more.
+    // Of a mail address only what stands before the @: its other words are the site's. names: each goes, and each of its words of three letters or more.
     function known(text, names) {
-      const words = new Set(names.slice(0, 200).filter(n => typeof n === 'string').flatMap(n => [n.trim(), ...n.split(/[ .,_-]+/)]).filter(w => w.length >= 3));
+      const words = new Set(names.slice(0, 200).filter(n => typeof n === 'string').flatMap(n => [n.trim(), ...n.split('@')[0].split(/[ .,_-]+/)]).filter(w => w.length >= 3));
       for (const word of [...words].sort((a, b) => b.length - a.length || (a < b ? -1 : 1)))
         text = text.replace(new RegExp('(?<![0-9A-Za-z])' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![0-9A-Za-z])', 'gi'), grey);
       return text;
