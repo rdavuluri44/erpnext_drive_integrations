@@ -49,6 +49,13 @@ class Age(unittest.TestCase):
         self.assertIn('doc.flags.old_day_allowed = True', code)
         self.assertEqual(code.count('old_day_allowed'), 2, 'nothing else gives the word')
 
+    def test_goods_added_later_count_from_that_day(self):
+        """The save itself is tried on the real site (tools/new_site/papers.py): taken without the word, refused with it."""
+        code = (APP / 'day_closing/service.py').read_text(encoding='utf-8')
+        self.assertIn('doc.flags.day_counts_as_new = True', code)
+        self.assertEqual(code.count('day_counts_as_new'), 2, 'nothing else gives the word')
+        self.assertTrue(r.must_be_young(True, False, r.BY_NAME['Purchase Receipt']))
+
     def test_what_has_no_limit(self):
         self.assertFalse(r.BY_NAME['Leave Application'].limited)
         self.assertNotIn('Journal Entry', r.BY_NAME, 'month end, depreciation, deferred income and payroll make these')

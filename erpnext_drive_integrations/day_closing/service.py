@@ -51,6 +51,12 @@ def allow_old_day(doc):
     doc.flags.old_day_allowed = True
 
 
+def count_as_new(doc):
+    """For this one save the paper counts as entered now, whatever it was before: goods come into a receipt that had none (P418). Like `allow_old_day`,
+    only the server can say it."""
+    doc.flags.day_counts_as_new = True
+
+
 def _original(doc, kind, before):
     """The cancelled paper that a corrected copy names, as the database has it. Which one it names stands since its first save."""
     if before is not None and doc.get('amended_from') != before.get('amended_from'):
@@ -68,9 +74,10 @@ def check(doc, method=None):
     if not doc.get(kind.day):
         return
     day, before, company = getdate(doc.get(kind.day)), doc.get_doc_before_save(), doc.get('company')
-    was = getdate(before.get(kind.day)) if before is not None and before.get(kind.day) else None
+    anew = bool(doc.flags.get('day_counts_as_new'))
+    was = getdate(before.get(kind.day)) if before is not None and before.get(kind.day) and not anew else None
     moved, first = was != day, _original(doc, kind, before)
-    kept = rules.keeps_its_day(first, day, doc.get(kind.party) if kind.party else None)     # no first entry: at each of its saves and at its submit
+    kept = not anew and rules.keeps_its_day(first, day, doc.get(kind.party) if kind.party else None)     # no first entry: at each of its saves and at its submit
     other = bool(first) and first.day == day and not kept                                   # an old day for somebody else: a new paper
     alone, right = _by_itself(), bool(doc.flags.get('old_day_allowed'))
     late, changed = (cint(before.get(rules.LATE)), cint(before.get(rules.CHANGED))) if before is not None else (0, 0)
@@ -84,7 +91,8 @@ def check(doc, method=None):
         changed = cint(changed or (right and is_late(day, now, company)))
     doc.set(rules.LATE, late)     # never what the page sent
     doc.set(rules.CHANGED, changed)
-    # The one bill ERPNext makes of a till's bills carries their day. Its `flags` say so, never the field: a request can send that.
+    # The one bill ERPNext makes of a till's bills carries their day. Its `flags` say so (erpnext/accounts/doctype/pos_invoice_merge_log/
+    # pos_invoice_merge_log.py, v16.62.0, lines 176 and 204), never the field: a request can send that.
     if alone or kept or right or doc.flags.get('is_consolidated') or not rules.must_be_young(moved or other, doc.docstatus == 1, kind):
         return
     from erpnext_drive_integrations.custom_hr import late_save, service

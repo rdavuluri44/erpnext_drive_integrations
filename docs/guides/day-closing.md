@@ -42,6 +42,7 @@ and Time", set today, submit. The vendor's own date (`bill_date`) stays. A goods
 | The limit is for what a person types, not for what the system makes | chosen with the build |
 | A day is settled by noon of the next day | owner, 30 December 2026 ("day need to be closed by noon of next day") |
 | A wrong arrival date is put right also after 5 days, by the role that may, with a reason that is logged | asked for with the build (P418) |
+| Goods that come into a receipt which had only a service count as entered on that day | settled with the build (P418) |
 | A person sees only papers they may open, also when their role is chosen | chosen with the build |
 | Nothing from before the day the list was switched on is listed | chosen with the build |
 
@@ -78,7 +79,7 @@ made from an old bank line keeps that line's day and is refused after 5 days; gi
 
 ## In the code
 
-- `erpnext_drive_integrations/day_closing/`: `rules.py` (types, age, noon, texts), `service.py` (`check`, `cancelled`, `allow_old_day`, `run`, `is_late`, `query`, `has_permission`), `setup.py` (the marks, the records, the index).
+- `erpnext_drive_integrations/day_closing/`: `rules.py` (types, age, noon, texts), `service.py` (`check`, `cancelled`, `allow_old_day`, `count_as_new`, `run`, `is_late`, `query`, `has_permission`), `setup.py` (the marks, the records, the index).
 - `custom_hr/closing_rules.py` and `custom_hr/attendance_closing.py`: the morning, the noon and the days off, shared with the attendance list.
 - Refusal codes: `too_old_to_post` (a paper), `too_old_to_enter` (HR's entry, only while that setting is `limit`).
 - Records: Unfinished Paper (the server writes it, everybody else only reads), Unfinished Paper Type (administrators; its changes are kept), Unfinished Paper Role.

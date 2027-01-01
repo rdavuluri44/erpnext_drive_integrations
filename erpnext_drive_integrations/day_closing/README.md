@@ -9,7 +9,7 @@ taken any more, and one that comes after its noon is marked late. The rules, who
 ## Contents
 
 - `rules.py`: the types of paper, their age, noon and the texts. No Frappe in it.
-- `service.py`: `check` at every save, `cancelled` at a cancellation, `run` every 15 minutes, `is_late(day, entered_at, company=None)` for reports, `allow_old_day(doc)` for a correction that has been checked, and who sees the list.
+- `service.py`: `check` at every save, `cancelled` at a cancellation, `run` every 15 minutes, `is_late(day, entered_at, company=None)` for reports, `allow_old_day(doc)` for a correction that has been checked, `count_as_new(doc)` for a receipt that gets its first goods, and who sees the list.
 - `setup.py`: the two marks on the papers, one record for each type, the index of the payments.
 - `doctype/`: Unfinished Paper (the list), Unfinished Paper Type (who sees which type), Unfinished Paper Role (its roles).
 

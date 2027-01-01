@@ -169,6 +169,21 @@ good("with the server's word for the role and the reason it can, and is marked",
 waiting = frappe.get_doc("Purchase Receipt", waiting.name); waiting.posting_date = day(25)
 said = tries(lambda: waiting.save())
 good("the word held for that save only", refused(said), said)
+def with_goods(name, word):
+    each = frappe.get_doc("Purchase Receipt", name); each.remarks = "goods"
+    if word: service.count_as_new(each)
+    each.save(); return each
+service_first = old(paper("Purchase Receipt", TODAY), 20)
+said = [tries(lambda: with_goods(service_first.name, False)), tries(lambda: with_goods(service_first.name, True))]
+good("goods added later: the old day passes without the word and is refused with it", done(said[0]) and refused(said[1]), said)
+frappe.get_doc("Purchase Receipt", service_first.name).submit(); frappe.get_doc("Purchase Receipt", service_first.name).cancel()
+def copied(word):
+    each = frappe.copy_doc(frappe.get_doc("Purchase Receipt", service_first.name))
+    each.update(dict(amended_from=service_first.name, docstatus=0, set_posting_time=1, posting_date=day(20)))
+    if word: service.count_as_new(each)
+    return each.insert()
+said = [tries(lambda: copied(True)), tries(lambda: copied(False))]
+good("the same on a corrected copy", refused(said[0]) and done(said[1]), said)
 early = pay(TODAY); early.posting_date = day(3); early.save()
 good("a draft put back to an earlier day is late", mark(early) == 1, mark(early))
 frappe.flags.in_import = True
