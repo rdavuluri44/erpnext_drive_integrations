@@ -4542,6 +4542,10 @@ Only the last one is reported to ONLYOFFICE.
   exactly as often. By the rule above this is "not decided" for the broken-off scripts. What is clear: fewer files stay shut with ours.
   Seen the same on both sides: all scripts concerned are broken off at one instant, by the browser itself (`net::ERR_ABORTED`, cancelled), 0.1 to 0.4 seconds after the editor's page began; the worker was active before, and the
   editor's page was not loaded a second time. **The cause is not known.**
+- **Once more on 1 January 2027, in a round with ours** (GitHub run 53095037434): `CellEditor.js`, `DocumentHolder.js` and `Viewport.js` of the spreadsheet editor at one instant, 1 of 149 openings; none of the three is one of our ten files.
+  Together with the count above: 16 of 3,328 openings just after the trial emptied Chrome's own cache, 0 of 1,533 without that. So it goes with an empty Chrome cache while the worker's is full; waiting five seconds does not help.
+  In the recorded ones nothing left or reloaded the editor's page, no `window.stop` and no new worker came. ONLYOFFICE's loader (RequireJS) does not ask for a script again. **A person can meet it** in that state of the two caches; how often is not known.
+  So the round's `start` tells such an opening, demands that the next one works and that the same case then works too, and is red from the third one in a run, at a second one in the same case, and always when nothing was cleared.
 - **What a person sees after a broken-off start, and what to do:** the editor stays empty. It did not open by itself within 40 more seconds in any of the 15. **Open the file again:** in the round before (GitHub run 53055201612) the next
   opening worked each time; in this count it was not written down. Nothing was typed yet, so nothing is lost.
 - **Not built:** our page does not try again by itself. That would be a repair of its own, for both faults of this entry; it is not decided.
