@@ -3,6 +3,7 @@
 
 Asked of each: what stands after the Undo, after a full calculation, and in the saved file; and what a full calculation alone does, with no step at all."""
 import io
+import re
 import sys
 import threading
 import time
@@ -17,12 +18,12 @@ CALCULATE = '()=>{Asc.editor.asc_calculate(Asc.c_oAscCalculateType.All)}'
 CELLS = {9601: ['B24', 'C24', 'D24'], 9602: ['G3', 'G1', 'G4'], 9679: ['I15']}
 
 
-def steps(a, p, whole):
+def steps(a, p, whole, wait=200):
     a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", p['area'])
     do = {'row': "()=>{Asc.editor.asc_deleteCellsInTable('%s',Asc.c_oAscDeleteOptions.DeleteRows)}" % p['table'], 'entire': t.ENTIRE, 'up': t.UP}[p['command']]
     for code in [do, '()=>{Asc.editor.asc_Undo()}'] + (['()=>{Asc.editor.asc_Redo()}'] + ['()=>{Asc.editor.asc_Undo()}'] * p['again'] if whole else []):
         a.f.evaluate(code)
-        a.p.wait_for_timeout(200)
+        a.p.wait_for_timeout(wait)
 
 
 def one(seed, way):
@@ -42,14 +43,14 @@ def one(seed, way):
             steps(a, plans[k], True)
     before = see('before')
     if 'no step' not in way:
-        steps(a, p, False)
+        steps(a, p, False, 6000)
         after = see('Undo')
         print('   other cells not as before:', [k for k in sorted(before.keys() | after.keys()) if before.get(k) != after.get(k)], flush=True)
     if 'calculated' in way:
         a.f.evaluate(CALCULATE)
         a.p.wait_for_timeout(500)
         see('calculated')
-    if 'no step' in way:                                  # something must be changed, or nothing is saved
+    if True:                                              # something must be changed, or nothing is saved
         a.f.evaluate("()=>{Asc.editor.getJsApi().GetSheet('Far').GetRange('N30').SetValue('x')}")
     version = t.FILE['version']
     a.p.wait_for_timeout(3000)
@@ -69,17 +70,77 @@ def one(seed, way):
         print('   %-10s %s' % (what, x), flush=True)
 
 
+# the smallest cases: the array, its formula, the rows that are deleted
+SMALL = {'above': ('A14:C14', '=A9:C9&"-"', 'A5'), 'two above': ('A14:C14', '=A9:C9&"-"', 'A4:A5'), 'between': ('A14:C14', '=A9:C9&"-"', 'A11'), 'its row': ('A14:C14', '=A9:C9&"-"', 'A9'),
+         'numbers': ('A14:C14', '=A9:A9+{1,2,3}', 'A5'), 'down': ('E14:E16', '=B7:B9&"-"', 'A5'), 'down, in it': ('E14:E16', '=B7:B9&"-"', 'A8'), 'one value': ('A14:C14', '=SUM(A7:A9)', 'A5')}
+
+
+def finish(a, version):
+    a.p.wait_for_timeout(4000)
+    a.close()
+    for c in t.browser.contexts:
+        c.close()
+    for _ in range(90):
+        if t.FILE['version'] != version:
+            return openpyxl.load_workbook(io.BytesIO(o.no_pivots(t.FILE['data'])), data_only=True)
+        time.sleep(1)
+
+
+def small(wait, typed):
+    """wait: the step has gone to the server before the Undo. typed: then a cell that the array reads is typed again."""
+    b, names = openpyxl.Workbook(), ['S%d' % n for n in range(len(SMALL))]
+    b.remove(b.active)
+    for name, (ref, what, _) in zip(names, SMALL.values()):
+        s = b.create_sheet(name)
+        for r in range(1, 13):
+            s.cell(r, 1, r), s.cell(r, 2, 'b%d' % r), s.cell(r, 3, 'c%d' % r)
+        s[ref.split(':')[0]] = o.ArrayFormula(ref, what)
+    b.create_sheet('Far')
+    out = io.BytesIO()
+    b.save(out)
+    t.FILE.update(data=out.getvalue(), version=t.FILE['version'] + 1)
+    a, said = t.Person('A'), {}
+
+    def see(name):
+        seen = a.f.evaluate(o.SEEN, [[name], 20, 8])
+        return {k.split('!')[1]: v for k, v in seen.items() if '!' in k and int(re.sub(r'\D', '', k.split('!')[1])) > 12}
+    for n, (name, (case, (ref, what, rows))) in enumerate(zip(names, SMALL.items())):
+        a.f.evaluate('(n)=>{Asc.editor.asc_showWorksheet(n)}', n)
+        a.p.wait_for_timeout(300)
+        a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", rows)
+        x = said[case] = {'before': see(name)}
+        a.f.evaluate(t.ENTIRE)
+        a.p.wait_for_timeout(wait)
+        x['step'] = see(name)
+        a.f.evaluate('()=>{Asc.editor.asc_Undo()}')
+        a.p.wait_for_timeout(wait)
+        x['Undo'] = see(name)
+        if typed:
+            a.f.evaluate("()=>{Asc.editor.getJsApi().GetActiveSheet().GetRange('B9').SetValue('new')}")
+            a.p.wait_for_timeout(300)
+            x['B9 typed'] = see(name)
+    version = t.FILE['version']
+    a.f.evaluate("()=>{Asc.editor.getJsApi().GetSheet('Far').GetRange('A1').SetValue('x')}")
+    b = finish(a, version)
+    for name, (case, x) in zip(names, said.items()):
+        x['file'] = {c.coordinate: c.value for row in b[name]['A13:H20'] for c in row if c.value is not None} if b else 'not saved'
+        print('SMALL', 'RIGHT' if x['before'] == x['Undo'] else 'WRONG', case, SMALL[case], flush=True)
+        for k, v in x.items():
+            print('   %-9s %s' % (k, v), flush=True)
+
+
 if __name__ == '__main__':
     from playwright.sync_api import sync_playwright
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), t.Host).serve_forever, daemon=True).start()
     with sync_playwright() as play:
         t.browser = play.chromium.launch()
-        for seed in CELLS:
-            for way in ('as in the trial', 'as in the trial, calculated', 'the sheet alone', 'the sheet alone, calculated', 'no step, calculated'):
-                print('ROUND', seed, way, flush=True)
-                try:
-                    one(seed, way)
-                except Exception as e:
-                    print('   FAILED', str(e)[:500], flush=True)
-                    for c in t.browser.contexts:
-                        c.close()
+        for wait, typed in ((300, False), (6000, False), (6000, True)):
+            print('ROUND small cases, %d ms between, B9 typed after: %s' % (wait, typed), flush=True)
+            try:
+                small(wait, typed)
+            except Exception as e:
+                print('   FAILED', str(e)[:500], flush=True)
+                for c in t.browser.contexts:
+                    c.close()
+        print('ROUND 9601, 6 s between', flush=True)
+        one(9601, 'the sheet alone')
