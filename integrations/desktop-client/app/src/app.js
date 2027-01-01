@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { webFrameMain, app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
+const { webFrameMain, app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
 const core = require('./core.js');
 const { Boxes } = require('./boxes.js');
 const colours = require('./colours.js');
@@ -13,6 +13,7 @@ const { Files, again } = require('./files.js');
 const { Hangs, processes, stands } = require('./faults.js');
 const { Node } = require('./node.js');
 const { Outside } = require('./outside.js');
+const { Reports, cover, paint, drawGrey, PICTURE, SIDE } = require('./report.js');
 const { Rights } = require('./rights.js');
 const { Silent } = require('./silent.js');
 const win = require('./win.js');
@@ -32,6 +33,12 @@ const IN_CALL = 3500;      // a page of Chat's says each second that a call runs
 const { up } = win;
 const lives = view => !!view && !!view.webContents && !view.webContents.isDestroyed();      // a closed view has none
 
+// The repository's one grey rule (error_reports); tools/package.py puts both files beside this one.
+const greyRule = () => {
+  const beside = fs.existsSync(path.join(__dirname, 'grey.json')) ? __dirname : path.join(__dirname, '../../../../erpnext_drive_integrations/error_reports');
+  return require(path.join(beside, 'grey.js'))(JSON.parse(fs.readFileSync(path.join(beside, 'grey.json'), 'utf8')));
+};
+
 class App {
   // start: {config or null, root, version, folder (the program's), pages (their folder), away, checks (the build machine's own)}
   constructor(start) {
@@ -44,6 +51,8 @@ class App {
     this.faults.sign = sha => (this.node ? this.node.signFault(sha) : Promise.resolve(null));
     this.faults.boxed = () => this.boxes.open && !this.silent.shown;      // under our box about a silent Desk the page hangs, and not because of the box
     this.faults.mode = () => (this.holds && !this.due ? 'work' : 'none');
+    this.reports = new Reports({ folder: path.join(this.data, 'reports'), now: Date.now, grey: greyRule(), version: this.version, name: (os.hostname().replace(/[^A-Za-z0-9-]/g, '').replace(/^-+/, '') || 'windows').slice(0, 63),
+      who: () => this.reporter(), post: (call, body, who) => this.postReport(call, body, who), tell: event => this.tellDesk('report', event), log: t => this.log(t) });
     this.proxy = new core.ProxyRule(this.config.hostNames);
     this.hold = new core.KeyHold();
     this.switching = new core.Switching();
@@ -698,6 +707,7 @@ class App {
         if (s.ready) this.tellDesk('update', { version: s.ready });
         if (s.on) this.tellDesk('support', { type: 'state', state: 'allowed', helper: s.on.name });
         if (this.rights.view) this.tellDesk('rights', { type: 'open', case: this.rights.case });      // the Desk loaded again
+        this.reports.soon();
         break;
       case 'takesKeys': s.takesKeys = true; break;      // this page answers a key that has an id
       case 'keyTaken': this.silent.taken(call.id); break;
@@ -740,6 +750,7 @@ class App {
       case 'web.show': this.rights.show(false); this.outside.show(); this.focus(); break;
       case 'web.hide': this.outside.hide(); this.focus(); break;
       case 'rights.open': this.answerDesk(call.n, this.deskRuns() && this.deskInFront() ? this.rights.open(call.id) : 'not_now'); break;
+      case 'report': this.report(call.report).then(code => this.answerDesk(call.n, code), () => this.answerDesk(call.n, 'not_now')); break;
       case 'rights.time': this.rights.told(call.id, call.left); break;
       case 'rights.close': this.rights.close(call.id); break;
       case 'rights.show': this.rights.show(true); break;
@@ -882,6 +893,65 @@ class App {
     const of = async name => { const [c] = await this.session.cookies.get({ url: this.config.deskOrigin, name }).catch(() => []); return c ? c.value : ''; };
     return { sid: await of('sid'), user: await of('user_id') };
   }
+  // ---- "Report error" (report.js; CONTRACT.md 24)
+  // A page directly inside the Desk's own page did not open: the Desk says so, and has the button.
+  frameFailed(wc, frame, address, status, error) {
+    const failed = this.onDesk() && frame && frame.parent === wc.mainFrame ? core.frameFailure(address, status, error) : null;
+    if (failed) { this.log(`page inside the Desk: did not open (${status || error})`); this.tellDesk('frame', failed); }
+  }
+
+  // The person whose session the Desk runs in, with the names our log may not hold; null while nobody is in.
+  async reporter() {
+    const plain = v => { try { return decodeURIComponent(v); } catch { return ''; } };
+    const user = plain((await this.person()).user), [full] = await this.session.cookies.get({ url: this.config.deskOrigin, name: 'full_name' }).catch(() => []);
+    if (!user || user === 'Guest' || !this.deskRuns()) return null;
+    const token = await this.desk.webContents.mainFrame.executeJavaScript("(() => { try { return String(JSON.parse(document.getElementById('ph-tc-data').textContent).csrf || ''); } catch { return ''; } })()").catch(() => '');
+    // The token is the session's own: once somebody else is in, the ERP takes nothing with it, so no report goes under the next person's name.
+    return { user, names: [full ? plain(full.value) : ''].filter(Boolean), token: typeof token === 'string' && /^[A-Za-z0-9]{16,128}$/.test(token) ? token : '' };
+  }
+  // In the person's session, with the token that the Desk's page was given; the page itself sends nothing.
+  async postReport(call, body, { token }) {
+    if (!token) return null;
+    const r = await this.session.fetch(`${this.config.deskOrigin}/api/method/erpnext_drive_integrations.error_reports.api.${call}`, { method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(60000),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Frappe-CSRF-Token': token }, body: JSON.stringify(body) });
+    return (await r.json()).message;
+  }
+  async report(call) {
+    if (!call) return 'bad_request';
+    const person = this.deskInFront() ? await this.reporter() : null;
+    if (!person) return 'not_now';
+    let picture = null;
+    try { picture = await Promise.race([this.reportPicture(call, this.reports.sentence(call, person)), new Promise(done => setTimeout(done, 1900, null))]); } catch { /* the report goes without one */ }
+    const after = await this.reporter();
+    if (!after || after.user !== person.user) return 'not_now';      // the picture could be the next person's
+    if (!picture) this.log('report: without a picture');
+    this.reports.take(call, person, picture, win.lastOf(this.logger.file, 256 * 1024));
+    return '';
+  }
+  // The Desk's page area, covered before it leaves the memory. Of a page that is covered whole no picture is taken at all: the grey one is drawn.
+  async reportPicture(call, message) {
+    const wc = this.desk.webContents, scale = screen.getDisplayMatching(this.window.getBounds()).scaleFactor, at = this.desk.getBounds(), width = Math.round(at.width * scale), height = Math.round(at.height * scale);
+    if (!(width > 0 && height > 0 && width <= SIDE && height <= SIDE)) return null;
+    let hidden = cover(call, message, this.reports.grey, width, height);
+    if (!hidden.all) {
+      const image = await wc.capturePage(), of = Math.max(...image.getScaleFactors()), bytes = image.toBitmap({ scaleFactor: of });
+      // The boxes count in pixels of this size; a picture of any other could show what they cover.
+      if (image.getSize(of).width === width && paint(bytes, width, height, hidden.boxes)) {
+        let out = nativeImage.createFromBitmap(bytes, { width, height });
+        for (let n = 0; n < 5; n++) { const jpeg = out.toJPEG(85); if (jpeg.length <= PICTURE) return jpeg; out = out.resize({ width: Math.round(out.getSize().width * 0.7) }); }
+        return null;
+      }
+      hidden = cover({ ...call, all: true }, message, this.reports.grey, width, height);
+    }
+    const view = new WebContentsView({ webPreferences: { session: this.ownSession, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    try {
+      view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      await view.webContents.loadURL('about:blank');
+      const address = await view.webContents.executeJavaScript(`(${drawGrey})(${width}, ${height}, ${JSON.stringify(hidden.words)})`), jpeg = Buffer.from(String(address).replace(/^data:image\/jpeg;base64,/, ''), 'base64');
+      return jpeg.length && jpeg.length <= PICTURE ? jpeg : null;
+    } finally { view.webContents.close(); }
+  }
+
   // While no page with a person in it is there, an app's site is asked only by what is still going away with the last one: a frame has a process of
   // its own, and ends later than the Desk. The sign-in needs the Desk's site and its own.
   goesOn(address) {
@@ -1292,14 +1362,14 @@ class App {
     wc.on('input-event', (e, input) => { if (/^(?:rawKeyDown|keyDown|mouseDown|touchStart|pointerDown)$/.test(input.type)) this.touched = true; if (/^(?:mouseDown|mouseWheel|touchStart|pointerDown)$/.test(input.type)) this.escapes.clear(); });
     wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.yesAt = -Infinity; view.ground = null; s.deskReady = false; this.started(); if (!core.isDeskPage(config, address)) this.dress(null); this.deskGround(); this.moved(address); this.wentOut(address, status); this.committed(status, address); this.pageGone(); this.watch.stays(); this.status = status; });
     wc.on('did-frame-navigate', (e, address, code, text, main, process, frame) => {
-      if (!main) this.yesAt = -Infinity;
+      if (!main) { this.yesAt = -Infinity; this.frameFailed(wc, webFrameMain.fromId(process, frame), address, code, 0); }
       const f = !main && address === 'about:blank' && this.emptying.size ? webFrameMain.fromId(process, frame) : null;
       if (f) this.emptying.delete(f.frameTreeNodeId);
     });
     wc.on('did-navigate-in-page', (e, address, main) => { if (main) this.moved(address); });
     // The engine's page of an error finishes too, with the address that failed: that is no page of ours, and the tries go on.
     wc.on('did-finish-load', () => { if (!this.failed) this.loaded(this.status, wc.getURL()); });
-    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.callGone(); this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
+    wc.on('did-fail-load', (e, code, text, address, main, process, frame) => { if (!main) this.frameFailed(wc, webFrameMain.fromId(process, frame), address, 0, code); else { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.callGone(); this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
     wc.on('page-title-updated', (e, title) => this.window.setTitle(title));
     wc.on('will-prevent-unload', e => { if (this.leaving || this.empties || this.mayLeave()) e.preventDefault(); });
     wc.on('render-process-gone', () => { view.ground = null; this.callGone(); this.pageGone(); if (this.empties || this.again) return; this.silent.clear(); this.log('page: its process ended by itself'); this.loadFailed(0, ''); });
@@ -1715,7 +1785,7 @@ class App {
       s.code = s.needsApproval ? line.code : '';
       if (s.connected && line.state !== 'connected') this.faults.dropped();
       s.connected = line.state === 'connected';
-      if (s.connected) this.faults.soon();
+      if (s.connected) { this.faults.soon(); this.reports.soon(); }
       if (s.connected) s.lostAt = s.retryAt = 0; else if (!s.lostAt) s.lostAt = up();
       if (s.connected && s.open && !s.deskLoaded && !s.deskTrying && !this.stopped) this.loadDesk();
     } else if (line.t === 'support_ask') {
@@ -1938,6 +2008,7 @@ class App {
     s.ending = true;
     this.log('window: ends');
     this.faults.ends();
+    this.reports.ends();
     clearInterval(this.timer);
     const late = setTimeout(() => { this.log('window: the engine took too long to end'); app.exit(0); }, 8000);
     this.offline.clear();

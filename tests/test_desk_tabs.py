@@ -97,6 +97,7 @@ const fileFrames=()=>container.children.filter(c=>c.tagName==='IFRAME'&&c.name.s
 const adminFrames=()=>container.children.filter(c=>c.tagName==='IFRAME'&&c.name.startsWith('place-holder-admin-'));
 const panel=()=>container.children.find(c=>c.className==='ph-tab-fail');
 const key=(back,target)=>{const e={ctrlKey:true,altKey:false,metaKey:false,shiftKey:back,key:'Tab',prevented:0,preventDefault(){this.prevented++;},stopImmediatePropagation(){}};if(target){for(const f of target.keydown||[])f(e);return e.prevented;}deskKeys.press(deskKey(e));return 1;};
+const SHOWN=[],deskReport={panel:null,shown:v=>SHOWN.push(v)},reportPage=p=>p;
 const out={};
 """
 

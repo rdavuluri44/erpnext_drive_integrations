@@ -124,7 +124,7 @@ test('what ends a popup is heard without the keyboard too, other words are not',
   d.page.document.hasFocus = () => false;
   for (const k of ['app-next', 'left', 'ctrl-up', 'cancel']) d.tell('key', k);
   assert.deepEqual(got, ['ctrl-up', 'cancel']);
-  assert.deepEqual(plain(d.api.can), ['lock', 'keys-1225', 'web', 'support', 'over-web', 'put-away']);
+  assert.deepEqual(plain(d.api.can), ['lock', 'keys-1225', 'web', 'support', 'over-web', 'put-away', 'report']);
   assert.equal(d.api.rights, undefined);
 });
 

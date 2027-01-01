@@ -14,7 +14,7 @@ const listeners = create(null), last = create(null);
 const say = (name, ...args) => { send(name, stringify(args)); };
 const run = (fn, value) => { try { fn(value); } catch (_) {} };
 const later = (fn, value) => { P.resolve().then(() => run(fn, value)); };
-const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'rights', 'download'], waits = (name) => name === 'open' || name === 'open-link';
+const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'rights', 'download', 'report', 'frame'], waits = (name) => name === 'open' || name === 'open-link';
 let files = [];      // that came before the page listened: every one, not only the last
 function fire(name, value) { const all = listeners[name] || []; for (const fn of [...all]) run(fn, value); return all.length; }
 function on(name, fn) {
@@ -101,7 +101,8 @@ const rights = freeze({
   on: (name, fn) => on(name === 'rights' ? name : '', fn),
 });
 const api = {
-  version, on, can: freeze(['lock', 'keys-1225', 'web', 'support', 'over-web', 'put-away', ...(hasRights ? ['full-rights'] : [])]), ...(hasRights ? {rights} : {}),
+  version, on, can: freeze(['lock', 'keys-1225', 'web', 'support', 'over-web', 'put-away', 'report', ...(hasRights ? ['full-rights'] : [])]), ...(hasRights ? {rights} : {}),
+  report: (what) => answered((n) => say('report', n, what)),
   web: freeze({...web, on: (name, fn) => on(name === 'web' ? name : '', fn)}), support,
   helper: () => helper,
   notify: (kind, count) => say('notify', kind, count),

@@ -70,6 +70,7 @@ a page there and a guide disagree, the guide holds.
 | [Notifications and phone alerts](notifications-and-phone-alerts.md) | What rings, reminders, notice mail and push |
 | [The admin's alert inbox](admin-alerts.md) | Alerts from every check, and who gets them |
 | [Fault reports from our PCs](fault-logs.md) | Thin clients and Windows clients report a freeze or crash by themselves; the administrators see it grouped (P198) |
+| [Report error](report-error.md) | A person who is stopped tells the administrators with one button, with a covered picture and a cleaned log (P107, in the making) |
 | [The four dates of a purchase](purchase-dates.md) | Goods entered at the gate and accepted after the check; the due date counted from the arrival (P418: built, not released) |
 | [Cameras](cameras.md) | Recording and watching through the business system |
 | [Insights and the front page](insights-and-website.md) | Reports and the company front page |

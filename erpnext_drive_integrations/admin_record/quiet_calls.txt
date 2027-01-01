@@ -550,6 +550,7 @@ erpnext_drive_integrations.desktop_updates.api.seen
 erpnext_drive_integrations.drive_store.api.files
 erpnext_drive_integrations.drive_store.api.photo
 erpnext_drive_integrations.drive_store.api.photos
+erpnext_drive_integrations.error_reports.api.offer
 erpnext_drive_integrations.file_archive.api.entries
 erpnext_drive_integrations.file_archive.api.news
 erpnext_drive_integrations.file_archive.api.seen

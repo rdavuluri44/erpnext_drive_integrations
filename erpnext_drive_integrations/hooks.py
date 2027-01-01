@@ -51,7 +51,7 @@ _ALWAYS = {"personal": "erpnext_drive_integrations.custom_hr.personal_hooks",
            # P398: the owner and the administrators. Last of these: its check of the caller runs after every hook that signs
            # one in (the phone app's token, the send-only token of presence_hooks).
            "owner": "erpnext_drive_integrations.custom_hr.owner_hooks"}
-for _feature in ("portal", "custom_hr", "onboarding", "purchase_dates", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts", "form_copy", "day_closing", "thinclient_sessions", "phone_app", "file_links", "file_archive", "outside_chat", "support_help", "fault_logs", "personal", "pay", "presence", "api_keys", "admin_record", "owner", "outside_access"):
+for _feature in ("portal", "custom_hr", "onboarding", "purchase_dates", "drive_store", "chat_rooms", "mobile_push", "notifications", "team_tasks", "admin_alerts", "form_copy", "day_closing", "thinclient_sessions", "phone_app", "file_links", "file_archive", "outside_chat", "support_help", "fault_logs", "error_reports", "personal", "pay", "presence", "api_keys", "admin_record", "owner", "outside_access"):
     if _feature not in _ALWAYS and not _feature_enabled(_feature, _configured):
         continue
     _fragment = import_module(_ALWAYS.get(_feature) or f"erpnext_drive_integrations.{_feature}.hooks")
@@ -95,6 +95,7 @@ before_request.insert(0, "erpnext_drive_integrations.custom_hr.ownership.quiet_l
 scheduler_events.setdefault("daily", []).append("erpnext_drive_integrations.phone_app.crash.clean_up")
 # P198: the fault reports of our PCs, also while the feature is switched off.
 scheduler_events["daily"].append("erpnext_drive_integrations.fault_logs.service.clean_up")
+scheduler_events["daily"].append("erpnext_drive_integrations.error_reports.service.clean_up")
 # The private copies of unsaved forms: nobody through Frappe's own ways, and what deletes them runs also while the switch is off.
 _copies = "erpnext_drive_integrations.form_copy.service."
 scheduler_events["daily"].append(_copies + "clean_up")

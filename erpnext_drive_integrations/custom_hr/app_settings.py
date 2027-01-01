@@ -509,6 +509,15 @@ SETTINGS = (
             'for a person whose sign-in ended before they saved; only they can open it', 1, 30, phone=False),
     Setting('unsaved_form_person_mb', 10, 'number', 'MB of copies of unsaved forms kept for one person',
             'the oldest go first, never the newest', 1, 100, phone=False),
+    # P107 (owner, 1 January 2027): error_reports/service.py. The numbers are the developer's, as the phone's own reports have them.
+    Setting('error_reports_per_hour', 6, 'number', '"Report error": reports a person may send in an hour',
+            'one more is refused and waits on the device', 1, 60, phone=False),
+    Setting('error_reports_per_day', 20, 'number', '"Report error": reports a person may send in a day',
+            'one more is refused and waits on the device', 1, 200, phone=False),
+    Setting('error_report_parts_days', 14, 'number', '"Report error": days the picture and the log are kept',
+            'the case itself stays longer', 1, 30, phone=False),
+    Setting('error_report_store_mb', 1024, 'number', '"Report error": MB of all pictures and logs together',
+            'when it is full, a case comes without them', 128, 10240, phone=False),
     Setting('windows_client_name', 'ERP Desktop', 'text', 'Name of the Windows client',
             'as `name` in its config.json; shown on the page for its updates', pattern=SHOWN_NAME, phone=False),
 )

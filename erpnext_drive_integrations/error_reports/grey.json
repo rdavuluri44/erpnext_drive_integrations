@@ -1,0 +1,490 @@
+{
+ "about": "The grey rule of \"Report error\", one for every client (docs/guides/report-error.md). Read by grey.py and grey.js, which hold no rule of their own. Patterns use only what Python (re.ASCII) and JavaScript (without u) read alike: \\s only as [\\s\\S], no named groups, no flags inside. $1 to $9 in \"put\" are groups. Every rule needs an example below: a test takes each rule out and expects one to fail.",
+ "version": 1,
+ "grey": "▇▇▇",
+ "text_gone": "[text removed]",
+ "secrets": [
+  {
+   "name": "private key",
+   "find": "-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----[\\s\\S]*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|(?![\\s\\S]))",
+   "put": "[removed]"
+  },
+  {
+   "name": "signed token",
+   "find": "eyJ[A-Za-z0-9_-]{8,2000}\\.[A-Za-z0-9_-]{8,}(?:\\.[A-Za-z0-9_-]*)?",
+   "put": "[removed]"
+  },
+  {
+   "name": "header",
+   "find": "\\b((?:proxy-)?authorization|(?:set-)?cookie|x-frappe-csrf-token)([\"\\']?[ \\t]{0,9}[:=][ \\t]{0,9})[^\\r\\n]+",
+   "put": "$1$2[removed]"
+  },
+  {
+   "name": "bearer",
+   "find": "\\b(bearer|basic)[ \\t]{1,9}[A-Za-z0-9._~+/=:-]{8,}",
+   "put": "$1 [removed]"
+  },
+  {
+   "name": "named, in quotes",
+   "find": "(?<![A-Za-z0-9])((?:sid|access_token|refresh_token|id_token|csrf_token|token|ticket|password|passwd|pwd|secret|client_secret|api_key|api_secret|private_key|renew_key|otp|pin|passcode|invitation|itoken|proxy_password|helper_token))([\"\\']?[ \\t]{0,9}[:=][ \\t]{0,9})([\"\\'])(?:(?!\\3)[^\\r\\n\\\\]|\\\\[^\\r\\n])*(?:\\3|\\\\?(?=[\\r\\n]|$))",
+   "put": "$1$2[removed]"
+  },
+  {
+   "name": "named",
+   "find": "(?<![A-Za-z0-9])((?:sid|access_token|refresh_token|id_token|csrf_token|token|ticket|password|passwd|pwd|secret|client_secret|api_key|api_secret|private_key|renew_key|otp|pin|passcode|invitation|itoken|proxy_password|helper_token))([\"\\']?[ \\t]{0,9}[:=][ \\t]{0,9})(?!\\[removed\\])[^ \\t\\r\\n&\"\\',;}]+",
+   "put": "$1$2[removed]"
+  },
+  {
+   "name": "name and password in an address",
+   "find": "(://)[^/ \\t\\r\\n@]+@",
+   "put": "$1[removed]@"
+  }
+ ],
+ "personal": [
+  {
+   "name": "mail address",
+   "find": "[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\\.[A-Za-z0-9-]{1,63})+",
+   "put": "▇▇▇"
+  },
+  {
+   "name": "amount",
+   "find": "(?:\\u20b9|\\$|\\u20ac|\\u00a3|\\b(?:INR|Rs\\.?|USD|EUR|GBP)(?![A-Za-z]))[ \\t]{0,9}-?[0-9][0-9,]{0,30}(?:\\.[0-9]+)?|\\b[0-9][0-9,]{0,30}(?:\\.[0-9]{1,9})?[ \\t]{0,9}(?:\\u20b9|\\u20ac|\\u00a3|(?:INR|USD|EUR|GBP|rupees|lakhs?|crores?)\\b)|\\b[0-9]{1,3}(?:,[0-9]{2,3}){1,10}(?:\\.[0-9]+)?\\b",
+   "put": "▇▇▇"
+  },
+  {
+   "name": "telephone",
+   "find": "(?<![0-9A-Za-z])(?:\\+[0-9][0-9 ()-]{8,16}[0-9]|[0-9]{10,15}|[6-9][0-9]{4}[ -][0-9]{5})(?![0-9A-Za-z])",
+   "put": "▇▇▇"
+  }
+ ],
+ "log": {
+  "time": "^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}[ T])?[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.,][0-9]{1,6})?(?:Z|[+-][0-9]{2}:?[0-9]{2})?(?=[ \\t]|$)",
+  "places": [
+   {
+    "name": "traceback",
+    "find": "^Traceback \\(most recent call last\\):$",
+    "put": "Traceback (most recent call last):"
+   },
+   {
+    "name": "python place",
+    "find": "^[ \\t]*File \"(?:[^\"]*[/\\\\])?([A-Za-z0-9_.<>-]+)\", line ([0-9]+)(?:, in ([A-Za-z0-9_.<>]+))?$",
+    "put": "  File $1, line $2, in $3"
+   },
+   {
+    "name": "script place",
+    "find": "^[ \\t]*at (?:async )?(?:([A-Za-z0-9_$.<>]+)[ \\t]+)?\\(?(?:[^ \\t()?#]*[/\\\\])?([A-Za-z0-9_.-]+\\.(?:js|cjs|mjs|html|java|kt)):([0-9]+)(?::[0-9]+)?\\)?$",
+    "put": "    at $1 $2:$3"
+   }
+  ],
+  "reading": {
+   "name": "reading fault",
+   "find": "\\b((?:[A-Za-z0-9_]{1,60}\\.){0,8}(?:JSONDecodeError|SyntaxError|ValueError|KeyError|RangeError|UnicodeDecodeError|UnicodeEncodeError|ParserError|NumberFormatException|JSONException|JsonDecodingException|SerializationException|DateTimeException|DateTimeParseException))\\b[\\s\\S]*$",
+   "put": "$1 [text removed]"
+  },
+  "links": [
+   {
+    "name": "link",
+    "find": "\\b(https?|wss?)://([^/ \\t\"\\'<>?#]+)[^ \\t\"\\'<>]*",
+    "put": "$1://$2/▇▇▇"
+   },
+   {
+    "name": "file",
+    "find": "(/(?:private/)?files/)[^ \\t\"\\'<>]+",
+    "put": "$1▇▇▇"
+   },
+   {
+    "name": "home folder",
+    "find": "(/home/|[A-Za-z]:[\\\\/]Users[\\\\/])[^/\\\\ \\t\"\\'<>]+",
+    "put": "$1▇▇▇"
+   }
+  ],
+  "quoted": "\"(?:[^\"\\\\]|\\\\[\\s\\S])*(?:\"|\\\\?$)|\\u201c[^\\u201d]*(?:\\u201d|$)|\\u2018(?:[^\\u2019]|\\u2019(?=[^\\x00-/:-@\\[-`{-\\x7f]))*(?:\\u2019|$)|\\u00ab[^\\u00bb]*(?:\\u00bb|$)|`[^`]*(?:`|$)|(?<![0-9A-Za-z\\u00c0-\\u024f\\u0900-\\u0dff])(?:[bBuUrRfF]{1,2})?'(?:[^'\\\\]|\\\\[\\s\\S]|'(?=[^\\x00-/:-@\\[-`{-\\x7f]))*(?:'|\\\\?$)",
+  "closes": {
+   "\"": "\"",
+   "“": "”",
+   "‘": "’",
+   "«": "»",
+   "`": "`",
+   "'": "'"
+  }
+ },
+ "pages": {
+  "about": "Every page of ours by its code: www.<file>, page.<Desk page>, report.<report>, windows.<page>, thin.<page>, desk.<part>. Open: the full picture. Private, with the reason, or not here (ERPNext's own forms, a new page): all grey, then buttons and the error sentence are drawn again as text. A test fails when a page of ours is missing.",
+  "open": [
+   "desk.not_opened",
+   "thin.monitors",
+   "thin.start",
+   "windows.download",
+   "windows.no-bluetooth",
+   "windows.not-set-up",
+   "windows.paused",
+   "windows.rights",
+   "windows.signin-failed",
+   "windows.start",
+   "windows.too-old",
+   "windows.unsaved",
+   "www.chat_signed_in",
+   "www.link_help",
+   "www.mail_signed_in",
+   "www.no_mailbox",
+   "www.pc_faults",
+   "www.signed_in",
+   "www.signed_out"
+  ],
+  "private": {
+   "page.attendance_closing": "people's attendance",
+   "page.field_attendance": "people's attendance",
+   "report.app_request_trace": "the person or telephone number asked for",
+   "report.face_check_results": "names beside face checks",
+   "thin.lock": "the first name of the person",
+   "windows.support-ask": "the helper's name",
+   "windows.support-bar": "the helper's name",
+   "www.admin_alerts": "names in the alerts",
+   "www.admin_board": "names in the newest alerts",
+   "www.admin_computer": "a list of people",
+   "www.admin_console": "a list of people, and who changed what",
+   "www.admin_report": "what each administrator did",
+   "www.admin_updates": "names and telephones",
+   "www.data_window": "names and mail addresses",
+   "www.field_team": "people's attendance",
+   "www.full_rights": "names",
+   "www.thin_client_sessions": "who was signed in, and how long",
+   "www.thin_client_web_sites": "who asked for a website",
+   "desk.chat": "chat",
+   "desk.dms": "documents",
+   "desk.drive": "documents",
+   "desk.help_view": "another person's screen",
+   "desk.home": "mail, chat and tasks in the Inbox",
+   "desk.mail": "mail",
+   "desk.web": "a website of others",
+   "page.construction_schedule": "task notes",
+   "report.mailbox_access_matrix": "mail addresses",
+   "report.purchase_dates": "vendors, and the time each person takes",
+   "thin.approval": "a code",
+   "thin.enrol": "a code",
+   "thin.network": "a password can be typed",
+   "thin.no_connection": "the last copy of the Inbox and the tasks",
+   "thin.personal": "the person's own use",
+   "thin.sign_in": "the sign-in service's page, with a typed name",
+   "thin.web": "a website of others",
+   "windows.approval": "a code",
+   "windows.find": "typed words",
+   "windows.mark": "stands over other pages",
+   "windows.silent": "stands over other pages",
+   "windows.offline": "the last copy of the Inbox and the tasks",
+   "windows.pick": "names of other windows",
+   "windows.web": "a website of others",
+   "www.cameras": "camera pictures",
+   "www.erp_mobile_invite": "an invitation",
+   "www.face_trial": "faces",
+   "www.file_link": "a code",
+   "www.file_request": "a code",
+   "www.outside_office": "documents and a code",
+   "www.outside_read": "documents",
+   "www.outside_start": "a code",
+   "www.place_holder": "the Desk: its parts are named one by one",
+   "www.private_network": "a one-time key",
+   "www.received_file": "documents",
+   "www.respond": "bank details",
+   "www.thin_clients": "a code",
+   "www.thinclient_approvals": "a code",
+   "www.verify_my_number": "a telephone number and a code"
+  }
+ },
+ "labels": [
+  "Allow",
+  "Ask",
+  "Back",
+  "Cancel",
+  "Close",
+  "Close anyway",
+  "Decline",
+  "Delete them",
+  "End",
+  "End full rights now",
+  "End now",
+  "Get help",
+  "Help with my work",
+  "Keep working",
+  "Lock",
+  "More",
+  "OK",
+  "Open Bluetooth settings",
+  "Problem with the computer",
+  "Projects",
+  "Refresh data",
+  "Reload",
+  "Report error",
+  "Restart",
+  "Rooms",
+  "Send again",
+  "Shortcuts",
+  "Sign in again",
+  "Sign out",
+  "Sign out anyway",
+  "Stay signed in",
+  "Switch off",
+  "Switch off anyway",
+  "Try again",
+  "Update now",
+  "Yes, delete them"
+ ],
+ "examples": {
+  "sentence": [
+   {
+    "text": "Claim of First Person for 4500 could not be sent.",
+    "private": [
+     "First Person",
+     "4500"
+    ],
+    "gives": "Claim of ▇▇▇ for ▇▇▇ could not be sent."
+   },
+   {
+    "text": "Nothing was sent.",
+    "private": [],
+    "gives": "Nothing was sent."
+   },
+   {
+    "text": "First Person has no place.",
+    "private": null,
+    "gives": "▇▇▇"
+   },
+   {
+    "text": "Claim for 45,000 was not sent.",
+    "private": [
+     "45000"
+    ],
+    "gives": "▇▇▇"
+   },
+   {
+    "text": "First Person Second is away.",
+    "private": [
+     "First Person",
+     "Person Second"
+    ],
+    "gives": "▇▇▇ is away."
+   },
+   {
+    "text": "First and First Person are away.",
+    "private": [
+     "First",
+     "First Person"
+    ],
+    "gives": "▇▇▇ and ▇▇▇ are away."
+   },
+   {
+    "text": "password=hunter22 is wrong",
+    "private": [],
+    "gives": "password=[removed] is wrong"
+   },
+   {
+    "text": "First Person is away.",
+    "private": [
+     "First Person",
+     ""
+    ],
+    "gives": "▇▇▇ is away."
+   },
+   {
+    "text": "FIRST PERSON and Second have no place.",
+    "private": [
+     "Second"
+    ],
+    "names": [
+     "First Person"
+    ],
+    "gives": "▇▇▇ and ▇▇▇ have no place."
+   },
+   {
+    "text": "Nothing was sent.",
+    "private": [],
+    "names": [
+     "First Person"
+    ],
+    "gives": "Nothing was sent."
+   },
+   {
+    "text": "First is away.",
+    "private": [
+     "First",
+     7
+    ],
+    "gives": "▇▇▇"
+   }
+  ],
+  "log": [
+   {
+    "text": "2027-01-01 09:10:11 page: did not load, -105",
+    "gives": "2027-01-01 09:10:11 page: did not load, -105"
+   },
+   {
+    "text": "2027-01-01 09:10:11 save failed: Value \"First Person\" is not allowed for it",
+    "gives": "2027-01-01 09:10:11 save failed: Value ▇▇▇ is not allowed for it"
+   },
+   {
+    "text": "2027-01-01 09:10:11 it didn't open and can't be saved",
+    "gives": "2027-01-01 09:10:11 it didn't open and can't be saved"
+   },
+   {
+    "text": "2027-01-01 09:10:11 no such person: 'First O'Person' here",
+    "gives": "2027-01-01 09:10:11 no such person: ▇▇▇ here"
+   },
+   {
+    "text": "2027-01-01 09:10:11 answer b'First Person' came",
+    "gives": "2027-01-01 09:10:11 answer ▇▇▇ came"
+   },
+   {
+    "text": "2027-01-01 09:10:11 no such person: 'First\\",
+    "gives": "2027-01-01 09:10:11 no such person: ▇▇▇"
+   },
+   {
+    "text": "2027-01-01 09:10:11 “First”, ‘Second’s’, «Person» and `Third` are away",
+    "gives": "2027-01-01 09:10:11 ▇▇▇, ▇▇▇, ▇▇▇ and ▇▇▇ are away"
+   },
+   {
+    "text": "2027-01-01 09:10:11 said \"First\nPerson lives there\n2027-01-01 09:10:11 window: in front",
+    "gives": "2027-01-01 09:10:11 said ▇▇▇\n[text removed]\n2027-01-01 09:10:11 window: in front"
+   },
+   {
+    "text": "2027-01-01 09:10:11 said \"First'\nPerson lives there",
+    "gives": "2027-01-01 09:10:11 said ▇▇▇\n[text removed]"
+   },
+   {
+    "text": "2027-01-01 09:10:11 said \"First\nTraceback (most recent call last):\n  File \"/opt/app/lib/page.py\", line 12, in load",
+    "gives": "2027-01-01 09:10:11 said ▇▇▇\nTraceback (most recent call last):\n  File page.py, line 12, in load"
+   },
+   {
+    "text": "2027-01-01 09:10:11 json.decoder.JSONDecodeError: Expecting value near First Person",
+    "gives": "2027-01-01 09:10:11 json.decoder.JSONDecodeError [text removed]"
+   },
+   {
+    "text": "Traceback (most recent call last):\n  File \"/opt/app/lib/page.py\", line 12, in load\nValueError: could not read First\nPerson",
+    "gives": "Traceback (most recent call last):\n  File page.py, line 12, in load\nValueError [text removed]\n[text removed]"
+   },
+   {
+    "text": "2027-01-01 09:10:11 SyntaxError: Unexpected token A\n    at load (https://erp.example.com/assets/desk.js:40:9)",
+    "gives": "2027-01-01 09:10:11 SyntaxError [text removed]\n    at load desk.js:40"
+   },
+   {
+    "text": "2027-01-01 09:10:11 GET https://erp.example.com/desk/employee/First%20Person?x=1 failed",
+    "gives": "2027-01-01 09:10:11 GET https://erp.example.com/▇▇▇ failed"
+   },
+   {
+    "text": "2027-01-01 09:10:11 cannot open /private/files/first-pay.pdf now",
+    "gives": "2027-01-01 09:10:11 cannot open /private/files/▇▇▇ now"
+   },
+   {
+    "text": "2027-01-01 09:10:11 cannot open C:\\Users\\first\\x and /home/first/x",
+    "gives": "2027-01-01 09:10:11 cannot open C:\\Users\\▇▇▇\\x and /home/▇▇▇/x"
+   },
+   {
+    "text": "2027-01-01 09:10:11 sent for First Person, then FIRST (a+b) and person; personal stays",
+    "names": [
+     "First Person",
+     "(a+b)",
+     "of"
+    ],
+    "gives": "2027-01-01 09:10:11 sent for ▇▇▇, then ▇▇▇ ▇▇▇ and ▇▇▇; personal stays"
+   },
+   {
+    "text": "2027-01-01 09:10:11 first.person and first, see erp.example.com",
+    "names": [
+     "first.person@example.com"
+    ],
+    "gives": "2027-01-01 09:10:11 ▇▇▇ and ▇▇▇, see erp.example.com"
+   },
+   {
+    "text": "2027-01-01 09:10:11 mail to first.person@example.com refused",
+    "gives": "2027-01-01 09:10:11 mail to ▇▇▇ refused"
+   },
+   {
+    "text": "2027-01-01 09:10:11 paid ₹4,500.50 or 300 INR or 1,20,000 of 12",
+    "gives": "2027-01-01 09:10:11 paid ▇▇▇ or ▇▇▇ or ▇▇▇ of 12"
+   },
+   {
+    "text": "2027-01-01 09:10:11 call +91 90000 00001, 9000000001 or 90000 00001",
+    "gives": "2027-01-01 09:10:11 call ▇▇▇, ▇▇▇ or ▇▇▇"
+   },
+   {
+    "text": "2027-01-01 09:10:11 Cookie: sid=0123456789abcdef; x=1",
+    "gives": "2027-01-01 09:10:11 Cookie: [removed]"
+   },
+   {
+    "text": "2027-01-01 09:10:11 sent Bearer abcdefgh12345678 along",
+    "gives": "2027-01-01 09:10:11 sent Bearer [removed] along"
+   },
+   {
+    "text": "2027-01-01 09:10:11 got eyJhbGciOiJI.eyJzdWIiOiIx.c2lnbmF0dXJl back",
+    "gives": "2027-01-01 09:10:11 got [removed] back"
+   },
+   {
+    "text": "2027-01-01 09:10:11 helper_token=abc123 and otp: 482913, next",
+    "gives": "2027-01-01 09:10:11 helper_token=[removed] and otp: [removed], next"
+   },
+   {
+    "text": "2027-01-01 09:10:11 with password: \"two words\" now",
+    "gives": "2027-01-01 09:10:11 with password: [removed] now"
+   },
+   {
+    "text": "2027-01-01 09:10:11 via socks5://first:pw@127.0.0.1:1080",
+    "gives": "2027-01-01 09:10:11 via socks5://[removed]@127.0.0.1:1080"
+   },
+   {
+    "text": "2027-01-01 09:10:11 key -----BEGIN DSA PRIVATE KEY-----\nMHcCAQEE\n-----END DSA PRIVATE KEY----- read",
+    "gives": "2027-01-01 09:10:11 key [removed] read"
+   },
+   {
+    "text": "2027-01-01 09:10:11 key -----BEGIN ENCRYPTED PRIVATE KEY-----\nMHcCAQEE",
+    "gives": "2027-01-01 09:10:11 key [removed]"
+   }
+  ],
+  "private_page": [
+   {
+    "page": "windows.start",
+    "gives": false
+   },
+   {
+    "page": "www.field_team",
+    "gives": true
+   },
+   {
+    "page": "www.pc_faults",
+    "gives": false
+   },
+   {
+    "page": "desk.mail",
+    "gives": true
+   },
+   {
+    "page": "unknown",
+    "gives": true
+   },
+   {
+    "page": "",
+    "gives": true
+   },
+   {
+    "page": null,
+    "gives": true
+   },
+   {
+    "page": "windows.start.more",
+    "gives": true
+   },
+   {
+    "page": "erp.form.customer",
+    "gives": true
+   },
+   {
+    "page": "a page nobody named",
+    "gives": true
+   },
+   {
+    "page": [
+     "windows.start"
+    ],
+    "gives": true
+   }
+  ]
+ }
+}

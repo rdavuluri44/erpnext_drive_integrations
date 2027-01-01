@@ -26,6 +26,23 @@ discussion that led to a decision is not repeated here.
 - **Where:** guide `docs/guides/virus-scanning.md`, section 4; `erpnext_drive_integrations/file_links/file_rule.py`, `rule_table.py`; `integrations/mail/filter/`; patch `operations/patches/file_rule.py`;
   tests `tests/test_file_rule.py`. AI-assisted by Claude Code.
 
+### "Report error": one grey rule for every client (P107; owner, 29 and 30 December 2026)
+
+- **Decided (owner):** a person who is stopped gets the button "Report error"; the administrators get a picture and the log. 30 December 2026, "go with the middle way": a sentence stays readable and only
+  a name or an amount in it is grey; the content of private pages and of those that can't be identified is grey; the log keeps its lines without what is quoted from the server; passwords and keys never go.
+- **The rule is one data file** with its examples, read by a small reader in Python and one in JavaScript. Alternative: the rule written twice in code; then the two would drift apart unseen.
+- **Every page of ours is named as open or private,** and a test fails when one is missing. Without a name a page is grey. Alternative: only private pages are listed; then a forgotten page shows what it holds.
+- **Buttons and the error sentence are drawn again as text** on a grey page, buttons only from a fixed list. Alternative: leave their places uncovered; then a wrong place shows a piece of the page.
+- **Named private beyond the decided kinds:** pages with codes, keys, faces, camera pictures, documents, and websites of others.
+- **Mail addresses, telephone numbers and amounts go from the log also when nobody quoted them.** Our programs write no names there, and the client takes out those it knows;
+  one that another program wrote without quotation marks can still stay.
+- **The calls stand behind one small store** (`cases.py`), because it is not decided yet where the cases are kept. Until then `offer` says that nothing can be reported, and no button shows.
+- **The button stands where a person is stopped** (owner, 30 December 2026: "user send errors only when he's prevented"): a page inside the Desk that did not open, a server error in ERPNext and in Field Attendance. Not beside a refusal, without a connection, or beside what reports itself.
+- **In a browser only silence tells that Mail, Chat, Drive or Documents did not open,** and silence is no proof: a bar below the page, after 20 seconds from the end of loading, and only if the ERP answers quickly. Alternative: cover the page; then a slow page that works would be taken away.
+- **Frappe's box for a server error is changed, not doubled,** and only while reports are taken. Alternative: a box of our own beside it; then there are two buttons for one fault.
+- **State:** the grey rule, the calls, the Desk's and Field Attendance's button and the Windows client's part are written; the cases and the administrators' page are not, so `offer` says no and no button shows.
+- **Where:** guide `docs/guides/report-error.md`; `erpnext_drive_integrations/error_reports/`; `integrations/desktop-client/CONTRACT.md` section 24; tests `tests/test_grey_rule.py`. AI-assisted by Claude Code.
+
 ### The four dates of a purchase, and the goods receipt in two steps (P418; owner, 30 December 2026)
 
 - **Decided (owner, 30 December 2026):** the arrival is the official transaction date. The payment is due counted from it, unless the bill or its terms say something else. The acceptance and the entry count for

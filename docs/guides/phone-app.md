@@ -608,6 +608,10 @@ when a row is missing or differs from the code. What a setting does: its label o
 | `fault_serious_times` | Phone App Settings | 3 | 2 to 50 |
 | `unsaved_form_days` | Phone App Settings | 7 | 1 to 30 |
 | `unsaved_form_person_mb` | Phone App Settings | 10 | 1 to 100 |
+| `error_reports_per_hour` | Phone App Settings | 6 | 1 to 60 |
+| `error_reports_per_day` | Phone App Settings | 20 | 1 to 200 |
+| `error_report_parts_days` | Phone App Settings | 14 | 1 to 30 |
+| `error_report_store_mb` | Phone App Settings | 1024 | 128 to 10240 |
 | `windows_client_name` | Phone App Settings | ERP Desktop | up to 60 characters |
 | `request_expiry_hours` | Phone Sign Up Settings | 72 | 1 to 336 |
 | `invitation_valid_hours` | Phone Sign Up Settings (owner) | 24 | 1 to 24 |

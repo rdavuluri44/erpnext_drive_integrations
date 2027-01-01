@@ -189,6 +189,8 @@ def main():
         sys.exit("src/checks.js: the build machine's own part does not belong there")
     never = REPO / "erpnext_drive_integrations" / "thinclient_sessions" / "web_never.json"
     files["web_never.json"] = never.read_bytes()
+    for name in ("grey.js", "grey.json"):      # "Report error": one rule for every client
+        files[name] = (REPO / "erpnext_drive_integrations" / "error_reports" / name).read_bytes()
     if a.checks:
         files["checks.js"] = (APP / "tests" / "e2e" / "checks.js").read_bytes()
         files["web_never.json"] = json.dumps({"version": 1, "hosts": {"mail": [], "transfer": ["never.example.com"], "storage": [], "social": []}}).encode()
