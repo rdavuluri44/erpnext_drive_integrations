@@ -3839,6 +3839,8 @@ on the pinned image 26 November 2026).
 - **Server and browsers must run the same script:** same bytes in the change record, but another set of views. On a site only with no file open, every tab loaded
   again; the same on the way back. After the way back, views left out and saved since then are gone from the file (Drive keeps the earlier versions).
 - **Upgrade:** **re-apply** with the other patches (OFFICE-25).
+- **Seen on the untouched script (1 January 2027, GitHub run 53076780472):** a person filters in the own view, and the file is saved and opened again: the own view was open again with its rows hidden, 3 of 3; with ours 0 of 3.
+  The random trial calls that "rows are hidden at the opening". It names only the views of the sheet in front, so a view on another sheet is not in its message.
 - **Tests:** `filter_trial.py` (part `clean`).
 - **Workaround to retire:** no; it is our own rule.
 
@@ -4115,7 +4117,7 @@ on the pinned image 26 November 2026).
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
 - **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `18-hidden-rows-keep-theirs` (OFFICE-38), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27, 29, 32, 35),
-  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `44-sign-stays` (OFFICE-34), `45-rules-follow` (OFFICE-28), `46-heading-stays` (OFFICE-36), `47-heading-filled` (OFFICE-39), `49-cut-names-the-sheet` (OFFICE-40), `51-arrays-stay-whole` (OFFICE-42), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `44-sign-stays` (OFFICE-34), `45-rules-follow` (OFFICE-28), `46-heading-stays` (OFFICE-36), `47-heading-filled` (OFFICE-39), `49-cut-names-the-sheet` (OFFICE-40), `51-arrays-stay-whole` (OFFICE-42), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). After the first packed version came `52-joining-frees-locks` (OFFICE-44). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **`40-undo-own-step` and `38-copy-keeps-to-itself` only together.** To work out formulas, the undo repeats a step on a copy of the workbook. Without 38 that also reaches the page itself: the notes on the sheet
   moved twice for the person who took the step back, and moved even when the undo was refused. Found by `model_trial/several.js` on a source without 38. A test holds that both are among the patches.
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
@@ -4138,8 +4140,13 @@ on the pinned image 26 November 2026).
   They were answered before: `view`, `made`, `heading`, `rename` and `fault` in 52914165920; `clean`, `rules` and `speed` in 52942429143; `several` and `shift` in 52967104815; `cases` in 52948140167; `notes` in
   52962508664; `sources` and `copies-undo` in 52986964788; `renamed-old` in 53002438690; `headings` in 53016259712. The number of cases was the same; the trial scripts have changed since, so not every case is proven
   unchanged. One case of `asked` ("a chart deleted") is missing in the round, because a page did not open; 53019956212 answered all 41.
-  The next round, with the repaired undo, the lists and the cells cut to another sheet, asks it only for `locks` and `notes`, whose cases have changed, and for the count of the start. `cut-to-sheet` was answered in
+  The next round, with the repaired undo, the lists and the cells cut to another sheet (run 53055201612), asked it only for `locks` and `notes`, whose cases had changed, and for the count of the start. `cut-to-sheet` was answered in
   53044099801, the rest in 53021857812 and the runs above.
+- **The first packed version** (1 January 2027) is the pair that run 53055201612 built and tried: the thirteen patches above, the same by checksum. 63 jobs of that round were right, three were red, each explained:
+  `page`: ONLYOFFICE refuses a second person's first view now and then, 1 of 30 on the untouched image and 2 of 30 with ours (run 53065350542). `random2`: the trial's judge was wrong, and blames the untouched image the same way, 10 of 10 (run 53069843704);
+  repaired in `stress_trial.py`. `count`: broken-off starts, OFFICE-37.
+- **Opened in Excel LTSC 2021** (1 January 2027): 27 workbooks saved by the editor with this pair in that round, all without repair; a file damaged on purpose was refused before and after. They come from `asked`, `cut-to-sheet`, `excel` and `hidden`.
+  Values and looks were not compared. **Still open:** workbooks with a renamed table, a moved heading and a filled heading (OFFICE-21, 36, 39); that round kept none. Not on a site before Excel has opened them.
 - **Speed** (31 December 2026, GitHub, made-up file, one run each; image's own / ours): opening 2.4 / 2.25 s, 5,000 rows 2.5 / 1.8 s, 1,000 cells written 179 / 158 ms, memory 108 / 109 MB. No difference
   beyond chance.
 - **Workaround to retire:** patch by patch, as ONLYOFFICE takes them over; 11 and 16 stay ours.
@@ -4491,6 +4498,23 @@ Only the last one is reported to ONLYOFFICE.
   ones were left out, because it had not filled. That clearing causes it is a guess. `start_trial.py loads` now counts three ways in turn (cleared just before, cleared and five seconds waited, not cleared), names way and
   reason for each opening, and says beforehand what decides: a failure without clearing, on whichever side, means that a repair is due; failures only just after clearing are the trial's own doing, if each way had at least
   100 chosen openings on that side; anything else is not decided. The job `count` reads all the counting jobs together. Until then nothing is repaired.
+- **Counted again on 1 January 2027,** the spreadsheet and the presentation editor, `start_trial.py broken` (GitHub run 53069843704, three jobs a side; on request only):
+
+  | The worker's cache filled, Chrome's own cache | with ours | untouched |
+  |---|---|---|
+  | cleared just before: a script broken off | 3 of 876 | 3 of 756 |
+  | cleared, five seconds waited: a script broken off | 7 of 876 | 2 of 756 |
+  | both ways: a script broken off | 10 of 1,752 | 5 of 1,512 |
+  | both ways: a script came too early (the fault above) | 0 | 26 |
+  | files that stayed shut in all | 10 | 31 |
+
+  **Small counts.** 10 against 5 can well be chance (p = 0.44; 7 against 2 alone p = 0.19), and seven of the ten fell in one job. They show that it is not clearly more often with ours, **not** that it is
+  exactly as often. By the rule above this is "not decided" for the broken-off scripts. What is clear: fewer files stay shut with ours.
+  Seen the same on both sides: all scripts concerned are broken off at one instant, by the browser itself (`net::ERR_ABORTED`, cancelled), 0.1 to 0.4 seconds after the editor's page began; the worker was active before, and the
+  editor's page was not loaded a second time. **The cause is not known.**
+- **What a person sees after a broken-off start, and what to do:** the editor stays empty. It did not open by itself within 40 more seconds in any of the 15. **Open the file again:** in the round before (GitHub run 53055201612) the next
+  opening worked each time; in this count it was not written down. Nothing was typed yet, so nothing is lost.
+- **Not built:** our page does not try again by itself. That would be a repair of its own, for both faults of this entry; it is not decided.
 - **How:** `integrations/onlyoffice/editor/start/` holds our copies of those ten files, for the spreadsheet, text, presentation and PDF editors. Each is the image's own with two additions: the missing names at the end of its list, and one line that
   says it was changed (AGPL v3). `source/start_files.py` has the list, makes them (`make`) and proves that there is nothing else in them (`proves`, also in the tests); `start/files.json` has the checksums.
 - **Taken into use** by the same `use.py`, after the spreadsheet script: all ten or none, with the packed copies for browsers. The image's own stay beside them. A stop half-way is put right at the next start. If one of the
@@ -4524,7 +4548,7 @@ Only the last one is reported to ONLYOFFICE.
 - **Coloured rules:** what the page colours by follows with this patch. The rule's text, which its window and the saved file show, is OFFICE-28 and not among the patches yet.
 - **Tests:** `cut_trial.py cut-to-sheet` in the editor (`editor-source-trial.yml`): four cuts and a block with its own formulas, one and two people, both pages, undone, the saved file, and that file opened again; and a colleague who types into the pasted cell at that moment.
   1 January 2027: ours right in all 50, the untouched image wrong in 35. When the colleague is typing there already, the cut is refused; when the cut came first, the colleague's typing was not taken. Both pages and the file agree each time. `cutsheet.js` in the build, without a browser.
-- **Upgrade:** **re-apply**; first run `cut-to-sheet` on the untouched new version. ONLYOFFICE said on 17 December 2026 in 3840 that its own part is repaired for a coming version; it was not in the public source at v10.0.0.176. **To retire:** when `cut-to-sheet` is right untouched. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4071 (1 January 2027).
+- **Upgrade:** **re-apply**; first run `cut-to-sheet` on the untouched new version. ONLYOFFICE said on 17 December 2026 in 3840 that its own part is repaired for a coming version; it was not in the public source at v10.0.0.176. **To retire:** when `cut-to-sheet` is right untouched. **Upstream:** reported on 1 January 2027, [DocumentServer issue 4071](https://github.com/ONLYOFFICE/DocumentServer/issues/4071).
 
 ### OFFICE-42 A part of an array formula goes, the rest stays (1 January 2027; re-apply)
 
@@ -4552,6 +4576,27 @@ Only the last one is reported to ONLYOFFICE.
 - **Left as it is:** macros don't come through the window and are not asked (by the code, not tried); a file that was damaged before is not repaired; the "Series" window does not ask about arrays at all (by the code, not tried); dynamic arrays follow the editor's own rules when they are cleared or filled.
 - **Tests:** `array_trial.py arrays` in the editor (`editor-source-trial.yml`): eight steps, one and two people, both pages, the message, the saved file, and that file opened again. `array-rows.js` in the build: 41 cases, 23 of them right without the patch.
 - **Upgrade:** **re-apply**; first run `arrays` on the untouched new version. **To retire:** when `arrays` is right untouched. **Upstream:** reported by us on 1 January 2027, [DocumentServer #4072](https://github.com/ONLYOFFICE/DocumentServer/issues/4072); no earlier report found.
+
+### OFFICE-44 Opening a file while a colleague works in it shuts nobody out (1 January 2027; re-apply)
+
+- **What and why:** A types in a cell and leaves it while B's file is still opening. B then can't type in that cell, although nobody is there any more: the text is not taken, and the editor reports no error. The same with
+  a coloured rule, a protected range and the list of views (a new view is refused, with a message). Nobody has to do anything unusual; it is a question of seconds.
+  With nothing held back, B was refused 3 of 12 times on the untouched image 10.0.0.169, and 0 of 12 with ours (run 53077416361, one run each, so a sign and not a rate).
+- **How long:** until somebody's next change is saved. Half a minute of doing nothing did not free B. A colleague's change elsewhere did. B's own change elsewhere did too, except once: the list of views, after A's page had closed unsaved.
+- **Cause (ONLYOFFICE's own):** what the server says about locks while a page loads waits until the file is there (`_applyPreOpenLocks`). A release is then marked "changes still to come", because for a page that is open they
+  do come next. Here they were applied with the file already, so nothing comes that would take the mark away. The marks on coloured rules, protected ranges and the list of views went only when the page saved
+  something itself. So the list of views also stays shut when both were there and A's page closes with a new view not yet saved; coloured rules and protected ranges then keep their mark, though B can change them.
+- **How:** `integrations/onlyoffice/source/52-joining-frees-locks.patch`, `cell/api.js` only: a release from the time of loading frees at once when no change is waiting, and waits for the change when one is; after any
+  release those three marks are drawn anew, and what somebody else still holds stays marked.
+- **The change record keeps its bytes.** The server's part is unchanged. Each page does this for itself, so an older page beside a newer one only keeps the old fault.
+- **Tests:** `join_trial.py joining` in the editor (`editor-source-trial.yml`), 30 cases: for each of the four, A is done while B loads, or after; both were there; A goes without saving, before or while B loads; a third
+  person is still at it. A's change must be in B's page before B does anything. 26 of them are judged, four (what else frees B) only tell. Run 53077416361: ours right in all 26, the untouched image wrong in 8. `join_trial.py count` counts.
+- **Seen on the way, the same with and without ours:** A's line breaks with a step not yet saved, the server frees the cell after a while, and B types there. When A's line is back, A is told to load the page again; A's text
+  was never saved and is lost then. When B left the cell alone, A's step is saved.
+- **Not proven, from reading the source in review:** 1. When a release comes before its change is in the page, the lock waits for the change. No order of messages was found that leads there, and no trial exercises it. 2. A release
+  that reaches B before B is signed in to the file is dropped by the page; if the server read its list of locks just before, B would stay shut out as before. 3. Two others each add a **new** rule or protected range on one
+  sheet: the first one's release takes the mark away while the other is still at it. Only the mark is wrong; the server still holds the lock. ONLYOFFICE does the same at every save.
+- **Upgrade:** **re-apply**; first run `joining` on the untouched new version. **To retire:** when it is right there. **Upstream:** reported on 1 January 2027, https://github.com/ONLYOFFICE/DocumentServer/issues/4073.
 
 ## Stalwart mail
 

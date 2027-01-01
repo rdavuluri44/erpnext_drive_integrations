@@ -289,15 +289,16 @@ saves and recovers stuck files.
 | Tests | `tests/test_onlyoffice_editor.py`, `test_onlyoffice_private_views.py`, `test_onlyoffice_sheetview_filter.py`, `test_editor_safety.py`, `test_drive_open_dialog.py`, `test_site_locale.py` |
 | Locale (ERP and editor region) | `erpnext_drive_integrations/portal/site_locale.py`, Desk Web Settings, patch `portal/patches/locale_defaults.py` |
 | Repairs and own rules in the spreadsheet script (OFFICE-2, 8, 11, 14 to 21; 19 comes with the patch for OFFICE-22, and no built script goes to a site without it) | patches to ONLYOFFICE's source in `integrations/onlyoffice/source/`; built files and `use.py`, run before the editor starts, in `integrations/onlyoffice/editor/`; register OFFICE-25 |
-| Which faults a release has, with and without ours | `integrations/onlyoffice/faults.py`, run by `.github/workflows/editor-source-trial.yml` |
+| Which faults a release has, with and without ours | `integrations/onlyoffice/faults.py`, run by `.github/workflows/editor-source-trial.yml`. A fault that the untouched editor we pin no longer shows turns it red: the trial has gone blind |
 | The editor's own browser process | the header `Origin-Agent-Cluster: ?1` in `deployment/production/office-onlyoffice.traefik.yaml` and `tools/prepare_ingress.py`; `tests/test_editor_own_process.py`; trial with the real editor `integrations/onlyoffice/own-process-test/trial.py` |
 | The source of a drop-down list | `integrations/onlyoffice/source/42-lists-follow.patch`; tried by `integrations/onlyoffice/lock_trial.py sources` |
 | Cells cut to another sheet | `integrations/onlyoffice/source/49-cut-names-the-sheet.patch`; tried by `integrations/onlyoffice/cut_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
 | An array formula stays whole | `integrations/onlyoffice/source/51-arrays-stay-whole.patch`; tried by `integrations/onlyoffice/array_trial.py` and `model_trial/array-rows.js`, run by `.github/workflows/editor-source-trial.yml` |
+| Opening a file while a colleague works in it | `integrations/onlyoffice/source/52-joining-frees-locks.patch`; tried by `integrations/onlyoffice/join_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
 | Undo with two people | `integrations/onlyoffice/source/40-undo-own-step.patch`; tried by `integrations/onlyoffice/undo_trial.py` and `lock_trial.py`, run by `.github/workflows/editor-source-trial.yml` |
 | Every file opens, whichever script comes first (OFFICE-37) | `integrations/onlyoffice/editor/start/`, made by `integrations/onlyoffice/source/start_files.py`, put in place by `use.py`; tried by `integrations/onlyoffice/start_trial.py` |
 | Version history | start page, `VERSIONS-BEGIN` to `VERSIONS-END`; `workspace.js` (`__ufVersions`); the Desk's `linkOf` and `ask` (`place_holder.html`); `tests/test_editor_versions.py`; tried with the real Drive and editor by `integrations/onlyoffice/versions_trial.py` |
-| Upstream register | OFFICE-1 to OFFICE-42 |
+| Upstream register | OFFICE-1 to OFFICE-44 |
 
 **Settings:**
 

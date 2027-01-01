@@ -358,6 +358,8 @@ the headings on top; and a renamed table keeps the filters of every sheet view (
 `49-cut-names-the-sheet.patch` (register OFFICE-40): cells cut to another sheet take their sheet's name along in formulas, names and charts; `cut_trial.py` tries it.
 `51-arrays-stay-whole.patch` (register OFFICE-42): what would change only a part of an array formula is refused, also when a filter hides the other part; `array_trial.py` tries it.
 
+`52-joining-frees-locks.patch` (register OFFICE-44): somebody who opens a file while a colleague works in it is not shut out of the place where the colleague was; `join_trial.py` tries it.
+
 `stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
 
 ## Undo with two people in a file (register OFFICE-24)

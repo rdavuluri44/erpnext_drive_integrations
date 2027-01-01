@@ -83,6 +83,22 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(judged('ours', 'lock_trial.py sources', end='wrong: ' + faults.SERVER)[1], ['lock_trial.py sources: ' + faults.SERVER])
         self.assertEqual(len(faults.judged({'side': 'image', 'said': {'lock_trial.py sources': {'cases': {'a': 'ok'}, 'end': 'all right'}}})[1]), 1)
 
+    def test_a_trial_that_has_gone_blind_is_noticed(self):
+        """The image we pin has every fault of the table. When its answers are all right, the trial no longer sees the fault, and a right answer with ours says nothing."""
+        def image(trial, change=(), name=None, end='all right'):
+            cases = {f'case {n}': 'ok' for n in range(faults.CASES[tuple(trial.split(' '))] - len(change))}
+            return {'side': 'image', 'image': name or faults.pinned(), 'version': 'x', 'said': {trial: {'cases': {**cases, **dict(change)}, 'end': end}}}
+        for trial, entry in (('table_trial.py heading', 'OFFICE-20'), ('table_trial.py rename', 'OFFICE-21')):
+            self.assertEqual(faults.judged(image(trial)), ({}, [f'{entry}: {faults.BLIND}']))
+            self.assertEqual(faults.judged(image(trial, {'a': 'WRONG'}, end='wrong: a'))[1], [])
+            self.assertEqual(faults.judged(image(trial, name='a newer release')), ({}, []))               # there it can be mended
+            self.assertNotIn(f'{entry}: {faults.BLIND}', faults.judged(image(trial, end=None))[1])        # cut off: that is said instead
+            self.assertIn(f'- {entry}: {faults.BLIND}', self.in_table([*self.all_right(), image(trial)])[1])
+            self.assertEqual(self.in_table([*self.all_right(), image(trial)])[0], 1)
+            self.assertEqual(self.in_table([*self.all_right(), image(trial, {'a': 'WRONG'}, end='wrong: a')])[0], 0)
+        self.assertEqual(faults.judged(image('follow_trial.py left')), ({}, []))                          # one of two parts of its entry: only both together say it
+        self.assertEqual(faults.judged({**image('table_trial.py heading'), 'side': 'ours'}), ({}, []))
+
     def in_table(self, founds):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(faults, 'Path', lambda *a: Path(folder, *a)), mock.patch('builtins.print') as said:
             code = faults.table(founds)
@@ -296,7 +312,7 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_is_the_trials_own(self):
         for (script, part), number in faults.CASES.items():
             path = ROOT / 'integrations/onlyoffice' / script
-            if script in (faults.UNDO, faults.LOCK, faults.COPY, faults.HIDDEN, faults.CUT, faults.ARRAY) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
+            if script in (faults.UNDO, faults.LOCK, faults.COPY, faults.HIDDEN, faults.CUT, faults.ARRAY, faults.JOIN) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
                 continue
             tree = ast.parse(path.read_text(encoding='utf-8'))
             named = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
@@ -310,16 +326,17 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_made_in_loops(self):
         """No page opens here: each case of undo_trial.py is then said to be not known, once. `more` is asked as faults.py asks it, with the published script at hand."""
         # the checks run without the library that writes workbooks; nothing of it is needed for counting, so a stand-in takes its place, here only
-        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py', 'follow_trial.py', 'copy_trial.py', 'cut_trial.py', 'array_trial.py')]
+        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py', 'follow_trial.py', 'copy_trial.py', 'cut_trial.py', 'array_trial.py', 'join_trial.py')]
         library = {'openpyxl', 'openpyxl.worksheet'} | {name for text in texts for name in re.findall(r'^(?:from|import) (openpyxl[\w.]*)', text, re.M)}
         modules = mock.patch.dict(sys.modules, {name: mock.MagicMock() for name in library})
         modules.start()
         self.addCleanup(modules.stop)
-        for name in ('lock_trial', 'undo_trial', 'follow_trial', 'copy_trial', 'cut_trial', 'array_trial'):
+        for name in ('lock_trial', 'undo_trial', 'follow_trial', 'copy_trial', 'cut_trial', 'array_trial', 'join_trial'):
             sys.modules.pop(name, None)
         import array_trial
         import copy_trial
         import cut_trial
+        import join_trial
         import lock_trial
         import undo_trial as u
 
@@ -335,6 +352,8 @@ class VerdictTests(unittest.TestCase):
                 self.assertEqual(sum(cut_trial.the_cases().values()), number, part)
             elif script == faults.ARRAY:
                 self.assertEqual(sum(array_trial.the_cases().values()), number, part)
+            elif script == faults.JOIN:
+                self.assertEqual(len(join_trial.CASES), number, part)
             elif script == faults.UNDO:
                 with mock.patch.object(u, 'page', closed), mock.patch.object(u, 'book'), mock.patch.object(u, 'UNKNOWN', []) as unknown, \
                         mock.patch.object(u, 'OLD', str(ROOT)), mock.patch('builtins.print'):

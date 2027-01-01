@@ -24,7 +24,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT, DS = HERE.parents[1], '/var/www/onlyoffice/documentserver'
 NAME = 'editor'                      # the trials ask for it by this name
-FILTER, TABLE, FOLLOW, UNDO, RULES, LOCK, COPY, HIDDEN, CUT, ARRAY = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py', 'lock_trial.py', 'copy_trial.py', 'hidden_rows_trial.py', 'cut_trial.py', 'array_trial.py'
+FILTER, TABLE, FOLLOW, UNDO, RULES, LOCK, COPY, HIDDEN, CUT, ARRAY, JOIN = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py', 'lock_trial.py', 'copy_trial.py', 'hidden_rows_trial.py', 'cut_trial.py', 'array_trial.py', 'join_trial.py'
 # register entry: (the fault in one line, the trials and their parts, the cases that show it; none named = all of them)
 FAULTS = {
     'OFFICE-2': ('a column of a view with nothing inside: the file does not open', ((FILTER, 'view'),), ('a column with nothing inside', 'the same, shown to two people')),
@@ -57,12 +57,11 @@ FAULTS = {
                   tuple(f'{step}: {what}' for step in ('deleted', 'deleted, taken back and done again') for what in ('drop-down lists', 'notes', 'a chart starts in row'))),
     'OFFICE-40': ('cells cut to another sheet: formulas, names, lists and charts keep the old sheet\'s name and show 0', ((CUT, 'cut-to-sheet'),), ()),
     'OFFICE-42': ('a part of an array formula is deleted, cleared, filled or moved away: the rest keeps the whole area, two people see other numbers', ((ARRAY, 'arrays'),), ()),
+    'OFFICE-44': ('somebody who opens a file while a colleague works in it stays shut out of the place where the colleague was', ((JOIN, 'joining'),), ()),
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
 # Faults we know and do not repair yet: always a line of the table, never tried here, no reason for a red round. When the repair joins, its line moves up to FAULTS.
-NOT_REPAIRED = {
-    'OFFICE-28': "a coloured rule's formula keeps the old cell when cells move",
-}
+NOT_REPAIRED = {}
 # Repairs that no trial here can judge: the fault was never seen, so a green round proves nothing about them.
 NOT_TRIED = {
     'OFFICE-18': 'a redraw while a document is loaded again (found in the code, never reproduced)',
@@ -74,13 +73,14 @@ CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILT
          (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (UNDO, 'rule'): 51, (UNDO, 'sign'): 2, (UNDO, 'onto'): 10, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 46, (LOCK, 'asked'): 41, (LOCK, 'sources'): 56,
          (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 16, (COPY, 'renamed-old'): 2, (COPY, 'moved'): 7,
-         (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50, (ARRAY, 'arrays'): 72}
+         (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50, (ARRAY, 'arrays'): 72, (JOIN, 'joining'): 30}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
-BARE = (FOLLOW, UNDO, LOCK, COPY, HIDDEN, CUT, ARRAY)
+BARE = (FOLLOW, UNDO, LOCK, COPY, HIDDEN, CUT, ARRAY, JOIN)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
 SERVER = "the server's log has a changesError"
 EXCEL = 'Excel refuses a saved file'          # every workbook a trial gets back is looked at (filter_trial.look_at), whatever the part is about
 UNTIDY = 'a saved file is not as it should be'      # Excel opens it
+BLIND = 'the untouched editor we pin does not show this fault any more: the trial has gone blind, or is no longer about it'
 WORSE = ('ok', 'refused', 'broke', 'WRONG')     # refused: the editor said that it cannot, and nothing has changed
 
 
@@ -230,6 +230,13 @@ def verdict(founds, side, entry):
     return ('there', wrong) if wrong else ('not known', open_) if open_ else ('gone', [])
 
 
+def blind(founds):
+    """Faults that the untouched editor we pin no longer shows, though every trial of them ran to its end. That image has them: a trial that says otherwise
+    sees nothing any more, and its green with our build proves nothing. Another image may have them mended."""
+    ours = [f for f in founds if f['side'] == 'image' and f.get('image') == pinned()]
+    return [entry for entry in FAULTS if verdict(ours, 'image', entry)[0] == 'gone'] if ours else []
+
+
 def judged(found):
     """One side's answers: what the untouched image is known for, by register entry, and what nobody may pass over. With our build that is every wrong
     or missing case; on the untouched image every one that no entry names. A case that is refused as a whole, with nothing changed, is right."""
@@ -253,6 +260,7 @@ def judged(found):
             bad.append(f'{trial}: the trial did not come to its end')
         elif len(one['cases']) != CASES.get((script, part)):
             bad.append(f'{trial}: {len(one["cases"])} cases, not {CASES.get((script, part))}')
+    bad += [f'{entry}: {BLIND}' for entry in blind([found])]
     return known, bad
 
 
@@ -309,6 +317,7 @@ def table(founds, only=(), start=None):
         lines.append(f'| {START[0]} | {START[1]} | {version} | known, not tried here | {opens or "not tried"} | yes |')
         if opens not in (None, 'gone'):
             bad.append(f'- {START[0]}: {opens} (the part start of the round)')
+    bad += [f'- {entry}: {BLIND}' for entry in blind(founds) if not only or entry in only]
     others = unnamed(founds)
     trials = {side: {trial for f in founds if f['side'] == side for trial in f['said']} for side in ('image', 'ours')}
     refused = [f'- {trial}: {case}' for f in founds if f['side'] == 'ours' for trial, one in f['said'].items() for case, x in one['cases'].items() if x == 'refused']
