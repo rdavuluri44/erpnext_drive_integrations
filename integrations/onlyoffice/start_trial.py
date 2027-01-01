@@ -8,6 +8,9 @@
                                 how often a script does not load at all (OFFICE-37): only the openings with a cache, in three ways in turn: the browser's own
                                 cache cleared just before, cleared and five seconds waited, not cleared. Each line says the way, and why a script did not load.
                                 It counts, and ends with 1 only when nothing could be tried.
+    start_trial.py broken MINUTES
+                                what breaks the scripts off? Openings after Chrome's own cache was cleared, with the worker's cache full; for each that failed, and
+                                for three that did not, what the browser told: the page left or stopped, the worker stopped, each script with its reason. It counts.
     start_trial.py decide FOLDER
                                 reads what all those jobs printed (FOLDER/source-ours-loads1/loads.txt and so on), each side together. What decides, set down before the
                                 count: a failure without clearing = a repair is due, on whichever side it shows. One after the wait and none without clearing = not
@@ -257,6 +260,69 @@ def others(v, play, judge):
     browser.close()
 
 
+WATCH = """(()=>{const tell=w=>console.log('TOLD '+w+' '+location.pathname.split('/').slice(-3).join('/')),stop=window.stop;
+window.stop=function(){tell('window.stop, '+String(new Error().stack).split('\\n').slice(2,5).join(' | '));return stop.call(window)};
+addEventListener('pagehide',()=>tell('the page is left'));if(navigator.serviceWorker)navigator.serviceWorker.addEventListener('controllerchange',()=>tell('another worker took over'))})()"""
+
+
+def broken(minutes):
+    """See the top of this file."""
+    import versions_trial as v
+    from playwright.sync_api import sync_playwright
+    v.OUT.mkdir(exist_ok=True)
+    v.SITE = v.Site()
+    v.SITE.people()
+    idents = [v.SITE.put('start.xlsx', v.t.book()), v.SITE.put('start.pptx', v.new_file('pptx'))]
+    end, tried, missed, shown, events = time.time() + minutes * 60, collections.Counter(), collections.Counter(), 0, []
+    with sync_playwright() as play:
+        key = subprocess.run('openssl pkey -in key.pem -pubout -outform der | openssl dgst -sha256 -binary | openssl base64', shell=True, cwd=v.WORK, check=True, capture_output=True, text=True).stdout.strip()
+        browser = play.chromium.launch(channel='chrome', args=['--ignore-certificate-errors-spki-list=' + key])
+        print('Chrome', browser.version, flush=True)
+        while time.time() < end and sum(missed.values()) < 8:
+            p = person(v, browser)
+            p.context.add_init_script(WATCH)
+            asks, begun = {}, time.time()
+
+            def told(what):
+                events.append(f'{time.time() - begun:.2f} {what}')
+            cdp = p.context.new_cdp_session(p.page)
+            p.page.on('console', lambda m: told(m.text[:400]) if m.text.startswith('TOLD') else None)
+            p.context.on('serviceworker', lambda w: told('a worker came ' + w.url[-60:]))
+            cdp.on('Network.requestWillBeSent', lambda e: asks.__setitem__(e['requestId'], e['request']['url'].split('?')[0][-70:]))
+            cdp.on('Network.loadingFailed', lambda e: told(f"broken off {asks.get(e['requestId'])}: {e['errorText']}, cancelled {e.get('canceled')}, {e.get('blockedReason')}"))
+            for name in ('frameRequestedNavigation', 'frameStartedNavigating', 'frameNavigated', 'frameStoppedLoading', 'frameDetached'):
+                cdp.on('Page.' + name, lambda e, name=name: told(f"{name} {json.dumps({k: str(x if k != 'frame' else x.get('url'))[:110] for k, x in e.items()})}"))
+            cdp.on('ServiceWorker.workerVersionUpdated', lambda e: told('worker ' + json.dumps([[x['runningStatus'], x['status']] for x in e['versions']])))
+            for one in ('Page.enable', 'Network.enable', 'ServiceWorker.enable'):
+                cdp.send(one)
+            try:
+                for ident in idents:
+                    filled(p, ident, lambda said, way: None)
+                    for number in range(12):
+                        way = (WAITED, JUST)[number % 2]
+                        cdp.send('Network.clearBrowserCache')
+                        if way == WAITED:
+                            p.rest(5)
+                        events.clear()
+                        begun = time.time()
+                        said = opened(p, ident)
+                        kind = idents.index(ident)
+                        what = went(said)
+                        tried[way] += 1
+                        missed[way] += what == MISSING
+                        if what == MISSING or what != 'opened' or shown < 3:
+                            shown += what == 'opened'
+                            print(('ok    ' if said['opened'] else 'WRONG '), ('spreadsheet', 'presentation')[kind], way, what, said['scripts'], len(said.get('did not load', [])), 'scripts broken off', said['errors'][:2],
+                                  ''.join('\n      ' + e for e in events[:140]), flush=True)
+                        p.rest(2)
+            except Exception as problem:
+                print('could not be tried:', str(problem)[:300], flush=True)
+            p.context.close()
+    for way in (WAITED, JUST):
+        print(f'BROKEN {way}: {missed[way]} of {tried[way]}')
+    return 0 if sum(tried.values()) else 1
+
+
 def main(rounds, seed=SEED, count=False):
     import versions_trial as v
     from playwright.sync_api import sync_playwright
@@ -333,6 +399,8 @@ if __name__ == '__main__':
         kit(sys.argv[2])
     elif sys.argv[1:2] == ['loads'] and len(sys.argv) == 4:
         sys.exit(main(int(sys.argv[2]), int(sys.argv[3]), True))
+    elif sys.argv[1:2] == ['broken'] and len(sys.argv) == 3:
+        sys.exit(broken(float(sys.argv[2])))
     elif sys.argv[1:2] == ['decide'] and len(sys.argv) == 3:
         sys.exit(decide(sys.argv[2]))
     else:

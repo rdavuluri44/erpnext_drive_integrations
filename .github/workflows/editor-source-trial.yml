@@ -35,7 +35,7 @@ jobs:
           both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault versions start'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
-          counted = [(way, part) for part in ('loads1', 'loads2', 'loads3', 'late1', 'late2', 'join') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
+          counted = [(way, part) for part in ('loads1', 'loads2', 'loads3', 'late1', 'late2', 'join', 'broken1', 'broken2', 'broken3') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
           only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])
           if only:
               pairs += counted
@@ -185,6 +185,8 @@ jobs:
             late[0-9]) $FAULTS start "$WAY"; right=0      # how often a second person's first filter is refused, because ONLYOFFICE holds the list of views; it tells, and is read by a person
               for n in $(seq 15); do $PY $IN/page_trial.py 'the list of people comes late' > late.txt && right=$((right + 1)) || true
                 grep -vE '^NOT RUN' late.txt | cut -c1-2000; done; echo "COUNT $WAY: $right of 15 right" ;;
+            broken[0-9]) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }
+              $FAULTS start "$WAY"; $PY $IN/start_trial.py broken 70 ;;      # it tells, and is read by a person
             loads[0-9]) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }
               $FAULTS start "$WAY"; mkdir -p out; set -o pipefail; $PY $IN/start_trial.py loads 24 "${PART#loads}" | tee out/loads.txt ;;
             start) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # spreadsheet, text, presentation, PDF, a form and the phone's view, with the built script and our files of the start together
