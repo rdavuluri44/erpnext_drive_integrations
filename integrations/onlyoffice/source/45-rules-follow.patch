@@ -906,7 +906,7 @@ index 3ce06e7..709276e 100644
  	 * How many of the deleted rows or columns a validation has: with its cells, and with each area that its formulas look at
  	 * @param {?{}} line - null: as if none of them were its own
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index e4d7695..825cceb 100644
+index e4d7695..b6ab32f 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -646,6 +646,7 @@
@@ -1117,7 +1117,7 @@ index e4d7695..825cceb 100644
  			this.cleanConditionalFormattingRangeIterator();
  			if (addToHistory) {
  				AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleDelete, this.getId(), oRule.getUnionRange(),
-@@ -14550,24 +14610,42 @@
+@@ -14550,24 +14610,46 @@
  	Worksheet.prototype.setConditionalFormattingOffset = function (range, offset) {
  		let t = this;
  		this.forEachConditionalFormattingRules(function (oRule) {
@@ -1157,14 +1157,18 @@ index e4d7695..825cceb 100644
  			//clean the area we're moving to
 -			wsTo.clearConditionalFormattingRulesByRanges([oBBoxTo], oBBoxFrom);
 +			// Changed by Unformat, 2026-12-31: cells that are cut take nothing out of the rules they are put on; only those from another sheet that has rules do (as Excel does)
-+			if (copyRange)
-+				wsTo.clearConditionalFormattingRulesByRanges([oBBoxTo], oBBoxFrom);
-+			else if (wsTo !== this && Object.keys(this.aConditionalFormattingRules || {}).length)
-+				wsTo.clearConditionalFormattingRulesByRanges([oBBoxTo]);
++			let isCleared = copyRange;
++			if (!copyRange && wsTo !== this) {
++				this.forEachConditionalFormattingRules(function () {
++					return isCleared = true;
++				});
++			}
++			if (isCleared)
++				wsTo.clearConditionalFormattingRulesByRanges([oBBoxTo], copyRange ? oBBoxFrom : undefined);
  
  			if (!wsFrom) {
  				wsFrom = this;
-@@ -14612,6 +14690,13 @@
+@@ -14612,6 +14694,13 @@
  							if (_moveRanges.length) {
  								_newRule = _rule.clone();
  								_newRule.ranges = _moveRanges;
