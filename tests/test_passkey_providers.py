@@ -95,6 +95,20 @@ class PasskeyProviders(unittest.TestCase):
             self.assertNotIn("Google Password Manager and other providers are not accepted", text, path.name)
             self.assertNotIn("do not save to Google Password Manager", text, path.name)
 
+    def test_the_mail_under_the_staffs_rule_names_only_what_the_rule_takes(self):
+        folder = ROOT / "integrations/authentik/invite-recovery"
+        mails = sorted((folder / "templates/email").glob("cloud-*-apple.*"))
+        self.assertEqual(len(mails), 4)
+        for path in mails:
+            text = path.read_text(encoding="utf-8")
+            for needed in ("Apple Passwords", "Android phone:", "our phone app", "{{ url }}", "{{ expires|date:"):
+                self.assertIn(needed, text, path.name)
+            for refused in ("Bitwarden", "Vaultwarden", "Google", "Chrome", "Samsung"):
+                self.assertNotIn(refused, text, path.name)
+        page = (folder / "public/invitations.mjs").read_text(encoding="utf-8")
+        listed = page.partition("STAFF_KEYS = Object.freeze([")[2].partition("]")[0]
+        self.assertEqual(set(json.loads("[" + listed + "]")), APPROVED | {UNKNOWN_DEVICES})
+
 
 if __name__ == "__main__":
     unittest.main()

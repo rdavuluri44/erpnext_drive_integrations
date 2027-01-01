@@ -1,0 +1,11 @@
+SET UP YOUR CLOUD PASSKEY
+
+iPhone, iPad or Mac: open the link there and save the passkey in Apple Passwords.
+
+{{ url }}
+
+Android phone: don't open the link. Your key is made in our phone app. Ask your administrator.
+
+The page must be on sso.example.com. The link works until {{ expires|date:"j M Y, H:i T" }}.
+
+Don't reply to this mail.
