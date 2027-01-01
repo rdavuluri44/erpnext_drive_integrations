@@ -179,7 +179,7 @@ private companion) with why, the P item, the register entry and a log of every c
 3. A post stops being watched only when we no longer use that project: status `stopped` with the reason.
 
 <!-- owner-working-agreements:start -->
-<!-- Generated from the owner's working agreements (efe4cd6 2026-12-24); do not edit. -->
+<!-- Generated from the owner's working agreements (0b8310a 2027-01-01); do not edit. -->
 
 ## The owner's working agreements (public copy)
 
@@ -330,6 +330,71 @@ the owner's private operations. A project's own rules above add what is specific
   - **Each project keeps a map of where its facts live** (which file, branch, record or system answers which kind of
     question), in its private records, read at session start, so a look-up is one step.
   - A Claude Code hook (`claude/hooks/facts-first`) repeats this rule with every message the owner sends.
+- **Before I recommend anything** (owner, 26 December 2026: "i can't remember the way to ask you questions. i prefer
+  you better write a guidelines and you follow it always", after a day of costly mistakes; "go, add all seven points and
+  the reminder"):
+  1. **Compare first.** For any choice that is costly to undo (a tool, a design, a security rule), I show at least two or
+     three options in one table, including staying with what we have. If the owner names another option, it is checked too.
+  2. **Check it against the owner's plans.** Before recommending, I read what is already planned and say which plans I
+     checked, for example "Mac and Linux clients: fits".
+  3. **Say what was not checked.** Every recommendation ends with two short lines: "Compared: ..." and "Not checked: ...".
+     The owner never has to ask for them.
+  4. **Test the advice on the whole system.** If the reason holds for one part, I say why it does or does not hold for the
+     others.
+  5. **An open question stays open** until the owner answers that question. "Go ahead", "full speed" or a quoted line is
+     not an answer to it. I tell nobody that something is agreed before then.
+  6. **One question at a time,** with an example first, in plain words. No new question while the owner is still asking
+     about the last one.
+  7. **A mistake gets a check.** When a mistake is found, I look for an automatic check that would have caught it, and
+     propose it. If none is possible, I say so.
+- **One decision at a time, never a list** (owner, 30 December 2026: "give one after one / give with full context and
+  your suggestion", after the owner had asked for it many times; and the same day: "pl stop cryptic msgs this way / i
+  need to ask you for explanation all the time?").
+  - **One message asks for one decision about one thing.** Several things are never put into one question, one "go" or
+    one "go merge", also when they are small, alike or ready together. The next one comes only after the answer.
+  - **Each comes with its full story,** in plain words: what it is, what happens today with an example, what changes for
+    people, what was checked and what was not, my suggestion with the reason, then the one question.
+  - **Nothing is named only by its number.** A pull request or work item is described by what it does for people; the
+    number may follow for the record.
+  - **"Anything waiting on me?"** gets the most important one, told this way. How many others wait may be said in one
+    short line, without listing them, unless the owner asks for the list.
+  - **An unanswered question is not repeated in full** at the end of other messages: one plain line, or nothing.
+  - Where another rule asks for a recommendation "for each item", it means each item in its own turn.
+- **Questions as yellow lines, each in its own window** (owner, 1 January 2027: "give something like this for every
+  question you expecting an answer from me. make it cliclable and when i click it, open the question in separate window";
+  after trying it: "this is nice / put this in working-agreements for my all future projects we can do like this").
+  It holds for every project.
+  - **One line per question:** a yellow square and the topic in plain words, as a link. A click opens a new window that
+    knows the question's full story and talks about nothing else. The owner answers there and closes it.
+  - **Each question has its own file** in the project's private notes, with the story, an example, the choices, the
+    recommendation and what was not checked. "One decision at a time" holds inside that window.
+  - **Yellow turns green.** In the next message after the answer, the topic stands there with a green square and what
+    the owner decided. A line already on the screen can't be changed.
+  - **The whole list, when the owner asks for it** ("give me a list of yellows"): every open question as such a line,
+    numbered, the most urgent first, grouped by subject, with today's answers in green below. Without being asked, only
+    new questions are shown, and open ones aren't repeated.
+  - **Before acting on an answer from such a window,** the main session checks the owner's own typed words in that
+    session's record. Another session's message alone is not the owner's word.
+  - **Between separate topics in one message** stands a plain line of equals signs, then the topic's name in bold
+    (owner, the same day: "just a series of '=' will do").
+  - Claude Code: the rules for that window, the form of the file and the link stand in `claude/questions/README.md`. An
+    agent or terminal without clickable links shows the same lines without a link, and the owner answers by number.
+- **What was agreed earlier and is not followed is told, always** (owner, 29 December 2026: "when collaborating, make
+  sure the repo maintainer is told that whatever agreed earlier isn't followed. this line always should come along with
+  the agent's recommendation. this will ensure the maintainer either accept the change or find other options"). The
+  reason: the phone app's mail code was written anew although borrowing an open-source mail app's code had been agreed,
+  an agent of ours had written that into an answer, and the owner heard of it weeks later. It holds for every agent and
+  every collaborator, for our own work as for a colleague's.
+  - **Told to the maintainer (the owner) before it is built,** not after. If it is found later, it is told at once.
+  - **The line:** "Not as agreed: on <date> we agreed <what>. This does <what instead>, because <reason, or "no reason
+    on record">." It stands first, together with the agent's recommendation and the pros and cons of both ways: in the
+    message to the maintainer, in the pull request's text and in any answer to a collaborator that says how to build.
+  - **"Not built" counts too.** Something agreed that is not built, or only partly, is told with the reason and what it
+    waits for. The maintainer never has to discover it.
+  - **The maintainer decides:** accepts the change, keeps the agreement or finds another way. Until then the agreement
+    stands and nothing that differs from it is built or merged. The decision is recorded with what it replaces.
+  - Where a colleague's proposal goes against a decision of the owner, the owner's rule of 27 December 2026 also holds:
+    the conflict is named and no recommendation is made in the colleague's favour.
 - **A second check before what is hard to undo** (owner, 20 December 2026: "go, the cheaper version. make it
   working-agreement rule"). Before a delete, a merge or a production change, a separate helper agent gets the facts
   (not my conclusion) and is asked what I missed: what else depends on it, what it changes, what was not checked. Its
