@@ -3971,9 +3971,10 @@ on the pinned image 26 November 2026).
   under the formulas, so each becomes a formula of its own and is made again for each block. The time grows with both numbers. The next point repairs it.
 - **What points at the rows moves once for all blocks:** `integrations/onlyoffice/source/60-one-pass.patch`, new file `cell/model/ShiftRun.js`. Before the first block moves, each formula and name is counted through all blocks in numbers,
   with ONLYOFFICE's own arithmetic (`Range.forShift`), and written once; the blocks then move as before. Formulas that name the table hear once, at the end, that it became longer or shorter. It holds for the table's "Row", for "Entire row" (around the loop of OFFICE-38),
-  for changes that arrive from others, for Undo and Redo, and where the editor leads formulas through such blocks on a copy of the workbook (OFFICE-24, 33). What it does not know (a formula for an area of cells, one formula shared inside the moved columns, `INDEX(...):A5`, a chart) moves block by block as before, and one block alone is as before.
-  Lists and conditions for what is typed follow block by block too, by `followValidations` (OFFICE-30). So does a coloured rule with a formula (OFFICE-28), also one that only stands on the rows and looks at other cells: with such a rule in the way
-  the step goes block by block.
+  for changes that arrive from others, for Undo and Redo, and where the editor leads formulas through such blocks on a copy of the workbook (OFFICE-24, 33). What it does not know (a formula for an area of cells, one formula shared inside the moved columns, `INDEX(...):A5`) moves block by block as before, and one block alone is as before.
+  Lists and conditions for what is typed follow block by block too, by `followValidations` (OFFICE-30). So does a coloured rule with a formula (OFFICE-28), also one that only stands on the rows and looks at other cells:
+  each formula of a rule has a note of the places it looks at, so only the rules are asked at each block and not all formulas of the workbook.
+  The areas that a chart reads are not moved at such a delete, with or without this patch (read in the source, 1 January 2027).
   Undo and Redo of 300 blocks or more show the editor's own box, "The operation might take more time than expected. Please wait...", while they work.
   No new kind of change record.
   Tests: `oracle_trial.py` makes the same random steps on the build with and without this patch and compares cells, formulas, names, hidden rows, the saved file and what is sent; `pace_trial.py` measures.

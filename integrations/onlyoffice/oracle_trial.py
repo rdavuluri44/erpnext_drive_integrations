@@ -13,6 +13,7 @@ them Undo again. From book 500 on also columns that were filled down in two or m
 From book 600 on some arrays stand on all the chosen rows while the filter hides a part of them, and "Shift cells up" is used beside or under the table: in the older books it was chosen inside the table, where the editor refuses it, so it never did anything.
 From book 700 on coloured rules stand on the records and beside them, which look at their own row, the next one, a column outside the table or the first record; half of these sheets
 have nothing else that would be moved block by block.
+From book 800 on a table can have a total row, the sheet a print area and title rows, ranges that are protected, and a pivot table of the table below it, which A makes in the editor first.
 The same number gives the same book and the same steps on every build. With two people the editor has no Redo: that step must
 change nothing, so the saved file shows what the Undos have left.
 """
@@ -45,6 +46,9 @@ from openpyxl.worksheet.table import Table
 import follow_trial as t
 
 SHEETS, ROWS, COLUMNS = 12, 34, 14
+WITH = ['total', 'print', 'protected', 'pivot']
+PIVOT = """([from,to])=>{const api=Asc.editor.getJsApi(),s=api.GetActiveSheet(),t=api.InsertPivotExistingWorksheet(s.GetRange(from),s.GetRange(to));
+t.AddFields({rows:'Town'});t.AddDataField('No')}"""
 SEEN = """([names,rows,columns])=>{const api=Asc.editor.getJsApi(),o={};for(const n of names){const s=api.GetSheet(n);for(let r=1;r<=rows;r++)for(let c=0;c<columns;c++){
 const x=s.GetRangeByNumber(r-1,c),f=String(x.GetFormula()),v=String(x.GetValue());if(f!==''||v!=='')o[n+'!'+String.fromCharCode(65+c)+r]=f===v?v:f+' -> '+v}
 let h='';for(let r=1;r<=rows;r++)h+=s.GetRange('A'+r).GetEntireRow().GetHidden()?'#':'.';o[n+' hidden']=h}
@@ -125,6 +129,13 @@ def make(seed):
         if r.random() < .5:
             p.update(cells={letter(right): '=SUM(%s%d:%s%d)' % (letter(left), top + 1, letter(left), top + rows)}, far={}, arrays=[], goes=[], extra=['rules'])
             p['cells'] = {k + '1': v for k, v in p['cells'].items()}
+    if seed // SHEETS >= 800:
+        r = random.Random('with %d' % seed)
+        p['with'] = r.sample(WITH, r.randint(1, 2))
+        p['extra'] = p['extra'] + p['with']
+        if 'total' in p['with'] and p['command'] == 'up' and p['area'].startswith(letter(left)):      # not in the total row, which is the table's
+            a, b = (int(re.sub(r'\D', '', x)) + 1 for x in p['area'].split(':'))
+            p['area'] = '%s%d:%s%d' % (letter(left), a, re.sub(r'\d', '', p['area'].split(':')[1]), b)
     return p
 
 
@@ -187,6 +198,12 @@ def share(data, plans):
                         text, n = re.subn(r'(<c r="%s%d"[^>]*>)<f>([^<]*)</f>' % (column, at), lambda m: m[1] + (f'<f t="shared" ref="{column}{a}:{column}{b}" si="{k}">{m[2]}</f>' if at == a else f'<f t="shared" si="{k}"/>'), text)
                         if n != 1:
                             raise SystemExit('no formula to share in %s, %s%d' % (x, column, at))
+                p = plans[int(found[1]) - 1]
+                if 'protected' in p.get('with', []):
+                    a, b, c = letter(p['left']), letter(p['left'] + 1), p['top'] + p['rows']
+                    text, n = re.subn('</sheetData>', f'</sheetData><protectedRanges><protectedRange sqref="{a}{p["top"] + 1}:{a}{c}" name="Records"/><protectedRange sqref="{b}{c - 1}:{b}{c + 4}" name="End"/></protectedRanges>', text)
+                    if n != 1:
+                        raise SystemExit('no place for protected ranges in ' + x)
                 text = text.encode()
             z.writestr(x, text)
     return out.getvalue()
@@ -213,6 +230,17 @@ def book(number):
         end = f"{letter(left + p['wide'] - 1)}{top + p['rows']}"
         table = Table(displayName=p['table'], ref=f'{letter(left)}{top}:{end}')
         table.autoFilter = AutoFilter(ref=table.ref, filterColumn=[FilterColumn(colId=2, filters=Filters(filter=['y']))])
+        if 'total' in p.get('with', []):
+            under = top + p['rows'] + 1
+            s.cell(under, left, '=SUBTOTAL(109,%s[No])' % p['table']), s.cell(under, left + 1, 'Total')
+            table.ref, table.totalsRowCount = f"{letter(left)}{top}:{letter(left + p['wide'] - 1)}{under}", 1
+            table._initialise_columns()
+            table.autoFilter = AutoFilter(ref=f'{letter(left)}{top}:{end}', filterColumn=[FilterColumn(colId=2, filters=Filters(filter=['y']))])
+            for c, word in zip(table.tableColumns, ['No', 'Name', 'Town', 'More']):
+                c.name = word
+            table.tableColumns[0].totalsRowFunction, table.tableColumns[1].totalsRowLabel = 'sum', 'Total'
+        if 'print' in p.get('with', []):
+            s.print_area, s.print_title_rows = f'A1:{letter(left + 2)}{top + p["rows"]}', f'1:{top}'
         s.add_table(table)
         for at, what in p['cells'].items():
             s[at] = what
@@ -256,9 +284,27 @@ def book(number):
     return plans
 
 
+def no_pivots(data):
+    """Without the links to the pivot tables: the library may not understand every one, and the rest must be read all the same."""
+    old, out = zipfile.ZipFile(io.BytesIO(data)), io.BytesIO()
+    with zipfile.ZipFile(out, 'w') as z:
+        for x in old.namelist():
+            text = old.read(x)
+            if 'pivot' in x:
+                continue
+            if x.endswith('.rels'):
+                text = re.sub(rb'<Relationship [^>]*pivot[^>]*?/>', b'', text)
+            elif x == 'xl/workbook.xml':
+                text = re.sub(rb'<pivotCaches>.*?</pivotCaches>', b'', text, flags=re.S)
+            elif x == '[Content_Types].xml':
+                text = re.sub(rb'<Override [^>]*pivot[^>]*?/>', b'', text)
+            z.writestr(x, text)
+    return out.getvalue()
+
+
 def in_file(data):
     """What the saved file holds: the parts that show references, without what differs from save to save."""
-    b, said = openpyxl.load_workbook(io.BytesIO(data)), {}
+    b, said = openpyxl.load_workbook(io.BytesIO(no_pivots(data))), {}
     for s in b.worksheets:
         for row in s.iter_rows():
             for c in row:
@@ -269,11 +315,14 @@ def in_file(data):
         said[s.title + ' merged'] = str(sorted(str(x) for x in s.merged_cells.ranges))
         said[s.title + ' rules'] = str(sorted((str(x.sqref), [y.formula for y in x.rules]) for x in s.conditional_formatting))
         said[s.title + ' lists'] = str(sorted((str(x.sqref), x.formula1) for x in s.data_validations.dataValidation))
+        said[s.title + ' print'] = str([s.print_area or '', s.print_title_rows or ''])
         said[s.title + ' hidden'] = str(sorted(k for k, x in s.row_dimensions.items() if x.hidden))
     said['names'] = str(sorted((k, x.attr_text) for k, x in b.defined_names.items()))
     z = zipfile.ZipFile(io.BytesIO(data))
     # formulas that are marked to be worked out each time: the editor decides it while it reads the text, so by what names and cells hold at that moment
     said['marked'] = str({x: re.findall(r'<c r="([A-Z]+\d+)"[^>]*><f[^>]* ca="(?:1|true)"', z.read(x).decode()) for x in sorted(z.namelist()) if x.startswith('xl/worksheets/sheet')})
+    said['protected'] = str({x: sorted(re.findall(r'<protectedRange [^>]*sqref="([^"]*)"', z.read(x).decode())) for x in sorted(z.namelist()) if x.startswith('xl/worksheets/sheet')})
+    said['pivot'] = str([re.findall(r'<location [^>]*?ref="([^"]*)"|<worksheetSource ([^>]*?)/?>', z.read(x).decode()) for x in sorted(z.namelist()) if re.search(r'pivot(Table|CacheDefinition)\d+\.xml$', x)])
     said['charts'] = str([re.findall(r'<c:f>([^<]*)', z.read(x).decode()) for x in sorted(z.namelist()) if re.search(r'charts/chart\d+\.xml$', x)])
     return said
 
@@ -295,6 +344,14 @@ class Teller(t.Person):
         page.on_message(said)
 
 
+def pivot(a, p):
+    """Made by A in the editor: the library that writes the books can't make one."""
+    if 'pivot' in p.get('with', []):
+        under = p['top'] + p['rows']
+        a.f.evaluate(PIVOT, ['%s%d:%s%d' % (letter(p['left']), p['top'], letter(p['left'] + 2), under), '%s%d' % (letter(p['left'] + p['wide'] + 14), under + 10)])
+        a.p.wait_for_timeout(2500)
+
+
 def two(out, first, books):
     with open(out, 'w', encoding='utf-8') as f:
         for number in range(first, first + books):
@@ -307,6 +364,7 @@ def two(out, first, books):
                     x.p.bring_to_front()
                     x.f.evaluate('(n)=>{Asc.editor.asc_showWorksheet(n)}', n)
                     x.p.wait_for_timeout(200)
+                pivot(a, p)
                 a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", p['area'])
                 do = {'row': "()=>{Asc.editor.asc_deleteCellsInTable('%s',Asc.c_oAscDeleteOptions.DeleteRows)}" % p['table'], 'entire': t.ENTIRE, 'up': t.UP}[p['command']]
                 for what, code in (('before', None), ('step', do), ('Undo', '()=>{Asc.editor.asc_Undo()}'), ('Redo', '()=>{Asc.editor.asc_Redo()}')):
@@ -363,6 +421,7 @@ def run(out, first, books):
                 began = time.time()
                 a.f.evaluate('(n)=>{Asc.editor.asc_showWorksheet(n)}', n)
                 hears.wait_for_timeout(150)
+                pivot(a, p)
                 a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", p['area'])
                 do = {'row': "()=>{Asc.editor.asc_deleteCellsInTable('%s',Asc.c_oAscDeleteOptions.DeleteRows)}" % p['table'], 'entire': t.ENTIRE, 'up': t.UP}[p['command']]
                 steps = [('before', None), ('step', do), ('Undo', '()=>{Asc.editor.asc_Undo()}'), ('Redo', '()=>{Asc.editor.asc_Redo()}')] + [('Undo again', '()=>{Asc.editor.asc_Undo()}')] * p['again']
@@ -542,7 +601,7 @@ def compare(one, other):
             before, undone = said.get((k[0], 'before' + tail)), said.get((k[0], 'Undo' + tail))
             if k[1] == 'step' + tail and before and undone and x['seen'] != before['seen']:
                 back = 'back as before' if undone['seen'] == before['seen'] else 'stayed as it was' if undone['seen'] == x['seen'] else 'ELSE'
-                for kind in ['all', x['command']] + [e for e in x['extra'] if e in ('two goes', 'arrays', 'a cut array', 'rules')]:
+                for kind in ['all', x['command']] + [e for e in x['extra'] if e in ('two goes', 'arrays', 'a cut array', 'rules', *WITH)]:
                     went.setdefault(kind, Counter())[back] += 1
         print('%s: Undo after a step that changed something: %s' % (way, {k: dict(v) for k, v in went.items()}))
     print('KNOWN, only in what the Undo sends, everything else as today: %d %s' % (sum(harmless.values()), dict(harmless)))
@@ -554,12 +613,18 @@ def compare(one, other):
                                                                         for n, v in x['seen'].items() if n.endswith(' hidden'))]
     if blind:
         print('NO page told of a hidden row: %s' % blind)
+    lacks = []
+    for what, name in (('print', ' print'), ('pivot', 'pivot'), ('protected', 'protected')):
+        if any(what in x.get('extra', []) for x in a.values()) and not any(re.search(r'[A-Z]+\$?\d', v) for k, x in a.items() if k[1] == 'file' and isinstance(x['seen'], dict) for n, v in x['seen'].items() if n.endswith(name)):
+            lacks.append(what)
+    if lacks:
+        print('NO saved file holds: %s' % lacks)
     # a command that never changed anything is not tried at all; one book alone may not hold each
     idle = {x['command'] for k, x in a.items() if k[1].startswith('step')} - {x['command'] for k, x in a.items() if k[1] in ('step', 'step, A')
             and a.get((k[0], k[1].replace('step', 'before')), {}).get('seen') != x['seen']}
     if idle:
         print('NEVER changed anything: %s' % sorted(idle))
-    return 1 if wrong or not moved or blind or idle else 0
+    return 1 if wrong or not moved or blind or idle or lacks else 0
 
 
 if __name__ == '__main__':
