@@ -1051,6 +1051,7 @@ def older_tab(browser, name):
     c.filter(cell='F2', word='n0')
     c.rest(4)
     seen['own filters'] = [rows(b), rows(c)]
+    seen['the older tab, after the others'] = rows(a)
     a.filter()                                   # the change that names the stored view
     b.rest(6)
     c.rest(2)
@@ -1077,7 +1078,10 @@ def older_tab(browser, name):
 
 def nobody_moved(s):
     own = [[8, 17, 26], [2, 6, 10, 14]]
-    return (s['the older script'] and s['the older tab, at the start'] == [4, 10, 16, 22] and s['the older tab'] == KH      # it did work in the stored view
+    # The older script finds the view of a change by its name, so the older tab also takes the filter that the same person set in the second tab ("n0"): it shows the rows
+    # both filters leave. It never takes the colleague's ("P1"), and the newer tabs take nothing of it.
+    both = [n for n in range(1, 28) if n % 6 in (0, 4) and n % 4 == 2][:4]
+    return (s['the older script'] and s['the older tab, at the start'] == [4, 10, 16, 22] and s['the older tab'] == both      # it did work in the stored view
             and s['at the start'] == [ALL, ALL] and s['own filters'] == s['after it'] == own and s['still'] == own + [ALL] and s['the one who joined'] == ALL
             and s['views'] == [sorted(['View1', 'Private - Second *', OWN]), sorted(['View1', 'Private - Second', OWN + ' *']), sorted(['View1', 'Private - Second', OWN])]
             and s['file']['saved'] and s['file']['views'] == {'View1': [], OWN: ['n0'], 'Private - Second': ['P1']} and s['file']['default filter'] == [] == s['hidden in the file']
