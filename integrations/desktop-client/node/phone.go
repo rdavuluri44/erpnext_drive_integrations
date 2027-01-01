@@ -84,6 +84,7 @@ type phoneSignin struct {
 	send   func(any)
 	listen func(context.Context, func(nearby.Number, int)) (string, error)
 	lit    func() bool // the screen is on
+	nobody func() bool // nobody is signed in here, as far as the node itself knows (README.md): the app's word alone is not enough
 	ctx    context.Context
 
 	do   chan func() // everything below belongs to run's goroutine; others hand it work here
@@ -104,10 +105,12 @@ type phoneSignin struct {
 	stateNext  time.Time
 }
 
-func newPhoneSignin(ctx context.Context, calls viewCalls, get getter, send func(any), lit func() bool) *phoneSignin {
-	return &phoneSignin{ctx: ctx, calls: calls, get: get, send: send, lit: lit, listen: nearby.Listen, do: make(chan func(), 64),
+func newPhoneSignin(ctx context.Context, calls viewCalls, get getter, send func(any), lit, nobody func() bool) *phoneSignin {
+	return &phoneSignin{ctx: ctx, calls: calls, get: get, send: send, lit: lit, nobody: nobody, listen: nearby.Listen, do: make(chan func(), 64),
 		heard: map[nearby.Number]*phoneHeard{}, minimum: signalDefault}
 }
+
+var errSomebody = errors.New("somebody is signed in")
 
 type phoneLine struct {
 	T       string `json:"t"`
@@ -119,6 +122,9 @@ type phoneLine struct {
 	Note    string `json:"note,omitempty"`
 	Number  string `json:"number,omitempty"`
 }
+
+// waits: the sign-in page stands there for a phone, and nobody is signed in.
+func (p *phoneSignin) waits() bool { return p.at == "held" && p.nobody() }
 
 // run does everything in one goroutine. It wakes up by itself only while the sign-in page stands.
 func (p *phoneSignin) run() {
@@ -274,7 +280,10 @@ func (p *phoneSignin) look() {
 	if p.at != "" && !p.busy && !now.Before(p.wayNext) {
 		p.askWay()
 	}
-	if want := p.at == "held" && p.on; want && p.hush == nil && !now.Before(p.listenNext) {
+	if w := p.window; w != nil && !p.nobody() { // somebody is signed in: this start is over
+		p.refused("failed")
+	}
+	if want := p.waits() && p.on; want && p.hush == nil && !now.Before(p.listenNext) {
 		p.hear()
 	} else if !want && p.hush != nil {
 		p.hush()
@@ -296,7 +305,7 @@ func (p *phoneSignin) look() {
 // still there.
 func (p *phoneSignin) may(now time.Time) bool {
 	p.asks = slices.DeleteFunc(p.asks, func(t time.Time) bool { return now.Sub(t) >= time.Minute })
-	return p.at == "held" && p.on && p.lit() && !now.Before(p.quiet) && len(p.asks) < asksMost && (p.window == nil || p.window.by == nil)
+	return p.waits() && p.on && p.lit() && !now.Before(p.quiet) && len(p.asks) < asksMost && (p.window == nil || p.window.by == nil)
 }
 
 func (p *phoneSignin) askWay() {
@@ -361,7 +370,7 @@ func (p *phoneSignin) hear() {
 }
 
 func (p *phoneSignin) near(n nearby.Number, dBm int) {
-	if p.at != "held" || !p.on || dBm < p.minimum || dBm > 20 { // 127 is Bluetooth's "not known"
+	if !p.waits() || !p.on || dBm < p.minimum || dBm > 20 { // 127 is Bluetooth's "not known"
 		return
 	}
 	h := p.heard[n]
@@ -393,7 +402,7 @@ func (p *phoneSignin) ask(n nearby.Number) {
 			return
 		}
 		s.secret, s.until = m.Secret, time.Now().Add(time.Duration(m.Seconds)*time.Second)
-		if p.at != "held" || (p.window != nil && p.window.by != nil) { // the person went another way in the meantime
+		if !p.waits() || (p.window != nil && p.window.by != nil) { // the person went another way in the meantime
 			p.end(s.secret, "other_way")
 			return
 		}
@@ -534,6 +543,9 @@ func (p *phoneSignin) later(ask func() (json.RawMessage, error), then func(json.
 const phoneWait = 8 * time.Second // for one answer
 
 func (p *phoneSignin) signed(call string, body map[string]string, word string, more ...string) (json.RawMessage, error) {
+	if !p.nobody() { // also before a second try: nothing is signed for the app once somebody is signed in
+		return nil, errSomebody
+	}
 	ctx, cancel := context.WithTimeout(p.ctx, phoneWait)
 	defer cancel()
 	return p.calls.call(ctx, phoneMethod+call, body, word, more...)

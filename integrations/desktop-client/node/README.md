@@ -42,6 +42,10 @@ exit with status 1. It never says more, so no address, key or password can be in
 `phone.go`, `nearby/`, `screen_windows.go`. While the app says `held` (the sign-in page is in front), the screen is on and the business system has the way on, the
 node listens through Windows' own Bluetooth watcher for our number in an advertisement. It only listens: no pairing, no question, no added component. It sends the
 number's SHA-256, never the number, signed with this PC's key. Once the two characters are typed and the system gives the note, the app gets it with the number.
+The app says where the person is, and the node does not take that alone: it neither listens nor signs, and ends a start, while somebody is signed in by its own
+knowledge. That knowledge is the helper's: the Desk names its person with `POST /session/begin`, and it is gone with `POST /session/end`, `signed_out` or the node's
+end. **What it cannot know:** somebody whose Desk has not called `/session/begin` in this run of the node (the first moments after a sign-in or after the node started
+anew, or no ticket from the business system). There it has only the app's word.
 Every refusal ends that start. The characters, the number, the note and the secrets stay in memory and are in no log.
 
 ## Approval

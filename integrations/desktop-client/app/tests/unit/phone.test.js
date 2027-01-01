@@ -137,6 +137,20 @@ test('two characters sign this browser in: F only after the typing, N and the no
   assert.deepEqual([it.done, it.sent.filter(m => m.t === 'phone_end'), it.phone.shows], [1, [{ t: 'phone_end', id: ID, end: 'signed_in' }], false]);
 });
 
+test('a page is told only what it shows: never the note, the number, the characters or F', async t => {
+  const it = make(t), shown = [], keep = it.phone.refresh;
+  it.phone.refresh = () => { shown.push(JSON.stringify(it.phone.state)); keep(); };
+  it.ready(); await it.types('K7');
+  it.phone.said({ t: 'phone_note', id: ID, note: NOTE, number: N });
+  await turn(); await turn();
+  assert.equal(it.done, 1);
+  assert.ok(shown.length >= 3);
+  for (const s of shown) {
+    assert.deepEqual(Object.keys(JSON.parse(s)).filter(k => !['code', 'hears', 'id', 'left'].includes(k)), []);
+    for (const secret of [N, NOTE, F, 'K7']) assert.ok(!s.includes(secret), s);
+  }
+});
+
 test('every no and every error signs nobody in, and the page goes on', async t => {
   const fails = () => { throw new Error('net::ERR_FAILED ' + N + NOTE + F); };
   for (const [name, post] of Object.entries({ denied: () => [200, '{"component":"ak-stage-access-denied"}'], 'asked again': () => [200, step({ response_errors: {} })], 'no text': () => [200, ''], 'a page': () => [200, '<html>'], 'an array': () => [200, '[]'],

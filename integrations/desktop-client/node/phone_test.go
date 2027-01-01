@@ -32,6 +32,7 @@ type phoneERP struct {
 	wait    bool
 	lost    int // so many answers do not come
 	lit     bool
+	user    bool // the node knows that somebody is signed in
 	air     func(nearby.Number, int)
 	deaf    string // Windows does not listen, and says why
 	listens int
@@ -136,7 +137,7 @@ func phoneTest(t *testing.T, test func(e *phoneERP)) {
 			} else {
 				e.lines = append(e.lines, l)
 			}
-		}, func() bool { e.mu.Lock(); defer e.mu.Unlock(); return e.lit })
+		}, func() bool { e.mu.Lock(); defer e.mu.Unlock(); return e.lit }, func() bool { e.mu.Lock(); defer e.mu.Unlock(); return !e.user })
 		e.p.listen = func(ctx context.Context, heard func(nearby.Number, int)) (string, error) {
 			e.mu.Lock()
 			e.listens++
@@ -418,7 +419,7 @@ func TestPhoneWayOff(t *testing.T) {
 			var mu sync.Mutex
 			var lines []phoneLine
 			p := newPhoneSignin(ctx, viewCalls{r: &renewal{origin: testOrigin}, post: func(string, []byte) (int, []byte, error) { t.Error("the ERP was asked"); return 0, nil, nil }},
-				func(string) (int, []byte, error) { return 200, []byte(answer), nil }, func(m any) { mu.Lock(); lines = append(lines, m.(phoneLine)); mu.Unlock() }, func() bool { return true })
+				func(string) (int, []byte, error) { return 200, []byte(answer), nil }, func(m any) { mu.Lock(); lines = append(lines, m.(phoneLine)); mu.Unlock() }, func() bool { return true }, func() bool { return true })
 			p.listen = func(context.Context, func(nearby.Number, int)) (string, error) { t.Error("it listens"); return "", nil }
 			go p.run()
 			p.hand(func() { p.where("held") })
@@ -558,6 +559,55 @@ func TestPhoneNoRadio(t *testing.T) {
 		}
 		e.hears(1, -60, 0)
 		e.opens()
+	})
+}
+
+// The app says "held", but somebody is signed in by the node's own knowledge: it neither listens nor signs.
+func TestPhoneSomebodyIsSignedIn(t *testing.T) {
+	signs := func(e *phoneERP) (n int) {
+		for _, call := range e.asked {
+			if call != "offered" {
+				n++
+			}
+		}
+		return
+	}
+	phoneTest(t, func(e *phoneERP) {
+		e.user = true
+		e.passes(time.Second)
+		if e.air != nil {
+			t.Error("it listens")
+		}
+		e.say(func() { e.p.near(number(1), -50) }) // one that was on its way
+		e.passes(time.Minute)
+		if signs(e) != 0 || e.open() {
+			t.Errorf("asked %v", e.asked)
+		}
+		e.user = false // signed out
+		e.passes(time.Second)
+		e.hears(1, -60, 0)
+		e.opens()
+	})
+	phoneTest(t, func(e *phoneERP) { // while the field is there
+		e.hears(1, -60, 0)
+		id := e.opens()
+		before := signs(e)
+		e.user = true
+		e.say(func() { e.p.typed(id, "K7", phoneF) })
+		e.passes(10 * time.Second)
+		if l := e.last(); signs(e) != before || l.T != "phone_refused" || l.Why != "failed" || e.open() || e.ends[secretOf(hashOf(1))] != "failed" {
+			t.Errorf("asked %v, told %+v, the end %q", e.asked, l, e.ends[secretOf(hashOf(1))])
+		}
+	})
+	phoneTest(t, func(e *phoneERP) { // between two tries of one call
+		e.lost = 1
+		e.hears(1, -60, 0)
+		before := signs(e)
+		e.user = true
+		e.passes(10 * time.Second)
+		if signs(e) != before || e.open() {
+			t.Errorf("signed again: %v", e.asked)
+		}
 	})
 }
 

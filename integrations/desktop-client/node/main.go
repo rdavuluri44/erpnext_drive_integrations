@@ -388,7 +388,7 @@ func (a *app) serve(stdin io.Reader, ok checks) error {
 		calls.renew(a.next) // before this was ready
 	}
 	a.fault = renew.fault
-	phone, phoneAt := newPhoneSignin(ctx, viewCalls{renew, erp}, erpGetter(erpClient(hosts, n.dial)), a.send, screenLit()), a.phoneAt
+	phone, phoneAt := newPhoneSignin(ctx, viewCalls{renew, erp}, erpGetter(erpClient(hosts, n.dial)), a.send, screenLit(), func() bool { return !ls.active() }), a.phoneAt
 	go phone.run()
 	a.phone = func(f func(*phoneSignin)) { phone.hand(func() { f(phone) }) }
 	a.phone(func(p *phoneSignin) { p.where(phoneAt) })

@@ -4530,7 +4530,7 @@ def phone_sign_in(wc):
     page, window = "if/flow/signin/", "aabbccddeeff0011"
     note, number = "the.note", "0102030405060708"
     line, again = "Initiate login on your phone", "Not signed in. Start again on your phone."
-    got = lambda: sites.run(page, "got")
+    got = lambda: sites.run(page, "passkey")
 
     def goes():
         load = sites.loads.get(page)
@@ -4589,6 +4589,16 @@ def phone_sign_in(wc):
         check(f"{why}: the page says so", until(lambda: wc.named(text)), win.names(wc.window))
     picture("72-phone-failed")
 
+    # Whatever the app gives to a page, and whatever a script of the sign-in page can get at.
+    main.run("""(() => { it.told = []; for (const v of [it.desk, it.slots.phone.view]) { const w = v.webContents;
+      for (const name of ['send', 'postMessage', 'executeJavaScript']) { const was = w[name].bind(w); w[name] = (...x) => { it.told.push(JSON.stringify(x)); return was(...x); }; } } })()""")
+    sites.run(page, """(() => { window.spied = []; const note = (x) => { try { spied.push(typeof x === 'string' ? x : JSON.stringify(x)); } catch (e) { spied.push(String(x)); } };
+      addEventListener('message', (e) => note(e.data)); for (const k of ['keydown', 'keyup', 'input', 'beforeinput', 'storage']) addEventListener(k, (e) => note([e.key, e.data, e.newValue]), true);
+      for (const [o, k] of [[window, 'fetch'], [JSON, 'parse'], [JSON, 'stringify'], [XMLHttpRequest.prototype, 'open'], [XMLHttpRequest.prototype, 'send']]) { const was = o[k]; o[k] = function (...x) { spied.push(String(x[0])); return was.apply(this, x); }; }
+      new PerformanceObserver((l) => { for (const e of l.getEntries()) spied.push(e.name); }).observe({type: 'resource', buffered: true}); return 1; })()""")
+    readable = """[...spied, document.documentElement.outerHTML, document.cookie, location.href, ...Object.entries(localStorage).flat(), ...Object.entries(sessionStorage).flat(),
+      ...Object.getOwnPropertyNames(window).map((k) => { try { return typeof window[k] === 'string' ? window[k] : ''; } catch (e) { return ''; } })].join('\\n')"""
+
     opened = len(sites.opened)
     for n, no, end in (("another.note", number, "failed"), (note, "0102030405060709", "failed"), (note, number, "signed_in")):
         sites.flows.clear()
@@ -4599,10 +4609,16 @@ def phone_sign_in(wc):
         check(f"{n} with {no}: {end}", typed and ended and ended[0]["end"] == end, (typed, ended, log()[-300:]))
         check("the number and the note only in the body of one request", [f[0] for f in sites.flows] == ["GET", "POST"] and not any(x in str(f[:3]) for f in sites.flows for x in (n, no)), [f[:3] for f in sites.flows])
         if end == "failed":
+            read = sites.run(page, readable)
+            browser = typed[0]["browser"] if typed else "-"
+            check("a script on the page can read neither the note, the number, the characters nor the browser's number", "a page of the sign-in service" in str(read)
+                  and not any(x in str(read) for x in (n, no, browser, "K7", '"k"', '"7"')), str(read)[-600:])
             check("nobody is signed in, and the page goes on", until(lambda: wc.named(again)) and len(sites.opened) == opened, win.names(wc.window))
     check("signed in: the Desk comes by its ordinary way", until(lambda: "desk" in sites.jobs, 30), log()[-400:])
     check("our part has gone", until(lambda: not wc.named("Show QR"), 10), win.names(wc.window))
     check("the node no longer listens", until(lambda: node.said("phone") and node.said("phone")[-1]["at"] == "", 10), node.said("phone"))
+    told = main.run("it.told")
+    check("and the app told no page any of them", told and not any(x in t for t in told for x in ("another.note", note, number, "0102030405060709", "K7", *sites.flow.values())), told)
     secrets = ("K7", "k7", "9Z", number, note, *sites.flow.values())
     check("neither the characters nor the number, the note or the browser's number in the log", not any(x in log() for x in secrets))
     check("nor in an address", not any(x in f[1] for f in sites.flows for x in secrets))
