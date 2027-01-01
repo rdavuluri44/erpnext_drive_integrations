@@ -98,12 +98,16 @@ def _job(fn):
 
 
 def _failed(fn, error):
-    frappe.db.rollback()
-    at, last = error.__traceback__, None
-    while at is not None:
-        last, at = at, at.tb_next
-    frappe.log_error(title='Computer sign-in by phone: a call failed',
-                     message=f'{fn.__name__}: {type(error).__name__}, {last.tb_frame.f_code.co_filename.rsplit("/", 1)[-1]}:{last.tb_lineno}')
+    """Where it broke, without a value. Nothing may come out of here: that would be written down with every value."""
+    try:
+        frappe.db.rollback()
+        at, last = error.__traceback__, None
+        while at is not None:
+            last, at = at, at.tb_next
+        frappe.log_error(title='Computer sign-in by phone: a call failed',
+                         message=f'{fn.__name__}: {type(error).__name__}, {last.tb_frame.f_code.co_filename.rsplit("/", 1)[-1]}:{last.tb_lineno}')
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _limited(calls):
@@ -118,10 +122,16 @@ def _limited(calls):
     return over
 
 
+def _cached(key):
+    """From Redis itself. Frappe answers a second look in one request from its own copy: what another request ended meanwhile, also while
+    this one waited for the lock, would be as it was before, and a write that was lost would look done."""
+    return frappe.cache.get_value(key, use_local_cache=False)
+
+
 def _count(kind, what, most):
     """One more call of this minute; too many are refused as Frappe's own limiter does (HTTP 429)."""
     key = f'{CACHE}calls:{kind}:{_hash(what)}:{int(clock() // 60)}'
-    calls = int(frappe.cache.get_value(key) or 0) + 1
+    calls = int(_cached(key) or 0) + 1
     frappe.cache.set_value(key, calls, expires_in_sec=120)
     if calls > most:
         raise frappe.RateLimitExceededError
@@ -206,7 +216,7 @@ def ready():
     """This way is on, and the sign-in service said lately that its rules for it stand. Anything unknown is no."""
     if _value('computer_sign_in') != 'yes':
         return False
-    kept = frappe.cache.get_value(STANDING)
+    kept = _cached(STANDING)
     return isinstance(kept, dict) and kept.get('ok') is True and 0 <= clock() - kept['at'] <= FRESH_SECONDS
 
 
@@ -220,13 +230,17 @@ def why_not_on():
 def tick():
     """Every five minutes: ask again, tell the administrators of a change, close what nobody asked for any more."""
     sweep()
-    before = frappe.cache.get_value(STANDING) or {}
+    before = _cached(STANDING) or {}
     on = _value('computer_sign_in') == 'yes'
     ok = not on or standing()
     if not ok or on and before.get('ok') is not True or not on and before.get('ok') is False:
         _alert(ALERT, 'Sign-in by phone code is off', 'The sign-in service does not confirm its rules for it. Run the check of '
                'integrations/authentik/phone-signin there. QR sign-in works as before.', state='resolved' if ok else 'open')
-    for row in frappe.get_all(LOG, filters={'result': 'Open', 'started_at': ['<', _ago(seconds=300)]}, fields=['name', 'heard_at', 'typed_at']):
+    for row in frappe.get_all(LOG, filters={'result': 'Open', 'started_at': ['<', _ago(seconds=300)]}, fields=['name', 'number_hash', 'heard_at', 'typed_at']):
+        it = _load(row['number_hash'])
+        if it and it.get('result') in GOOD:          # it is in; only this list missed it
+            _book(it)
+            continue
         frappe.db.set_value(LOG, row['name'], 'result', 'Not finished' if row['typed_at'] else 'Time over' if row['heard_at'] else 'No computer',
                             update_modified=False)
 
@@ -300,7 +314,7 @@ def _locked():
 
 
 def _load(number_hash):
-    found = frappe.cache.get_value(CACHE + 'start:' + number_hash)
+    found = _cached(CACHE + 'start:' + number_hash)
     return found if isinstance(found, dict) else None
 
 
@@ -313,7 +327,7 @@ def _save(start):
 
 
 def _live_names():
-    return list(frappe.cache.get_value(CACHE + 'live') or [])
+    return list(_cached(CACHE + 'live') or [])
 
 
 def _live():
@@ -352,7 +366,17 @@ def _end(start, result, code='too_late', strike=True):
         _strike(start['r'], clock() + STRIKE_SECONDS)
     start.update(state='ended', result=result, code=code)
     _save(start)
-    _write(start, result=result, ended_at=client_renewal._now())
+    if result not in GOOD:          # a good one: `_book`
+        _write(start, result=result, ended_at=client_renewal._now())
+
+
+def _book(start):
+    """A good end into the list, and its typing mistakes forgiven; once. Should it fail, the PC's repeat or `tick` makes up for it."""
+    if start['result'] in GOOD and not start.get('booked'):
+        _write(start, result=start['result'], ended_at=client_renewal._now())
+        _forgive(start)
+        start['booked'] = True
+        _save(start)
 
 
 def _write(start, **values):
@@ -420,7 +444,7 @@ def start(number_hash=None):
     with _locked():
         now = clock()
         key = CACHE + 'starts:' + _hash(user)
-        times = [at for at in frappe.cache.get_value(key) or [] if at > now - 600]
+        times = [at for at in _cached(key) or [] if at > now - 600]
         most, known = int(_value('computer_sign_in_starts')), _load(number_hash)
         if known and known['user'] == user:          # the first answer was lost: the same once more, and it counts once
             _over(known)
@@ -515,8 +539,11 @@ def sign_out(number_hash=None):
         raise No('not_yours')
     with _locked():
         it = _load(number_hash)
-        if it and it['user'] == user and it['state'] != 'ended':
-            _end(it, 'Stopped', strike=False)
+        if it and it['user'] == user:
+            if it['state'] != 'ended':
+                _end(it, 'Stopped', strike=False)
+            it['out'] = True          # an unlock whose answer was lost opens no desk after this
+            _save(it)
         frappe.db.set_value(LOG, rows[0], 'signed_out_at', client_renewal._now(), update_modified=False)
     _sign_out(user, number_hash, known=it is not None, over=bool(it) and it.get('result') in GOOD)
     return {}
@@ -544,7 +571,7 @@ def _end_now(user):
 
 def ended_on_the_phone(user, signed_in_at):
     """For `portal.sso`, at a new session on a computer: it comes from a sign-in made before the person pressed "Sign out"."""
-    at = frappe.cache.get_value(CACHE + 'out:' + _hash(user))
+    at = _cached(CACHE + 'out:' + _hash(user))
     return at is not None and int(signed_in_at or 0) <= int(at)
 
 
@@ -625,7 +652,7 @@ def _by_secret(secret):
     """(the start, the PC's or desk's name) this secret was made for."""
     if not isinstance(secret, str) or not HEX64.fullmatch(secret):
         raise No('bad_request')
-    found = frappe.cache.get_value(CACHE + 'secret:' + _hash(secret))
+    found = _cached(CACHE + 'secret:' + _hash(secret))
     it = _load(found['r']) if isinstance(found, dict) else None
     if it is None:
         raise No('not_yours')
@@ -643,7 +670,7 @@ def typed(machine_key=None, name=None, secret=None, characters=None, browser=Non
     _pc('typed', (secret, characters, browser), machine_key, name, signature)
     again, same = CACHE + 'typed:' + _hash(secret), _hash(characters + browser)
     with _locked():
-        before = frappe.cache.get_value(again)
+        before = _cached(again)
         if isinstance(before, dict):                        # a lost answer, or a second try
             if before['same'] == same and before['answer']:
                 return before['answer']
@@ -739,7 +766,15 @@ def _forgive(it):
 
 
 def _ended(it, name, end):
-    return {'state': 'ended', **({'accepted': it['result'] in GOOD and it.get('pc') == name} if end else {})}
+    if not end:
+        return {'state': 'ended'}
+    good = it['result'] in GOOD and ENDS[end] == it['result'] and it.get('pc') == name and not it.get('out')
+    if good:
+        kept = _load(it['r'])          # a lost write raises nothing; the phone must read what this PC is told
+        if not kept or kept.get('result') != it['result']:
+            raise No('not_available')
+        _book(it)
+    return {'state': 'ended', 'accepted': good}
 
 
 @frappe.whitelist(allow_guest=True, methods=['POST'])
@@ -767,8 +802,6 @@ def state(secret=None, end=None):
         if it['state'] == 'typed' and here and end:
             good = {'signed_in': 'sign_in', 'unlocked': 'unlock'}.get(end) == it['purpose']
             _end(it, ENDS[end] if good or end not in ('signed_in', 'unlocked') else 'Failed')
-            if good:
-                _forgive(it)
             return _ended(it, name, end)
         if it['state'] == 'typed':
             return {'state': 'typed', **({'note': it['note']} if here and it.get('asked') else {})}

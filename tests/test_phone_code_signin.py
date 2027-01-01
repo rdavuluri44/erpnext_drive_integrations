@@ -82,8 +82,16 @@ class Site:
         frappe.log_error = lambda title=None, message=None: self.errors.append((title, message))
         frappe.enqueue = lambda job, **more: self.jobs.append((job, more))
         frappe.generate_hash = lambda length=10: self._new()
-        frappe.cache = types.SimpleNamespace(get_value=lambda key: copy.deepcopy(self._kept(key)),
-                                             set_value=lambda key, value, expires_in_sec=None: self.cache.__setitem__(key, (copy.deepcopy(value), self.now + expires_in_sec)))
+        self.redis = True
+
+        def get_value(key, use_local_cache=True):
+            assert not (use_local_cache and key.startswith('p422:')), "Frappe's own copy of this request may be old: " + key
+            return copy.deepcopy(self._kept(key))
+
+        def set_value(key, value, expires_in_sec=None):
+            if self.redis:          # Frappe says nothing when it is lost
+                self.cache[key] = (copy.deepcopy(value), self.now + expires_in_sec)
+        frappe.cache = types.SimpleNamespace(get_value=get_value, set_value=set_value)
         frappe.get_doc = self._doc
         frappe.get_all = self._get_all
         frappe.db = types.SimpleNamespace(get_value=self._get_value, set_value=self._set_value, commit=lambda: None, rollback=lambda: None,
@@ -289,7 +297,7 @@ class TheWay(Case):
         self.assertEqual(s.phone(RAVI, 'get', r), {'ok': True, 'wait': 'pc', 'pc': s.two.name, 'desk': None, 'purpose': 'sign_in'})
         s.m.state(secret=first['secret'], end='failed')          # not its sign-in: changes nothing
         self.assertEqual(s.m.state(secret=second['secret'], end='signed_in'), {'ok': True, 'state': 'ended', 'accepted': True})
-        self.assertEqual(s.m.state(secret=second['secret'], end='failed'), {'ok': True, 'state': 'ended', 'accepted': True}, 'the first one counts')
+        self.assertEqual(s.m.state(secret=second['secret'], end='failed'), {'ok': True, 'state': 'ended', 'accepted': False}, 'the first one counts, and this is another')
         self.assertEqual(s.phone(RAVI, 'get', r), {'ok': True, 'done': True, 'pc': s.two.name, 'desk': None, 'purpose': 'sign_in'})
         row = s.rows()[0]
         self.assertEqual((row['person'], row['pc'], row['desk'], row['result'], row['wrong_tries']), (RAVI, s.two.name, 0, 'Signed in', 0))
@@ -954,7 +962,7 @@ class Unlocking(Case):
             self.assertEqual(len(s.errors), 1, 'the strike for it never ends in silence')
             self.assertIn(s.rows()[0]['name'], s.errors[0][1])
             return told.get('accepted') is not False
-        self.guard('told too late', attack, ("{'accepted': it['result'] in GOOD and it.get('pc') == name}", '{}'))
+        self.guard('told too late', attack, ("'accepted': good}", "'accepted': True}"))
         self.at(self.s, RAVI)
         r, secret, characters = self.s.ready(place='locked')
         self.s.type(self.s.one, secret, characters)
@@ -981,7 +989,7 @@ class Unlocking(Case):
                 s.now += 5          # by now the finish time is over
             self.assertEqual(s.m.state(secret=secret, end='unlocked'), yes)
             for what in (lambda: None, s.m.sweep, s.m.tick, lambda: s.m.state(secret=secret, end='failed'), lambda: s.phone(RAVI, 'refuse', r),
-                         lambda: s.phone(RAVI, 'answer', r, yes=False), lambda: s.phone(RAVI, 'start', r), lambda: s.phone(RAVI, 'sign_out', r)):
+                         lambda: s.phone(RAVI, 'answer', r, yes=False), lambda: s.phone(RAVI, 'start', r)):
                 what()
                 s.now += 45
                 said = s.phone(RAVI, 'get', r)
@@ -992,6 +1000,90 @@ class Unlocking(Case):
                 go(Site(self), lost)
         with self.assertRaises(AssertionError, msg='the test sees it when a later call may end it once more'):
             go(Site(self, [("    if start['state'] == 'ended':\n        return\n    if _left", "    if _left")]), False)
+
+    def test_signed_out_before_the_repeat(self):
+        """The answer to `unlocked` was lost and the person pressed "Sign out" meanwhile: the repeat opens no desk."""
+        def attack(s):
+            self.at(s, RAVI)
+            r, secret, characters = s.ready(place='locked')
+            s.type(s.one, secret, characters)
+            self.assertTrue(s.m.state(secret=secret, end='unlocked')['accepted'])
+            self.assertTrue(s.phone(RAVI, 'sign_out', r)['ok'])
+            return s.m.state(secret=secret, end='unlocked')['accepted']
+        self.guard('signed out', attack, (" and not it.get('out')", ''))
+
+    def test_another_kind_is_not_accepted(self):
+        def attack(s):
+            r, secret, characters = s.ready()
+            s.type(s.one, secret, characters)
+            self.assertTrue(s.m.state(secret=secret, end='signed_in')['accepted'])
+            return any(s.m.state(secret=secret, end=end)['accepted'] for end in ('unlocked', 'failed', 'other_way'))
+        self.guard('another kind on the repeat', attack, (" and ENDS[end] == it['result']", ''))
+
+    def test_accepted_only_when_it_is_kept(self):
+        def attack(s):
+            self.at(s, RAVI)
+            r, secret, characters = s.ready(place='locked')
+            s.type(s.one, secret, characters)
+            s.redis = False
+            said = s.m.state(secret=secret, end='unlocked')
+            s.redis = True
+            if said.get('accepted'):
+                return True
+            self.assertEqual((said, s.errors), ({'ok': False, 'code': 'not_available'}, []))
+            self.assertTrue(s.m.state(secret=secret, end='unlocked')['accepted'], 'asked again, it is')
+            return False
+        self.guard('the cache lost it', attack, ("        if not kept or kept.get('result') != it['result']:\n", '        if False:\n'))
+
+    def test_a_list_that_missed_a_good_end(self):
+        for again in ('the PC repeats it', 'the scheduled job'):
+            with self.subTest(again):
+                s = Site(self)
+                s.wrong()
+                r, secret, characters = s.ready()
+                s.type(s.one, secret, characters)
+                write = s.m._write
+
+                def broken(*_, **__):
+                    raise RuntimeError
+                s.m._write = broken
+                self.assertEqual(s.m.state(secret=secret, end='signed_in')['code'], 'not_available')
+                s.m._write = write
+                if again == 'the PC repeats it':
+                    self.assertTrue(s.m.state(secret=secret, end='signed_in')['accepted'])
+                else:
+                    s.now += 301
+                    s.m.tick()
+                self.assertEqual(s.rows()[-1]['result'], 'Signed in')
+        self.assertTrue(s.phone(RAVI, 'get', r)['done'])
+
+    def test_a_log_that_fails_too_says_nothing(self):
+        s = self.s
+        _, secret, _ = s.ready()
+
+        def broken(*_, **__):
+            raise RuntimeError
+        s.m._write = s.frappe.log_error = broken
+        s.now += 90
+        s.m.sweep()
+        s.m.tick()
+        s.frappe.db.rollback = broken
+        s.m._save = broken
+        self.assertEqual(s.m.state(secret=secret, end='failed')['ok'], True)
+
+    def test_refused_while_the_pc_waited_for_the_lock(self):
+        s = self.s
+        r, secret, characters = s.ready()
+        s.type(s.one, secret, characters)
+        locked, first = s.m._locked, []
+
+        def between():
+            if not first:
+                first.append(1)
+                s.phone(RAVI, 'refuse', r)
+            return locked()
+        s.m._locked = between
+        self.assertEqual(s.m.state(secret=secret, end='signed_in'), {'ok': True, 'state': 'ended', 'accepted': False})
 
     def test_an_end_that_does_not_fit_is_no_sign_in(self):
         s = self.s

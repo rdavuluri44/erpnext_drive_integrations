@@ -47,7 +47,7 @@ The person types the two characters at the one they mean and is signed in there.
 | One try for each desk, not for each PC: the desks of one PC are different people's, and a neighbour's mistyping must not close their field. Three tries for each start is the limit however many desks or PCs there are, and the count over 30 days is for the whole PC | ours | |
 | Who started it and who gave the fingerprint are the same person. The signed note names the person, and the sign-in service compares | ours | |
 | "Not signed in" on the phone is true: however a start ends without success after the code was typed, a sign-in that did happen ends too. Only that one; a sign-in by QR code meanwhile stays | ours | |
-| A locked thin client opens the desk only after the business system accepted its `unlocked`; otherwise it stays locked. Accepted is final: the phone never says "Not signed in" for that start afterwards | ours | |
+| A locked thin client opens the desk only after the business system accepted its `unlocked`; otherwise it stays locked. Accepted is final: the phone never says "Not signed in" for that start afterwards. After "Sign out" on the phone the same end is no longer accepted | ours | |
 | The switch can't be turned on, and the way closes by itself, while the sign-in service doesn't confirm all guards of today's sign-in, the rules of the phones' keys (P173) by name among them | ours | |
 
 **What is actually exchanged.** The two characters only choose the computer. The app makes a secret number, proves the person to the sign-in service with the phone's key for the
