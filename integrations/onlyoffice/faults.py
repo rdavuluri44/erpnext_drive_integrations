@@ -28,12 +28,12 @@ FILTER, TABLE, FOLLOW, UNDO, RULES, LOCK, COPY, HIDDEN, CUT, ARRAY, JOIN = 'filt
 # register entry: (the fault in one line, the trials and their parts, the cases that show it; none named = all of them)
 FAULTS = {
     'OFFICE-2': ('a column of a view with nothing inside: the file does not open', ((FILTER, 'view'),), ('a column with nothing inside', 'the same, shown to two people')),
-    'OFFICE-8': ('a view made from a date filter: the save fails', ((FILTER, 'clean'),), ('filtered by a month, a view made from it',)),
+    'OFFICE-8': ('a view made from a date filter: the save fails', ((FILTER, 'clean'),), ('filtered by a month, a view made from it', 'filtered by an hour, a view made from it', 'filtered by a minute, a view made from it', 'filtered by a second, a view made from it')),
     'OFFICE-11': ('our rule: a typed date shows as 22-Dec-26', ((RULES, 'rules'),), ('a typed date',)),
-    'OFFICE-14': ('row height counts one line of a merged, wrapped text', ((RULES, 'rules'),), ('row height of a merged, wrapped text',)),
+    'OFFICE-14': ('row height counts one line of a merged, wrapped text', ((RULES, 'rules'),), ('row height of a merged, wrapped text', 'row height beside hidden rows, fixed heights and turned or tall cells')),
     'OFFICE-15': ('a view that does not know the table: a filter stops the editor', ((FILTER, 'view'),),
                   ('the view has no entry', 'the entry is from when the table was a range', 'an entry of a table that is gone', 'another person filtered in Default first')),
-    'OFFICE-16': ('our rule: stored private views are left out', ((FILTER, 'clean'),), ('start clean', 'only private views, one cell typed')),
+    'OFFICE-16': ('our rule: stored private views are left out', ((FILTER, 'clean'),), ('start clean', 'only private views, one cell typed', 'a filter from an older tab, in a stored private view')),
     'OFFICE-17': ('a view made from a filter by words shows no rows', ((FILTER, 'clean'),), ('filtered by words, a view made from it',)),
     'OFFICE-19': ('filter buttons off and on: the old filter stays in the view', ((FILTER, 'made'), (FOLLOW, 'left')), ()),
     'OFFICE-20': ('a table whose file spells out its heading row: the heading is sorted along', ((TABLE, 'heading'),), ()),
@@ -71,8 +71,8 @@ NOT_TRIED = {
 # A repair outside the spreadsheet script, with a trial of its own (start_trial.py, the round's part `start`): the table reads what that one printed.
 START = ('OFFICE-37', 'a file stays grey when some of the editor\'s scripts come first')
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
-CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 15, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
-         (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (UNDO, 'noteplace'): 6, (UNDO, 'rule'): 51, (UNDO, 'sign'): 2, (UNDO, 'onto'): 10, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
+CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 15, (FILTER, 'made'): 12, (FILTER, 'excel'): 15, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 3, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
+         (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (UNDO, 'noteplace'): 6, (UNDO, 'rule'): 54, (UNDO, 'sign'): 2, (UNDO, 'onto'): 10, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 46, (LOCK, 'asked'): 41, (LOCK, 'sources'): 56,
          (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 16, (COPY, 'renamed-old'): 2, (COPY, 'moved'): 7,
          (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50, (ARRAY, 'arrays'): 72, (JOIN, 'joining'): 32}
@@ -163,7 +163,7 @@ def closing(lines, part, code):
 
 
 def published(image):
-    """The image's own two files in a folder: two trials give them to the one person whose tab is older than the server."""
+    """The image's own two files in a folder: three trials give them to the one person whose tab is older than the server."""
     folder = Path('out/published').resolve()
     folder.mkdir(parents=True, exist_ok=True)
     made = docker('create', image)
@@ -175,7 +175,7 @@ def published(image):
 
 def answers(script, part, image):
     given = [part] + (['ours'] if script == FOLLOW else [])
-    older = {(UNDO, 'more'): 'PUBLISHED_SCRIPT', (COPY, 'renamed-old'): 'OLD_KIT'}.get((script, part))
+    older = {(UNDO, 'more'): 'PUBLISHED_SCRIPT', (FILTER, 'clean'): 'PUBLISHED_SCRIPT', (COPY, 'renamed-old'): 'OLD_KIT'}.get((script, part))
     environ = {**os.environ, **({older: published(image)} if older else {})}
     run = subprocess.Popen([sys.executable, '-u', str(HERE / script), *given], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environ, text=True, encoding='utf-8', errors='replace')
     lines = []

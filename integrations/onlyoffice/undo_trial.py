@@ -162,7 +162,11 @@ def book(kind='address', table=False, rules=False):
                 b.defined_names['Numbers'] = DefinedName('Numbers', attr_text='Data[No]')        # a rule or a list that names the table itself: Excel refuses the workbook
                 a.conditional_formatting.add('F27', FormulaRule(formula=['SUM(Numbers)>1'], fill=blue))
         if kind.startswith('one '):                        # one rule: 'one A2:A100 | A2=A3'
-            where, formula = kind[4:].split(' | ')
+            where, formula, *hidden = kind[4:].split(' | ')
+            if hidden:                                     # a filter hides this row: 'one A10:A20 | B1>5 | 13'
+                b.active.auto_filter.ref = 'D9:D20'
+                b.active.auto_filter.add_filter_column(0, ['D%d' % r for r in range(10, 21) if r != int(hidden[0])])
+                b.active.row_dimensions[int(hidden[0])].hidden = True
             b.active.conditional_formatting.add(where, FormulaRule(formula=[formula], fill=PatternFill(bgColor='99CCFF', fill_type='solid')))
         if kind.startswith('onto '):                       # a rule on Sheet1, and one more: 'onto 1 B2:C3', on Sheet2
             sheet, where = kind.split()[1:]
@@ -941,7 +945,7 @@ def rule():
              [(do('A1', "asc_renameWorksheet('My data')"), moved(sheet="'My data'")), (undo, moved()), (do('A1', "asc_renameWorksheet('My data')"), moved(sheet="'My data'"))])
     def one(kind, where, act, want):
         def steps(both, last, wait, ask):
-            places, formula = kind.split(' | ')
+            places, formula = kind.split(' | ')[:2]
             start, after, first = [[','.join(sorted(places.split())), formula]], [list(want)], act if callable(act) else do(where, act)
             for what, step, right in (('before', None, start), ('done', first, after), ('undone', undo, start), ('redone', redo if len(both) == 1 else first, after)):
                 if step:
@@ -1008,6 +1012,12 @@ def rule():
                 ('at the end of the sheet, the last one is pushed off', 'F1048570:F1048576 | $A1048570>5', do('1:1', insert('insrow')), ('F1048571:F1048576', '$A1048571>5')),
                 ('the first row looks round to the last one', 'F1:F99 | A1048576>5', do('3:3', insert('insrow')), ('F1:F100', 'A1048576>5'))):
             case(what, people, one(kind, None, act, want or tuple(kind.split(' | '))), 'one ' + kind)
+    # Rows 12 and 14 go in one step. The rule stands on them and looks at cells above, which stay: each of the two rows moves what it looks at, for the colleague too
+    for looks, all_people in (('', (1, 2)), ('Sheet2!', (2,))):
+        for people in all_people:
+            kind = 'A10:A20 | %sB1>5 | 13' % looks
+            case('two rows of a rule deleted in one step, one between them hidden; it looks at cells above%s' % (' on another sheet' if looks else ''), people,
+                 one(kind, '12:14', delete('delrow'), ('A10:A18', '%sB3>5' % looks)), 'one ' + kind)
     case('the cell deleted and the formula typed again, sent together, both undone', 2, together, 'one F20 | $C$5="go"')
     for n, (kind, where, act, want) in enumerate(PLACES, 1):
         for people in (1, 2) if n in (1, 3, 4, 5, 9) else (1,):

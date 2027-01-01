@@ -10,6 +10,7 @@ Drive, a headless browser for the people.
 """
 import io
 import json
+import os
 import posixpath
 import re
 import subprocess
@@ -291,12 +292,20 @@ class Host(BaseHTTPRequestHandler):
 
 
 class Visit:
-    def __init__(self, browser, data=None, ident=None, who='Tester'):
+    def __init__(self, browser, data=None, ident=None, who='Tester', old=''):
         self.ident, self.errors = ident or uuid.uuid4().hex[:12], []
         if data:
             FILES[self.ident] = data
         self.page = browser.new_page(viewport={'width': 1500, 'height': 900})
         self.page.on('pageerror', lambda e: self.errors.append((e.message, (e.stack or '')[:1500])))
+        self.served = []
+        if old:                                  # a tab that was open since before the editor was changed: it has the image's own script, from this folder
+            def published(route):
+                file = re.search(r'sdk-all(-min)?\.js', route.request.url).group()
+                self.served.append(file)
+                route.fulfill(path=os.path.join(old, file), content_type='text/javascript')
+            self.page.add_init_script('delete Navigator.prototype.serviceWorker')      # its cache would answer instead
+            self.page.route(re.compile(r'/sdkjs/cell/sdk-all(-min)?\.js'), published)
         self.page.goto(f'http://localhost:9000/open?file={self.ident}&who={who}')
         end = time.time() + 90
         while True:
@@ -942,6 +951,150 @@ def by_words(kind, right, word='n0'):
                            and not s['windows'] and s['file']['saved'] and (s['file']['H5'], s['file']['H6']) == ('before', 'after'))
 
 
+# Twelve moments that repeat down the list: on both sides of ten o'clock and of 10:15, the same time a day earlier and later, and in the evening. Half a second, because a
+# moment that is exactly the filter's first one may fall on either side of it by rounding, in every program.
+MOMENTS = [(5, 9, 59, 30), (5, 10, 0, 30), (5, 10, 14, 45), (5, 10, 15, 10), (5, 10, 15, 50), (5, 10, 16, 5), (5, 10, 59, 40), (5, 11, 0, 20), (6, 10, 15, 30), (4, 10, 15, 30),
+           (5, 22, 15, 30), (5, 0, 0, 20)]
+UNITS = {'hour': {1, 2, 3, 4, 5, 6}, 'minute': {3, 4}, 'second': {3}}      # which of them each filter shows
+
+
+def timed_book(unit):
+    """The table filtered in Default by one hour, one minute or one second, as another program stores it."""
+    import datetime
+    import openpyxl
+    from openpyxl.worksheet.filters import AutoFilter, DateGroupItem, FilterColumn, Filters
+    b = openpyxl.load_workbook(io.BytesIO(book()))
+    s = b['Sheet1']
+    for i in range(3, LAST + 1):
+        day, hour, minute, second = MOMENTS[i % 12]
+        s.cell(i, 2).value = datetime.datetime(2026, 4, day, hour, minute, second, 500000)
+        s.cell(i, 2).number_format = 'yyyy-mm-dd hh:mm:ss'
+        s.row_dimensions[i].hidden = i % 12 not in UNITS[unit]
+    one = DateGroupItem(dateTimeGrouping=unit, **{k: int(v) for k, v in wanted(unit).items() if k != 'dateTimeGrouping'})
+    s.tables['Data'].autoFilter = AutoFilter(ref='A2:F%d' % LAST, filterColumn=[FilterColumn(colId=1, filters=Filters(dateGroupItem=[one]))])
+    raw = io.BytesIO()
+    b.save(raw)
+    return raw.getvalue()
+
+
+def wanted(unit):
+    parts = {'year': '2026', 'month': '4', 'day': '5', 'hour': '10', 'minute': '15', 'second': '10'}
+    return {**{k: parts[k] for k in list(parts)[:list(parts).index(unit) + 1]}, 'dateTimeGrouping': unit}
+
+
+def dates_in(data):
+    """The date filters a saved file holds: of its tables, and of its sheet views."""
+    with zipfile.ZipFile(io.BytesIO(data)) as z:
+        return [[dict(re.findall(r'(\w+)="([^"]*)"', one)) for part in z.namelist() if re.fullmatch(where, part)
+                 for one in re.findall(r'<(?:\w+:)?dateGroupItem\b([^>]*)>', z.read(part).decode('utf-8'))] for where in (r'xl/tables/[^/]+\.xml', r'xl/namedSheetViews/[^/]+\.xml')]
+
+
+def shown_rows(v, last=200):
+    return v.js('(n)=>{const s=Asc.editor.getJsApi().GetActiveSheet(),o=[];for(let r=3;r<=n;r++)if(!s.GetRange("A"+r).GetEntireRow().GetHidden())o.push(r);return o}', last)
+
+
+def by_time(unit):
+    """Default is filtered by an hour, a minute or a second; a view is made from it. The same rows for the person, for a colleague in the file, for one who joins later, and when the
+    saved file is opened; the same words in the file, also when it is saved a second time. A time of day that is lost makes no error: only the rows tell."""
+    right = [r for r in range(3, 201) if r % 12 in UNITS[unit]]
+
+    def run(browser, name):
+        v = Visit(browser, timed_book(unit))
+        b = Visit(browser, None, v.ident, who='Second')
+        seen = {'in Default': shown_rows(v) == right}
+        v.js('()=>{%s}' % NEW_VIEW, wait=8)
+        made = [x[:-2] for x in v.views() if x.endswith(' *')]
+        c = Visit(browser, None, v.ident, who='Third')
+        for one in (b, c):
+            pick(made[0])(one)
+            one.rest(3)
+        told = [shown_rows(x) for x in (v, b, c)]
+        seen['in the view'], seen['rows'] = [x == right for x in told], [x[:6] for x in told]
+        seen['windows'], seen['errors'] = ''.join(x.window() for x in (v, b, c)), (v.errors + b.errors + c.errors)[:2]
+        v.picture(name)
+        b.page.close()
+        c.page.close()
+        v.write('H5', 'before')
+        seen['file'], files = v.saved(), []
+        files.append(FILES[v.ident])
+        again = Visit(browser, None, v.ident)
+        pick(made[0])(again)
+        told = shown_rows(again)
+        seen['opened again'], seen['rows, opened again'] = told == right, told[:6]
+        again.write('H6', 'after')
+        seen['windows'] += again.window()
+        seen['errors'] += again.errors[:2]
+        seen['file 2'] = again.saved()
+        files.append(FILES[v.ident])
+        seen['held in the files'] = [dates_in(x) for x in files]
+        return seen
+
+    def good(s):
+        return (s['in Default'] and s['in the view'] == [True] * 3 and s['opened again'] and s['file']['saved'] and s['file 2']['saved'] and s['file 2']['H6'] == 'after'
+                and all(held == [wanted(unit)] for file in s['held in the files'] for held in file) and not s['windows'] and not s['errors'])
+    return run, good
+
+
+def khaki():
+    return '<columnFilter colId="3" id="%s"><filter colId="3"><x:filters><x:filter val="khaki"/></x:filters></filter></columnFilter>' % guid()
+
+
+def older_tab(browser, name):
+    """A file that holds the private views of two people. One of them works in a tab from before the editor was changed: there the stored view is still in use, and the filter is
+    recorded in it, by its number. Everybody else has the new script, where that view is set aside: a colleague in a view of their own, the same person in a second tab, whose new
+    view has the very name of the stored one, and somebody who joins later without a view. Nobody's rows may move, nothing may land in Default, in the page or in the file.
+    PUBLISHED_SCRIPT: a folder with the image's own script for that tab; faults.py gives it."""
+    stored_views = view_xml('', OWN, 'Private - Second', 'View1')
+    for who in (OWN, 'Private - Second'):
+        stored_views = re.sub(r'(<namedSheetView name="%s" id="[^"]*">)' % re.escape(who), lambda m: m[1] + entry(1, khaki()), stored_views)
+    a = Visit(browser, book(views=stored_views), old=os.environ.get('PUBLISHED_SCRIPT', ''))
+    seen = {'the older script': sorted(set(a.served)), 'the older tab, at the start': rows(a)}
+    b = Visit(browser, None, a.ident, who='Second')
+    c = Visit(browser, None, a.ident)
+    seen['at the start'] = [rows(b), rows(c)]
+    b.filter(cell='C2', word='P1')
+    b.rest(4)
+    c.filter(cell='F2', word='n0')
+    c.rest(4)
+    seen['own filters'] = [rows(b), rows(c)]
+    seen['the older tab, after the others'] = rows(a)
+    a.filter()                                   # the change that names the stored view
+    b.rest(6)
+    c.rest(2)
+    d = Visit(browser, None, a.ident, who='Third')
+    seen['the older tab'], seen['after it'], seen['the one who joined'] = rows(a), [rows(b), rows(c)], rows(d)
+    d.write('H5', 'before')
+    c.write('H6', 'after')
+    b.rest(4)
+    seen['still'] = [rows(b), rows(c), rows(d)]
+    seen['views'] = [sorted(x.views()) for x in (b, c, d)]
+    seen['windows'], seen['errors'] = ''.join(x.window() for x in (a, b, c, d)), (a.errors + b.errors + c.errors + d.errors)[:2]
+    d.picture(name)
+    for x in (a, b, d):
+        x.page.close()
+    seen['file'] = c.saved()
+    seen['hidden in the file'] = layout(FILES[a.ident])['hidden rows'][:6]
+    again, second = Visit(browser, None, a.ident), Visit(browser, None, a.ident, who='Second')
+    seen['opened again'], seen['views, opened again'] = [rows(again), rows(second)], [again.views(), second.views()]
+    seen['errors'] += again.errors[:2] + second.errors[:2]
+    again.page.close()
+    second.page.close()
+    return seen
+
+
+def nobody_moved(s):
+    own = [[8, 17, 26], [2, 6, 10, 14]]
+    # The older script finds the view of a change by its name, so the older tab also takes the filter that the same person set in the second tab ("n0"): it shows the rows
+    # both filters leave. It never takes the colleague's ("P1"), and the newer tabs take nothing of it.
+    both = [n for n in range(1, 28) if n % 6 in (0, 4) and n % 4 == 2][:4]
+    return (s['the older script'] and s['the older tab, at the start'] == [4, 10, 16, 22] and s['the older tab'] == both      # it did work in the stored view
+            and s['at the start'] == [ALL, ALL] and s['own filters'] == s['after it'] == own and s['still'] == own + [ALL] and s['the one who joined'] == ALL
+            and s['views'] == [sorted(['View1', 'Private - Second *', OWN]), sorted(['View1', 'Private - Second', OWN + ' *']), sorted(['View1', 'Private - Second', OWN])]
+            and s['file']['saved'] and s['file']['views'] == {'View1': [], OWN: ['n0'], 'Private - Second': ['P1']} and s['file']['default filter'] == [] == s['hidden in the file']
+            and (s['file']['H5'], s['file']['H6']) == ('before', 'after') and s['opened again'] == [ALL, ALL] and s['views, opened again'] == [['View1']] * 2
+            and not s['windows'] and not s['errors'])
+
+
 def loaded_again(browser, name):
     """The editor loads the file again in the open tab (as when it got a newer version meanwhile), redraws asked all the time."""
     v = Visit(browser, book())
@@ -1209,6 +1362,10 @@ OURS = {
         'OK with everything ticked, own view': simple(before=ticked, team=False),
         'filtered by words, a view made from it': by_words('words', KH),
         'filtered by a month, a view made from it': by_words('dates', [1, 13, 25], 'n3'),
+        'filtered by an hour, a view made from it': by_time('hour'),
+        'filtered by a minute, a view made from it': by_time('minute'),
+        'filtered by a second, a view made from it': by_time('second'),
+        'a filter from an older tab, in a stored private view': (older_tab, nobody_moved),
         'loaded again in the open tab': (loaded_again, lambda s: s['asked'] == 'asked' and s['rows'] == KH and not s['errors'] and not s['windows']),
     },
     'view': {

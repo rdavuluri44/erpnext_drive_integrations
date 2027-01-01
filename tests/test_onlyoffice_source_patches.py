@@ -43,11 +43,13 @@ BRACKETS = {
     '45-rules-follow.patch': {'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']"], 'lists, by a counted place': ['before[index]', 'after[index]', 'all[index]', 'all[index - 1]', 'starts[index + 1]', 'Points[History.Index]'],
                               'maps by an id': ['ruleIds[key]', 'listeners[parsed.getListenerId()]', 'listeners[listenerId]', 'listenerId in listeners']},
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
+    '51-arrays-stay-whole.patch': {'a map by the number of a formula in their own list (setIndexNumber), as in their line beside it': ['checked[parsed._index]']},
     '60-one-pass.patch': {
-        'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
+        'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', "window['Asc']", '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
+        'the mark of the server that saves, which ONLYOFFICE asks for by this name everywhere': ['window["NATIVE_EDITOR_ENJINE"]'],
         'maps by the id of a sheet, a formula or a place': ['sheetListeners[sheetId]', 'cellIndex in sheetContainer.cellMap', 'cellMap[cellIndex]', 'areaIndex in sheetContainer.areaMap', 'areaMap[areaIndex]',
                                                             'listenerId in elem.listeners', 'listenerId in listeners', 'listeners[listenerId]', 'listeners[parsed.getListenerId()]', 'listenerId in changed', 'changed[listenerId]', 'changed[parsed.getListenerId()]', 'changed[formula.getListenerId()]'],
-        'lists, by a counted place': ['aUndoRedoElems[index]', 'reverseChanges[index]', 'items[isUndo ? count - 1 - index : index]', 'blocks[mid]', 'blocks[this.next]', 'offsets[this.next]', 'sums[limit + 1]',
+        'lists, by a counted place': ['changes[index]', 'Points[this.History.Index]', 'Points[this.History.Index + 1]', 'aUndoRedoElems[index]', 'reverseChanges[index]', 'items[isUndo ? count - 1 - index : index]', 'blocks[mid]', 'blocks[this.next]', 'offsets[this.next]', 'sums[limit + 1]',
                                       'blocks[this.isDelete ? last : from]', 'blocks[this.isDelete ? limit : from]', 'outStack[change.index]', 'outStack[item.index]'],
     },
 }
@@ -84,8 +86,11 @@ def renamed(patch, name=''):
 
 class SourcePatches(unittest.TestCase):
     def test_no_property_is_asked_for_by_text(self):
-        for path in sorted((ROOT / 'integrations/onlyoffice/source').glob('*.patch')):
-            self.assertEqual([], renamed(path.read_text(encoding='utf-8'), path.name), path.name)
+        # all patches at once, each place once
+        found = {path.name: sorted(set(renamed(path.read_text(encoding='utf-8'), path.name))) for path in sorted((ROOT / 'integrations/onlyoffice/source').glob('*.patch'))}
+        self.assertGreater(len(found), 10)
+        found = {name: places for name, places in found.items() if places}
+        self.assertEqual({}, found, '\n' + '\n'.join(f'{name}: {", ".join(places)}' for name, places in found.items()))
 
     def test_the_check_finds_such_places(self):
         for line in ("range['r1']", 'range[name]', 'a.b[x[i]]', 'get()[key]', 'Object.keys(range)', 'for (let k in range)', "if ('r2' in range)", 'if (name in range)', "range?.['r2']", 'range?.[name]', "{'r1': 2}", 'x.hasOwnProperty(n)'):
