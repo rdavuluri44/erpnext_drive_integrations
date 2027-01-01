@@ -515,6 +515,14 @@ class RightsTime {
   asks(now) { if (now - this.#asked < (this.#known && this.#answered ? RightsTime.BEAT : RightsTime.SOON)) return false; this.#asked = now; this.#answered = false; return true; }
 }
 
+// A page inside the Desk's page that did not open, or null. Not one that was stopped (-3) or that we refused ourselves (-20, -22). Never more of the address than its origin.
+function frameFailure(address, status, error) {
+  let u; try { u = new URL(address); } catch { return null; }
+  if (u.protocol !== 'https:') return null;
+  if (status >= 500) return { origin: u.origin, code: 'SERVER_ERROR' };
+  return error < 0 && ![-3, -20, -22].includes(error) ? { origin: u.origin, code: 'NO_ANSWER' } : null;
+}
+
 // A call of window.desktopClient -> {what, ...}, or null for anything that is not exactly one of them. A file is not in here: its
 // bytes come beside the call (web.give).
 const isCount = n => Number.isSafeInteger(n) && n > 0, isCase = s => typeof s === 'string' && /^[A-Za-z0-9_-]{1,140}$/.test(s);
@@ -813,5 +821,5 @@ class DeskWatch {
 const moveBoxes = (boxes, down) => boxes.map(([x, y, w, h]) => { const top = Math.floor(y + down); return [x, top, w, Math.ceil(y + down + h) - top]; });
 
 module.exports = { hasCommand, isReceived, samePerson, keepsThings, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, isSignOut, isServiceSignOut, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
-  keyOf, deskWord, route, KeyHold, Switching, EscapeTwice, COVERS, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, RIGHTS_START, RightsTime, parseDeskCall, nameText, NameCover, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
+  keyOf, deskWord, route, KeyHold, Switching, EscapeTwice, COVERS, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, RIGHTS_START, RightsTime, parseDeskCall, frameFailure, nameText, NameCover, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
   pageFileType, SupportQuestion, Notices, CallNotice, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, updateWord, UPDATE_TEXTS, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };

@@ -882,6 +882,7 @@ The fields, answers, limits and the grey rule stand in `docs/guides/report-error
 - When everything is covered, the app draws two things again as text, never from the picture: `labels`, at most 32 of `{text, box}`, only words that stand in the list `labels` of `grey.json`; and `message` at `message_box`.
 - The app adds its log, cleaned by the same rule (`names`, at most 200, are the names the Desk knows; used for this only), keeps the report and sends it in the person's session. `on("report", fn)` tells `{id, state, case}`: `sent` with the case's number, `waiting`, or `failed`.
 - At most 5 unsent reports stay for 7 days, readable by this Windows user only. One goes only while the person who made it is signed in. Before a sign-out the Desk says how many are not sent.
+- `on("frame", fn)` tells `{origin, code}` when a page directly inside the Desk's page did not open: `origin` is the address's origin, never its path; `code` is `SERVER_ERROR` (answered 500 or above) or `NO_ANSWER`. Not for a load that was stopped or that the app itself refused. A page that answers 500 or above with an empty body may not be told. The Desk takes only origins it put into a frame itself, and asks the ERP first, so a lost connection shows nothing.
 - Without `report` in `can` the Desk sends the case itself, without a picture or a log.
 
-Not built yet (1 January 2027).
+The Windows client and the Desk are written; `offer` says no until the ERP has a place for the cases.

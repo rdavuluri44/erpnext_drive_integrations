@@ -21,9 +21,19 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 | The ERP has it / not yet / will never take it | "Sent. Case T-1042." / "Will be sent." / "Not sent. Tell your administrator." |
 | The fixed place for messages, as long as one waits | "1 report not sent yet." |
 
-**Where the button stands now:** in an administrators' tab of the Desk whose page did not open, beside "Try again". The Desk can't tell whether a page of another application (mail, Drive, chat) opened.
+| An application, a tab of ERPNext, or a file's tab that did not open | "Mail didn't open." with "Try again" and "Report error" |
+| A server error in ERPNext or in Field Attendance | "Didn't work." with "Report error" |
 
-The client's own stop pages have no button: on each of them nobody is signed in, or there is no connection, so nothing could be sent.
+**Where the button stands**
+
+1. The button stands on a page inside the Desk that did not open: an application, a tab of ERPNext, a file's tab, a page for administrators. The Desk knows it from the page's own answer (ERPNext) or from the Windows client or the thin client (every other page).
+2. In a browser nobody tells the Desk. Mail, Chat, Drive and Documents say when they are there; one that has finished loading and says nothing for 20 seconds counts as not open. That is no proof, so the sentence is a bar below the page and covers nothing. It goes as soon as the page speaks, and is away while another page is in front.
+3. A slow line is not a fault: the 20 seconds begin only when the page has finished loading, and the sentence comes only if the ERP answers within 2 seconds at that moment. Otherwise the page gets 20 seconds more.
+4. The button stands in the box of a server error (500) inside ERPNext. It is the only button there. While `offer` says no, Frappe's box stays as it is, with its copy button.
+5. The button stands on Field Attendance after a server error, in the Desk and on a page of its own. The page sends by itself, without a picture or a log.
+6. The button stands only where somebody is signed in and the ERP answers. The sign-in, start and lock pages have none while reports without a sign-in aren't possible.
+7. The button never stands beside a rule's refusal ("Under 18"), nor beside something that reports itself: a numbered problem, a file that was not saved, a report on its way.
+8. What failed is reported once: a second failure of the same page is the same one until the page is opened again.
 
 ## Logic
 
@@ -46,7 +56,8 @@ The client's own stop pages have no button: on each of them nobody is signed in,
   file that the open decision changes). Proxy: `deployment/config/proxy/cloud-native-clients.yaml`, three routes for the thin client.
 - `integrations/desktop-client/CONTRACT.md`, section 24: the Desk and the Windows client.
 - `integrations/desktop-client/app/src/report.js`: the Windows client's part (picture, cover, keeping, sending); its tests are `app/tests/unit/report.test.js` and `report_error` in `app/tests/e2e/check.py`.
-- `erpnext_drive_integrations/www/place_holder.html`, block P107: the Desk's button, what it tells a client, and the sending without one. Its test is `tests/test_desk_report.py`. Every page in such a tab is private, so the Desk always says `all: true`.
+- `erpnext_drive_integrations/www/place_holder.html`, block P107: the Desk's button, what it tells a client, and the sending without one. `deskStopped` in it decides which page did not open. Its test is `tests/test_desk_report.py`. Every page in such a tab is private, so the Desk always says `all: true`.
+- `erpnext_drive_integrations/public/custom_hr/field.js`, `faultReport`: the button on Field Attendance; the same test file.
 - Tests: `tests/test_error_reports.py` (the calls with a store in memory). `tests/test_grey_rule.py` with `tests/grey_examples.js`. They run every example in both languages, take each rule out once, and fail when a page of ours is not named.
 
 **A new page** is named in `grey.json` in the same change: under `open` when it shows no person's data (also not on a page for administrators), no pay, bank details, amounts, mail, chat, task notes, codes, keys or documents, else under `private` with the reason.
@@ -208,6 +219,7 @@ Running it again changes nothing that is covered already; a test shows it for ev
 | Desk | `{source: 'desk', type: 'report', id, kind, page, code, message, all, boxes, message_box, labels, names}` | the person pressed. `all` true: everything grey. `boxes`: at most 32 `[x, y, w, h]`, painted solid grey. `message_box` and `labels`: below |
 | Thin client | `{source: 'thinclient', type: 'report-taken', id}` | the picture is taken. Until then, 2 seconds at most, the Desk paints nothing new, so that the boxes fit |
 | Thin client | `{source: 'thinclient', type: 'report-state', id, state, case}` | `sent` with `case`, `waiting` (kept, goes by itself), or `failed` |
+| Thin client | `{source: 'thinclient', type: 'frame-failed', origin, code}` | a page directly inside the Desk's page did not open. `origin`: the address's origin, never its path. `code`: `SERVER_ERROR` (answered 500 or above) or `NO_ANSWER`. Not for a load that was stopped or that the thin client itself refused. A page that answers 500 or above with an empty body may not be told. Without this message the Desk does as in a browser |
 
 - **Everything is grey unless the Desk says otherwise.** It sends `all: false` only for a page named in `pages.open`; for every other one, and when it can't tell, `all: true`.
 - **The thin client checks the same itself:** it paints everything when `all` is not exactly `false`, when `grey.private_page(page)` is true, when there are more than 32 boxes (the number of "Get help"), or when one is not of this form.
@@ -218,7 +230,7 @@ Running it again changes nothing that is covered already; a test shows it for ev
   - Both may come with `all: false` too; the client uses them only when it covers everything.
 - `names`: at most 200 texts of up to 80 characters, for cleaning the log and for nothing else; never kept, never sent.
 - **Units** are those of section 17: pixels of the whole screen, that is the Desk window's position plus CSS pixels, times `devicePixelRatio`, rounded outwards.
-- **The Windows client** has the same under its own names: `report` in `desktopClient.can`, `desktopClient.report({...})` in place of the message and of `report-taken`, and the event `report` for the state. Its picture is its own window's page area, as in section 17.
+- **The Windows client** has the same under its own names: `report` in `desktopClient.can`, `desktopClient.report({...})` in place of the message and of `report-taken`, and the events `report` for the state and `frame` for a page that did not open. Its picture is its own window's page area, as in section 17.
 
 A page of the thin client's own (start, sign-in, no connection) needs no Desk: the thin client fills the report itself. Where such a page shows a person's name, that place is grey.
 

@@ -14,7 +14,7 @@ const listeners = create(null), last = create(null);
 const say = (name, ...args) => { send(name, stringify(args)); };
 const run = (fn, value) => { try { fn(value); } catch (_) {} };
 const later = (fn, value) => { P.resolve().then(() => run(fn, value)); };
-const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'rights', 'download', 'report'], waits = (name) => name === 'open' || name === 'open-link';
+const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'rights', 'download', 'report', 'frame'], waits = (name) => name === 'open' || name === 'open-link';
 let files = [];      // that came before the page listened: every one, not only the last
 function fire(name, value) { const all = listeners[name] || []; for (const fn of [...all]) run(fn, value); return all.length; }
 function on(name, fn) {

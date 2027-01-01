@@ -170,3 +170,11 @@ test('of a long log the newest whole lines go', () => {
   assert.equal(newest('one\ntwo\nthree', 8), 'three');
   assert.equal(newest('one\ntwo', 100), 'one\ntwo');
 });
+
+test('a page inside the Desk that did not open: its origin and a code, nothing else', () => {
+  const { frameFailure } = require('../../src/core.js');
+  assert.deepEqual(frameFailure('https://mail.example.com/a/b?c=d#e', 502, 0), { origin: 'https://mail.example.com', code: 'SERVER_ERROR' });
+  assert.deepEqual(frameFailure('https://mail.example.com/', 0, -118), { origin: 'https://mail.example.com', code: 'NO_ANSWER' });
+  for (const [address, status, error] of [['https://mail.example.com/', 200, 0], ['https://mail.example.com/', 404, 0], ['https://mail.example.com/', 0, -3], ['https://mail.example.com/', 0, -20], ['https://mail.example.com/', 0, -22], ['about:blank', 0, -2], ['x', 500, 0]])
+    assert.equal(frameFailure(address, status, error), null, `${address} ${status} ${error}`);
+});

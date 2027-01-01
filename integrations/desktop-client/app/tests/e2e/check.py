@@ -299,6 +299,12 @@ def report_error(wc):
     check("a private page is grey, whatever the Desk says", all(near(p, grey) for p in points), points)
     check("nothing of a sent report stays", until(lambda: main.run("require('node:fs').readdirSync(it.reports.folder)") == ["key"], 5))
     main.run("(() => { it.postReport = it.postReportWas; })()")
+    desk("""(() => { window.failed = []; desktopClient.on('frame', e => window.failed.push(e));
+      for (const src of ['https://other.example.com/f', 'https://app.example.com/late?after=0&name=a&value=b', 'https://app.example.com/down?secret=1']) { const f = document.createElement('iframe'); f.className = 'down'; f.src = src; document.body.append(f); } })()""")
+    check("a page inside the Desk that answers 502 is told, without its path", until(lambda: desk("window.failed") == [{"origin": "https://app.example.com", "code": "SERVER_ERROR"}], 10), desk("window.failed"))
+    time.sleep(2)
+    check("one that works and one that we refused are not", len(desk("window.failed")) == 1, desk("window.failed"))
+    desk("document.querySelectorAll('iframe.down').forEach(f => f.remove())")
     desk("document.getElementById('seen').remove()")
 
 

@@ -883,6 +883,11 @@ class App {
     return { sid: await of('sid'), user: await of('user_id') };
   }
   // ---- "Report error" (report.js; CONTRACT.md 24)
+  // A page directly inside the Desk's own page did not open: the Desk says so, and has the button.
+  frameFailed(wc, frame, address, status, error) {
+    const failed = this.onDesk() && frame && frame.parent === wc.mainFrame ? core.frameFailure(address, status, error) : null;
+    if (failed) { this.log(`page inside the Desk: did not open (${status || error})`); this.tellDesk('frame', failed); }
+  }
 
   // The person whose session the Desk runs in, with the names our log may not hold; null while nobody is in.
   async reporter() {
@@ -1289,14 +1294,14 @@ class App {
     wc.on('input-event', (e, input) => { if (/^(?:rawKeyDown|keyDown|mouseDown|touchStart|pointerDown)$/.test(input.type)) this.touched = true; if (/^(?:mouseDown|mouseWheel|touchStart|pointerDown)$/.test(input.type)) this.escapes.clear(); });
     wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.yesAt = -Infinity; view.ground = null; s.deskReady = false; this.started(); if (!core.isDeskPage(config, address)) this.dress(null); this.deskGround(); this.moved(address); this.wentOut(address, status); this.committed(status, address); this.pageGone(); this.watch.stays(); this.status = status; });
     wc.on('did-frame-navigate', (e, address, code, text, main, process, frame) => {
-      if (!main) this.yesAt = -Infinity;
+      if (!main) { this.yesAt = -Infinity; this.frameFailed(wc, webFrameMain.fromId(process, frame), address, code, 0); }
       const f = !main && address === 'about:blank' && this.emptying.size ? webFrameMain.fromId(process, frame) : null;
       if (f) this.emptying.delete(f.frameTreeNodeId);
     });
     wc.on('did-navigate-in-page', (e, address, main) => { if (main) this.moved(address); });
     // The engine's page of an error finishes too, with the address that failed: that is no page of ours, and the tries go on.
     wc.on('did-finish-load', () => { if (!this.failed) this.loaded(this.status, wc.getURL()); });
-    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.callGone(); this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
+    wc.on('did-fail-load', (e, code, text, address, main, process, frame) => { if (!main) this.frameFailed(wc, webFrameMain.fromId(process, frame), address, 0, code); else { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.callGone(); this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
     wc.on('page-title-updated', (e, title) => this.window.setTitle(title));
     wc.on('will-prevent-unload', e => { if (this.leaving || this.empties || this.mayLeave()) e.preventDefault(); });
     wc.on('render-process-gone', () => { view.ground = null; this.callGone(); this.pageGone(); if (this.empties) return; this.log('page: its process ended by itself'); this.loadFailed(0, ''); });

@@ -15,7 +15,10 @@ discussion that led to a decision is not repeated here.
 - **Mail addresses, telephone numbers and amounts go from the log also when nobody quoted them.** Our programs write no names there, and the client takes out those it knows;
   one that another program wrote without quotation marks can still stay.
 - **The calls stand behind one small store** (`cases.py`), because it is not decided yet where the cases are kept. Until then `offer` says that nothing can be reported, and no button shows.
-- **State:** the grey rule and the calls are built; the cases, the administrators' page and the button are not.
+- **The button stands where a person is stopped** (owner, 30 December 2026: "user send errors only when he's prevented"): a page inside the Desk that did not open, a server error in ERPNext and in Field Attendance. Not beside a refusal, without a connection, or beside what reports itself.
+- **In a browser only silence tells that Mail, Chat, Drive or Documents did not open,** and silence is no proof: a bar below the page, after 20 seconds from the end of loading, and only if the ERP answers quickly. Alternative: cover the page; then a slow page that works would be taken away.
+- **Frappe's box for a server error is changed, not doubled,** and only while reports are taken. Alternative: a box of our own beside it; then there are two buttons for one fault.
+- **State:** the grey rule, the calls, the Desk's and Field Attendance's button and the Windows client's part are written; the cases and the administrators' page are not, so `offer` says no and no button shows.
 - **Where:** guide `docs/guides/report-error.md`; `erpnext_drive_integrations/error_reports/`; `integrations/desktop-client/CONTRACT.md` section 24; tests `tests/test_grey_rule.py`. AI-assisted by Claude Code.
 
 ### A mail with a program is not accepted (P17; owner, 31 December 2026)
