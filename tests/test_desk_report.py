@@ -175,6 +175,8 @@ window.__=x=>x;window.frappe={get_route:()=>['Form','Sales Invoice','SINV-1'],re
  if(!frappe.titled){frappe.titled=true;d.set_title('Server Error');}d.set_primary_action('Copy error to clipboard',()=>COPIED.push(1));d.$body[0].textContent=exc;at('#box')[0].hidden=false;}}};
 parent.postMessage({source:'cloud-session',type:'ready'},'*');window.fails=exc=>frappe.request.report_error({responseText:JSON.stringify(exc?{exc}:{})},{});</script>"""
 SILENT = '<!doctype html><title>x</title>nothing is said here'
+# The tests' clock takes the browser's own record of a page's answer away, so this page brings its status along.
+BAD_GATEWAY = '<h1>502</h1><script>performance.getEntriesByType=()=>[{responseStatus:502}]</script>'
 
 
 @unittest.skipUnless(wc.CHROME and wc.sync_playwright, 'needs Playwright for Python and Chrome')
@@ -199,7 +201,15 @@ class InTheDesk(shared.Browser):
     def reported(self):
         return [json.loads(b['report']) for b in self.called('open')]
 
+    def silent(self):
+        """The applications say nothing, as an error page does, until this is stopped."""
+        stands_in = mock.patch.object(wc, 'APP_PAGE', SILENT)
+        stands_in.start()
+        self.addCleanup(mock.patch.stopall)
+        return stands_in
+
     def test_a_client_says_that_mail_did_not_open(self):
+        speaks = self.silent()
         page = self.client()
         self.go(page, 'mail')
         page.evaluate("ON.frame({origin:'https://other.example.net',code:'NO_ANSWER'})")
@@ -216,12 +226,14 @@ class InTheDesk(shared.Browser):
         self.assertIsNone(self.stands(page), 'another page is in front')
         self.go(page, 'mail')
         self.assertIsNotNone(self.stands(page))
+        speaks.stop()
         page.click('#ph-frames >> text="Try again"')
         self.run_on(page, 2000)
         self.assertIsNone(self.stands(page), 'loaded anew, and it spoke')
 
     def test_reports_not_taken_still_say_what_happened(self):
         self.answers('error_reports.api.offer', {'ok': True, 'on': False, 'sms': False})
+        self.silent()
         page = self.client()
         self.go(page, 'mail')
         page.evaluate("ON.frame({origin:'https://mail.example.com',code:'NO_ANSWER'})")
@@ -229,6 +241,7 @@ class InTheDesk(shared.Browser):
         self.assertEqual(self.stands(page), ["Mail didn't open.", ['Try again'], False])
 
     def test_no_connection_is_not_a_fault(self):
+        self.silent()
         self.answers('error_reports.api.offer', 'nothing of this form')
         page = self.client()
         self.go(page, 'mail')
@@ -261,7 +274,7 @@ class InTheDesk(shared.Browser):
 
     def test_erpnext_answers_with_a_server_error(self):
         page = self.base(client=False, own=FRAPPE)
-        page.route('**/desk/**', lambda route: route.fulfill(status=502, content_type='text/html', body='<h1>502</h1>'))
+        page.route('**/desk/**', lambda route: route.fulfill(status=502, content_type='text/html', body=BAD_GATEWAY))
         self.go(page, 'erpnext')
         page.evaluate("()=>{const f=document.querySelector('[name=place-holder-erpnext]'),p=f.parentNode;f.remove();p.append(f);}")
         self.run_on(page, 2000)
