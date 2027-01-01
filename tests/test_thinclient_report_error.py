@@ -244,9 +244,19 @@ CARRIED = LIB / 'grey'
 SERVER = ROOT / 'erpnext_drive_integrations' / 'error_reports'
 
 
+def reader_log(reader, example):
+    """The carried reader's `log` for one of its examples: with the example's names when the reader takes them
+    (contract version 4: log(text, names)), else the text alone."""
+    if tcreport.Grey(str(CARRIED / 'grey.json')).log_names:
+        return reader.log(example['text'], example.get('names', []))
+    return reader.log(example['text'])
+
+
 class CarriedGrey(unittest.TestCase):
-    """The server side's grey.json and grey.py, carried unchanged in the image's grey/ folder: every example of the file
-    gives its result on the thin client too, so the readers can't drift apart."""
+    """The server side's grey.json and grey.py, carried unchanged in the image's grey/ folder and swapped whole when
+    the server side makes a new one: every example of the file gives its result on the thin client too, so the readers
+    can't drift apart. Nothing here names a page, a label or a sample of one particular copy: all of it is read from
+    the carried file."""
 
     def setUp(self):
         self.grey = tcreport.Grey(str(CARRIED / 'grey.json'))
@@ -266,7 +276,7 @@ class CarriedGrey(unittest.TestCase):
         for x in e['sentence']:
             self.assertEqual(reader.sentence(x['text'], x['private']), x['gives'], x)
         for x in e['log']:
-            self.assertEqual(reader.log(x['text']), x['gives'], x)
+            self.assertEqual(reader_log(reader, x), x['gives'], x)
         for x in e['private_page']:
             self.assertEqual(reader.private_page(x['page']), x['gives'], x)
 
@@ -276,22 +286,34 @@ class CarriedGrey(unittest.TestCase):
             if tcreport.scrub(x['text']) == x['text']:
                 self.assertEqual(self.grey.sentence(x['text'], x['private']), x['gives'], x)
         for x in e['log']:
-            if tcreport.scrub(x['text']) == x['text']:
-                self.assertEqual(self.grey.log(x['text']), x['gives'], x)
+            names = x.get('names', [])
+            if tcreport.scrub(x['text']) == x['text'] and not tcreport.names_in(x['gives'], names):
+                self.assertEqual(self.grey.log(x['text'], names), x['gives'], x)
         for x in e['private_page']:
             self.assertEqual(self.grey.private_page(x['page']), x['gives'], x)
-        self.assertTrue(self.grey.label('Report error'))
-        self.assertTrue(self.grey.label('Try again'))
-        self.assertFalse(self.grey.label('try again'))
-        self.assertFalse(self.grey.label('Approve salary'))
 
-    def test_the_thin_clients_own_pages(self):
-        self.assertFalse(self.grey.private_page('thin.start'))
-        self.assertTrue(self.grey.private_page('thin.network'))
-        self.assertTrue(self.grey.private_page('hr.leave'), 'a page without an entry is covered whole')
+    def test_the_labels_of_the_file(self):
+        labels = self.rules['labels']
+        self.assertTrue(labels, 'the file names the words that may be drawn again')
+        for word in labels:
+            self.assertTrue(self.grey.label(word), word)
+            if word.swapcase() not in labels:
+                self.assertFalse(self.grey.label(word.swapcase()), 'exactly so: ' + word)
+        self.assertFalse(self.grey.label('Approve salary of the month'), 'a word not on the list')
+
+    def test_the_pages_of_the_file(self):
+        pages = self.rules['pages']
+        for page in pages['open']:
+            self.assertFalse(self.grey.private_page(page), page)
+        for page in pages['private']:
+            self.assertTrue(self.grey.private_page(page), page)
+        self.assertTrue(self.grey.private_page('no.such-page'), 'a page without an entry is covered whole')
 
     def test_an_open_page_keeps_its_picture_but_the_boxes(self):
-        request = tcreport.from_desk(desk(page='thin.start', boxes=[[0, 0, 5, 5]]))
+        open_pages = [p for p in self.rules['pages']['open'] if tcreport.PAGE.match(p)]
+        if not open_pages:
+            self.skipTest('this copy of grey.json names no page as open')
+        request = tcreport.from_desk(desk(page=open_pages[0], boxes=[[0, 0, 5, 5]]))
         pixels = bytearray(b'\xff\x00\x00' * 100)
         data = tcreport.covered_picture((10, 10, pixels), request, self.grey)
         self.assertEqual(pixel(pixels, 10, 0, 0), tcreport.GREY)

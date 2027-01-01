@@ -7378,8 +7378,10 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   enough to let it through. The same greyed sentence is kept, sent and drawn on the picture.
 - **The grey rule** is the server side's `grey.json` with its reader `grey.py`, carried unchanged in
   `integrations/thinclient/rootfs/usr/local/lib/thinclient/grey/` (on the PC `/usr/local/lib/thinclient/grey/`,
-  `tcreport.GREY_FILE`); `tcreport.Grey` loads the reader from there and calls its `sentence`, `log`, `private_page`
-  and `label`. Without them, or with a reader that can't be read, the safe side: every page counts as private, a
+  `tcreport.GREY_FILE`) and swapped whole when the server side makes a new one (the server side, 1 January 2027: a
+  new one is coming, with new page names); nothing of the thin client's own code or tests names a page, a label or a
+  sample of one particular copy. `tcreport.Grey` loads the reader from there and calls its `sentence`, `log` (with the
+  names, when the reader takes them), `private_page` and `label`. Without them, or with a reader that can't be read, the safe side: every page counts as private, a
   sentence without its list is all grey, a log line loses what stands in quotation marks, no button's word is drawn.
   A page that the file does not name as open is covered whole.
 - **The picture, covered before it is kept.** Everything is grey unless the Desk says `all: false` with at most 32
@@ -7423,8 +7425,10 @@ contract: `KEPT` 5, `KEPT_SECONDS` 7 days, `LOG_MOST` 256 KB, `PICTURE_MOST` 2 M
 - Not tried on a PC, a virtual PC or the test site: every part is checked by the unit tests only (run on the build VM
   or GitHub), the extensions' files by reading and `node --check`.
 
-**Setup checklist.** Nothing to set on the thin client. When the server side changes `grey.json` or `grey.py`, carry
-both again unchanged into `usr/local/lib/thinclient/grey/` (the test compares them once both are on one branch).
+**Setup checklist.** Nothing to set on the thin client. When the server side makes a new `grey.json` or `grey.py`,
+replace both files whole in `usr/local/lib/thinclient/grey/`, never edit them here. The tests compare them byte for
+byte with the server side's once both are on one branch, and run every example of the new file through the reader and
+through `tcreport.Grey`; the pages and labels they check are read from the file itself.
 
 ## The last copy without a connection (P198; owner, 29 December 2026)
 
