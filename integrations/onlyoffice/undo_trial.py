@@ -1184,9 +1184,10 @@ def sign():
 
 def typed():
     """Excel refuses a workbook whose coloured rule or list names a table, such as SUM(Data[No])>1 or Data[Town]; through a name it takes them. What does the editor do when
-    a person types one? The window asks asc_isValidDataRefCf (rule) before it takes the formula, and the list's the same by asc_checkDataRange. It tells; `out` keeps the workbooks."""
+    a person types one? The window asks asc_isValidDataRefCf (rule) before it takes the formula, and the list's the same by asc_checkDataRange. It tells; `out` keeps the workbooks.
+    A new rule goes in as the window hands it over, asc_setCF([rule], []): only then does it get its priority. Without one it was in no saved file (1 January 2027)."""
     rule = """(text)=>{const e=Asc.editor.asc_isValidDataRefCf(Asc.c_oAscCFType.expression,[['='+text]]);if(e)return 'refused: '+JSON.stringify(e);
-        const r=new Asc.asc_CConditionalFormattingRule();r.asc_setType(Asc.c_oAscCFType.expression);r.asc_setLocation('F10');r.asc_setValue1('='+text);Asc.editor.asc_setCF([[r]],[]);return 'taken'}"""
+        const r=new Asc.asc_CConditionalFormattingRule();r.asc_setType(Asc.c_oAscCFType.expression);r.asc_setLocation('F10');r.asc_setValue1('='+text);Asc.editor.asc_setCF([r],[]);return 'taken'}"""
     choice = """(text)=>{const e=Asc.editor.asc_checkDataRange(Asc.c_oAscSelectionDialogType.DataValidation,'='+text,true,undefined,Asc.c_oAscEDataValidationType.List);if(e)return 'refused: '+JSON.stringify(e);
         const v=Asc.editor.asc_getDataValidationProps();v.asc_setType(Asc.c_oAscEDataValidationType.List);v.asc_setFormula1(new Asc.CDataFormula('='+text));Asc.editor.asc_setDataValidation(v);return 'taken'}"""
     os.makedirs('out', exist_ok=True)
@@ -1199,6 +1200,8 @@ def typed():
             a.go('F10')
             said = a.js(code, text)
             a.p.wait_for_timeout(4000)
+            if code is rule:
+                said += ', %d on the sheet' % a.js('()=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet)[0]||[]).length')
             a.type('H1', 'word')                               # without a change nothing would be saved
             a.p.wait_for_timeout(2500)
             a.p.screenshot(path='out/typed-%d.png' % n)

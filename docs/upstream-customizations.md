@@ -4269,7 +4269,8 @@ on the pinned image 26 November 2026).
   (`parserFormula.getFormula`), read again (`DependencyGraph.buildDependency`, `CFormulaCF.init`, `TableColumn.buildDependencies`, the undo's `_forwardTransformationFormula`), names and tables (`copyDefNameByWorksheet`,
   `copyDefNameByWorkbook`, `addTableName`, `changeTableRef`, `TableColumn.renameSheetCopy`, `AutoFilters._setColorStyleTable`). Charts, pivot tables, sparklines and print areas do it right already, by reading.
   **Not tried:** the clipboard, which moves in the shown style on purpose and reads the text in the same one; the links of `IMPORTRANGE`. **Not mended:** a text that an older page has already kept in R1C1. Such a rule colours nothing and has to be typed again.
-- **A rule or a list that names a table** (`SUM(Data[No])>1`, `Data[Town]`): Excel LTSC 2021 refuses the whole workbook; through a name, or with `INDIRECT`, it takes it. By its code the editor lets a person type one.
+- **A rule or a list that names a table** (`SUM(Data[No])>1`, `Data[Town]`): Excel LTSC 2021 refuses the whole workbook; through a name, or with `INDIRECT`, it takes it. The editor lets a person type such a list and saves it as typed;
+  Excel refused that very file (1 January 2027, untouched image). Excel doesn't let a person type either. For the rule the browser has not shown it yet.
   Not repaired here. `undo_trial.py typed` shows what it does.
 - **A difference from Excel that stays:** a cell put in below a coloured one is coloured in Excel. In ONLYOFFICE it isn't, before and after this patch.
 - **Also put right on the way:** a copied sheet shared its rules with the first one, so a row put in on one moved the rules of both. Each has its own now.
