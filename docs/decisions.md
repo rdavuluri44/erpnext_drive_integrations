@@ -4,7 +4,26 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### One table says which files nobody can send, attach or keep (P17; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** programs never; Office files with macros if the scan is clean; locked files refused ("Locked files are not allowed. Unlock it and attach it again."); locked PDFs let in;
+  a virus refused as before; no step for an administrator. The same in Mail, Chat, Drive and Documents. "build the file rule into the current build".
+- **What:** the page File Rule has one box for each kind of file in each of the four places, with these defaults. **It replaces** "archives with a password stay in the mail" (31 December 2026), the list of
+  endings for chat (`chat_refused_types`) and the switch `mail_refuse_programs`.
+- **This part:** mails in both directions, files put into mails, files sent in chat that are kept in Drive, files attached to ERP records that are kept in Drive, and mails written in the ERP.
+- **We find the locks ourselves,** in one module for the ERP and the mail server's filter. Alternative: the virus scanner's own switches for encrypted files; they name a locked PDF and a locked Word file
+  alike, so PDFs could not be let in alone.
+- **A damaged file is not a locked one.** Alternative: refuse what cannot be read, as an upload by a stranger does; then our people could not send a file that other programs still open.
+- **Mails of our own people follow the same table, also to outsiders.** One that cannot be read to the end goes and is counted. Alternative: hold it; then a fault of ours would stop a person's mail.
+- **Locked files are `file_locked`, programs stay `type_refused`,** so that an app that knows only the old code still works.
+- **Excel's built-in password counts as a lock,** because the scanner cannot read such a file either.
+- **State:** built, not on the test site yet; tried with our own tests, not on a real mail server.
+- **Where:** guide `docs/guides/virus-scanning.md`, section 4; `erpnext_drive_integrations/file_links/file_rule.py`, `rule_table.py`; `integrations/mail/filter/`; patch `operations/patches/file_rule.py`;
+  tests `tests/test_file_rule.py`. AI-assisted by Claude Code.
+
 ### A mail with a program is not accepted (P17; owner, 31 December 2026)
+
+*Changed on 1 January 2027: its switch is now a box of the table above, and locked files are refused too.*
 
 - **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.
 - **What:** an arriving mail with a program or script, also inside a zip, is refused at the door; the recipient does not get it. Office files with macros, RAR and 7z archives, archives with a
@@ -28,7 +47,7 @@ discussion that led to a decision is not repeated here.
 - **What it does not see** stands in the guide under "Known limits".
 - **State:** built, not on the test site yet; tried with the filter's own tests, not on a real mail server.
 - **Where:** guide `docs/guides/files-in-mail.md`; SOP `docs/sop/file-links.md`; `erpnext_drive_integrations/file_links/programs.py`, `mail_arrivals.py`; `integrations/mail/filter/`; patch
-  `operations/patches/programs_by_mail.py`; tests `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`. AI-assisted by Claude Code.
+  `operations/patches/programs_by_mail.py` (gone since 1 January 2027); tests `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`. AI-assisted by Claude Code.
 
 ### A call is seen in every application of the Desk (owner, 31 December 2026, P140)
 

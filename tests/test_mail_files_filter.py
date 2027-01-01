@@ -53,14 +53,14 @@ class Erp:
     def __init__(self):
         self.asked, self.files, self.fail, self.left = [], {}, {}, set()
         self.switches = dict(dict.fromkeys(mail_filter.SWITCHES, True), inside_mail=False)       # it has a class of its own
-        self.answer, self.may_attach = {}, []
+        self.answer, self.may_attach, self.rule = {}, [], {}
 
     def good(self, call, question, timeout):
         self.asked.append((call, question))
         if call in self.fail:
             raise self.fail[call]
         if call == 'mail_arrivals.beat':
-            return {'ok': True, 'switches': self.switches, 'domains': ['example.com'], 'picture_kb': 1, 'may_attach': self.may_attach}
+            return {'ok': True, 'switches': self.switches, 'domains': ['example.com'], 'picture_kb': 1, 'may_attach': self.may_attach, **self.rule}
         if call == 'mail_arrivals.part':
             have = self.files.setdefault((question['upload'], question['number']), bytearray())
             assert len(have) == question['start']
@@ -138,6 +138,14 @@ class Case(unittest.TestCase):
         return ('pass' if code == b'c' else data.rstrip(b'\0').decode()), after, added
 
 
+def zipped(**files):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return out.getvalue()
+
+
 def mail(files=(), text='Hello, the plan is here.', page=None, to=OURS, **headers):
     made = EmailMessage()
     made['From'], made['To'], made['Subject'], made['Message-ID'] = OUTSIDER, to, 'Plan', '<one@supplier.example>'
@@ -199,7 +207,7 @@ class Arriving(Case):
         self.assertEqual((self.filter.counts['refused_program'], self.filter.counts['refused_program_exe']), (1, 1))
         self.assertIn('refused program exe', self.log.getvalue())
         self.assertNotIn('Secret', self.log.getvalue())
-        with self.assertRaises(mail_filter.Program) as caught:
+        with self.assertRaises(mail_filter.NotAllowed) as caught:
             mail_filter.Erp.told({'ok': False, 'code': 'program', 'kind': 'a name.exe', 'retry': False}, 'x')
         self.assertEqual(str(caught.exception), 'other')
 
@@ -282,8 +290,49 @@ class Arriving(Case):
         self.assertEqual(self.filter.counts['left_partly'], 1)
         self.assertIn('not looked at to the end', self.log.getvalue())
 
-    def test_with_the_switch_off_a_program_arrives(self):
-        self.erp.switches['refuse_programs'] = False
+    LOCKED = 'Locked files are not allowed. Unlock it and attach it again.'
+
+    def test_a_locked_file_is_refused_in_both_directions_and_a_locked_pdf_is_not(self):
+        locked = bytearray(zipped(**{'plan.pdf': PDF}))
+        locked[locked.index(b'PK\1\2') + 8] |= 1
+        file, pdf = ('Plans.zip', bytes(locked), 'application/zip'), ('plan.pdf', b'%PDF-1.7 <</Encrypt 5 0 R>>', 'application/pdf')
+        self.assertEqual(self.ask(raw(mail([file])))[0], '554 5.7.1 ' + self.LOCKED)
+        self.assertEqual((self.filter.counts['refused_locked_archive'], self.filter.counts['refused_locked_archive_zip']), (1, 1))
+        for to in (OTHER, OUTSIDER):
+            self.assertEqual(self.ask(raw(mail([file])), user=OURS, to=(to,), sender=OURS)[0], '554 5.7.1 locked-file ' + self.LOCKED)
+            self.assertEqual(self.ask(raw(mail([('a.exe', b'MZ', 'application/x-y')])), user=OURS, to=(to,), sender=OURS)[0],
+                             '554 5.7.1 program-file Programs are not allowed.')
+        self.erp.switches = dict.fromkeys(mail_filter.SWITCHES, False)
+        self.filter.beat()
+        self.assertFalse(self.filter.idle(), 'the table works by itself')
+        self.assertEqual(self.ask(raw(mail([file])), user=OURS, to=(OTHER,), sender=OURS)[0], '554 5.7.1 locked-file ' + self.LOCKED)
+        self.assertEqual(self.ask(raw(mail([pdf])), user=OURS, to=(OTHER,), sender=OURS)[0], 'pass')
+        self.assertEqual(self.ask(raw(mail([pdf])))[0], 'pass')
+        self.filter.settings = None
+        self.assertEqual(self.ask(raw(mail([file])), user=OURS, to=(OTHER,), sender=OURS)[0], '554 5.7.1 locked-file ' + self.LOCKED)
+        self.erp.rule = {'refused': ['locked_pdf', 'nonsense'], 'more': ['dwg']}
+        self.filter.beat()
+        self.assertEqual(self.filter.rule(), {'refused': ['locked_pdf'], 'more': ['dwg']})
+        self.assertEqual(self.ask(raw(mail([file])))[0], 'pass')
+        self.assertEqual(self.ask(raw(mail([pdf])))[0], '554 5.7.1 ' + self.LOCKED)
+
+    def test_an_encrypted_mail_is_no_locked_file(self):
+        text = '-----BEGIN PGP MESSAGE-----\r\n\r\nabc\r\n-----END PGP MESSAGE-----\r\n'
+        whole = (f'--q\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n--q\r\nContent-Type: application/octet-stream; name=encrypted.asc\r\n\r\n'
+                 f'{text}--q--\r\n')
+        self.assertEqual(self.ask(written('multipart/encrypted; boundary=q', whole))[0], 'pass')
+        self.assertEqual(self.ask(written('text/plain', text))[0], 'pass')
+        self.assertEqual(self.ask(written('multipart/mixed; boundary=q', whole))[0], '554 5.7.1 ' + self.LOCKED, 'a file of its own')
+
+    def test_a_mail_of_ours_that_cannot_be_read_goes_and_is_counted(self):
+        sent = written('multipart/mixed; boundary=q', '--q\r\nContent-Type: application/json' + '\r\n    "a": "b",' * 700 + '\r\n\r\nabc\r\n--q--\r\n')
+        self.erp.switches = dict.fromkeys(mail_filter.SWITCHES, False)
+        self.filter.beat()
+        self.assertEqual(self.ask(sent, user=OURS, to=(OTHER,), sender=OURS)[0], 'pass')
+        self.assertEqual(self.filter.counts['left_partly'], 1)
+
+    def test_with_the_table_open_a_program_arrives(self):
+        self.erp.rule = {'refused': []}
         self.filter.beat()
         outer = mail()
         outer.add_attachment(mail([('tool.exe', b'MZ', 'application/octet-stream')]))
@@ -339,7 +388,8 @@ class Arriving(Case):
         self.assertEqual((self.ask(sent)[0], self.filter.counts['left_unknown']), ('pass', 1), 'before the first word of the ERP')
 
     def test_switched_off_nothing_is_taken(self):
-        self.erp.switches.update(take_files=False, refuse_programs=False)
+        self.erp.switches.update(take_files=False)
+        self.erp.rule = {'refused': []}
         self.filter.beat()
         self.assertEqual(self.ask(raw(mail([('plan.pdf', PDF, 'application/pdf')])))[2], {})
         self.assertEqual(self.erp.files, {})

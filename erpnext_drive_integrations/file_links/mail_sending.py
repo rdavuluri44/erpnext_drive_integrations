@@ -14,6 +14,7 @@ one mail step by step, is section 7 of docs/guides/files-and-links.md; the rules
 import json
 import os
 import secrets
+import tempfile
 from contextlib import contextmanager
 from datetime import timedelta
 
@@ -24,7 +25,7 @@ from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.drive_store import drive
 from erpnext_drive_integrations.file_links import (drive_files, drive_history as history, erp_files, file_requests, incoming,
                                                    inside_rules, kept_files, kinds, mail_links, mail_queued, mail_rules,
-                                                   mail_sending_rules as mails, request_rules as asks, rules, sent_files, service,
+                                                   mail_sending_rules as mails, request_rules as asks, rule_table, rules, sent_files, service,
                                                    times, who_opens)
 from erpnext_drive_integrations.phone_app import crash, signup
 
@@ -95,7 +96,7 @@ def _list(value):
 def limits(values):
     """What the app may say no to before it uploads anything; also in the app's start answer."""
     return {'file_mb': min(values['max_file_mb'], incoming.SCANNER_MAX_MB), 'files': values['mail_files_max'],
-            'recipients': values['mail_recipients_max'], 'refused_types': rules.lines(values['chat_refused_types']),
+            'recipients': values['mail_recipients_max'], 'refused_types': rule_table.names_refused('mail'),
             'picture_kb': values['mail_picture_max_kb']}
 
 
@@ -229,12 +230,15 @@ def finish(file=None, sha256=None):
                 _refuse('virus')
             if said == incoming.NOT_SCANNED:
                 _refuse('not_ready')
-            if kinds.remember_file(found[0], path) == 'program':       # under whatever name
+            kinds.remember_file(found[0], path)
+            with open(path, 'rb') as stream:
+                no = rule_table.look('mail', stream, doc.file_name)
+            if no:
                 kept_files.remove(path)
                 doc.state = mails.GONE
                 write(doc)
                 frappe.db.commit()      # the refusal below would undo it
-                _refuse('type_refused')
+                rule_table.refuse(no)
             # What the scanner could not read whole (a very large archive) is no virus; our own person sends it.
             doc.scan, doc.sha256 = '' if said == incoming.CLEAN else 'not read whole', found[0]
             _into_drive(doc, path)
@@ -282,14 +286,18 @@ def from_drive(project=None, path=None, attachment=None, space_id=None, request_
         signup.limited('mail-file', user, service.DAY, values['mail_files_per_person_day'])
         found, home, _ = mail_links._file(user, project, path, attachment)
         found = dict(found)
-        if not found.get('sha256'):
-            found['sha256'], found['size'] = service.proof(found, values)
-        if not found['size']:
-            _refuse('file_empty')
-        if kinds.known([found['sha256']]).get(found['sha256']) == 'program':
-            _refuse('type_refused')
         if found['size'] > values['max_file_mb'] * service.MB:
             _refuse('file_too_large')
+        if found.get('sha256'):
+            spool, _ = erp_files._spool(erp_files.readable(user, attachment))
+        else:
+            spool = tempfile.SpooledTemporaryFile(max_size=service.SPOOL_MEMORY)
+        with spool:
+            if not found.get('sha256'):
+                found['sha256'], found['size'] = service.proof(found, values, into=spool)
+            if not found['size']:
+                _refuse('file_empty')
+            rule_table.check('mail', spool, found['name'])
         return _answer(_used(frappe.get_doc({
             'doctype': FILE, 'user': user, 'state': mails.READY, 'sent': 0, 'project': home, 'attachment': attachment or None,
             'source': mails.FROM_RECORD if attachment else mails.FROM_DRIVE, 'file_name': rules.file_name(found['name']),

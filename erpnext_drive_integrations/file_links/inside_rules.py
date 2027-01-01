@@ -9,7 +9,7 @@ Two things are ruled here:
 * **What a chat message carries** for such a file (`message`), so every client shows the same.
 
 The numbers are settings in `rules.py` (`fetches_per_person_hour`, `chat_files_per_person_day`, `chat_upload_mb`,
-`chat_refused_types`, and for a file fetched in parts `part_file_mb`, `part_mb`, `parts_per_person_hour`).
+and for a file fetched in parts `part_file_mb`, `part_mb`, `parts_per_person_hour`).
 
 **A large file in parts** (P244, #225 need 11, 13 December 2026): `fetch` with `start` and `version` answers one part
 (`part_args`, `part_end`), so the phone fetches a big file over a weak signal and goes on where it stopped.
@@ -18,6 +18,7 @@ import json
 import re
 
 from erpnext_drive_integrations.chat_rooms import rules as chat_rules
+from erpnext_drive_integrations.file_links import file_rule
 from erpnext_drive_integrations.file_links.rules import LinkError, file_name
 
 # The folder of a project's Drive space that holds the files of that project's chat rooms. A site folder is made by
@@ -51,7 +52,7 @@ MESSAGES = {
     'file_needed': 'Choose a file to send.',
     'file_empty': 'This file is empty.',
     'name_invalid': 'This file needs a name.',
-    'type_refused': 'Files of this type are not sent in chat.',
+    'type_refused': file_rule.PROGRAM_TEXT, 'file_locked': file_rule.LOCKED_TEXT, 'file_macros': file_rule.MACRO_TEXT,
     'infected': 'This file has a virus. It was not sent.',
     'not_scanned': 'The file could not be checked. Try again later.',
     'not_an_image': 'Only a picture has a preview.',

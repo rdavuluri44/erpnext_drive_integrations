@@ -31,7 +31,7 @@ import test_file_links as links  # noqa: E402  (its stand-ins; imported as a mod
 from erpnext_drive_integrations.chat_rooms import matrix, sync  # noqa: E402
 from erpnext_drive_integrations.chat_rooms import rules as chat_rules  # noqa: E402
 from erpnext_drive_integrations.drive_store import drive  # noqa: E402
-from erpnext_drive_integrations.file_links import api, drive_files, incoming, inside, inside_rules, public, rules, service  # noqa: E402
+from erpnext_drive_integrations.file_links import api, drive_files, incoming, inside, inside_rules, public, rule_table, rules, service  # noqa: E402
 
 base, fake = links.base, links.fake
 APP = ROOT / 'erpnext_drive_integrations'
@@ -254,7 +254,7 @@ class Rules(unittest.TestCase):
         self.assertEqual(inside_rules.chat_path('Chat (rooms)/site-a', now, 'req-abcd1234-zz', 'p.jpg'),
                          'Chat (rooms)/site-a/2026-12/02-100000-reqabcd1-p.jpg')
         self.assertEqual(inside_rules.chat_path('F', now, '', 'p.jpg'), 'F/2026-12/02-100000-file-p.jpg')
-        refused = rules.lines(rules.settings_from({})['chat_refused_types'])
+        refused = rule_table.names_refused('chat')
         self.assertEqual(inside_rules.upload_name('C:\\Users\\me\\..\\My "plan".PDF', refused), 'My plan.PDF')
         self.assertEqual(inside_rules.upload_name('a/b/../../etc/passwd', refused), 'passwd')
         long = inside_rules.upload_name('n' * 300 + '.jpg', refused)
@@ -1307,7 +1307,7 @@ class Wiring(unittest.TestCase):
             self.assertIn(f'`{code}`', readme, code)
             self.assertIn(f'`{code}`', guide, code)
             self.assertIn(code, api_source, code)
-        for key in ('fetches_per_person_hour', 'previews_per_person_hour', 'chat_link_days', 'chat_files_per_person_day', 'chat_upload_mb', 'chat_refused_types',
+        for key in ('fetches_per_person_hour', 'previews_per_person_hour', 'chat_link_days', 'chat_files_per_person_day', 'chat_upload_mb',
                     'part_file_mb', 'part_mb', 'parts_per_person_hour'):
             self.assertIn(f'| `{key}` |', readme, key)
             self.assertIn(f'| `{key}` |', guide, key)

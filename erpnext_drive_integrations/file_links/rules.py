@@ -212,8 +212,6 @@ SETTINGS = (
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
     {'key': 'mail_check_inside_links', 'label': 'The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
-    {'key': 'mail_refuse_programs', 'label': 'An arriving mail with a program attached is refused (1) or arrives with it (0)',
-     'default': 1, 'low': 0, 'high': 1, 'empty_is_default': True},
     # Mail between colleagues (owner, 29 December 2026): off until everybody has Chat; then the choice in `inside_mail` counts.
     {'key': 'inside_mail_on', 'label': 'Mail between colleagues follows the choice below (1) or goes as before (0)',
      'default': 0, 'low': 0, 'high': 1, 'empty_is_default': True},
@@ -241,7 +239,6 @@ PUBLIC_MAIL = ('gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'liv
                'live.co.uk', 'yahoo.co.uk', 'rediff.com', 'bsnl.in', 'bsnl.co.in', 'airtelmail.in', 'airtelmail.com', 'sify.com',
                'vsnl.com', 'vsnl.net', 'indiatimes.com', 'in.com', 'mail.ru', 'web.de', 'gmx.de', 'zoho.com', 'zoho.in',
                'duck.com', 'hushmail.com', 'inbox.com', 'qq.com', '163.com')
-REFUSED_TYPES = ('apk', 'bat', 'cmd', 'com', 'dll', 'exe', 'hta', 'jar', 'js', 'lnk', 'msi', 'ps1', 'scr', 'sh', 'vbs')
 INSIDE_ALLOW, INSIDE_WARN, INSIDE_RESTRICT, INSIDE_SOME = INSIDE_CHOICES = (
     'Allow', 'Allow with a warning', 'Restrict', 'Restrict, except some people')
 TEXT_SETTINGS = (
@@ -251,9 +248,6 @@ TEXT_SETTINGS = (
      'default': '\n'.join(SENSITIVE_WORDS), 'lines': (0, 100), 'line_max': 60},
     {'key': 'notice', 'label': 'The notice above the Download button', 'default': NOTICE, 'lines': (1, 1),
      'line_max': 500},
-    # chat_refused_types: file endings that are not taken into chat (programs and scripts), one a line, no dot.
-    {'key': 'chat_refused_types', 'label': 'File endings not accepted in chat (one a line, without the dot)',
-     'default': '\n'.join(REFUSED_TYPES), 'lines': (0, 100), 'line_max': 12},
     # P20: the record types whose attachments are kept in Drive (empty: none). P17: the mail domains that are the
     # company's own (anyone else is an outside recipient) and the legal reasons for a full copy (the lawyer
     # confirms them); while either is empty no full copy is allowed.

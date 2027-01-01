@@ -16,6 +16,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent), str(ROOT / 'integrations/mail/filter')]
+import file_rule  # noqa: E402
 import mail_filter  # noqa: E402
 import mime_parts as mime  # noqa: E402
 import reader  # noqa: E402
@@ -24,6 +25,7 @@ from test_file_requests import Files as Made  # noqa: E402
 
 Files = type('Files', (), {name: Made.__dict__[name] for name in ('zipped', 'office', 'deflated')})      # its files, not its tests
 del Made
+RULE = {'refused': sorted(file_rule.DEFAULT), 'more': []}
 
 
 class Programs(unittest.TestCase):
@@ -128,8 +130,8 @@ class Programs(unittest.TestCase):
             sent = b'Content-Type: multipart/mixed; boundary=q\r\n\r\n' + b''.join(
                 b'--q\r\nContent-Type: application/zip; name=a.zip\r\nContent-Transfer-Encoding: base64\r\n\r\n' + base64.encodebytes(one) for one in zips) + b'--q--\r\n'
             for take in (True, False):
-                answer = reader.arrived(sent, {'files': True, 'look': True, 'take': take}, Sink())
-                yield [row['program'] for row in answer.get('files', []) + answer['programs'] if row['program']], answer['partly']
+                answer = reader.arrived(sent, {'files': True, 'rule': RULE, 'take': take}, Sink())
+                yield [row['no'][1] for row in answer.get('files', []) + answer['refused'] if row['no']], answer['partly']
         first = Files.zipped(*(f'a{n}.txt' for n in range(programs.ZIP_NAMES)))
         for one in (first, first[:-22], first.replace(b'a7.txt', b'b7.txt', 1)):
             self.assertEqual(list(arrived(one, Files.zipped('setup.exe'))), [(['exe'], False)] * 2)
@@ -286,7 +288,7 @@ class Lines(unittest.TestCase):
                        self.PART % b'mixed' + b'Content-Type: text/plain\r\n\r\nPlease look:\r\n\r\n'):
             for sent in (before + self.LONG, (before + self.LONG).replace(b'\r', b'')):
                 self.assertFalse(mime.too_long(sent), before)
-                self.assertEqual(reader.arrived(sent, {'files': True, 'look': True}, Sink())['programs'], [])
+                self.assertEqual(reader.arrived(sent, {'files': True, 'rule': RULE}, Sink())['refused'], [])
 
     def test_the_head_of_every_part_counts(self):
         mail = b'Content-Type: message/rfc822\r\n\r\n'
@@ -295,7 +297,7 @@ class Lines(unittest.TestCase):
             for sent in (before + self.LONG, (before + self.LONG).replace(b'\r', b''), before.replace(b'\n', b'') + self.LONG):
                 self.assertTrue(mime.too_long(sent), sent[:90])
         coded = b'Content-Type: message/rfc822\r\nContent-Transfer-Encoding: base64\r\n\r\n' + base64.encodebytes(self.LONG)
-        self.assertEqual([row['program'] for row in reader.arrived(coded, {'files': True, 'look': True}, Sink())['programs']], ['unreadable'])
+        self.assertEqual([row['no'][1] for row in reader.arrived(coded, {'files': True, 'rule': RULE}, Sink())['refused']], ['unreadable'])
 
     def test_many_places_beside_such_a_line_hold_nothing_up(self):
         for one in (b'--\n\n', b'message/\n\n', b'\r\r', b'--a\n'):
@@ -325,11 +327,11 @@ class Memory(unittest.TestCase):
                 del coded
                 tracemalloc.start()
                 try:
-                    found = reader.arrived(sent, {'files': True, 'look': True}, Sink())
+                    found = reader.arrived(sent, {'files': True, 'rule': RULE}, Sink())
                     peak = tracemalloc.get_traced_memory()[1]
                 finally:
                     tracemalloc.stop()
-                self.assertEqual([row['program'] for row in found.get('files', []) + found['programs']], ['content'], (above, line, end))
+                self.assertEqual([row['no'][1] for row in found.get('files', []) + found['refused']], ['content'], (above, line, end))
                 self.assertLess(peak, 3 * len(sent) + (8 << 20), (above, line, end))
 
     def test_a_mail_is_read_the_same_with_its_long_stretches_taken_out(self):
@@ -383,9 +385,9 @@ class Attack(unittest.TestCase):
             sent = (f'From: a@supplier.example\r\nSubject: s\r\nContent-Type: {above}; boundary=q\r\n\r\n' + ''.join(parts) + dice.choice(['--q--\r\n', ''])).encode()
             for take in (True, False):
                 begin = time.perf_counter()
-                found = reader.arrived(sent, {'files': True, 'take': take, 'look': True, 'report': dice.random() < 0.3}, Sink())
+                found = reader.arrived(sent, {'files': True, 'take': take, 'rule': RULE, 'report': dice.random() < 0.3}, Sink())
                 self.assertLess(time.perf_counter() - begin, 1.0, sent)
-                self.assertTrue(any(row['program'] for row in found.get('files', []) + found['programs']), (turn, sent))
+                self.assertTrue(any(row['no'] for row in found.get('files', []) + found['refused']), (turn, sent))
             self.assertTrue(mail_filter.FILES.search(sent), sent)
 
 

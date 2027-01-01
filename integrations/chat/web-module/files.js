@@ -27,7 +27,7 @@ const ICONS = {
 };
 // Refusals whose sentence the person is shown. Not among them until their words are agreed: infected, not_scanned; Element's own
 // "failed to upload" window is shown for those.
-const AGREED = ['file_too_large', 'type_refused', 'file_empty', 'name_invalid'];
+const AGREED = ['file_too_large', 'type_refused', 'file_locked', 'file_macros', 'file_empty', 'name_invalid'];
 const LATER = 'The file cannot be fetched now. Try again in a few minutes.';
 const SILENT = 130000;                  // the Desk gives up after 120 seconds without a word of the business system
 const TRIES = [2000, 5000, 15000];      // Drive looks at a new file for a moment before it hands it out

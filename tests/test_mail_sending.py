@@ -225,7 +225,7 @@ class Files(Mails):
         self.assertEqual(self.drive_paths(), [])
 
     def test_what_is_refused_before_anything_is_sent(self):
-        self.settings(chat_refused_types='exe', max_file_mb=1)
+        self.settings(max_file_mb=1)
         for name, size, code in (('', 5, 'name_invalid'), ('a.exe', 5, 'type_refused'), ('a.pdf', 0, 'file_empty'),
                                  ('a.pdf', 2 * 1024 * 1024, 'file_too_large')):
             self.assertEqual(self.code(mail_files.start, name, size, self.request()), code)
@@ -234,7 +234,7 @@ class Files(Mails):
         mail_files.start('a.pdf', 5, self.request())
         self.assertEqual(self.code(mail_files.start, 'b.pdf', 5, self.request()), 'rate_limited')
         limits = mail_sending.for_start()
-        self.assertEqual((limits['file_mb'], limits['refused_types']), (1, ['exe']))
+        self.assertEqual((limits['file_mb'], 'exe' in limits['refused_types'], 'com' in limits['refused_types']), (1, True, False))
         self.settings(mail_put_links=0)
         self.assertIsNone(mail_sending.for_start())
         base.TABLES['User']['shop@customer.example'] = {'name': 'shop@customer.example', 'enabled': 1, 'user_type': 'Website User'}

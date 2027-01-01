@@ -61,7 +61,54 @@ mail).
 **Mail sent between our own people** inside the webmail does not pass through SMTP and is not scanned at sending;
 its attachments come from Drive or from mail that was scanned when it arrived.
 
-## 4. The rules (logic)
+## 4. Which files nobody can send, attach or keep
+
+Besides viruses there is one table for everything else (owner, 1 January 2027, P17). It has one row for each kind of file and one column each
+for Mail, Chat, Drive and Documents, and it stands in the ERP on the page **File Rule** (System Manager; every change is kept in its versions).
+
+| Kind | As it ships | The person reads |
+|:--|:--|:--|
+| Programs: what runs code when it is opened ([the list](files-in-mail.md)), also in a zip and by its name in a RAR or 7z | Refused | "Programs are not allowed." A stranger who mails one: "Programs can't be sent to us by email." |
+| Office files with macros | Allowed | "Files with macros are not allowed." where the table refuses them |
+| Locked zip, 7z and RAR files | Refused | "Locked files are not allowed. Unlock it and attach it again." |
+| Locked Office files: Word, Excel, PowerPoint, LibreOffice | Refused | the same |
+| Other locked files: PGP, age, OpenSSL, AxCrypt | Refused | the same |
+| Locked PDFs | Allowed | the same where the table refuses them |
+
+**A file with a virus is refused everywhere, and no box allows one.** Neither does any administrator open a single file: a locked file is
+unlocked and sent again.
+
+**Where the table is asked** (built on 1 January 2027, not on the test site yet)
+
+- **Mail:** every arriving mail; every mail our people send, also to outsiders; a file put into a mail in the webmail or the phone app, from the computer or from Drive; a mail written in the ERP.
+- **Chat:** every file sent in chat that is kept in Drive, also one picked from Drive.
+- **Drive:** every file attached to an ERP record that is kept in Drive.
+
+**Rules**
+
+- A locked file in an open zip counts, up to three zips deep. So does a locked PDF where the table refuses those.
+- A file counts as locked only when it says so itself. A damaged file is not locked; it goes the way of every other file.
+- An Excel file that was locked with Excel's own built-in password opens without a question. It is still a locked file and is refused.
+- A PDF that opens without a password but forbids printing or copying counts as a locked PDF.
+- An encrypted mail (PGP, S/MIME) is no locked file; it passes as before. An encrypted file attached to an ordinary mail is one.
+- Forwarding an old mail that has a locked file is sending it: refused.
+- **Files that are in Drive, chat, documents or a mailbox already stay as they are,** and open as before. They cannot be sent again by mail or chat.
+- An upload by a [file request](file-requests.md) keeps its own stricter list: macros, other archives, web pages and disk images too.
+- "More endings" on the page: endings that count as programs too, by the name of the file itself. The endings that were added to the
+  earlier list for chat (`chat_refused_types`) were carried over by the update. `mail_refuse_programs`, the earlier switch, was not.
+
+**Known limits:** a lock or another name inside a RAR or a 7z is not seen, nor are locks of older archives, a file in a saved Outlook message, and what lies beyond the
+[limits for one mail](files-in-mail.md). Key files with a password (`.pfx`, KeePass) are not refused. A record's file that is kept on the ERP's own disk, and a link made by hand on the link page, do not ask the table.
+
+**For apps:** the refusal codes are `type_refused` (a program), `file_locked` and `file_macros`, each with the sentence to show. The start answer's
+`mail_files.refused_types` has the endings an app may refuse before it uploads anything.
+
+**In the code:** `file_links/rule_table.py` reads and saves the table, for every caller and for any other page that shows it later; the boxes are
+`<kind>_<place>`, for example `locked_pdf_mail`, each `Allowed` or `Refused`, and `more_programs` (at most 100 lines of 12 letters or digits). `file_links/file_rule.py` finds the kinds in a file;
+it stands word for word in `integrations/mail/filter/` too. The mail server's filter gets the table every half minute, keeps the last one it knew, and uses the one that ships until it has heard of any.
+Tests: `tests/test_file_rule.py`, `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`.
+
+## 5. The rules (logic)
 
 - One shared scanner for every app, so there is one set of signatures to keep fresh and one thing to watch (owner,
   16 December 2026, P273; decision log "Virus scanning: one shared ClamAV").
@@ -81,7 +128,7 @@ its attachments come from Drive or from mail that was scanned when it arrived.
 - One copy of the signatures in memory (`ConcurrentDatabaseReload no`): during the daily reload scans wait about half
   a minute instead of the scanner needing twice the memory.
 
-## 5. In the code
+## 6. In the code
 
 | Where | What |
 |:--|:--|
@@ -111,7 +158,7 @@ the ranges are checked when the stacks are rendered):
 | mail profile `virus_scan` | `{"host": "172.30.252.10", "port": 7357, "when_down": "tempfail"}` | host an IPv4 address; `when_down` as above; `{"enabled": false}` removes the filter | the mail filter in Stalwart |
 | monitor `--max-age-hours` (in `cloud-scanner-monitor.service`) | `48` | 6 to 240 | signatures older than this raise the alert |
 
-## 6. SOPs and related guides
+## 7. SOPs and related guides
 
 - [A reported or found infected file](../sop/infected-file-report.md).
 - [Monitoring and alerts](operations-monitoring-and-alerts.md), [Mail](mail.md), [Chat](chat.md),

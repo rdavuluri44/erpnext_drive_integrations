@@ -165,7 +165,7 @@ the version that was sent; the chat says that the file was changed.
 - The link ended or was withdrawn, or the file was changed, moved or deleted in Drive: refused, and the refusal
   is on the download record.
 - A deleted chat message leaves the file in Drive; so does an ended link.
-- A file larger than `chat_upload_mb`, an empty file, or one of a refused type (`chat_refused_types`) is not
+- A file larger than `chat_upload_mb`, an empty file, or one that [the table for all files](virus-scanning.md#4-which-files-nobody-can-send-attach-or-keep) refuses is not
   taken.
 - The chat server or Drive cannot be reached: the person is told to try again; nothing is half kept (a file
   written to Drive whose link could not be written stays in the room's folder, unused).
@@ -288,7 +288,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | A link in chat ends like every link (`link_days`), counts no downloads and asks for no code; the sender or the admin withdraws it | owner (every link expires, inside too; staff sign in); the rest: agent default, 5 December | built |
 | The exact version is opened; a changed file is refused unless the sender said "always the latest" | agent default, 5 December | built |
 | Drive accepts the app's own sign-in token; the business system only opens project spaces, by the photo store's rule | owner, 5 December | the business system's calls are built; Drive's side is planned |
-| Programs and scripts are not taken into chat | agent default, 5 December | built (`chat_refused_types`) |
+| Programs and locked files are not taken into chat, mails and records; one table for all | owner, 1 January 2027; until then a list of endings for chat only | built (File Rule) |
 | A large file of a project's space reaches the phone in parts (`fetch` with `start` and `version`); each part checks the person's folders and the version again; 4 MB parts, files up to 1000 MB, 600 parts a person an hour by default (settings) | MD's need 11 on #225 (everything works in the phone app); numbers: agent default, 13 December (OWNER-AGENT: the numbers, and whether the cap stays above `max_file_mb`) | built (server side) |
 | Opening a project-space file through the business system is written in the Access Log, once per person, file version and hour | agent default, 13 December (OWNER-AGENT: once an hour, or every part) | built |
 | A PDF preview of office files for the phone | MD's plan (R28) | OWNER-AGENT: later; not built |
@@ -396,7 +396,7 @@ calls (answered as `{ok: false, code, message}`): `not_available`, `rate_limited
 `link_revoked`, `link_locked`, `download_limit`, `code_needed`, `code_expired`, `wrong_code`, `code_not_needed`,
 `address_not_allowed`, `mail_failed`, `open_again`, `file_changed`, `file_gone`, `file_too_large`, `drive_unavailable`. A project's space and files in
 chat, besides the signed-in ones: `room_invalid`, `room_unknown`, `not_a_member`, `no_chat_name`,
-`chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `infected`, `not_scanned`,
+`chat_unavailable`, `file_needed`, `file_empty`, `name_invalid`, `type_refused`, `file_locked`, `file_macros`, `infected`, `not_scanned`,
 `not_an_image`, `no_picture`, `not_found`,
 `part_invalid` and `file_changed` (`fetch` in parts), `log_unavailable` (`fetch`: the Access Log could not be
 written; the app tries again); and
@@ -439,7 +439,6 @@ admin sets it in the private profile. Drive reads it at its start.
 | `maker_roles` | System Manager, HR Manager, Accounts Manager | 1 to 20 existing roles | admin |
 | `sensitive_words` | ID, salary and bank words (see the README) | at most 100 lines | admin |
 | `notice` | the recording notice | one line, at most 500 characters | admin, with the lawyer |
-| `chat_refused_types` | programs and scripts (see the README) | at most 100 lines | admin |
 | `mail_recipients_max` | 20 | 1 to 100 | admin |
 | `mail_files_max` | 10 | 1 to 50 | admin |
 | `first_browser` | on | on / off | admin; off is the way back, for links made from then on |
@@ -457,7 +456,6 @@ admin sets it in the private profile. Drive reads it at its start.
 | `mail_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `mails_with_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_refuse_files_inside`, `mail_check_inside_links` | off | on / off | admin; see [files in mails](files-in-mail.md) |
-| `mail_refuse_programs` | on, once the mail server's filter is set up | on / off | admin; as above |
 | `mail_picture_max_kb` | 300 | 20 to 2000 | admin; as above |
 | `link_after_delete` | off, until the owner decides | on / off | admin |
 | `sent_folder_hour` | 2 | 0 to 23 | admin |
@@ -754,7 +752,7 @@ every address they are about in `files`.
 larger one smaller), so the app can say no without signal.
 
 Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
-`type_refused`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
+`type_refused`, `file_locked`, `file_macros`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
 `virus`, `not_ready`, `file_not_found`, `no_access`, `mailbox_unknown`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
 `too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `send_later_invalid` (too far ahead), `in_progress`, `not_found`, `already_sent`,
 `reference_ended`, `in_archive` (with `files`: a file that came by mail and now lies only in the archive), `request_id_needed`.

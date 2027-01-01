@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / 'integrations/mail/filter'))
 import test_file_requests as requests  # noqa: E402  (as a module, so its tests run once, there)
 
 import mail_filter  # noqa: E402
+from erpnext_drive_integrations.file_links import file_rule, rule_table  # noqa: E402
 from erpnext_drive_integrations.custom_hr import app_start, mail_reach  # noqa: E402
 from erpnext_drive_integrations.file_links import (file_requests, inside_mail, intake, kept_files, mail_archive, mail_arrivals, mail_boxes, mail_calls,  # noqa: E402
                                                    mail_queued, request_rules as asks, rules)
@@ -154,9 +155,8 @@ class Arrivals(Case):
         fake.conf.pop('cloud_mail_files')
         self.assertFalse(kept_files.openable())
 
-    def test_a_virus_refuses_the_mail_and_a_program_stays_in_it_with_its_switch_off(self):
-        self.settings['mail_refuse_programs'] = 0
-        self.filter.beat()
+    def test_a_virus_refuses_the_mail_and_a_program_stays_in_it_where_the_table_allows_it(self):
+        self.table(program_mail='Allowed')
         (code, said), links = self.arrive((('Plan.pdf', PDF), ('bad.pdf', b'%PDF VIRUS')))
         self.assertEqual((code, said, links, self.kept()), (b'y', b'554 5.7.1 infected\0', [], []))
         (code, _), links = self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))
@@ -221,9 +221,10 @@ class Arrivals(Case):
     def test_the_switches_come_from_the_settings_each_alone_and_off_at_first(self):
         self.settings.pop('mail_take_files')
         self.filter.beat()
-        self.assertEqual(self.filter.settings['switches'], {name: name == 'refuse_programs' for name in mail_filter.SWITCHES})
+        self.assertEqual(self.filter.settings['switches'], dict.fromkeys(mail_filter.SWITCHES, False))
+        self.assertEqual(self.filter.settings['refused'], sorted(file_rule.DEFAULT))
         for name, key in mail_arrivals.SWITCHES.items():
-            self.settings.update({'mail_refuse_programs': 0, key: 1})
+            self.settings.update({key: 1})
             self.filter.beat()
             self.assertEqual([n for n, on in self.filter.settings['switches'].items() if on], [name])
             self.settings[key] = 0
@@ -312,16 +313,29 @@ class Arrivals(Case):
 
     NO = b"554 5.7.1 Programs can't be sent to us by email.\0"
 
-    def test_a_program_is_refused_with_one_sentence_unless_the_switch_is_off(self):
-        self.settings.pop('mail_refuse_programs', None)
+    def table(self, **values):
+        patch = mock.patch.object(rule_table, 'settings', lambda stored=None: {**rule_table.FIELDS, 'more_programs': '', **values})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.filter.beat()
+
+    def test_a_program_is_refused_with_one_sentence_unless_the_table_allows_it(self):
         for files in ((('Plan.pdf', PDF), ('tool.exe', b'MZ..')), (('Setup.zip', requests.Files.zipped('Plan.pdf', 'setup.msi')),)):
             (code, said), links = self.arrive(files)
             self.assertEqual((code, said, links, self.kept()), (b'y', self.NO, [], []))
         self.assertEqual((self.filter.counts['refused'], self.filter.counts['refused_program_exe'], self.filter.counts['refused_program_msi']), (2, 1, 1))
-        self.settings['mail_refuse_programs'] = 0
-        self.filter.beat()
+        self.table(program_mail='Allowed')
         (code, _), links = self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))
-        self.assertEqual((code, len(links)), (b'c', 1), 'one setting switches it back')
+        self.assertEqual((code, len(links)), (b'c', 1), 'the table says so')
+
+    def test_a_locked_file_is_refused_and_the_erp_finds_it_too(self):
+        locked = bytearray(requests.Files.zipped('Plan.pdf'))
+        locked[locked.index(b'PK\1\2') + 8] |= 1
+        said = b'554 5.7.1 Locked files are not allowed. Unlock it and attach it again.\0'
+        self.assertEqual(self.arrive((('Plan.pdf', PDF), ('a.zip', bytes(locked))))[0][1], said)
+        with mock.patch.object(mail_filter.file_rule, 'DEFAULT', frozenset()), mock.patch.object(mail_filter.Filter, 'rule', lambda _: {'refused': [], 'more': []}):
+            self.assertEqual(self.arrive((('a.zip', bytes(locked)),))[0][1], said)
+        self.assertEqual(self.arrive((('a.pdf', b'%PDF-1.7 <</Encrypt 5 0 R>>'),))[0][0], b'c')
 
     def test_what_is_no_program_stays_in_the_mail(self):
         files = (('a.docm', b'x'), ('a.rar', b'Rar!\x1a\x07'), ('page.html', b'<p>'), ('notes.txt', b'#!/bin/sh is how it begins'), ('disk.iso', b'x'))
@@ -349,7 +363,6 @@ class Arrivals(Case):
 
     def test_it_works_by_itself_and_then_no_file_leaves_its_mail(self):
         self.settings.update(mail_take_files=0)
-        self.settings.pop('mail_refuse_programs', None)
         self.assertTrue(self.filter.beat())
         self.assertEqual(self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))[0][1], self.NO)
         (code, _), links = self.arrive((('Plan.pdf', PDF), ('a.docm', b'x')))
@@ -468,10 +481,10 @@ class Written(unittest.TestCase):
             self.assertEqual(fields[key]['default'], str(rules.SETTING[key]['default']))
             self.assertIn(f'`{key}`', guide)
         for key in mail_arrivals.SWITCHES.values():
-            self.assertEqual(rules.SETTING[key]['default'], int(key == 'mail_refuse_programs'), 'off until switched on, but that one')
+            self.assertEqual(rules.SETTING[key]['default'], 0, 'off until switched on')
         # Every fixed word the filter or the script can answer an app with stands in the guide.
         source = (ROOT / 'integrations/mail/filter/mail_filter.py').read_text(encoding='utf-8')
-        for code in {*re.findall(r"Refused\('([a-z-]+)'\)", source), 'later', 'infected', 'program', 'links-missing', 'attached-files', 'attached-inside'}:
+        for code in {*re.findall(r"Refused\('([a-z-]+)'\)", source), 'later', 'infected', 'program', 'links-missing', 'attached-files', 'attached-inside', 'program-file', 'locked-file', 'macros-file'}:
             self.assertIn(f'`{code}`', guide)
 
     def test_one_switch_off_changes_nothing_for_file_requests(self):

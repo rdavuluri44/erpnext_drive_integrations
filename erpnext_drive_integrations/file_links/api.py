@@ -150,7 +150,7 @@ def chat_upload(room=None, name=None, always_latest=None, request_id=None, peopl
     """A file from the phone, sent in a chat room I am in: a multipart request with the file in the part `file`.
     It is kept in the room's folder in Drive and answered as `chat_link`. Once per request ID (the same ID with
     another file is refused). Refusals: those of `chat_link` without the file's own, and file_needed, file_empty,
-    file_too_large, name_invalid, type_refused, infected, not_scanned. `people` (a JSON list of chat names, empty for a chat I am alone in) names
+    file_too_large, name_invalid, type_refused, file_locked, file_macros, infected, not_scanned. `people` (a JSON list of chat names, empty for a chat I am alone in) names
     who may open the file in a chat the business system is not in, those with an active account; it counts for nothing in a room it is in."""
     _forget('room', 'people', 'name')
     from erpnext_drive_integrations.custom_hr import request_log
