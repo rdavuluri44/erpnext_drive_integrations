@@ -95,6 +95,24 @@ class BluetoothOn(unittest.TestCase):
         self.assertEqual(self.mod.power_on(sleep=slept.append), 'BlueZ did not power the adapter on')
         self.assertEqual(len(slept), self.mod.POWER_TRIES)
 
+    def test_the_power_step_stops_at_its_total_limit_inside_its_unit_timeout(self):
+        now = {'t': 0.0}
+        timeouts = []
+
+        def run(*command, timeout=10):              # every call to BlueZ hangs until its own timeout
+            timeouts.append(timeout)
+            now['t'] += timeout if command[0] != self.mod.SYSTEMCTL else 0
+            return (0, '') if command[0] == self.mod.SYSTEMCTL else (1, '')
+        self.mod.run = run
+
+        def sleep(seconds):
+            now['t'] += seconds
+        self.assertEqual(self.mod.power_on(sleep=sleep, clock=lambda: now['t']), 'BlueZ did not power the adapter on')
+        self.assertLessEqual(now['t'], self.mod.POWER_LIMIT + 1)
+        self.assertTrue(all(t <= 10 for t in timeouts))
+        unit = UNIT.read_text(encoding='utf-8')
+        self.assertLess(self.mod.POWER_LIMIT + 5, int(re.search(r'(?m)^TimeoutStartSec=(\d+)$', unit).group(1)))
+
     def test_leaves_power_to_bluez_when_it_has_not_started(self):
         self.bluez(active=False)
         self.assertIn('BlueZ not running yet', self.mod.power_on(sleep=lambda s: None))

@@ -764,6 +764,9 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
     (`consent-extension/bluetooth.js`, `web-extension/bluetooth.js`), shows only inside a desk of a PC with several
     desks today (`thinclient-consent-host` answers "none" elsewhere).
   - Wi-Fi is not switched back on during use (not decided); it is still switched on at start (`thinclient-wifi`).
+  - The step's request to BlueZ to power the adapter takes at most 20 seconds in all (`POWER_LIMIT`; its unit stops
+    at 30), so a block that comes meanwhile waits less; the step says it at its end ("blocked again right after
+    lifting it; left blocked").
   - What the step did per switch is kept in memory for this start (`/run/thinclient-bluetooth-on`). The support
     report's `state:` line says "blocked by software: not lifted, or blocked again right after a lift".
 - **The pairing window closes by itself** (owner, 1 January 2027: "a": it closes after 1 second; a try with a slow
