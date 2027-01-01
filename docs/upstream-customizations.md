@@ -1202,7 +1202,7 @@ versions' source was compared, not that it was tried on a site.
   - `frappe/desk/doctype/event/event.py`, `get_events`: its own SQL for the calendar. Closed by the door.
   - `insights/permissions.py`, `_build_docshare_query`: Insights' own rules. Closed by the door, and by the hooks for `*`, which are asked beside them.
   - `frappe/flow/api/api.py`, and in Insights `api/list_filters.py`, `api/workbooks.py` and the dashboard: with whom something is shared. They give no right. Closed by the door.
-  - `hrms/hr/doctype/employee_onboarding/onboarding_activities.py` (new in Frappe HR 16.62.1), `unshare_with_former_assignee`: finds the read-only share of
+  - `hrms/hr/doctype/employee_onboarding/onboarding_activities.py` (since Frappe HR 16.61.0), `unshare_with_former_assignee`: finds the read-only share of
     somebody whose onboarding task went to another person, to delete it. It shows nothing. No part of Frappe HR uses the file yet: it imports
     `employee_request`, which that version does not contain. Once it is used, `share_with_assignee` gives whoever gets a task a share of the onboarding record
     without asking for the right to share. For an outside reader that share opens nothing (the two functions above); for people of the company it would. A test
@@ -1592,7 +1592,9 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   **Silent** if a wrapped function moves: old values or files show again.
   **Checked against Frappe HR 16.62.1** (1 January 2027): yearly pay stays with the HR Head, and bank details stay at their level.
   `personal_data.setup` makes sure of both after every migrate (`_pay_level_closed`): only the HR Head, Owner Records and the window for pay have rights
-  there. `tools/new_site/pay_levels.py` signs in as an HR Exec, a manager and an employee and looks.
+  there. Frappe HR's own step for it (`hrms.patches.v16_0.restrict_employee_ctc`, since 16.62.0) never runs: `personal_data.pay_level_first`, before every
+  migrate and at our install, puts `ctc` on that level, takes other roles' rights there away and writes the step's line into the Patch Log as done. **Re-check**
+  that the step does nothing more than the level and the rights. `tools/new_site/pay_levels.py` watches the table of rights during the migrates, and signs in as an HR Exec, a manager and an employee and looks.
   Frappe HR's page with the profile now keeps to the levels for the person too: a person sees their own record whole there (`OwnRecord`) and corrects their own
   personal details (`pay_privacy.save_details`: while it runs, `OwnRecord.get_permlevel_access` adds the personal level for reading one's own record, never the
   pay level). A value that page would leave out is refused in words. Relies on `save_details` asking `doc.get_permlevel_access("read")`, `can_manage_employee` and
@@ -1642,7 +1644,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
       `remove_document`, `review_request`) drop the bank account and the bank change requests for anyone but the
       person, the HR Head and the admin; `get_bank_number` is refused for them. The page reads the bank fields with
       `frappe.db.get_value`, which no permission level stops;
-    - Frappe HR's promotion form (`hrms.hr.doctype.employee_promotion.employee_promotion`, since 16.62.1): `get_current_salary`,
+    - Frappe HR's promotion form (`hrms.hr.doctype.employee_promotion.employee_promotion`, since 16.62.0): `get_current_salary`,
       `get_revised_salary_details` and `calculate_revised_base`;
     - `frappe.desk.notifications.get_open_count` for Employee: someone else's Employee record counts no pay records.
       The Employee dashboard itself is cached for everyone, so it is not changed.

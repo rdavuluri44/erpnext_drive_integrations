@@ -465,6 +465,25 @@ def _right(doctype, role, level, allowed):
         update_permission_property(doctype, role, level, right, 1, validate=False)
 
 
+# Frappe HR's own step for yearly pay (since 16.62.0): the field's level, and rights there by its own choice of roles. We do the first
+# and have our own rule for the second, so its step is noted as done and never runs.
+OUR_OWN_STEP = 'hrms.patches.v16_0.restrict_employee_ctc'
+
+
+def pay_level_first():
+    """Before every migrate, and when our app is installed: the pay level stands as `setup` leaves it, and no step of this update changes it."""
+    if 'hrms' not in frappe.get_installed_apps() or not frappe.db.exists('DocType', 'Employee'):
+        return
+    from frappe.modules.patch_handler import get_patches_from_app
+    _levels('Employee', {'ctc': rules.PAY_LEVEL})
+    _pay_level_closed()
+    for line in get_patches_from_app('hrms'):
+        # the whole line, with a date behind it: Frappe compares it so, and a new date makes a step run again
+        if line.split()[:1] == [OUR_OWN_STEP] and not frappe.db.exists('Patch Log', {'patch': line, 'skipped': 0}):
+            frappe.get_doc({'doctype': 'Patch Log', 'patch': line}).insert(ignore_permissions=True)
+    frappe.clear_cache(doctype='Employee')
+
+
 def _pay_level_closed():
     """The pay level of Employee (yearly pay, bank details) belongs to the HR Head, the owner's role and the window for pay. Any other right on
     it goes, whoever put it there."""
