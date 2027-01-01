@@ -582,6 +582,9 @@ class Room:
             if got == 'skip':                                              # Alt+Down on a heading without a button brings a message: a person answers it
                 v.rest(.5)
                 self.told()
+                # The person may have come to another sheet for it, and our page opens the own view there: read again, or the next step is blamed (1 January 2027).
+                had, self.seen = self.seen, self.agree()
+                self.apart_from(who, other, kind, had, self.seen)
                 return
             v.rest(.7)
             said, had = self.told(), self.seen
@@ -599,16 +602,8 @@ class Room:
                 raise Failure(f'cells lost by {kind}', str(lost))
             if kind in KEEPS and (lost := {h for h in headings(had[who]) - headings(now[who]) if h[0] in now[who]['sheets']}):
                 raise Failure(f'headings gone after {kind}', f'{sorted(lost)}\n' + '\n'.join(f'{w}: {top(now[w], sorted(lost)[0][0] + ":")}' for w in PEOPLE))
-            if kind in PRIVATE and other in now:
-                for name in had[other]['sheets']:
-                    if name not in now[other]['sheets'] or name not in had[who]['sheets']:
-                        continue
-                    was, own = ([x[w]['sheets'][name]['view'] for w in (who, other)] for x in (had, now))      # two people in one view share its rows
-                    if any(one == two and (one or PLAIN) for one, two in (was, own)) or PLAIN and not all(own):
-                        continue
-                    before, after = (x[other]['sheets'][name]['hidden'] for x in (had, now))
-                    if before != after:
-                        raise Failure(f"one person's {kind} changed the other's rows", f'{name}: {before} -> {after}; views there {own[0]!r} and {own[1]!r}')
+            if kind in PRIVATE:
+                self.apart_from(who, other, kind, had, now)
             if 'filtered' in got and not said and not now[who]['view']:
                 raise Failure('a filter landed in Default', f'{who} on {now[who]["active"]}, views {now[who]["views"]}')
             for name, one in now[who]['sheets'].items():
@@ -628,6 +623,18 @@ class Room:
                 self.strays()
         self.told()
         self.done[kind] += 1
+
+    def apart_from(self, who, other, kind, had, now):
+        """What one person did for themselves leaves the other's rows alone."""
+        for name in had[other]['sheets'] if other in now and other in had else ():
+            if name not in now[other]['sheets'] or name not in had[who]['sheets']:
+                continue
+            was, own = ([x[w]['sheets'][name]['view'] for w in (who, other)] for x in (had, now))      # two people in one view share its rows
+            if any(one == two and (one or PLAIN) for one, two in (was, own)) or PLAIN and not all(own):
+                continue
+            before, after = (x[other]['sheets'][name]['hidden'] for x in (had, now))
+            if before != after:
+                raise Failure(f"one person's {kind} changed the other's rows", f'{name}: {before} -> {after}; views there {own[0]!r} and {own[1]!r}, before {was[0]!r} and {was[1]!r}')
 
     def rows(self, name):
         """Every row of a sheet as both have it, for a person who reads the log: x is hidden."""
@@ -899,6 +906,9 @@ def at_random(browser, seed, minutes):
 
 NAME, PLACE, DAY = ['Work', 'Name a'], ['Work', 'Place a'], ['Work', 'Date a']
 FIXED = {
+    'back on a sheet with the own filter, by a step that cannot be done': (['no view', 'no view', 'range'], [
+        ['B', 'date', 'List', 'Date d', 'day', 28], ['B', 'view', 'List', 'View1'], ['B', 'type', 'Work', 'H14', 'qB0001z'], ['B', 'date', 'List', 'Nothing d', 'day', 1],
+        ['A', 'resize', 1067, 863]]),
     'filter buttons off and on again, then filters': (['whole', 'whole', 'whole'], [
         ['A', 'filter', *NAME, [0, 2]], ['A', 'clear', *NAME], ['A', 'buttons', *NAME], ['A', 'buttons', *NAME], ['A', 'filter', *NAME, [1]], ['B', 'filter', *PLACE, [1]]]),
     'filter buttons off, then on with a selection wider than the table': (['whole', 'whole', 'whole'], [
