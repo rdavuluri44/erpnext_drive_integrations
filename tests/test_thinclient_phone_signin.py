@@ -528,6 +528,89 @@ class DeskSide(unittest.TestCase):
         phone.page_opens()                               # the kiosk starts again: over too
         self.assertTrue(phone.wants_numbers())
 
+    # -- a busy ERP (not_available, limited) is asked again and ends nothing (contract draft 6, change 10) --
+    def test_heard_is_asked_again_while_the_erp_is_busy(self):
+        phone = self.make()
+        answers = [{'result': 'not_available'}, {'result': 'limited'},
+                   {'result': 'show', 'secret': 'a' * 64, 'seconds_left': 12}]
+        phone.asker.heard = lambda r, place: (self.asker.calls.append(('heard', r)), answers.pop(0))[1]
+        slept = []
+        phone.sleep = slept.append
+        phone.number(N1, -50)
+        self.assertEqual(len(self.asker.of('heard')), 3)
+        self.assertEqual(slept, [tcphone.HEARD_AGAIN_EVERY] * 2)
+        self.assertTrue(phone.window()['show'])
+
+    def test_heard_busy_only_while_the_number_is_still_heard_and_the_codes_seconds_last(self):
+        for still in (True, False):
+            phone = self.make()
+            phone.asker.heard = lambda r, place: (self.asker.calls.append(('heard', r)), {'result': 'limited'})[1]
+            at = []
+
+            def sleep(seconds, phone=phone, still=still):
+                self.clock.now += seconds
+                if still:
+                    phone.number(N1, -50)                    # the phone still sends its number
+            phone.sleep = sleep
+            first = self.clock.now
+            real_heard = phone.asker.heard
+            phone.asker.heard = lambda r, place: (at.append(self.clock.now), real_heard(r, place))[1]
+            phone.number(N1, -50)
+            if still:
+                self.assertLessEqual(at[-1] - first, tcphone.CODE_SECONDS)
+                self.assertGreater(len(at), 3)
+            else:
+                self.assertEqual(len(at), 3)                 # 0, 2 and 4 s: not heard for more than 3 s
+            self.assertLessEqual(len(at), tcphone.HEARD_TRIES)
+            self.assertFalse(phone.window()['show'])
+            self.assertEqual(phone.untyped, [])              # no window, so nothing counts for the quiet
+
+    def test_typed_is_asked_again_while_the_erp_is_busy(self):
+        phone = self.make()
+        phone.number(N1, -50)
+        answers = [{'result': 'not_available'}, {'result': 'limited'},
+                   {'result': 'note', 'number_hash': R1, 'note': 'a-note'}]
+        self.asker.typed_answer = lambda secret: answers.pop(0)
+        slept = []
+        phone.sleep = slept.append
+        self.assertEqual(phone.typed('AB', F), {'result': 'note', 'note': 'a-note', 'number': N1.hex()})
+        self.assertEqual(len(self.asker.of('typed')), 3)
+        self.assertEqual(len({c[1:] for c in self.asker.of('typed')}), 1)   # the same fields each time
+        self.assertEqual(slept, [tcphone.STATE_EVERY] * 2)
+
+    def test_typed_busy_throughout_stops_within_what_its_callers_wait(self):
+        phone = self.make()
+        phone.number(N1, -50)
+        left = phone.window()['seconds_left']
+        at = []
+        self.asker.typed_answer = lambda secret: (at.append(self.clock.now), {'result': 'not_available'})[1]
+
+        def sleep(seconds):
+            self.clock.now += seconds
+        phone.sleep = sleep
+        first = self.clock.now
+        self.assertEqual(phone.typed('AB', F), {'result': 'not_available'})
+        self.assertGreater(len(at), 2)
+        self.assertLessEqual(at[-1] - first + tcphone.ASK_SECONDS, tcphone.TYPED_MOST_SECONDS)
+        self.assertLess(at[-1] - first, left)                # each try left within the code's seconds
+        self.assertLessEqual(tcphone.TYPED_MOST_SECONDS, 15 - 5)   # the page's and the lock's 15 s, with room
+
+    def test_a_busy_state_keeps_the_field_and_counts_nothing_for_the_quiet(self):
+        phone = self.make()
+        self.asker.state_answer = {'result': 'not_available'}
+        for i in range(1, tcphone.QUIET_WINDOWS + 2):
+            phone.number(bytes([0x60 + i]) * 8, -50)
+            phone.poll_once()
+            self.assertTrue(phone.window()['show'])          # the field stays for its seconds
+            self.clock.now += 1
+        self.assertEqual(phone.untyped, [])
+        self.assertFalse(phone.quiet())
+        self.asker.state_answer = {'result': 'limited'}
+        self.asker.typed_answer = lambda secret: {'result': 'wait', 'number_hash': secret[::-1]}
+        self.assertEqual(phone.typed('AB', F), {'result': 'wait'})
+        phone.poll_once()
+        self.assertEqual(phone.result(), {'state': 'waiting'})   # a busy moment is not a failed sign-in
+
     # -- quiet after three windows with nothing typed (contract draft 6, change 6) --
     def test_three_windows_with_nothing_typed_make_it_quiet_for_five_minutes(self):
         phone = self.make()

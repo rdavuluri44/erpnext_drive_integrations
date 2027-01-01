@@ -42,6 +42,10 @@ What the desk does with a number (Phone; in thinclient-profile-ctl, root):
   was last heard at most DARK_HEARD_SECONDS ago asks the ERP then;
 - otherwise `heard` (R, the device, out or locked, signed with this start's session key: tcproof.heard_text), sent
   again once when no answer came (the ERP gives the same secret). show: true opens the field for the seconds left.
+- The ERP busy (not_available or limited, PASSING; contract draft 6, change 10: "ask again; it never ends a sign-in"):
+  `heard` is asked again every HEARD_AGAIN_EVERY seconds while the number is still heard, CODE_SECONDS at most;
+  `typed` again with the same fields once a second while the code's seconds last, TYPED_MOST_SECONDS at most; `state`
+  again at the next round, and the field stays open (a busy answer never counts as a window with nothing typed).
 - While a field is open and while a sign-in runs, `state` once a second for each live start; a desk that waits calls
   nothing but `offered`.
 - `typed` carries the newest live start's secret; the answer names in `number_hash` which start matched, and from
@@ -87,7 +91,8 @@ lock calls them itself). Every answer is an object:
                                    hex digits) for the browser's flow; {result: "wait"}: ask phone-result;
                                    {result: <code>}: wrong_code, too_late, not_yours, limited, not_available,
                                    not_proven, bad_request, busy (a sign-in runs already) or failed (no answer). After
-                                   any refusal the field is over.
+                                   any refusal the field is over; limited and not_available come only after they were
+                                   asked again for TYPED_MOST_SECONDS (above).
   phone-result {}               -> {state: "none" | "waiting" | "note" | "ended" | "failed"}, with note and number
                                    for "note"; and, once an end was told, told ("telling" | "accepted" |
                                    "not_accepted") and told_end (the end): the lock opens only on "accepted".
@@ -146,6 +151,12 @@ SIGNIN_SECONDS = 60                 # a sign-in whose page never says how it end
 END_SECONDS = 30                    # `end` again, once a second, until this long after it was first sent (draft 6,
                                     # change 10)
 END_AGAIN = ('none', 'not_available', 'limited')   # the answers after which `end` is sent again (a busy moment)
+PASSING = ('not_available', 'limited')   # the ERP is busy (draft 6, change 10): asked again, never an end by itself
+HEARD_AGAIN_EVERY = 2               # `heard` again this often while the ERP is busy ...
+HEARD_STILL_SECONDS = 3             # ... only while the number was heard this recently, and CODE_SECONDS at most
+HEARD_TRIES = CODE_SECONDS // HEARD_AGAIN_EVERY + 2   # an outer cap only
+TYPED_MOST_SECONDS = 2 * ASK_SECONDS   # `typed` again (same fields) while busy, within what its callers wait for
+TYPED_TRIES = TYPED_MOST_SECONDS + 2   # an outer cap only
 END_TRIES = REMEMBER_SECONDS // STATE_EVERY   # an outer cap only: after 15 minutes the ERP has forgotten the secret
                                     # (its KEPT_SECONDS), so a later try could change nothing
 QUIET_WINDOWS = 3                   # windows with nothing typed ...
@@ -1040,13 +1051,28 @@ class Phone:
                     self._forget(start, remember=False)
 
     def _heard(self, start):
+        """`heard` for one start. A lost answer: asked once more after a second (the ERP gives the same secret). The
+        ERP busy (PASSING): asked again every HEARD_AGAIN_EVERY seconds while the number is still heard (within
+        HEARD_STILL_SECONDS) and the start lives, for CODE_SECONDS at most after the first ask."""
         got = {'result': NONE}
-        for attempt in range(2):            # a lost answer: asked once more, the ERP gives the same secret
+        first = self.clock()
+        lost = False
+        for _ in range(HEARD_TRIES):
             got = self.asker.heard(start.r, start.place)
-            if got.get('result') != NONE:
-                break
-            if attempt == 0:
+            result = got.get('result')
+            if result == NONE and not lost:
+                lost = True
                 self.sleep(1)
+                continue
+            if result not in PASSING:
+                break
+            now = self.clock()
+            with self.lock:
+                live = self.starts.get(start.r) is start
+                still = now - start.heard_at <= HEARD_STILL_SECONDS
+            if not (live and still) or now - first + HEARD_AGAIN_EVERY > CODE_SECONDS:
+                break
+            self.sleep(HEARD_AGAIN_EVERY)
         with self.lock:
             if got.get('result') == 'show' and start.r in self.starts:
                 start.state, start.secret = 'open', got['secret']
@@ -1056,8 +1082,9 @@ class Phone:
                 self._poll_on()
             else:
                 self._forget(start)
-                self.log('a phone nearby: no field (' + ('no answer' if got.get('result') == NONE else
-                                                          'the ERP said no') + ')')
+                result = got.get('result')
+                self.log('a phone nearby: no field (' + ('no answer' if result == NONE else 'the ERP was busy'
+                                                          if result in PASSING else 'the ERP said no') + ')')
 
     # -- the field --
     def _open(self, now, late=0.0):
@@ -1091,10 +1118,20 @@ class Phone:
             self.typing = True
             newest.typed = True
         try:
+            # The same fields again count as no second try: at once after a lost answer, then once a second while
+            # the ERP is busy (PASSING, draft 6 change 10), each leaving within the code's seconds, all within
+            # TYPED_MOST_SECONDS (the page and the lock wait for two ASK_SECONDS and a little).
             got = {'result': NONE}
-            for _ in range(2):              # the same fields again after a lost answer count as no second try
+            first = self.clock()
+            for attempt in range(TYPED_TRIES):
+                if attempt:
+                    if attempt > 1 or got.get('result') != NONE:
+                        self.sleep(STATE_EVERY)
+                    now = self.clock()
+                    if now >= newest.ends_at or now - first + ASK_SECONDS > TYPED_MOST_SECONDS:
+                        break
                 got = self.asker.typed(newest.secret, chars, browser)
-                if got.get('result') != NONE:
+                if got.get('result') not in (NONE,) + PASSING:
                     break
             with self.lock:
                 if got.get('result') in ('note', 'wait'):
@@ -1221,7 +1258,7 @@ class Phone:
                         si['note'] = got['note']
                     elif result == 'ended':
                         si['ended'] = True
-                    elif result in CODES:
+                    elif result in CODES and result not in PASSING:   # busy: asked again at the next round
                         si['failed'] = True
                     if self.clock() - si['since'] >= SIGNIN_SECONDS:
                         self.signin = None
@@ -1231,6 +1268,8 @@ class Phone:
                     continue
                 if start.state != 'open':
                     continue
+                if result in PASSING:
+                    continue                     # the ERP is busy: the field stays for its seconds, asked again
                 if result == 'ended' or result in CODES:
                     self._untyped(start)         # over with nothing typed (the phone stopped, or the time ran out)
                 elif result == 'typed' and not self.typing:

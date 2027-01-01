@@ -1308,7 +1308,10 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   `tc-heard-v1`: the site, machine key, node name, R, `out` or `locked`), `typed` (signed `tc-typed-v1`: the site,
   machine key, node name, the newest start's secret, the characters, the browser's F) and `state` (the secret; `end`
   at the end), each over the private network, no cookie, the normal TLS check, 5 s at most (`offered` 3 s). A lost
-  answer to `heard` or `typed` is asked once more with the same fields. `state` once a second only while a field is
+  answer to `heard` or `typed` is asked once more with the same fields. A busy ERP (`not_available`, `limited`;
+  contract draft 6, change 10) ends nothing: `heard` again every 2 s while the number is still heard, 15 s at most;
+  `typed` again once a second within the code's seconds, 10 s at most; `state` again at the next round, the field
+  staying open and not counted for the quiet. `state` once a second only while a field is
   open or a sign-in runs; a desk that waits calls nothing but `offered` (when the sign-in page or the lock opens, and
   every 10 minutes while it stands). How it ended is sent again once a second while the ERP gives no answer or says
   `not_available`, until 30 s after it was first sent (`tcphone.END_SECONDS`); accepted only with the answer's
