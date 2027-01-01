@@ -8,7 +8,7 @@ class Silent {
   static LATE = 1500;      // ms the clock may come late. Later: the PC slept or this program stood still, and the page had no time either
   static QUIET = 1000;     // ms the open box takes no key: it can come up while the person types. The mouse works at once
   #mine = null; #last = 0;
-  // there(): the Desk is in front; may(): a person can see a box of ours now;
+  // there(): the Desk is in front; held(): another box holds our window, and so the page; may(): a person can see a box of ours now;
   // box(signal) -> Promise of whether to load again; load(); log(text); now()
   constructor(app) { this.app = app; }
   get waits() { return !!this.#mine; }
@@ -33,6 +33,7 @@ class Silent {
     mine.timer = setTimeout(() => { if (this.app.now() - due > Silent.LATE) this.#wait(mine); else this.#show(mine); }, Silent.AFTER);
   }
   async #show(mine) {
+    if (this.app.held()) return;      // freed() begins anew
     if (!this.app.may()) { this.clear(); return; }
     mine.shown = true;
     this.app.log('page: slow to answer, the person is asked');

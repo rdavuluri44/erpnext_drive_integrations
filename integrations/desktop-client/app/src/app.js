@@ -74,8 +74,8 @@ class App {
     this.hangs = new Hangs({ pages: () => this.pagesInFront(), boxed: () => !this.window.isEnabled() && !this.silent.shown, box: open => this.boxOpen(open), hung: part => { this.log('page: slow to answer'); this.faults.slow(part); },
       ended: part => { this.log('page: ended by itself, one of its frames'); this.faults.gone(part, ''); this.leaveFrame(); }, back: () => this.log('page: answers again'), waits: part => this.faults.happened('box_waits', part) });
     this.boxes = new Boxes({ window: () => this.window, own: () => this.asks, log: t => this.log(t) });
-    this.silent = new Silent({ now: up, log: t => this.log(t), there: () => this.deskRuns() && this.deskInFront() && !this.away && !this.state.ending,
-      may: () => this.silent.app.there() && !this.boxes.open && !this.passkeys && !this.pcLocked && this.window.isFocused(), load: () => this.loadAgain(),
+    this.silent = new Silent({ now: up, log: t => this.log(t), there: () => this.deskRuns() && this.deskInFront() && !this.away && !this.state.ending, held: () => this.boxes.open,
+      may: () => this.silent.app.there() && !this.passkeys && !this.pcLocked && this.window.isFocused(), load: () => this.loadAgain(),
       box: signal => this.askSilent(signal) });
     this.asks = null;       // the small window that asks it
     this.again = false;      // the person loads a Desk that hangs again: we end its process ourselves

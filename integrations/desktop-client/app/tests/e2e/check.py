@@ -2915,6 +2915,12 @@ def silent_desk(wc):
     crashes = lambda: main.run("JSON.parse(require('node:fs').readFileSync(it.faults.file, 'utf8')).queue.filter(r => r.kind === 'page_crashed' && r.part === 'desk').length") or 0
 
     def fresh(knows=True):
+        """A Desk that runs; one that we made to hang for good ends first, and comes back by itself as after a crash."""
+        nonlocal hangs
+        if hangs:
+            load, hangs = sites.loads.get("desk"), False
+            main.run("(() => { it.desk.webContents.forcefullyCrashRenderer() })()")
+            check("the Desk runs again", until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 40), seen())
         desk_again()
         if knows:
             desk(ANSWERS)
@@ -2927,6 +2933,8 @@ def silent_desk(wc):
         time.sleep(1.5)
 
     def hang(seconds):
+        nonlocal hangs
+        hangs = seconds >= 600
         desk(f"setTimeout(() => {{ const end = Date.now() + {seconds * 1000}; while (Date.now() < end); }}, 100); 0")
         time.sleep(0.5)
 
@@ -2941,7 +2949,8 @@ def silent_desk(wc):
         check(f"{name}: it is in front", until(lambda: box() and front() == box()[0], 5), seen())
         return bool(came)
 
-    pid, kept = wc.process.pid, crashes()
+    hangs = False
+    pid = wc.process.pid
     fresh()
     win.press("ctrl+grave")
     got = until(lambda: [k["key"] if isinstance(k, dict) else k for k in words()] == ["app-next", "ctrl-up"], 5)
@@ -2995,15 +3004,18 @@ def silent_desk(wc):
 
     def loads_again(name):
         """From the box; the client, and what else is open in it, goes on."""
-        load, at = sites.loads.get("desk"), len(log())
-        button = until(lambda: [f for f in win.named(box()[0], "Load again") if f[0] == "Button"], 10) if box() else None
+        nonlocal hangs
+        load, at, kept = sites.loads.get("desk"), len(log()), crashes()
+        # Where the page of the box has its button; the click is the mouse's, and comes at once.
+        button = main.run("""it.asks && it.asks.webContents.executeJavaScript(`(() => { const r = [...document.querySelectorAll('button')].find(b => b.innerText === 'Load again').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`).then(at => { const b = it.asks.getContentBounds(); return [Math.round(b.x + at[0]), Math.round(b.y + at[1])] })""")
         if not check(f"{name}: the button is there", button, seen()):
             return
         begins = time.monotonic()
-        win.click(*button[-1][1:])
+        win.click(*button)
         back_ = until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 40)
         print(f"measured: {name}: the Desk is there again after {time.monotonic() - begins:.1f} seconds", flush=True)
         check(f"{name}: the Desk is there again", back_, seen())
+        hangs = hangs and not back_
         first = sites.loads.get("desk")
         time.sleep(4)
         check(f"{name}: loaded once, no box and no question is left", sites.loads.get("desk") == first and not box() and main.run("[it.window.isEnabled(), it.state.asking, it.again]") == [True, False, False], seen())
@@ -3014,8 +3026,7 @@ def silent_desk(wc):
         check(f"{name}: the keys work", until(lambda: words() == ["app-next", "ctrl-up"], 4), words())
 
     # What would hold a page up that leaves by itself: unsaved work, a question of the page's own, a request and a file on their way.
-    desk_again()
-    desk(ANSWERS)
+    fresh()
     win.click(300, top + 40)
     desk("desktopClient.unsaved(['Drive']); addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x'; }); fetch('/next?who=nobody&load=1'); const up = new FormData(); up.append('f', new Blob([new Uint8Array(3e7)])); fetch('/said', {method: 'POST', body: up}); 0")
     hang(600)
@@ -3051,6 +3062,7 @@ def silent_desk(wc):
     load = sites.loads.get("desk")
     hang(600)
     if asked("it crashes under the box"):
+        hangs = False
         main.run("(() => { it.desk.webContents.forcefullyCrashRenderer() })()")
         check("the box goes with the page", until(lambda: not box(), 5), seen())
         check("and the Desk comes back by itself", until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 40), seen())

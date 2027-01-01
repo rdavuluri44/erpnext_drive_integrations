@@ -13,8 +13,8 @@ test('the texts are the agreed ones, and the time is 6 seconds', () => {
 });
 
 function make() {
-  const it = { boxes: [], log: [], loads: 0, there: true, may: true, ahead: 0 };
-  it.silent = new Silent({ there: () => it.there, may: () => it.may, load: () => it.loads++, log: t => it.log.push(t), now: () => performance.now() + it.ahead,
+  const it = { boxes: [], log: [], loads: 0, there: true, may: true, held: false, ahead: 0 };
+  it.silent = new Silent({ there: () => it.there, may: () => it.may, held: () => it.held, load: () => it.loads++, log: t => it.log.push(t), now: () => performance.now() + it.ahead,
     box: signal => new Promise(done => { const b = { done, open: true }; signal.addEventListener('abort', () => { b.open = false; done(false); }); it.boxes.push(b); }) });
   it.press = () => it.silent.pressed('app-next');
   return it;
@@ -103,6 +103,21 @@ test('no box where nobody sees it or something of ours is in front; and none aft
   it.press(); it.silent.look(); await wait(90);
   assert.equal(it.boxes.length, 1, 'the Desk is still in front');
   it.silent.clear();
+});
+
+test('another box is open at the sixth second: ours waits for its end, and begins anew', async () => {
+  const it = make(), id = it.press();
+  it.held = true; await wait(150);
+  assert.deepEqual([it.boxes.length, it.silent.waits], [0, true]);
+  it.held = false; it.silent.freed(); await wait(40);
+  assert.equal(it.boxes.length, 0);
+  await wait(50);
+  assert.equal(it.boxes.length, 1);
+  it.silent.taken(id);
+  const other = make(), key = other.press();
+  other.held = true; await wait(90);
+  other.silent.taken(key); other.held = false; other.silent.freed(); await wait(90);
+  assert.equal(other.boxes.length, 0, 'answered meanwhile');
 });
 
 test('another box of Windows stopped the page, or the PC slept: the time begins anew', async () => {
