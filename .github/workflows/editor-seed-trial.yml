@@ -1,0 +1,30 @@
+# Run only, never for joining: one seed of the random rounds again, without a browser (P61).
+name: Editor seed trial
+on:
+  push:
+    branches: ['p61/first-package-trials-seed']
+permissions:
+  contents: read
+jobs:
+  seed:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Seed 65 on the first package and on the untouched source, and 30 other seeds
+        run: |
+          LOCK=integrations/onlyoffice/source/lock.json; D=integrations/onlyoffice/model_trial
+          git clone -q --depth 1 --branch "$(jq -r .source.tag $LOCK)" "https://github.com/$(jq -r .source.github $LOCK).git" "$RUNNER_TEMP/plain"
+          cp -r "$RUNNER_TEMP/plain" "$RUNNER_TEMP/ours"
+          for p in integrations/onlyoffice/source/*.patch; do git -C "$RUNNER_TEMP/ours" apply --whitespace=nowarn "$PWD/$p"; done
+          echo "OURS, seed 65"
+          node $D/several.js "$RUNNER_TEMP/ours" 60 65 999 > ours.txt || true
+          grep -A3 '^threw\|^WRONG' ours.txt || true; tail -1 ours.txt
+          echo "UNTOUCHED, seed 65: only what comes before an undo counts"
+          node $D/several.js "$RUNNER_TEMP/plain" 60 65 999 > plain.txt 2>&1 || true
+          grep -A3 'steps themselves' plain.txt | cut -c1-3000 || true; tail -1 plain.txt | cut -c1-600
+          echo "OURS, 30 other seeds"
+          node $D/several.js "$RUNNER_TEMP/ours" 60 "$(seq -s, 701 730)" 999 > more.txt || true
+          grep -A3 '^threw\|^WRONG' more.txt || true; tail -1 more.txt
