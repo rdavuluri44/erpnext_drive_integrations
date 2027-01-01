@@ -35,7 +35,7 @@ jobs:
           both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault versions start'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
-          counted = [(way, part) for part in ('loads1', 'loads2', 'loads3') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
+          counted = [(way, part) for part in ('loads1', 'loads2', 'loads3', 'late1', 'late2') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
           only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])
           if only:
               pairs += counted
@@ -56,7 +56,7 @@ jobs:
               pairs = [(way, part) for way, part in pairs if way == 'ours' or part in asked[1].split()]
           print('matrix=' + json.dumps({'include': [{'way': w, 'part': p} for w, p in pairs]}))
           print('whole=' + ('' if only else 'yes'))
-          print('counted=' + ('yes' if set(pairs) & set(counted) else ''))
+          print('counted=' + ('yes' if any('loads' in part for _, part in pairs) else ''))
           END
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -181,6 +181,9 @@ jobs:
             fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
             versions) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # with the real Drive and Chrome itself
               $FAULTS start "$WAY"; $PY $IN/versions_trial.py ;;
+            late[0-9]) $FAULTS start "$WAY"; right=0      # how often a second person's first filter is refused, because ONLYOFFICE holds the list of views; it tells, and is read by a person
+              for n in $(seq 15); do $PY $IN/page_trial.py 'the list of people comes late' > late.txt && right=$((right + 1)) || true
+                grep -vE '^NOT RUN' late.txt | cut -c1-2000; done; echo "COUNT $WAY: $right of 15 right" ;;
             loads[0-9]) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }
               $FAULTS start "$WAY"; mkdir -p out; set -o pipefail; $PY $IN/start_trial.py loads 24 "${PART#loads}" | tee out/loads.txt ;;
             start) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # spreadsheet, text, presentation, PDF, a form and the phone's view, with the built script and our files of the start together
