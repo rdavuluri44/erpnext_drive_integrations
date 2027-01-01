@@ -1225,11 +1225,27 @@ def typed():
 
 
 def otherstyle():
-    """Rows deleted and brought back while the page shows R1C1: the formulas and names of the saved file are as before (OFFICE-28). The untouched editor keeps them in R1C1."""
+    """One step while the page shows R1C1: the formulas and names of both pages and of the saved file are in the A1 style, as without it (OFFICE-28). The untouched editor keeps them in R1C1."""
     bad, mode = [], '(on)=>{Asc.editor.asc_setR1C1Mode(on)}'
-    for name, undone, right in (('rows deleted in R1C1', False, ['SUM($C$3:$C$6)', 'C3*2', 'Sheet1!$C$3']), ('rows deleted in R1C1, undone', True, ['SUM($C$5:$C$8)', 'C5*2', 'Sheet1!$C$5'])):
+
+    def gone(p):
+        p.js('()=>{Asc.editor.%s}' % delete('delrow'))
+
+    def back(p):
+        gone(p)
+        p.p.wait_for_timeout(4500)
+        p.undo()
+
+    def copied(p):
+        p.clip(None, 'copy')
+        p.clip('R24C8', 'paste')
+    for name, where, step, cells, right in (
+            ('rows deleted in R1C1', '2:3', gone, ('H18', 'H19'), ['SUM($C$3:$C$6)', 'C3*2', 'Sheet1!$C$3']),
+            ('rows deleted in R1C1, undone', '2:3', back, ('H20', 'H21'), ['SUM($C$5:$C$8)', 'C5*2', 'Sheet1!$C$5']),
+            ('filled down in R1C1', 'H21:H23', lambda p: p.js('()=>{Asc.editor.asc_FillCells(Asc.c_oAscFillType.fillDown)}'), ('H21', 'H22', 'H23'), ['C5*2', 'C6*2', 'C7*2', 'Sheet1!$C$5']),
+            ('copied in R1C1', 'H21', copied, ('H21', 'H24'), ['C5*2', 'C8*2', 'Sheet1!$C$5'])):
         book(kind='rules')
-        both, row = [], 20 if undone else 18
+        both = []
         try:
             b = openpyxl.load_workbook(io.BytesIO(FILE['data']))
             b.worksheets[0]['H20'], b.worksheets[0]['H21'] = '=SUM($C$5:$C$8)', '=C5*2'
@@ -1239,16 +1255,13 @@ def otherstyle():
             both += [page(who) for who in 'AB']
             b = both[1]
             b.p.wait_for_timeout(3000)
-            b.go('2:3')
+            b.go(where)
             b.js(mode, True)
-            b.js('()=>{Asc.editor.%s}' % delete('delrow'))
+            step(b)
             b.p.wait_for_timeout(4500)
-            if undone:
-                b.undo()
-                b.p.wait_for_timeout(4500)
             b.js(mode, False)
             b.p.wait_for_timeout(1000)
-            shown = [p.js('(c)=>c.map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetFormula())', ['H%d' % row, 'H%d' % (row + 1)]) for p in both]
+            shown = [p.js('(c)=>c.map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetFormula())', list(cells)) for p in both]
             for p in both:
                 p.close()
             both = []
@@ -1259,8 +1272,8 @@ def otherstyle():
             else:
                 raise RuntimeError('nothing was saved')
             s = openpyxl.load_workbook(io.BytesIO(FILE['saved']))
-            kept = [str(s.worksheets[0]['H%d' % r].value).lstrip('=') for r in (row, row + 1)] + [s.defined_names['Limit'].attr_text]
-            ok = kept == right and all([x.lstrip('=') for x in one] == right[:2] for one in shown)
+            kept = [str(s.worksheets[0][c].value).lstrip('=') for c in cells] + [s.defined_names['Limit'].attr_text]
+            ok = kept == right and all([x.lstrip('=') for x in one] == right[:-1] for one in shown)
             print('%-5s %s' % ('ok' if ok else 'WRONG', name), flush=True)
             print('      the pages of A and B: %s; the saved file: %s%s' % (shown, kept, '' if ok else '; right is %s' % right), flush=True)
             if not ok:
