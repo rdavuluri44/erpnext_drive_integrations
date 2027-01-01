@@ -1307,8 +1307,8 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   most 3 s ago asks the ERP then.
 - **The calls** (`thinclient-profile-ctl`, root; `tcphone.Asker`): `offered` (GET, unsigned), `heard` (signed
   `tc-heard-v1`: the site, machine key, node name, R, `out` or `locked`), `typed` (signed `tc-typed-v1`: the site,
-  machine key, node name, the newest start's secret, the characters, the browser's F) and `state` (the secret; `end`
-  at the end), each over the private network, no cookie, the normal TLS check, 5 s at most (`offered` 3 s). A lost
+  machine key, node name, the newest start's secret, the characters, the browser's F; what openssl signs stays in
+  memory, a memfd or else `/run/thinclient`, never beside the key) and `state` (the secret; `end` at the end), each over the private network, no cookie, the normal TLS check, 5 s at most (`offered` 3 s). A lost
   answer to `heard` or `typed` is asked once more with the same fields. A busy ERP (`not_available`, `limited`;
   contract draft 6, change 10) ends nothing: `heard` again every 2 s while the number is still heard, 15 s at most;
   `typed` again once a second within the code's seconds, 10 s at most; `state` again at the next round, the field

@@ -125,9 +125,10 @@ def start_signature(desk_url, challenge_id, machine_key, name, session_key, stat
 
 # ---------- the key (openssl) ----------
 
-def _openssl(args, data=None):
+def _openssl(args, data=None, pass_fds=()):
     try:
-        done = subprocess.run([OPENSSL] + list(args), input=data, capture_output=True, timeout=TOOL_TIMEOUT)
+        done = subprocess.run([OPENSSL] + list(args), input=data, capture_output=True, timeout=TOOL_TIMEOUT,
+                              pass_fds=tuple(pass_fds))
     except (OSError, subprocess.SubprocessError) as exc:
         raise OSError(f'openssl: {exc.__class__.__name__}') from None
     if done.returncode:
@@ -176,20 +177,46 @@ def public_key(path):
     return der[-32:].hex()
 
 
-def sign(path, data):
-    """Ed25519 over `data`: 128 lower-case hex digits. openssl signs Ed25519 in one go and needs the message's size, so
-    the message goes in a file of its own beside the key (it is not secret), removed at once."""
+def _sign_in_memory(path, data):
+    """openssl over a memfd: the message lives in memory only and is passed as /proc/self/fd/N (openssl reads its
+    size from it). None where there is no memfd (not Linux)."""
+    if not hasattr(os, 'memfd_create'):
+        return None
+    fd = os.memfd_create('thinclient-sign', getattr(os, 'MFD_CLOEXEC', 1))
+    try:
+        os.write(fd, data)
+        return _openssl(['pkeyutl', '-sign', '-inkey', path, '-rawin', '-in', f'/proc/self/fd/{fd}'], pass_fds=(fd,))
+    finally:
+        os.close(fd)
+
+
+def _sign_in_run(path, data):
+    """openssl over a file of its own in RUN (the image's /run/thinclient, in memory), root only, removed at once."""
     import tempfile
-    fd, message = tempfile.mkstemp(prefix='.message-', dir=os.path.dirname(path) or '.')
+    os.makedirs(RUN, mode=0o700, exist_ok=True)
+    fd, message = tempfile.mkstemp(prefix='.message-', dir=RUN)
     try:
         with os.fdopen(fd, 'wb') as handle:
             handle.write(data)
-        signature = _openssl(['pkeyutl', '-sign', '-inkey', path, '-rawin', '-in', message])
+        return _openssl(['pkeyutl', '-sign', '-inkey', path, '-rawin', '-in', message])
     finally:
         try:
             os.unlink(message)
         except OSError:
             pass
+
+
+def sign(path, data):
+    """Ed25519 over `data`: 128 lower-case hex digits. openssl signs Ed25519 in one go and needs the message's size, so
+    it cannot read the message from a pipe. The message (for P422's `typed` it holds the window's secret, the two
+    characters and F) stays in memory: a memfd first, else a file in RUN. Never beside the key, which without a TPM
+    lies beside the node's saved state."""
+    try:
+        signature = _sign_in_memory(path, data)
+    except OSError:
+        signature = None        # this openssl cannot read a memfd: RUN
+    if signature is None:
+        signature = _sign_in_run(path, data)
     if len(signature) != 64:
         raise OSError('not an Ed25519 signature')
     return signature.hex()
