@@ -56,4 +56,7 @@ The business system counts calls for each PC and window by reading and then writ
 
 `test_with_app_keys.py` runs both real tools, this one and `app-keys/configure_app_keys.py`, in turn on a throwaway authentik of its own: apply, apply again, check, rollback.
 
+`test_readers_last.py` runs all the sign-in tools together, on one of its own: the outside readers (`../outside-reader`) go in last, with the page without a name already on, and out again.
+The order, both ways: the page off, the readers, then `signin-page`, `app-keys`, `browser-block`, `thinclient-only`, this tool and `login-claim` once more, the page on. The staff sign in after every step.
+
 Written with AI assistance (Claude Code).

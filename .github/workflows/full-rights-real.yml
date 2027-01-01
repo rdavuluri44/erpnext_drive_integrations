@@ -197,12 +197,12 @@ jobs:
           grep -v '^{' gates.txt | cut -c1-600
           ! grep -q '^T FAIL' gates.txt && grep -q '^T ROLLED-BACK True' gates.txt && grep -Eq '^T DONE ([0-9]+)/\1$' gates.txt
 
-  # P422, each test on a sign-in service of its own: every guard of today's sign-in, each once without it; then both real tools in turn (app-keys/ and ours).
+  # P422, each test on a sign-in service of its own: every guard of today's sign-in, each once without it; then both real tools in turn (app-keys/ and ours); then all of them, the outside readers last.
   phone-code:
     strategy:
       fail-fast: false
       matrix:
-        test: [test_guards, test_with_app_keys]
+        test: [test_guards, test_with_app_keys, test_readers_last]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -228,7 +228,7 @@ jobs:
         run: |
           for _ in $(seq 120); do docker exec server ak healthcheck >/dev/null 2>&1 && exit 0; sleep 5; done
           docker logs --tail 60 server; exit 1
-      - name: Two characters from the phone app, ${{ matrix.test }} (P422)
+      - name: The phone's code and its neighbours, ${{ matrix.test }} (P422)
         run: |
           docker exec server ak shell -c "exec(open('/phone-signin/${{ matrix.test }}.py').read())" > code.txt 2>&1 || true
           grep -v '^{' code.txt | cut -c1-900; grep -q '^NATIVE_OK' code.txt
