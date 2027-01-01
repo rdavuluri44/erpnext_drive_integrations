@@ -799,9 +799,9 @@ class Heavy(Case):
         self.erp.switches = dict.fromkeys(mail_filter.SWITCHES, False)
         self.filter.beat()
         plain, real = raw(mail([('plan.pdf', PDF, 'application/pdf')])), mail_filter.ask_reader
-        for answer in ({'short': True}, {'unchecked': 'memory'}):
+        for answer in ({'short': True}, {'unchecked': 'memory'}):       # as one that is too slow: a few tries, not for ever
             with mock.patch.object(mail_filter, 'ask_reader', lambda *given, answer=answer: answer if 'short' in answer else {**real(*given), **answer}):
-                self.assertEqual(self.ask(plain, user=OURS, to=[OTHER])[0], '451 4.3.0 later', answer)
+                self.assertEqual([self.ask(plain, user=OURS, to=[OTHER])[0] for _ in range(3)], ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change'], answer)
         data = b'\1' + b'\x11\0' * 200001
         marks = b"7z\xbc\xaf'\x1c\0\4" + struct.pack('<IQQI', 0, 0, len(data), zlib.crc32(data)) + data
         crowded = raw(mail([('a.7z', marks, 'application/x-7z-compressed')]))

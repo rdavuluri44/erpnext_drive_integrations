@@ -454,7 +454,7 @@ class Filter:
         finally:
             self.room.leave(sort, memory)
         if found.get('short'):
-            raise Left('busy')
+            raise Left('slow')      # it needs more memory than one look has: the same few tries as for one that is too slow
         return found
 
     def arrived(self, mail, ends, gone):
@@ -605,7 +605,7 @@ class Filter:
         if found['refused']:
             raise NotAllowed(*found['refused'][0]['no'])
         if found.get('unchecked'):
-            raise Left('busy' if found['unchecked'] == 'memory' else 'unread')
+            raise Left('slow' if found['unchecked'] == 'memory' else 'unread')
         if found.get('partly'):
             self.count('left_partly')
             say('not looked at to the end')

@@ -5,6 +5,7 @@ These checks fail if the two copies differ; if a locked file is missed in one of
 or an openable file counts as locked; if the table's page, its defaults and the code differ; or if made-up bytes hold up the reading.
 """
 import base64
+import contextlib
 import io
 import json
 import random
@@ -210,7 +211,8 @@ class TheRule(unittest.TestCase):
                            ('loop', file_rule.RAR5 + bytes(4) + b'\3\1\0\0' + b'\0' * size), ('blocks', file_rule.RAR4 + struct.pack('<HBHH', 0, 0x75, 0, 7) * (size // 7)),
                            ('pdf', b'%PDF-' + b'/Encrypt ' * (size // 9)), ('pdf spaces', b'%PDF-/Encrypt' + b' ' * size)):
             begin = time.perf_counter()
-            file_rule.look(io.BytesIO(made), ['a.dat'], ALL)
+            with self.assertRaises(file_rule.Unchecked) if name == 'names' else contextlib.nullcontext():
+                file_rule.look(io.BytesIO(made), ['a.dat'], ALL)
             self.assertLess(time.perf_counter() - begin, 3, name)
 
 
