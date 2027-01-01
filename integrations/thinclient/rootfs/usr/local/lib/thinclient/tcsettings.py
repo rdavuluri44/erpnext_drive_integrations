@@ -470,6 +470,7 @@ UNSAFE = set(' "\'\\<>`$')
 # The consent extension's fixed identity (its public key is in the extension's manifest).
 CONSENT_EXTENSION_ID = 'oeamfjpiepmaannnpmndjggndklooipa'
 OFFLINE_PAGE = 'chrome-extension://' + CONSENT_EXTENSION_ID + '/offline.html'   # P198, 29 December 2026
+RELOAD_PAGE = 'chrome-extension://' + CONSENT_EXTENSION_ID + '/loading.html'    # 1 January 2027: "Load again"
 CONSENT_EXTENSION_DIR = '/usr/share/thinclient/consent-extension'
 # P219: the Web app. Its browser runs as the user tcweb in its own sandbox, which sees WEB_ETC in place of the kiosk's
 # policy folder; its pages and its extension are in the image.
@@ -1109,6 +1110,7 @@ def chromium_policy(s, wifi=False, consent=True):
     allow.append('file://' + PAGES_DIR)          # the start page (logo, then the Desk; or why it waits)
     if consent:
         allow.append(OFFLINE_PAGE)               # P198: the last copy, for a Desk tab whose load failed (offline.js)
+        allow.append(RELOAD_PAGE)                # 1 January 2027: "Load again" passes the Desk's tab through it
     if wifi:
         allow.append('http://127.0.0.1:8766')   # the start-up Wi-Fi page (thinclient-wifi)
     allow.append('http://127.0.0.1:8767')       # the administrator-approval page (thinclient-tailnet)

@@ -541,8 +541,8 @@ def typed_ok(text):
 
 
 def frozen_tell(msg, call=None):
-    """1 January 2027: the Desk's answer ("key-taken" {id}) or "desk-keys" {taken, support}, to thinclient-web-ctl.
-    True when it took it."""
+    """1 January 2027: the Desk's answer ("key-taken" {id}), "desk-keys" {taken, support} or "desk-reload-failed", to
+    thinclient-web-ctl. True when it took it."""
     call = call or (lambda verb, a: tcweb.Client().call(verb, a))
     if msg.get('type') == 'key-taken':
         if not tcfrozen.id_ok(msg.get('id')):
@@ -550,6 +550,8 @@ def frozen_tell(msg, call=None):
         verb, args = 'key-taken', {'id': msg['id']}
     elif msg.get('type') == 'desk-keys':
         verb, args = 'desk-keys', {'taken': msg.get('taken') is True, 'support': msg.get('support') is True}
+    elif msg.get('type') == 'desk-reload-failed':     # "Load again" did not work: the box again
+        verb, args = 'desk-reload-failed', {}
     else:
         return False
     try:
@@ -559,7 +561,7 @@ def frozen_tell(msg, call=None):
     return True
 
 
-FROZEN_TYPES = ('key-taken', 'desk-keys')
+FROZEN_TYPES = ('key-taken', 'desk-keys', 'desk-reload-failed')
 
 
 def keys_from_web(send, path=None, retry=KEYS_RETRY_SECONDS, rounds=None, joined=None):

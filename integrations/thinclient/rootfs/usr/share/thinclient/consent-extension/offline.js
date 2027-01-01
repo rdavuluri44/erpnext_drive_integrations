@@ -332,7 +332,8 @@ const tcOffline = (() => {
     if (e.frameId !== 0) return;
     deskReady.then(() => {
       const url = e.url || '';
-      if (url.startsWith(PAGE) || url.startsWith('chrome-error:')) return;
+      // 1 January 2027: "Load again" passes the Desk's tab through our loading.html (background.js): no leaving
+      if (url.startsWith(PAGE) || url.startsWith('chrome-error:') || url.startsWith(chrome.runtime.getURL('loading.html'))) return;
       unfirst(e.tabId);
       unpark(e.tabId);
       // A step of the sign-out that answered with a page (an error of the server's too, e.g. 500): the person is

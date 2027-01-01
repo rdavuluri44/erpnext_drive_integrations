@@ -1111,15 +1111,16 @@ class Ctl:
             self.desk_taken, self.desk_support = taken is True, support is True
             if was != self.desk_taken:
                 self._write_desk()      # the Browser's keys.js: Ctrl+Shift+` only while the Desk answers key-taken
-            end = (was and not self.desk_taken) or self.desk_support
-            if end:
+            end = (was and not self.desk_taken) or self.desk_support or (self.desk_taken and not was)
+            if end:                     # a new page that answers: it works, a box shown after a failure goes too
                 self.wait.drop(forget=not self.desk_taken)
                 gone = self.frozen_box.hide()
             else:
                 gone = False
             self.keys_sync()
         if gone:
-            log('frozen: the box is gone (' + ('a support question' if self.desk_support else 'the page has gone') + ')')
+            log('frozen: the box is gone (' + ('a support question' if self.desk_support else
+                                               'a new page answers' if self.desk_taken else 'the page has gone') + ')')
         return {}
 
     def frozen_answer(self, word):
@@ -1132,6 +1133,23 @@ class Ctl:
                 'frozen: Load again: kept until the consent helper is back')
         else:
             log('frozen: Wait')
+
+    def frozen_failed(self):
+        """The consent extension could not load the Desk again (tcfrozen.py, "Load again"): written to the journal, and the
+        box comes back, so the person is not left with nothing; not while locked, over a support question or view, or
+        when neither the Desk nor the Browser is in front. {'shown': bool}."""
+        with self.lock:
+            why = None
+            if self.mark_locked():
+                why = 'the screen is locked'
+            elif self.desk_support:
+                why = 'a support question or view is on'
+            elif not self.window.desk_in_front():
+                why = 'the Desk and the Browser are not in front'
+            shown = False if why else self.frozen_box.show(tcwindow.browser_scale(log=log))
+        log('frozen: Load again did not work: ' + (f'no box ({why})' if why else
+                                                  'the box is shown again' if shown else 'the box could not be shown'))
+        return {'shown': shown}
 
     def frozen_round(self):
         """Every FROZEN_LOOK_SECONDS: a shown box goes at once at the lock (the program too: nothing of ours stays over
@@ -1555,6 +1573,8 @@ class Ctl:
             return self.desk_keys(args.get('taken'), args.get('support')), None
         if verb == 'key-taken':     # 1 January 2027: the Desk's answer to one id
             return self.key_taken(args.get('id')), None
+        if verb == 'desk-reload-failed':    # 1 January 2027: "Load again" did not work (the consent extension)
+            return self.frozen_failed(), None
         if verb == 'desk-over':     # 28 December 2026: the Desk's hello named "over-1228" (or not)
             self.desk_over = args.get('on') is True
             keys = args.get('keys') is True     # and "keys-1228": Alt+Space and Alt+Home in the Web window

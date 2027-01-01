@@ -6,9 +6,8 @@ let last = null;   // the latest request or banner, so a page opened meanwhile s
 // 1 January 2027 (a Desk that does not answer; below, at deskTaken): up here, as connect() uses them while loading
 const DESK_ID = /^[A-Za-z0-9-]{1,64}$/;
 const DESK_FRONTS = ['desk', 'browser'];
-const DESK_RELOAD_MS = 500;        // "Load again": after the old Desk tab has gone, before the Desk loads
-const DESK_RELOAD_MAX_MS = 10000;  // the old tab did not go by then: the Desk loads all the same
-const deskReloads = new Map();     // the old Desk tab's id -> the new tab the Desk loads in
+const DESK_RELOAD_MAX_MS = 10000;  // "Load again": our page did not come in the Desk's tab by then: it did not work
+const deskReloads = new Map();     // the Desk's tab on its way through our page -> {timer, asked}
 const deskKeys = {tab: null, taken: false, told: null, ctrlDown: 0, ctrlUp: 0, edges: 0, upAt: 0};
 const DESK_UP_MS = 2000;           // a Ctrl release seen before its press came round counts only this long
 const tokenWaiters = [];   // P219: Desk pages waiting for the Web app's token
@@ -73,6 +72,7 @@ chrome.runtime.onConnect.addListener((line) => {
       if (gone || !msg || typeof msg.open !== 'boolean' || !BOX_KINDS.includes(msg.kind)) return;
       if (msg.open) {
         const mark = {kind: msg.kind, place: boxPlace(line.sender)};
+        if (msg.kind === 'leave' && line.sender.tab) deskReloadAsked(line.sender.tab.id);   // 1 January 2027
         boxFrames.set(line, mark);
         boxTell(true, mark);
       } else if (boxFrames.delete(line) && !boxFrames.size && !netTold) {
@@ -929,11 +929,16 @@ function deskKeyFromWeb(key, id, front) {
 // {id}, goes to the helper as it comes. ctrl-up after a key taken by sway: the frames of the Desk's tab tell when Ctrl
 // goes down and up (ctrl-words.js, only while "taken"), so a release that came before the press's round trip still gives
 // ctrl-up once, after it.
-// "Load again" (deskReload) loads only the Desk again: a blank tab opens in the Desk's own window (so the window and the
-// kiosk browser stay open), the Desk's tab is closed (Chromium closes a page that does not answer after its own time,
-// and ends its page process when nothing else uses it), and once it has gone the Desk loads in the new tab: not before,
-// so the new Desk is not put in the old process. Nothing else is touched: a print view or popup the Desk opened stays.
-// One small case: such a popup of the Desk's own site shares its page process, which then stays as it was.
+// "Load again" (deskReload) loads only the Desk again, in its own tab: no new tab, no tab closed (the Desk's window may
+// be an app window, which takes no second tab: review of 922bf69e9). The tab goes first to our own page
+// (loading.html, allowed by the kiosk's policy), which has a page process of its own, and once that page has committed
+// the Desk's start address loads there. Chromium runs the old page's "beforeunload" first; a page that stands still
+// does not answer it, and Chromium goes on after its own short time. A page that woke meanwhile may ask "Leave site?":
+// the person decides (box-main.js marks it); after "Stay" the Desk stays and nothing more is asked. Nothing else is
+// touched: a print view or popup the Desk opened stays. One small case: such a popup of the Desk's own site shares its
+// page process, which then stays as it was. When it does not work (no Desk tab, our page refused or not there within
+// DESK_RELOAD_MAX_MS, the Desk's address refused), the helper is told ({type: 'desk-reload-failed'}), and the thin
+// client writes it to its journal and shows its box again.
 function deskKeysTell(always) {
   // only while the Desk answers key-taken, or when that ends: nothing new for a Desk that does not name it; `always`
   // (the helper connected): what is known now, also "not taken", so nothing of an earlier worker stays on
@@ -978,31 +983,50 @@ function deskCtrlEdge(down) {
   if (down) deskKeys.ctrlDown = deskKeys.edges;
   else { deskKeys.ctrlUp = deskKeys.edges; deskKeys.upAt = Date.now(); }
 }
+function deskReloadFailed() {
+  if (port) port.postMessage({type: 'desk-reload-failed'});
+}
 function deskReload() {
+  const page = chrome.runtime.getURL('loading.html');
   deskReady.then(() => chrome.windows.getAll({populate: true}, (all) => {
-    if (chrome.runtime.lastError) return;
+    if (chrome.runtime.lastError) { deskReloadFailed(); return; }
     const win = kioskWindow(all || []);
-    if (!win) return;
-    const old = (win.tabs || []).find((t) => t.id === deskKeys.tab) || deskTabOf(win);
-    if (!old || deskReloads.has(old.id)) return;
-    chrome.tabs.create({windowId: win.id, url: 'about:blank', active: true}, (fresh) => {
-      if (chrome.runtime.lastError || !fresh) return;
-      deskReloads.set(old.id, fresh.id);
-      chrome.tabs.remove(old.id, () => void chrome.runtime.lastError);
-      setTimeout(() => deskReloadLoad(old.id), DESK_RELOAD_MAX_MS);
+    const tab = win && ((win.tabs || []).find((t) => t.id === deskKeys.tab) || deskTabOf(win));
+    if (!tab) { deskReloadFailed(); return; }
+    if (deskReloads.has(tab.id)) return;              // on its way already
+    const entry = {timer: null, asked: false};
+    entry.timer = setTimeout(() => {
+      if (deskReloads.get(tab.id) !== entry) return;
+      deskReloads.delete(tab.id);
+      if (!entry.asked) deskReloadFailed();            // after "Leave site?" the person decided
+    }, DESK_RELOAD_MAX_MS);
+    deskReloads.set(tab.id, entry);
+    chrome.tabs.update(tab.id, {url: page}, () => {
+      if (!chrome.runtime.lastError) return;
+      clearTimeout(entry.timer);
+      deskReloads.delete(tab.id);
+      deskReloadFailed();
     });
   }));
 }
-function deskReloadGone(tabId) {
-  if (deskReloads.has(tabId)) setTimeout(() => deskReloadLoad(tabId), DESK_RELOAD_MS);
+function deskReloadCommitted(e) {
+  const entry = deskReloads.get(e.tabId);
+  if (!entry || e.frameId !== 0 || !(e.url || '').startsWith(chrome.runtime.getURL('loading.html'))) return;
+  clearTimeout(entry.timer);
+  deskReloads.delete(e.tabId);
+  chrome.tabs.update(e.tabId, {url: desk || deskOrigin + '/'}, () => {
+    if (chrome.runtime.lastError) deskReloadFailed();
+  });
 }
-function deskReloadLoad(oldId) {
-  const fresh = deskReloads.get(oldId);
-  if (fresh === undefined) return;
-  deskReloads.delete(oldId);
-  chrome.tabs.update(fresh, {url: desk || deskOrigin + '/'}, () => void chrome.runtime.lastError);
+function deskReloadAsked(tabId) {
+  const entry = deskReloads.get(tabId);
+  if (entry) entry.asked = true;
 }
-chrome.tabs.onRemoved.addListener((tabId) => deskReloadGone(tabId));
+chrome.webNavigation.onCommitted.addListener((e) => deskReloadCommitted(e));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  const entry = deskReloads.get(tabId);
+  if (entry) { clearTimeout(entry.timer); deskReloads.delete(tabId); }
+});
 // 28 December 2026 (CONTRACT section 9, "Between the key and the box"): the letters typed in the Web window after
 // Alt+Space before the Desk's box had the keyboard, to the Desk's own page (its top frame), for its command box;
 // desk-link.js posts them as {source: 'thinclient', type: 'typed', text}. 0 to TYPED_MAX characters without control

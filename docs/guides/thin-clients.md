@@ -1837,7 +1837,8 @@ the person.
 | No answer to Ctrl+\` for 6 seconds | The Browser comes to the front (when it is open), and over it the thin client's own box: "The Desk isn't answering." with **Wait** and **Load again**, under them "What isn't saved will be lost." | Wait, or Load again |
 | The Desk answers while the box is shown | The box goes by itself | Go on |
 | Wait (also Esc, or Enter or Space while Wait is marked; Wait has the keyboard first) | The box goes; the person goes on in the Browser | A later Ctrl+\` starts a new 6 seconds |
-| Load again | The box goes; the Desk's tab is closed and the Desk loads in a new one. The Browser, its sites, the windows the Desk opened and the thin client stay open | Sign in again if the Desk asks |
+| Load again | The box goes; the Desk loads again in its own tab. The Browser, its sites, the windows the Desk opened and the thin client stay open | Sign in again if the Desk asks |
+| Load again did not work | The box comes again | Wait, or Load again |
 | More Ctrl+\` presses during the 6 seconds or while the box is shown | No second box and no new count | — |
 | The screen is locked, Guest is in front, the Desk's sign-in, a Get help question or view, or the page has gone | No box (a shown box goes at the lock, and does not come back by itself) | — |
 
@@ -1869,16 +1870,21 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
   thinclient-lock ends the program at the lock, as it ends Personal's End.
 - On the thin client only (not the Windows client): the Browser comes forward with the box on top, so the person can go
   on there after Wait.
-- "Load again" loads only the Desk again (the agreed way), without asking the page (a page that stands still cannot
-  answer): the consent extension opens a blank tab in the Desk's own window, closes the Desk's tab (Chromium closes a
-  page that does not answer after its own short time and ends its page process when nothing else uses it), and when
-  that tab has gone loads the Desk in the new tab (after 10 seconds at the latest). Nothing else is ended: the
-  Browser (another browser of another user), the windows the Desk opened (a print view, a popup) and the kiosk
-  browser stay open. One small case: a window the Desk opened on the Desk's own site shares the Desk's page process
-  (Chromium keeps a page and the pages it opened on the same site together), so that process and that window stay as
-  they were until it is closed; the new Desk gets a process of its own. While the consent helper is starting again
-  (up to 5 seconds), the ask is kept for it for 10 seconds. A crashed Desk page gives no answer either, so the box
-  comes for it the same way.
+- "Load again" loads only the Desk again (the agreed way), in its own tab, without asking the page (a page that
+  stands still cannot answer). The consent extension sends that tab to our small page `loading.html` (allowed in the
+  kiosk's policy, `tcsettings.RELOAD_PAGE`), which gets a page process of its own, and once it has committed loads the
+  Desk's start address there. No tab is opened or closed: the Desk's window may be an app window (with websites
+  configured), which takes no second tab (review of 922bf69e9). Chromium runs the old page's "beforeunload" first; a
+  page that stands still does not answer it and Chromium goes on after its own short time (my reading of Chromium, to
+  be seen on the virtual PC). A page that woke meanwhile may ask "Leave site?": the person decides, and after "Stay" the
+  Desk stays. Nothing else is ended: the Browser (another browser of another user), the windows the Desk opened (a
+  print view, a popup) and the kiosk browser stay open. One small case: a window the Desk opened on the Desk's own site
+  shares the Desk's page process (Chromium keeps a page and the pages it opened on the same site together), so that
+  process and that window stay as they were until it is closed; the Desk loaded again gets a process of its own. When
+  it does not work (no Desk tab, our page refused or not there within 10 seconds, the Desk's address refused), the
+  extension says so: thinclient-web-ctl writes "Load again did not work" to its journal and shows the box again. While
+  the consent helper is starting again (up to 5 seconds), the ask is kept for it for 10 seconds. A crashed Desk page
+  gives no answer either, so the box comes for it the same way. The offline copy is not touched by our page.
 - What the Desk's page answers (`desk-keys`) is told to thinclient-web-ctl again whenever the consent helper connects
   (also "not taken", so a word of an earlier extension worker does not stay on) and whenever the helper's `keys`
   connection to thinclient-web-ctl comes back (thinclient-web-ctl started again). A hello from the Desk's page counts
@@ -1912,11 +1918,13 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
   when true), thinclient-web-ctl's `_write_desk` at each change of `desk-keys`.
 - `thinclient-consent-host`: passes `id` and `front` on (checked again), sends `key-taken` and `desk-keys` to
   thinclient-web-ctl at once, in their own queue, and the last `desk-keys` again each time its `keys` connection is
-  taken (`keys_from_web`, `joined`); `desk-reload` goes to the extension unchanged.
+  taken (`keys_from_web`, `joined`); `desk-reload` goes to the extension unchanged, `desk-reload-failed` back to
+  thinclient-web-ctl (`frozen_failed`).
 - Consent extension: `desk-link.js` (the Desk's own page: `key-taken` in the hello, the ids sent, the answers for those
   ids only, from this window and the Desk's origin), `background.js` (`deskTaken`, `deskKeysGone` at each new document
-  and when the tab closes, `deskKeysTell`, `deskReload` with `deskReloadGone` and `deskReloadLoad`, the Ctrl
-  edges), `ctrl-words.js` (Ctrl down and up while
+  and when the tab closes, `deskKeysTell`, `deskReload` with `deskReloadCommitted`, `deskReloadAsked` and
+  `deskReloadFailed`, the Ctrl edges), `loading.html`, `offline.js` (our page is no leaving), `ctrl-words.js` (Ctrl down
+  and up while
   `taken`).
 - `thinclient-lock`: `FROZEN_PROGRAM`, ended with End at the lock.
 - Setting: `desk_answer_seconds` (README, settings table): default 6, 3 to 30, in the signed settings file, read by
@@ -1926,8 +1934,8 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
 
 **Not tested yet** (for the virtual PC): that sway runs the binding again for each repeat of a held key; the
 `--to-code` Shift form; that the box gets the keyboard on the top layer; that no box shows over the lock on a second
-monitor; that closing a Desk tab that stands still works within Chromium's own time and the Desk loads in the new
-tab; that a window the Desk opened stays open then; Ctrl+Shift+\` in the Browser, and the 1 second in the box.
+monitor; that a Desk tab that stands still goes to our page within Chromium's own time and the Desk loads there, in
+an app window too; that a window the Desk opened stays open then; Ctrl+Shift+\` in the Browser, and the 1 second in the box.
 
 **Setup checklist.** Nothing to set; `desk_answer_seconds` only when 6 seconds is not right.
 

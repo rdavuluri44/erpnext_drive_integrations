@@ -656,6 +656,23 @@ class WebCtlFrozen(unittest.TestCase):
         self.assertRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:app-previous', tcwindow.STRIP_TITLE)
         self.assertNotRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:app-next', tcwindow.STRIP_TITLE)
 
+    def test_load_again_that_did_not_work_brings_the_box_again(self):
+        self.ctl.show()
+        self.taken()
+        self.press()
+        self.time_up()
+        self.ctl.frozen_box.take('reload\n', self.boxes[0])
+        self.assertFalse(self.ctl.frozen_box.shown)
+        self.taken(False)                                           # the Desk's tab left its page
+        self.assertEqual(self.kiosk('desk-reload-failed', {}), {'shown': True})
+        self.assertTrue(self.ctl.frozen_box.shown)
+        self.assertIn('frozen: Load again did not work: the box is shown again', self.out.getvalue())
+        self.taken()                                                # a new page that answers: it works
+        self.assertFalse(self.ctl.frozen_box.shown)
+        self.locked = True
+        self.assertEqual(self.kiosk('desk-reload-failed', {}), {'shown': False})
+        self.assertFalse(self.ctl.frozen_box.shown, 'never while locked')
+
     def test_load_again_is_kept_while_the_helper_is_away(self):
         clock = Clock()
         keys, sent = ctl_mod.DeskKeys(clock=clock), []
@@ -762,7 +779,10 @@ class Host(unittest.TestCase):
         self.assertFalse(host_mod.frozen_tell({'type': 'key-taken', 'id': '../x'}, call))
         self.assertTrue(host_mod.frozen_tell({'type': 'desk-keys', 'taken': True, 'support': 'yes'}, call))
         self.assertFalse(host_mod.frozen_tell({'type': 'other'}, call))
-        self.assertEqual(calls, [('key-taken', {'id': 'k1-1'}), ('desk-keys', {'taken': True, 'support': False})])
+        self.assertTrue(host_mod.frozen_tell({'type': 'desk-reload-failed'}, call))
+        self.assertEqual(calls, [('key-taken', {'id': 'k1-1'}), ('desk-keys', {'taken': True, 'support': False}),
+                                 ('desk-reload-failed', {})])
+        self.assertIn('desk-reload-failed', host_mod.FROZEN_TYPES)
 
         def down(verb, args):
             raise host_mod.tcweb.CtlError('not-running', 'no service', 503)
@@ -828,7 +848,7 @@ const fs = require('fs'), vm = require('vm');
 const [script, stepsJson] = process.argv.slice(1);
 const DESK = 'https://desk.example.com/app/home';
 const toTabs = [], native = [], reloads = [], timers = [], created = [], removed = [], updated = [];
-let allWin = false;
+let allWin = false, winType = 'normal', updateFails = false;
 const clock = {now: 1000000};
 class FakeDate extends Date { static now() { return clock.now; } }
 let fromNative = null, onMsg = null;
@@ -846,10 +866,12 @@ const chrome = {
          reload: (id, o, cb) => reloads.push(id),
          create: (o, cb) => { created.push(o); if (cb) cb({id: 2, windowId: o.windowId, url: o.url}); },
          remove: (id, cb) => { removed.push(id); if (cb) cb(); },
-         update: (id, o, cb) => { updated.push([id, o.url]); if (cb) cb(); },
+         update: (id, o, cb) => { updated.push([id, o.url]);
+           if (updateFails) chrome.runtime.lastError = {message: 'refused'};
+           if (cb) cb(); chrome.runtime.lastError = undefined; },
          onCreated: ev(), onUpdated: ev(), onRemoved: {addListener: (f) => closes.push(f)}},
   webNavigation: {onErrorOccurred: ev(), onCommitted: {addListener: (f) => commits.push(f)}}, webRequest: {onCompleted: ev()},
-  windows: {onCreated: ev(), getAll: (o, cb) => { if (!o || !o.populate || allWin) cb([{id: 10, type: 'normal', tabs: tabs()}]); }}};
+  windows: {onCreated: ev(), getAll: (o, cb) => { if (!o || !o.populate || allWin) cb([{id: 10, type: winType, tabs: tabs()}]); }}};
 const fetch = () => Promise.resolve({json: () => ({desk: DESK})});
 vm.runInNewContext(fs.readFileSync(script, 'utf-8'), {chrome, fetch, URL,
   setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: () => {},
@@ -858,6 +880,9 @@ const DESK_TOP = {tab: {id: 1}, id: 'x', origin: 'https://desk.example.com', url
 const page = (m, s) => onMsg(m, Object.assign({}, DESK_TOP, s || {}), () => {});
 const gate = (m) => fromNative(m);
 const commit = (tabId) => commits.forEach((f) => f({tabId, frameId: 0, url: DESK}));
+const commitAt = (tabId, url) => commits.forEach((f) => f({tabId, frameId: 0, url}));
+const appWindow = () => { winType = 'app'; };
+const failUpdates = () => { updateFails = true; };
 const signIn = () => { deskUrl = 'https://desk.example.com/login'; };
 const runTimers = () => timers.splice(0).forEach((f) => { try { f(); } catch (e) { /* not this test's */ } });
 const allWindows = () => { allWin = true; };
@@ -868,13 +893,14 @@ const later = (ms) => { clock.now += ms; };
   const start = native.filter((m) => m.type === 'desk-keys');
   native.splice(0);
   for (const s of JSON.parse(stepsJson)) {
-    vm.runInNewContext(s, {page, gate, commit, signIn, runTimers, allWindows, gone, later});
+    vm.runInNewContext(s, {page, gate, commit, commitAt, signIn, runTimers, allWindows, gone, later, appWindow,
+                           failUpdates});
     for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
   }
   const desk = toTabs.filter(([, m]) => m.type === 'desk-key').map(([id, m]) => [id, m.key, m.id || null, m.front || null]);
   const taken = toTabs.filter(([, m]) => m.type === 'ctrl-words-armed' && m.taken).length;
   console.log(JSON.stringify({desk, reloads, taken, start, created, removed, updated,
-    native: native.filter((m) => m.type === 'desk-keys' || m.type === 'key-taken')}));
+    native: native.filter((m) => m.type === 'desk-keys' || m.type === 'key-taken' || m.type === 'desk-reload-failed')}));
 })();
 """
 
@@ -958,6 +984,19 @@ class BrowserKeys(unittest.TestCase):
         self.assertIn("deskTaken = a.taken === true", worker)
         self.assertIn('if (Date.now() - lookAt > DESK_FRESH_MS) {', worker, 'read anew when keys.js asks')
         self.assertIn("st.word.word === 'app-previous'", (ext / 'tabs.js').read_text(encoding='utf-8'))
+
+    def test_our_loading_page_is_allowed_and_no_leaving(self):
+        s = tcsettings.check({'desk_url': 'https://desk.example.com/'})
+        page = 'chrome-extension://' + tcsettings.CONSENT_EXTENSION_ID + '/loading.html'
+        self.assertEqual(tcsettings.RELOAD_PAGE, page)
+        self.assertIn(page, tcsettings.chromium_policy(s)['URLAllowlist'])
+        self.assertNotIn(page, tcsettings.chromium_policy(s, consent=False)['URLAllowlist'])
+        self.assertTrue((EXTENSION / 'loading.html').is_file())
+        self.assertIn("url.startsWith(chrome.runtime.getURL('loading.html'))",
+                      (EXTENSION / 'offline.js').read_text(encoding='utf-8'), 'the offline copy stays')
+        worker = (EXTENSION / 'background.js').read_text(encoding='utf-8')
+        self.assertNotIn('chrome.tabs.create(', worker[worker.index('function deskReload()'):
+                                                       worker.index('function deskReloadAsked(')])
 
     def test_desk_json_says_taken_and_the_helper_gives_it(self):
         import tclook
@@ -1049,19 +1088,31 @@ class Extension(unittest.TestCase):
                       "gate({type: 'desk-key', key: 'app-next', id: 'k1-2', front: 'desk'})")
         self.assertEqual([d[1] for d in out['desk']], ['app-next', 'ctrl-up', 'app-next'], 'once')
 
-    def test_load_again_closes_only_the_desks_tab_and_loads_the_desk_in_a_new_one(self):
+    def test_load_again_loads_the_desk_in_its_own_tab_through_our_page(self):
         desk = "page({type: 'desk-taken', taken: true})"
-        out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})")
-        self.assertEqual(out['created'], [{'windowId': 10, 'url': 'about:blank', 'active': True}])
-        self.assertEqual(out['removed'], [1], "only the Desk's tab")
-        self.assertEqual(out['updated'], [], 'not before the old tab has gone (its page process)')
-        self.assertEqual(out['reloads'], [], 'no reload in a page that stands still')
-        out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", 'gone(1)', 'runTimers()')
-        self.assertEqual(out['updated'], [[2, 'https://desk.example.com/app/home']])
-        out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", 'runTimers()')
-        self.assertEqual(out['updated'], [[2, 'https://desk.example.com/app/home']], 'not gone: after the longest wait')
+        for win in ('', 'appWindow()'):                     # an app window takes no second tab: none is opened
+            steps = [desk, 'allWindows()'] + ([win] if win else []) + ["gate({type: 'desk-reload'})"]
+            out = self.bg(*steps)
+            self.assertEqual(out['updated'], [[1, 'loading.html']], win or 'normal')
+            self.assertEqual((out['created'], out['removed']), ([], []), 'no tab opened or closed')
+            out = self.bg(*steps, "commitAt(1, 'loading.html')", 'runTimers()')
+            self.assertEqual(out['updated'], [[1, 'loading.html'], [1, 'https://desk.example.com/app/home']])
+            self.assertEqual((out['created'], out['removed']), ([], []))
+            self.assertNotIn({'type': 'desk-reload-failed'}, out['native'])
         out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", "gate({type: 'desk-reload'})")
-        self.assertEqual(len(out['created']), 1, 'one new tab')
+        self.assertEqual(out['updated'], [[1, 'loading.html']], 'once')
+        out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", "commitAt(1, 'https://other.example.com/')")
+        self.assertEqual(out['updated'], [[1, 'loading.html']], 'only after our own page came')
+
+    def test_load_again_that_does_not_work_says_so(self):
+        desk = "page({type: 'desk-taken', taken: true})"
+        failed = {'type': 'desk-reload-failed'}
+        out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", 'runTimers()')
+        self.assertIn(failed, out['native'], 'our page never came')
+        out = self.bg(desk, 'allWindows()', 'failUpdates()', "gate({type: 'desk-reload'})")
+        self.assertIn(failed, out['native'], 'our page refused')
+        out = self.bg(desk, "gate({type: 'desk-reload'})", 'runTimers()')
+        self.assertEqual(out['updated'], [])
 
     def test_desk_link_sends_ids_only_to_a_desk_that_answers(self):
         out = self.link("desk({type: 'hello', can: ['keys-1228', 'key-taken']})",

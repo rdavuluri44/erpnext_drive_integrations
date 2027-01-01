@@ -31,10 +31,11 @@ Today's list of 25 December 2026 said Ctrl+` is only the Desk's: the Desk's page
   same; Tab moves between the two buttons; Enter or Space presses the one marked. Keys count only 1 second after the
   box came up, Esc too (it can come up while the person types); the mouse and touch at once. The lock ends the program
   (thinclient-lock, as it ends Personal's End), and it takes its surface away itself while the screen is locked.
-- **"Load again"** closes the Desk's tab without asking the page (the extension: Chromium closes a page that does not
-  answer after its own short time, and ends its page process when nothing else uses it) and loads the Desk in a new tab
-  in the same window. The Browser, its websites and the windows the Desk opened stay open. Nothing loads again by
-  itself. While the consent helper is away (up to a few seconds), the ask waits for it (RELOAD_KEEP_SECONDS).
+- **"Load again"** sends the Desk's own tab to a small page of the extension (another page process), without asking
+  the page, and loads the Desk's start address there once that page has come (the extension, background.js). No tab
+  is opened or closed. The Browser, its websites and the windows the Desk opened stay open. Nothing loads again by
+  itself. While the consent helper is away (up to a few seconds), the ask waits for it (RELOAD_KEEP_SECONDS). When it
+  does not work, the extension says so ("desk-reload-failed"): a journal line, and the box comes again.
 
 This module holds the rules (the ids, the wait) and thinclient-web-ctl's side of the box program; thinclient-web-ctl
 decides, tcwindow moves the windows and sets sway's mode. Nothing of a page, an address or a title is read or kept.
