@@ -119,7 +119,8 @@ class Browser:
 
 
 def wizard_args(email, password):
-    year = time.gmtime().tm_year
+    today = time.gmtime(time.time() + 19800)        # in India, as the site
+    year = today.tm_year - (today.tm_mon < 4)       # the fiscal year today is in
     return json.dumps({'language': 'English', 'country': 'India', 'timezone': 'Asia/Kolkata', 'currency': 'INR', 'full_name': 'First Person',
                        'email': email, 'password': password, 'company_name': 'Example Works', 'company_abbr': 'EW',
                        'chart_of_accounts': 'Standard', 'fy_start_date': f'{year}-04-01', 'fy_end_date': f'{year + 1}-03-31', 'setup_demo': 0})
