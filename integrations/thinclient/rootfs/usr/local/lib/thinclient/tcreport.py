@@ -2,12 +2,13 @@
 2027; docs/guides/thin-clients.md, "Report error").
 
 A person who is stopped and can't go on (a page does not open, no sign-in) presses "Report error" in the Desk. The Desk
-knows the page; the thin client keeps the report, its log and a covered picture (once it can take one), and sends them
+knows the page; the thin client keeps the report, its log and a covered picture, and sends them
 to the ERP by itself, from the system side (thinclient-faults, root), as it sends its own fault reports (tcfaults).
 
 - **The calls** (the server side's contract, version 5): `POST <site>/api/method/erpnext_drive_integrations.
   error_reports.api.open` with {report, ticket}, then `attach` with {id, part, sha256, data, ticket, client, name}
-  for the log and the picture (contract version 5: a ticket counts only with the client and the name). The ticket is the open Work session's, as for fault reports; the ERP takes the person from it, never
+  for the log and the picture (contract version 5: a ticket counts only with the client and the name). The ticket
+  is the open Work session's, as for fault reports; the ERP takes the person from it, never
   from the report. Nobody signed in: nothing is sent (the SMS way waits until the ERP's `offer` says `sms` true).
 - **One report is one case:** its `id` is made once, when the person presses, and is the same at every try; the same
   `id` again sends nothing new.
@@ -24,7 +25,9 @@ to the ERP by itself, from the system side (thinclient-faults, root), as it send
   and swapped whole when the server side makes a new one.
   Without them, Grey takes the safe side: every page is private, a sentence without a list is all grey, no label is
   drawn.
-- **The picture** (cover): everything that is to be grey is painted first; only then the buttons (`labels`, only those
+- **The picture** (capture, tccapture): the focused monitor, one frame through sway's wlr-screencopy into a memory
+  buffer, no file; then the cover: everything that is to be grey is painted first; only then the buttons (`labels`,
+  only those
   that stand exactly so in grey.json) and the error sentence (`message_box`) are drawn again as text, in DejaVu Sans
   Bold (tcmark's reader), each inside its own box and never outside it. An uncovered picture is never kept or sent.
 
@@ -500,9 +503,14 @@ def covered_picture(taken, request, grey, font=None):
 
 
 def capture():
-    """The whole screen as (width, height, RGB bytearray), or None. This image has no way to take one yet (no capture
-    program is carried; which one is still to be decided), so no picture goes: the case and its log go all the same."""
-    return None
+    """The focused monitor as (width, height, RGB bytearray), in memory only, or None (no picture goes; the case and
+    its log go all the same): tccapture, our own small Wayland client (wlr-screencopy, standard library only), within
+    tccapture.SECONDS, so report-taken goes within 2 seconds. The caller covers it before anything is kept or sent."""
+    try:
+        import tccapture
+        return tccapture.capture()
+    except Exception:   # noqa: BLE001 no picture, never a failed report
+        return None
 
 
 # ---------- the ERP ----------

@@ -7420,7 +7420,17 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   the error sentence (`message_box`, the same text that goes to the ERP; a `▇` as a solid block) are drawn again as
   text in DejaVu Sans Bold (tcmark's reader, standard library only): smaller to fit, down to 0.3 of the size, then cut
   at the box, never drawn outside it; a box not wholly in the picture is left out. The picture goes as PNG, at most
-  2 MB and 8192 pixels a side, or not at all; the case goes either way. **This image takes no picture yet** (below).
+  2 MB and 8192 pixels a side, or not at all; the case goes either way.
+- **Taking the picture** (`tccapture`; coordinator's choice of option 2, 1 January 2027). Our own small Wayland client,
+  standard library only, like `tcwayland`: it connects to sway's main socket in the kiosk user's runtime folder, asks
+  sway's IPC which monitor has the focus, and takes one frame of it through wlr-screencopy
+  (`zwlr_screencopy_manager_v1`, version 1) into a shared-memory buffer of its own (memfd: memory only, never a file).
+  It reads XRGB8888 and ARGB8888, the formats sway offers on a usual PC, rows bottom first too; any other format, a
+  failed frame, a size of no screen, or no frame within 1.5 seconds (`tccapture.SECONDS`): no picture, and the case
+  and its log go all the same. `report-taken` goes as soon as the frame is in memory, so within 2 seconds. Nothing of
+  the frame is written anywhere before the cover is painted on it. No package is added, nothing listens, and no VNC
+  server runs: "Get help"'s rule stays as it is (its VNC server runs only after the person's Allow). sway gives
+  screen capture to programs on its main socket; the Web browser's own socket is refused it (`tcwayland`).
 - **The road.** The Desk's page posts `{source: 'desk', type: 'report', ...}` on its own window; `desk-support.js` (top
   frame) and the background take it only from the Desk's own address and top frame, rebuild it with its own fields
   (`names` too), and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's
@@ -7432,7 +7442,8 @@ The thin client draws nothing of its own in this step: its own pages get no butt
 **Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcreport.py`: `from_desk` (the Desk's message),
 `scrub` (the secrets), `Grey` (the grey rule), `known_names`, `name_words`, `names_form`, `grey_names`, `grey_message`
 (the names), `journal_rows`, `fault_rows`, `log_text` (the log), `cover`,
-`words_in_box`, `png`, `covered_picture` and `capture` (the picture), `call`, `read_offer`, `button_shown`,
+`words_in_box`, `png`, `covered_picture` and `capture` (the picture; `tccapture.py`: `capture`, `focused_output`,
+`kiosk_display`, `to_rgb`), `call`, `read_offer`, `button_shown`,
 `report_key`, `key_id`, `who`,
 `Reports` (the queue and the ERP's answers). `thinclient-faults`: `work`, `journal_units`, `journal_lines`,
 `Service.report` (a press, on its own thread), `last_fault`, `report_log`, the words `report` and `report_state` on its
@@ -7441,12 +7452,13 @@ socket (at most `WORD_MOST` bytes, 128 KB, for 200 names), the sender thread, an
 `DESK_ONLY`) and `desk-support.js` (`reportShape`, `toDesk`). Limits, as constants in `tcreport` from the server side's
 contract: `KEPT` 5, `KEPT_SECONDS` 7 days, `LOG_MOST` 256 KB, `PICTURE_MOST` 2 MB, `SIDE_MOST` 8192, `BOXES_MOST` and
 `LABELS_MOST` 32, `MESSAGE_MOST` 300, `NAMES_MOST` 200, `NAME_MOST` 80; our own: `NAME_LEAST` 2, `JOURNAL_LINES` 3000, `LINE_MOST` 1000 characters. Tests:
-`tests/test_thinclient_report_error.py` (also every example of the carried `grey.json`).
+`tests/test_thinclient_report_error.py` (also every example of the carried `grey.json`) and
+`tests/test_thinclient_capture.py` (the capture against a fake compositor).
 
 **Not built in this step, and why.**
-- **The picture itself:** the image carries no program that takes a picture of the screen, and which one to carry is a
-  choice of its own. `tcreport.capture` gives nothing, so every report goes without a picture; the cover is built and
-  tested and is used once capture exists.
+- **The picture on a real screen:** the capture is tested against a fake compositor only; its first run on the
+  virtual PC (sway, real monitors, the time it takes) comes before the image. Which monitor's size the Desk's boxes
+  are measured in, with a display scale other than 1 or a turned monitor, is checked in that run too.
 - **A button on the thin client's own pages** (the sign-in page that did not load, the sign-in that keeps failing, the
   locked screen whose unlock did not work, a desk that did not start, the enrolment page that finds no set-up service):
   nobody is signed in to Work on most of them, nothing could be sent without the SMS way, and their texts are for the

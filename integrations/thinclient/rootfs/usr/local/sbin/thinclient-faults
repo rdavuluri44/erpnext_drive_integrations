@@ -40,7 +40,7 @@ What it watches (each a code or a number, never a line of our own log, a text, a
 
 "Report error" (P107; owner, 29 and 30 December 2026, "build" 1 January 2027; tcreport, docs/guides/thin-clients.md):
 the kiosk's helper (thinclient-consent-host, the kiosk user) hands over the Desk's `report` as {what: "report",
-report: {...}} on the same socket. This service takes the picture (none yet: tcreport.capture), answers one line
+report: {...}} on the same socket. This service takes the picture (tcreport.capture, tccapture), answers one line
 {"taken": true}, covers the picture, collects the log (this start's lines of the thin client's own services, as the
 support report lists them, and the fault reports that wait), keeps the report with the Work session's person and
 answers a second line {"state"}. {what: "report_state", id} answers {"state", "case"}. The reports go by themselves,

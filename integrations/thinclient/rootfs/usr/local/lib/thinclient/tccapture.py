@@ -1,0 +1,216 @@
+"""One picture of the screen for "Report error" (P107; docs/guides/thin-clients.md, "Report error").
+
+A small Wayland client written against the wire protocol with the standard library only, as tcwayland.py (no new
+package in the image, no listener, no VNC server run): it connects to sway's main socket in the kiosk user's runtime
+folder, binds wl_shm, the monitors (wl_output) and zwlr_screencopy_manager_v1 (wlr-screencopy, version 1), asks for
+one frame of the monitor that has the focus, and has it copied into a shared-memory buffer of its own (memfd: memory
+only, never a file on a disk). sway gives screen capture to programs on its main socket; the Web browser's own
+sandboxed socket is refused it (tcwayland). "Get help"'s rule is not touched: its VNC server still runs only after the
+person's Allow.
+
+The frame is read as RGB and handed back in memory; nothing of it is written anywhere here. The caller covers it
+(tcreport.covered_picture) before anything is kept or sent. Only the formats sway offers on a usual PC are read,
+XRGB8888 and ARGB8888 (wl_shm 1 and 0); any other, a failed frame, a size of no screen, or no answer within the time
+given: None, and the report goes without a picture.
+
+Written with AI assistance (Claude).
+"""
+import glob
+import json
+import mmap
+import os
+import pwd
+import socket
+import struct
+import time
+
+import tcwayland
+
+SCREENCOPY = 'zwlr_screencopy_manager_v1'
+ARGB8888, XRGB8888 = 0, 1           # wl_shm formats: 32 bits, in memory blue, green, red, then alpha or nothing
+FORMATS = (ARGB8888, XRGB8888)
+Y_INVERT = 1                        # zwlr_screencopy_frame_v1.flags: the rows come bottom first
+SECONDS = 1.5                       # the frame in memory within this, or no picture (report-taken: 2 s at most)
+SIDE_MOST = 8192                    # pixels a side (the contract's limit for a picture)
+RAW_MOST = 8192 * 4320 * 4          # bytes of one frame at most
+KIOSK_USER = 'kiosk'
+SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock')
+IPC_MAGIC, GET_OUTPUTS = b'i3-ipc', 3
+
+
+class CaptureError(RuntimeError):
+    """The compositor could not give a frame of a form this client reads."""
+
+
+def kiosk_display(runtime=None):
+    """sway's main Wayland socket in the kiosk user's runtime folder, or None (as tcwindow.wayland_display)."""
+    if runtime is None:
+        try:
+            runtime = f'/run/user/{pwd.getpwnam(KIOSK_USER).pw_uid}'
+        except KeyError:
+            return None
+    for path in sorted(glob.glob(os.path.join(runtime, 'wayland-*'))):
+        if not path.endswith('.lock') and os.path.exists(path + '.lock'):
+            return path
+    return None
+
+
+def focused_output(path=None, seconds=0.3):
+    """The name of the monitor that has the focus, as sway's IPC says it; None when it can't say."""
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(seconds)
+    try:
+        conn.connect(path or SWAYSOCK)
+        conn.sendall(IPC_MAGIC + struct.pack('=II', 0, GET_OUTPUTS))
+        data = b''
+        while len(data) < 14 or len(data) < 14 + struct.unpack_from('=I', data, 6)[0]:
+            chunk = conn.recv(65536)
+            if not chunk:
+                return None
+            data += chunk
+            if len(data) > 1 << 20:
+                return None
+        outputs = json.loads(data[14:14 + struct.unpack_from('=I', data, 6)[0]].decode('utf-8'))
+    except (OSError, ValueError, UnicodeDecodeError, struct.error):
+        return None
+    finally:
+        conn.close()
+    name = next((o.get('name') for o in outputs if isinstance(o, dict) and o.get('focused')), None)
+    return name if isinstance(name, str) else None
+
+
+def to_rgb(raw, width, height, stride, y_invert=False):
+    """A frame of XRGB8888 or ARGB8888 (bytes blue, green, red, x per pixel, `stride` bytes a row) as RGB, a
+    bytearray of width * height * 3, the top row first. Slices only: no loop over the pixels."""
+    row = width * 4
+    if stride == row:
+        rows = raw[:row * height]
+    else:
+        rows = b''.join(raw[y * stride:y * stride + row] for y in range(height))
+    if y_invert:
+        rows = b''.join(rows[y * row:(y + 1) * row] for y in reversed(range(height)))
+    rgb = bytearray(width * height * 3)
+    rgb[0::3], rgb[1::3], rgb[2::3] = rows[2::4], rows[1::4], rows[0::4]
+    return rgb
+
+
+class _Client:
+    def __init__(self, conn, deadline, clock):
+        self.conn, self.deadline, self.clock = conn, deadline, clock
+
+    def _left(self):
+        left = self.deadline - self.clock()
+        if left <= 0:
+            raise CaptureError('no frame in time')
+        return left
+
+    def until(self, handle):
+        """Read the compositor's events until handle(obj, opcode, payload) gives something but None; a protocol
+        error or the end of the time raises."""
+        while True:
+            self.conn.sock.settimeout(self._left())
+            obj, opcode, payload = self.conn.events()
+            if obj == 1 and opcode == 0:                # wl_display.error
+                raise CaptureError('the compositor refused a request')
+            got = handle(obj, opcode, payload)
+            if got is not None:
+                return got
+
+    def roundtrip(self, on_event):
+        callback = self.conn.new_id()
+        self.conn.send(tcwayland.message(1, 0, struct.pack('=I', callback)))       # wl_display.sync
+
+        def handle(obj, opcode, payload):
+            if obj == callback and opcode == 0:
+                return True
+            on_event(obj, opcode, payload)
+        self.until(handle)
+
+    def bind(self, registry, name, interface, version):
+        oid = self.conn.new_id()
+        self.conn.send(tcwayland.message(registry, 0, struct.pack('=I', name) + tcwayland._string(interface) +
+                                         struct.pack('=II', version, oid)))             # wl_registry.bind
+        return oid
+
+
+def capture(display=None, want=None, seconds=SECONDS, clock=time.monotonic, connection=None):
+    """(width, height, RGB bytearray) of the monitor named `want` (the focused one when None; the first one when no
+    name matches), or None. Within `seconds` in all."""
+    deadline = clock() + seconds
+    conn = connection
+    fd = None
+    try:
+        if conn is None:
+            display = display or kiosk_display()
+            if not display:
+                return None
+            if want is None:
+                want = focused_output()
+            conn = tcwayland.Connection(display, timeout=max(0.05, deadline - clock()))
+        c = _Client(conn, deadline, clock)
+        registry = conn.new_id()
+        conn.send(tcwayland.message(1, 1, struct.pack('=I', registry)))      # wl_display.get_registry
+        found = {'outputs': []}
+
+        def on_global(obj, opcode, payload):
+            if obj == registry and opcode == 0:                              # wl_registry.global
+                (name,) = struct.unpack_from('=I', payload)
+                interface, offset = tcwayland.parse_string(payload, 4)
+                (version,) = struct.unpack_from('=I', payload, offset)
+                if interface == 'wl_output':
+                    found['outputs'].append((name, version))
+                elif interface in ('wl_shm', SCREENCOPY):
+                    found[interface] = name
+        c.roundtrip(on_global)
+        if 'wl_shm' not in found or SCREENCOPY not in found or not found['outputs']:
+            return None
+        outputs = {c.bind(registry, name, 'wl_output', min(version, 4)): None for name, version in found['outputs']}
+
+        def on_output(obj, opcode, payload):
+            if obj in outputs and opcode == 4:                               # wl_output.name (version 4)
+                outputs[obj], _ = tcwayland.parse_string(payload, 0)
+        c.roundtrip(on_output)
+        output = next((o for o, name in outputs.items() if want and name == want), next(iter(outputs)))
+        shm = c.bind(registry, found['wl_shm'], 'wl_shm', 1)
+        manager = c.bind(registry, found[SCREENCOPY], SCREENCOPY, 1)
+        frame = conn.new_id()
+        conn.send(tcwayland.message(manager, 0, struct.pack('=IiI', frame, 0, output)))   # capture_output, no cursor
+
+        def on_buffer(obj, opcode, payload):
+            if obj == frame and opcode == 0:                                 # buffer(format, width, height, stride)
+                return struct.unpack_from('=IIII', payload)
+            if obj == frame and opcode == 3:                                 # failed
+                raise CaptureError('the compositor could not take the frame')
+        form, width, height, stride = c.until(on_buffer)
+        if form not in FORMATS:
+            raise CaptureError(f'a pixel format this client does not read ({form:#x})')
+        if not (0 < width <= SIDE_MOST and 0 < height <= SIDE_MOST and stride >= width * 4
+                and stride * height <= RAW_MOST):
+            raise CaptureError('a frame of no screen size')
+        size = stride * height
+        fd = os.memfd_create('thinclient-report', getattr(os, 'MFD_CLOEXEC', 1))
+        os.ftruncate(fd, size)
+        pool, buffer = conn.new_id(), conn.new_id()
+        conn.send(tcwayland.message(shm, 0, struct.pack('=Ii', pool, size)), fds=[fd])      # wl_shm.create_pool
+        conn.send(tcwayland.message(pool, 0, struct.pack('=IiiiiI', buffer, 0, width, height, stride, form)))
+        conn.send(tcwayland.message(frame, 0, struct.pack('=I', buffer)))                   # copy
+        flags = {'y_invert': False}
+
+        def on_copy(obj, opcode, payload):
+            if obj == frame and opcode == 1:                                 # flags
+                flags['y_invert'] = bool(struct.unpack_from('=I', payload)[0] & Y_INVERT)
+            elif obj == frame and opcode == 2:                               # ready
+                return True
+            elif obj == frame and opcode == 3:
+                raise CaptureError('the compositor could not copy the frame')
+        c.until(on_copy)
+        with mmap.mmap(fd, size, mmap.MAP_SHARED, mmap.PROT_READ) as view:
+            raw = bytes(view)
+        return width, height, to_rgb(raw, width, height, stride, flags['y_invert'])
+    except (CaptureError, tcwayland.WaylandError, OSError, ValueError, struct.error):
+        return None
+    finally:
+        if fd is not None:
+            os.close(fd)
+        if conn is not None:
+            conn.close()

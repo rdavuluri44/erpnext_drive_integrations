@@ -3,8 +3,8 @@
 tcreport (the Desk's message, the secrets, the grey rule's seam, the log, the cover, the queue and the ERP's answers),
 thinclient-faults (a press on its socket), thinclient-consent-host (what it passes on and tells the Desk) and the
 consent extension's files are imported or read for real; the clock, the network, the ticket and the journal are faked.
-The server side's grey.json and grey.py are not in the image yet: the seam is tested with a stand-in reader planted
-in a temporary folder. Taking a real picture is not built (no capture program in the image). Written with AI assistance
+The seam is also tested with stand-in readers planted in a temporary folder, beside the carried grey.json and grey.py.
+Taking the picture is tested in test_thinclient_capture.py; here the press takes none. Written with AI assistance
 (Claude)."""
 import base64
 import hashlib
@@ -474,7 +474,6 @@ class Cover(unittest.TestCase):
         self.assertIsNone(tcreport.covered_picture(None, request, grey))
         self.assertIsNone(tcreport.covered_picture((0, 10, bytearray()), request, grey))
         self.assertIsNone(tcreport.covered_picture((10, 10, bytearray(5)), request, grey))
-        self.assertIsNone(tcreport.capture(), 'no capture program in this image yet')
 
 
 class Offer(unittest.TestCase):
@@ -721,7 +720,8 @@ class FaultsService(unittest.TestCase):
 
     def press(self, msg):
         conn = mock.Mock()
-        with mock.patch.object(self.script, 'journal_lines', return_value=json.dumps(
+        with mock.patch.object(tcreport, 'capture', return_value=None), \
+                mock.patch.object(self.script, 'journal_lines', return_value=json.dumps(
                 {'__REALTIME_TIMESTAMP': '1800000000000000', 'MESSAGE': 'psk=wifi-passphrase-42',
                  'SYSLOG_IDENTIFIER': 'thinclient-wifi'})):
             self.svc.report(conn, {'what': 'report', 'report': msg})
