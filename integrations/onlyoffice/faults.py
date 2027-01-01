@@ -25,15 +25,17 @@ HERE = Path(__file__).resolve().parent
 ROOT, DS = HERE.parents[1], '/var/www/onlyoffice/documentserver'
 NAME = 'editor'                      # the trials ask for it by this name
 FILTER, TABLE, FOLLOW, UNDO, RULES, LOCK, COPY, HIDDEN, CUT = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py', 'lock_trial.py', 'copy_trial.py', 'hidden_rows_trial.py', 'cut_trial.py'
-# register entry: (the fault in one line, the trials and their parts, the cases that show it; none named = all of them)
+# register entry: (the fault in one line, the trials and their parts, the cases that show it; none named = all of them; by part where its parts show it in different cases)
 FAULTS = {
     'OFFICE-2': ('a column of a view with nothing inside: the file does not open', ((FILTER, 'view'),), ('a column with nothing inside', 'the same, shown to two people')),
     'OFFICE-8': ('a view made from a date filter: the save fails', ((FILTER, 'clean'),), ('filtered by a month, a view made from it', 'filtered by an hour, a view made from it', 'filtered by a minute, a view made from it', 'filtered by a second, a view made from it')),
     'OFFICE-11': ('our rule: a typed date shows as 22-Dec-26', ((RULES, 'rules'),), ('a typed date',)),
     'OFFICE-14': ('row height counts one line of a merged, wrapped text', ((RULES, 'rules'),), ('row height of a merged, wrapped text', 'row height beside hidden rows, fixed heights and turned or tall cells')),
-    'OFFICE-15': ('a view that does not know the table: a filter stops the editor', ((FILTER, 'view'),),
-                  ('the view has no entry', 'the entry is from when the table was a range', 'an entry of a table that is gone', 'a plain range',
-                   'a stored sort rule', 'another person filtered in Default first')),
+    'OFFICE-15': ('a view that does not know the table: a filter stops the editor', ((FILTER, 'view'), (FILTER, 'clean')),
+                  {'view': ('the view has no entry', 'the entry is from when the table was a range', 'an entry of a table that is gone', 'a plain range',
+                            'a stored sort rule', 'another person filtered in Default first'),
+                   'clean': ('the own view, made anew at every opening', 'the filter waits for the own view', 'two people at once', 'a column put in and taken back, own view',
+                             'OK with everything ticked, own view')}),
     'OFFICE-16': ('our rule: stored private views are left out', ((FILTER, 'clean'),), ('start clean', 'only private views, one cell typed', 'a filter from an older tab, in a stored private view')),
     'OFFICE-17': ('a view made from a filter by words shows no rows', ((FILTER, 'clean'),), ('filtered by words, a view made from it',)),
     'OFFICE-19': ('filter buttons off and on: the old filter stays in the view', ((FILTER, 'made'), (FOLLOW, 'left')), ()),
@@ -81,6 +83,11 @@ EXCEL = 'Excel refuses a saved file'          # every workbook a trial gets back
 UNTIDY = 'a saved file is not as it should be'      # Excel opens it
 BLIND = 'the untouched editor we pin does not show this fault any more: the trial has gone blind, or is no longer about it'
 WORSE = ('ok', 'refused', 'broke', 'WRONG')     # refused: the editor said that it cannot, and nothing has changed
+
+
+def naming(cases, part):
+    """The cases of this part that show a fault; none = all of them."""
+    return cases[part] if isinstance(cases, dict) else cases
 
 
 def pinned():
@@ -210,9 +217,10 @@ def attempt(side, image, kit, only=(), parts=()):
 
 def verdict(founds, side, entry):
     """'there', 'gone' or 'not known', and what says so."""
-    _, trials, cases = FAULTS[entry]
+    _, trials, named = FAULTS[entry]
     wrong, open_ = [], []
     for script, part in trials:
+        cases = naming(named, part)
         tried = [found['said'][f'{script} {part}'] for found in founds if found['side'] == side and f'{script} {part}' in found['said']]
         if not tried:
             open_.append(f'{part}: not tried')
@@ -242,7 +250,7 @@ def judged(found):
     known, bad = {}, []
     for trial, one in found['said'].items():
         script, part = trial.split(' ', 1)
-        named = [(entry, cases) for entry, (_, trials, cases) in FAULTS.items() if (script, part) in trials]
+        named = [(entry, naming(cases, part)) for entry, (_, trials, cases) in FAULTS.items() if (script, part) in trials]
 
         def tell(what, entries):
             if found['side'] == 'image' and entries:
@@ -280,7 +288,8 @@ def unnamed(founds):
     bad = []
     for found in founds:
         for trial, one in found['said'].items() if found['side'] == 'ours' else ():
-            named = [cases for _, trials, cases in FAULTS.values() if tuple(trial.split(' ', 1)) in trials]
+            script, part = trial.split(' ', 1)
+            named = [naming(cases, part) for _, trials, cases in FAULTS.values() if (script, part) in trials]
             bad += [f'- {trial}: {kind}' for kind in (EXCEL, UNTIDY) if kind in (one['end'] or '')]
             bad += [f'- {trial}: {case}: {x}' for case, x in one['cases'].items() if x not in ('ok', 'refused') and not any(not cases or case in cases for cases in named)]
     return bad
