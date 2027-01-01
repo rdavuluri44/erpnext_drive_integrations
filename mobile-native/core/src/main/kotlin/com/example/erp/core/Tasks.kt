@@ -754,6 +754,9 @@ object Tasks {
 
     const val UNREADABLE = "The answer could not be read. Nothing is shown from it."
 
+    /** R85: the lists found no connection. */
+    const val NO_CONNECTION = "No connection. Nothing could be read."
+
     /**
      * R85: why the lists cannot be shown, said by the first of [replies] (`mine`, `board`, `people`, each with its
      * fields) that failed: no connection, signed out, not allowed, no Tasks on the server, a refusal, a server failure;
@@ -763,7 +766,7 @@ object Tasks {
         val (reply, fields) = replies.firstOrNull { (reply, fields) -> reply !is Reply.Answer || reply.status !in 200..299 || fields["ok"] != "true" } ?: return UNREADABLE
         val status = (reply as? Reply.Answer)?.status
         return when {
-            reply is Reply.NoConnection -> "No connection. Nothing could be read."
+            reply is Reply.NoConnection -> NO_CONNECTION
             status == 403 || (fields["ok"] == "false" && fields["code"] == RefusalCode.NOT_ALLOWED.wire) -> "Tasks are not open to you. Ask your admin."
             status == 404 -> "The company system does not have Tasks. Ask your admin."
             else -> (opened(reply, fields) as? Opened.Failed)?.sentence ?: UNREADABLE

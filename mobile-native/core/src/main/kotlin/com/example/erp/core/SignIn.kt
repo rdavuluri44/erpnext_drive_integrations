@@ -218,6 +218,8 @@ data class SignedIn(
     val settingsVersion: Int? = null,
     /** P349: the server offers the person's own face for the check-in hint (`own_face`); null on a server without it. */
     val ownFace: OwnFace.Offer? = null,
+    /** P383: the exact name to type on a computer's sign-in page (`signin_user`, P284); null: the server has not told it. Never logged. */
+    val signinUser: String? = null,
 ) {
     /**
      * "Name (Supervisor)" (P142), or the name alone when no word applies. Never the user ID, which is a mail address:
@@ -807,7 +809,7 @@ object SignIn {
             mailboxes = texts(answer["mailboxes"]), officeMailbox = text("office_mailbox"),
             // A number, or the number as text (the connection hands every field on as text).
             settingsVersion = (answer["settings_version"] as? Number)?.toInt() ?: text("settings_version")?.toIntOrNull(),
-            ownFace = OwnFace.offer(answer["own_face"]),
+            ownFace = OwnFace.offer(answer["own_face"]), signinUser = text("signin_user"),
         )
         @Suppress("UNCHECKED_CAST")
         val sent = (answer["settings"] as? Map<String, Any?>).orEmpty()

@@ -15,7 +15,7 @@ import org.junit.Test
 class MyHrTest {
     private val today = LocalDate.of(2026, 11, 30)
     private val casual = LeaveType("Casual Leave", BigDecimal("2"), BigDecimal("10"))
-    private val facts = HrFacts(me = "EMP-A", types = listOf(casual), requests = emptyList(), checkIns = emptyList(), holidays = emptyList(), payslips = emptyList())
+    private val facts = HrFacts(me = "EMP-A", types = listOf(casual), requests = emptyList(), checkIns = emptyList(), holidays = emptyList(), payslips = emptyList(), online = true)
 
     private fun form(from: LocalDate?, to: LocalDate? = from, type: String? = casual.name, halfDay: Boolean = false, halfDayDate: LocalDate? = null, reason: String = "") =
         LeaveForm(type, from, to, halfDay, halfDayDate, reason)

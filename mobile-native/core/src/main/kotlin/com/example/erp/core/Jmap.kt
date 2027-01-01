@@ -79,6 +79,9 @@ import java.time.format.DateTimeParseException
  * |     |                                                                | HTML_CAP bytes, then HTML_CUT                               |      |
  * | J35 | a fetched attachment whose first bytes are not its kind's      | deleted, never shown: CANNOT_SHOW (b74 review 5)            | j35  |
  * |     | (%PDF-, PNG, FF D8 FF, GIF8, RIFF....WEBP)                     |                                                             |      |
+ * | J37 | the folders of an answer, or of a kept copy (also one kept     | by their kind: received, drafts, sent, archive, all others  | j37  |
+ * |     | in the older order)                                            | (the person's own, a kind not known here), junk, deleted;   |      |
+ * |     |                                                                | then the server's number, then the name                     |      |
  */
 
 /** What one request to the mail address ended with (the app's `HttpTransport.mail`). */
@@ -452,7 +455,15 @@ object Jmap {
     private fun newestFirst(mails: Collection<MailItem>, session: MailSession?) =
         mails.sortedWith(compareByDescending<MailItem> { it.receivedAt }.thenBy { it.id }).take(session?.let(::limit) ?: WINDOW)
 
-    private fun folders(answers: Answers) = list(answers.of("f", "Mailbox/get")["list"]).map(::folder).sortedWith(compareBy({ it.sortOrder }, { it.name.lowercase() }))
+    /** J37: the folders' order by the server's `role`, never by the name shown; null: the person's own and any role not named here. */
+    private val ROLE_ORDER = listOf("inbox", "drafts", "sent", "archive", null, "junk", "trash")
+
+    /** J37: the folders in [value], in their fixed order. */
+    private fun inOrder(value: Any?): List<MailFolder> = list(value).map(::folder).sortedWith(
+        compareBy({ ROLE_ORDER.indexOf(it.role?.takeIf { role -> role in ROLE_ORDER }) }, { it.sortOrder }, { it.name.lowercase() }),
+    )
+
+    private fun folders(answers: Answers) = inOrder(answers.of("f", "Mailbox/get")["list"])
 
     /** J7, J8: the answer of [refresh]. */
     fun window(reply: MailReply, session: MailSession, account: String): MailResult<MailWindow> = read(reply, session) { answers ->
@@ -660,7 +671,7 @@ object Jmap {
 
     /** What [keep] wrote, every part or nothing. */
     fun kept(plain: Map<String, Any?>?): MailWindow? = try {
-        plain?.let { MailWindow(text(it["account"]), text(it["state"]), list(it["folders"]).map(::folder), newestFirst(list(it["mails"]).map(::item), null)) }
+        plain?.let { MailWindow(text(it["account"]), text(it["state"]), inOrder(it["folders"]), newestFirst(list(it["mails"]).map(::item), null)) }
     } catch (e: Damaged) {
         null
     }

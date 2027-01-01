@@ -4,6 +4,42 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### An approval shows every amount the server names, above Approve — P118 (30 December 2026)
+
+- **Decided:** agreed: the owner, 29 December 2026; the MD, 30 December 2026.
+- **Why:** an approver may grant less than was claimed. With one amount on the page nobody could see which of the two it was.
+- **Now:** when the server's `approval` carries `facts` (a list of `field`, `label`, `type`, `value`, `currency`), the page shows every
+  entry in the server's order, by the server's label, exact and in the Indian form. The app counts on no number of entries and
+  shows no field's name. The headline figure (`amount`) then has no word of the app's own beside it: only the server knows what it stands for.
+- **No Approve** when an entry cannot be read, or when an Expense Claim's `facts` carry no granted amount (`total_sanctioned_amount`, the
+  one field looked for by its name). The page says why, and a reject stays. Which action is a reject comes from the server's `intents`;
+  a server that sends none is asked by ERPNext's own action code `Reject`. Every other action is held back.
+- **No `facts`** (an older server, every other document type): the page is as before. No server on main sends `facts` yet.
+- **Alternatives not taken:** fixed fields for the claimed and the granted amount (taxes and advances add more entries); showing the
+  entries that can be read beside one that cannot (a shorter list would pass for the whole).
+- **Where:** `mobile-native` core `OtherApprovals.kt` (rows P27 to P29), `ServerApprovals.kt`; guide
+  `docs/guides/phone-app.md`; tests `p27*`, `p28*`, `p29*` in `OtherApprovalsTest` and `ServerApprovalsTest`. AI-assisted by Claude Code.
+
+### "Sign in on a computer" shows the sign-in name to type — P383 (28 December 2026)
+
+- **Decided:** agreed: the owner, 24 December 2026 (#225, 8032500598 and 8034123876: the three questions of the table 8033442715,
+  "Yes, as written"); the MD, the same day (#225, 8033235366). The table holds every situation and text.
+- **Why:** on the test site a short name was typed on the computer. The computer did not say that it was wrong and refused only
+  later. With the full sign-in name that step worked.
+- **Now:** a card under the title shows the name of the start answer (`signin_user`, P284), and "Copy". The app never guesses a
+  name: when the server has not told it, the card says only "This phone has not been told your sign-in name. Ask your admin for it."
+- **Only before scanning, and only where the computer sign-in is offered:** from the tap on "Scan the computer's code" to the end
+  sentence only the state is seen. A build without it, a tablet and a phone that cannot send over Bluetooth have no card.
+- **The name is personal data:** "Copy" marks it private, so Android's preview does not show it; a long press does nothing, because
+  Android's own copy would not mark it. Android 12 and older may show nothing by itself, so "Copied." comes under the button. The
+  app writes the name to no log line and keeps nothing new: the start answer is kept encrypted, as before.
+- **Known limits:** a changed name is shown after the person's next sign-in. The copied name stays in the phone's clipboard until
+  something else is copied or the phone clears it. A test report's picture of this page (P331) can hold the name.
+- **Not changed:** the server, the sign-in, the keys, the lock, the offline hours, the scan and the switch of P322.
+- **Where:** `mobile-native` `hybrid/ComputerSignInScreen.kt` (`SignInNameCard`), `AppFrame.kt`, `MainActivity.kt`, core `SignIn.kt`
+  (`signinUser`); SOP `docs/sop/second-devices.md`; tests `p383*` in `ComputerSignInScreenTest` and
+  `SigningOutTest`, `CockpitFrameTest`, `SignInTest`. AI-assisted by Claude Code.
+
 ### Phone app: answers are matched to the call they belong to — P410 (28 December 2026)
 
 - **Decided:** P410, 28 December 2026. The app acts on an answer for the person, the sign-in and the kept work
@@ -16321,14 +16357,16 @@ check themselves in keep their existing workflows.
     refusal before the server named who signs in does not say it, so the kept number is never said to another person (see "Known limits" for the work itself).
   - **The sign-out question** reads what waits off the main thread, each store once. Meanwhile it says "Loading…" and
     "Sign out" cannot be tapped; "Cancel" can. After 5 seconds without an answer it says that what waits could not be counted
-    or read, and "Sign out" works, so a phone that does not answer never keeps a person signed in.
+    or read, and "Sign out" works, so a phone that does not answer never keeps a person signed in. The 5 seconds are one
+    limit for the whole wait: a change meanwhile does not start them anew, and an answer that comes later still shows.
   - **Chat messages:** named by how many: what was typed and not queued yet, and the chat library's own queue, never a
     word of them. Chat's store opens only when the person opens Chat, so the queue's number is also kept on the phone, in
     chat's own folder: a number only, in the clear, never a word, a room or a person. A message can start to wait only while
     Chat is open (no reply from an alert, no share into chat), so the number is written before a message enters the queue and
     again when one was sent or removed. An app stopped in between leaves it too high, never too low, and chat's next opening
     puts it right. A chat that closes (the app locks) while a message is handed over counts that message too: the library may
-    have stored it. Only a message the library refused is taken off the number. With 0 nothing is said. The question says "could not be counted" only when the number is missing (Chat not
+    have stored it. Only a message the library refused is taken off the number. While Chat is
+    open the higher of the two numbers counts, so a message just handed over is not left out. With 0 nothing is said. The question says "could not be counted" only when the number is missing (Chat not
     opened since this update; a sign-in on a new store notes 0, P392) or cannot be read or written. The number goes with the folder, so with
     every wipe and every ending that erases chat; no step of the wipe was added. Not taken: asking the library at the question.
     It needs its whole client opened on the store, starts the sending of what waits, and may not run past the offline hours.

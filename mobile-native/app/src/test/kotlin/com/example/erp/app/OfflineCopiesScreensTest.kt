@@ -428,6 +428,35 @@ class OfflineCopiesScreensTest {
         assertTrue(writes.isEmpty())
     }
 
+    /** OC5: the offline hours pass while a team request from the kept copy is open: the worker goes, also when it is read again. */
+    @Test
+    fun aTeamRequestIsHiddenPastTheHours() {
+        teamValue = """[{"name": "FTR-1", "site": "S1", "employee": "EMP-12", "employee_name": "Worker Twelve", "kind": "Setup", "machine_required": 0,
+            "state": "Pending", "requested_at": "2026-12-01 07:00:00", "version": 3, "can_decide": true}]"""
+        val inbox = ServerInbox(reader, writer, Tracer()) { null }
+        show { ServerInboxScreen(inbox, { _, done -> done(true, null) }) }
+        waitFor(com.example.erp.core.TeamDecisions.HEADING)
+        offline()
+        shown(AS_OF_LINE)
+        tap(com.example.erp.core.TeamDecisions.HEADING)
+        shown("Worker Twelve")
+        shown("No team yet.")
+        shown(AS_OF_LINE)
+        hidden = true
+        compose.mainClock.advanceTimeBy(31_000)
+        shown(com.example.erp.core.OfflineCopies.HIDDEN)
+        absent("Worker Twelve")
+        absent("No team yet.")
+        absent(AS_OF_LINE)
+        // Read again past the hours, still without a connection: the kept copy is not handed back.
+        tap("Try again")
+        shown(com.example.erp.core.TeamDecisions.NOT_READ)
+        absent("Worker Twelve")
+        absent("No team yet.")
+        absent(AS_OF_LINE)
+        assertTrue(writes.isEmpty())
+    }
+
     /** Re-check of 4e26dd2c: a row from the kept list decides nothing, also when its entry and sites are read live. */
     @Test
     fun aRowFromTheCopyAloneBlocksTheDecision() {

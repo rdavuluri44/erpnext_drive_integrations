@@ -21,14 +21,16 @@ import com.example.erp.core.AdminPhone
 import com.example.erp.core.ComputerChange
 import com.example.erp.core.ComputerChanges
 import com.example.erp.core.NotMeSaid
+import com.example.erp.core.Why
+import com.example.erp.core.SlowDown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Why there is no change to show, in words; [auto]: it is read again by itself. */
-private class NoChange(val words: String, val auto: Boolean)
+private class NoChange(val words: String, val auto: Boolean, val why: Why?)
 
-private fun Listed<ComputerChange>.trouble() = NoChange(if (offline) ComputerChanges.NO_SIGNAL else problem ?: "", auto = offline || why != null)
+private fun Listed<ComputerChange>.trouble() = NoChange(if (offline) ComputerChanges.NO_SIGNAL else problem ?: "", auto = offline || why != null, why = why)
 
 /**
  * P364 (rules in core ComputerChanges): the admin's settings change started on a computer. Scan its QR code ([reader]
@@ -72,7 +74,7 @@ internal fun ComputerChangeScreen(server: ServerAdminLists, sign: Sign, onLeave:
                 when {
                     trouble == null -> Status(StatusKind.WAIT, "Reading the settings.")
                     trouble.auto -> {
-                        Notice(StatusKind.NONE, trouble.words)
+                        Notice(StatusKind.NONE, if (trouble.why == Why.SLOW_DOWN || trouble.why == Why.SERVER_FAILED) byItselfNow() else trouble.words)
                         AutoRecover(true) { version++ }
                         QuietRetry { version++ }
                     }
@@ -109,7 +111,8 @@ private fun ConfirmPage(server: ServerAdminLists, sign: Sign, change: ComputerCh
             when {
                 now.value?.copy(expiresInS = change.expiresInS) == change -> sign(what, done)
                 now.value != null -> onEnded(AdminPhone.refusal("stale_decision").orEmpty())
-                trouble.auto -> done(false, trouble.words)
+                // It follows a tap on Confirm: a 429 keeps a save's words.
+                trouble.auto -> done(false, if (trouble.why == Why.SLOW_DOWN) SlowDown.SLOW_DOWN else trouble.words)
                 else -> onEnded(trouble.words)
             }
         }

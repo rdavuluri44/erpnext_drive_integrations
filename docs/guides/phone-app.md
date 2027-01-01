@@ -212,6 +212,9 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
 - **The approvals in the app** (owner, 28 November 2026): Approve and Reject, the workflow's own actions for other
   ERPNext approvals; delegation is a work item of its own (P110); proof that a fingerprint was used, for every
   decision, waits for P82.
+  When the server names several amounts for a document, all of them stand above Approve with the server's own labels
+  (30 December 2026, P118). An amount that cannot be read, or an expense claim without its granted amount: no Approve,
+  the page says why, and Reject stays. No server on main sends such a list yet.
 - **Faces on the phone** only on an attested company phone, only the person's own sites' faces, sealed to its key
   (owner, 1 December 2026; P135, P159).
 
@@ -221,6 +224,10 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
   Settings on App Crash Settings (`docs/sop/phone-app-settings.md` step 5).
 - **Cockpit's figures are ERPNext's own Number Cards, read as the person** (owner, 1 December 2026, S7): our call only
   lists which cards a role sees (Cockpit Settings); a Custom card calls only a method the admin listed.
+  With each card the server also says what its list is (27 December 2026): a row opens the whole document only where that
+  document type is decided as an approval, else the rows are plain text; Draft, Submitted or Cancelled stands only where
+  documents can be submitted; a row is named by its title when the person may read that field (its number then stands below it), else by its number, and
+  where the number is only a random code by the figure's name with the day and time.
 - **The phone's stored copy carries no amounts** (owner, 1 December 2026; P141): of Cockpit's figures the app keeps, for
   reading without a connection, only the counts (the card's function is Count). A sum, an average or any function the
   app does not know is read live only; without a connection its row says "Not read" and "No connection. This is read
@@ -421,4 +428,4 @@ app records its own speed and sends it once a day (the owner and the MD, 22 Dece
   the system" (the developer's, being rewritten on #212).
 - Guides: [field attendance](field-attendance.md); sign-in and notifications on the documentation branch (#230);
   [reports from phones](test-phone-reports.md) (P331).
-- Work items: P50, P82, P100, P103, P104, P110, P134, P135, P141, P142, P143, P150, P157, P158, P334, P382, P384.
+- Work items: P50, P82, P100, P103, P104, P110, P118, P134, P135, P141, P142, P143, P150, P157, P158, P334, P382, P384.

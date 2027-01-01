@@ -532,12 +532,12 @@ class ServerApprovalsTest {
     }
 
     /** The document page alone, as an approval opens it; [metered]: the phone is on mobile data. */
-    private fun showDocument(metered: Boolean = false) {
+    private fun showDocument(metered: Boolean = false, sign: (String, (Boolean, String?) -> Unit) -> Unit = { what, done -> signed += what; done(true, null) }) {
         InboxIds.clear()
         val server = ServerApprovals(reader, writer, Tracer(), fetcher)
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                DocumentPage(server, "Payment Entry", "DOC-payment", "Payment to approve", { what, done -> signed += what; done(true, null) }, onBack = {}, metered = { metered })
+                DocumentPage(server, "Payment Entry", "DOC-payment", "Payment to approve", sign, onBack = {}, metered = { metered })
             }
         }
     }
@@ -629,9 +629,145 @@ class ServerApprovalsTest {
         tap("Back to the approval")
         tap("Show the whole document")
         waitFor(ApprovalDocument.UNREADABLE)
+        shown(com.example.erp.core.Recovery.BY_ITSELF)
+        absent("Try again") // the app reads it again by itself; the button comes once its own tries have slowed down
+        var tries = 0
+        while (!Recover.slow && tries++ < 10) {
+            val at = Recover.clock() + 20_000
+            Recover.clock = { at }
+            Recover.tick(open = true)
+            androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            waitFor(ApprovalDocument.UNREADABLE)
+            compose.waitForIdle()
+        }
+        assertTrue(Recover.slow)
+        waitFor("Try again")
         documentReply = null
         tap("Try again")
         waitFor("Supplier: Supplier A")
+    }
+
+    private fun documentReads() = read.count { it.method == ApprovalDocument.READ }
+
+    /** Three passes with the connection back, each with the time a reading would need to go out: none does. */
+    private fun noReadingByItself(why: String) {
+        val before = documentReads()
+        repeat(3) { passNow(); compose.waitForIdle(); Thread.sleep(100) }
+        assertEquals(why, before, documentReads())
+    }
+
+    /** P2 D5: without a connection at first, the whole document is read again without a tap once it is back; then no more. */
+    @Test
+    fun theWholeDocumentIsReadAgainWhenTheConnectionReturns() {
+        documentReply = Reply.NoConnection("timeout")
+        showDocument()
+        waitFor(ApprovalDocument.UNREADABLE)
+        documentReply = null
+        passNow()
+        waitFor("Supplier: Supplier A")
+        noReadingByItself("the document stands there: nothing is read")
+    }
+
+    /** The table agreed on 28 Dec 2026: a server that asked to wait is not "no connection"; it is read again shortly, by itself. */
+    @Test
+    fun aBusyServersWholeDocumentIsReadAgainShortly() {
+        documentReply = Reply.Answer(429)
+        showDocument()
+        waitFor(com.example.erp.core.Why.SLOW_DOWN.sentence)
+        shown(com.example.erp.core.Recovery.BY_ITSELF_SOON)
+        absent("no connection")
+        absent(com.example.erp.core.Recovery.BY_ITSELF)
+        absent("Try again")
+        documentReply = null
+        passNow()
+        waitFor("Supplier: Supplier A")
+    }
+
+    /** A server that failed says only the short text, never "no connection", and is read again by itself. */
+    @Test
+    fun aFailingServersWholeDocumentSaysTheShortText() {
+        documentReply = Reply.Answer(500)
+        showDocument()
+        waitFor(com.example.erp.core.Recovery.byItself(com.example.erp.core.Why.SERVER_FAILED))
+        absent(com.example.erp.core.Why.SERVER_FAILED.sentence)
+        absent("no connection")
+        assertEquals(0, compose.onAllNodes(hasText("Try again") and hasClickAction()).fetchSemanticsNodes().size)
+        documentReply = null
+        passNow()
+        waitFor("Supplier: Supplier A")
+    }
+
+    /** P2 D5: a refusal is not asked again by itself, also one that keeps its "Try again". */
+    @Test
+    fun aRefusedWholeDocumentIsNotReadByItself() {
+        documentReply = Reply.Answer(403)
+        showDocument()
+        waitFor("You may not open this, or it no longer waits.")
+        absent("Trying...")
+        absent(com.example.erp.core.Recovery.BY_ITSELF)
+        absent("Try again")
+        noReadingByItself("refused")
+    }
+
+    @Test
+    fun aRefusalWithTryAgainIsNotReadByItself() {
+        documentReply = Reply.Answer(417, fields = mapOf("code" to "some_refusal"))
+        showDocument()
+        waitFor(ApprovalDocument.UNREADABLE)
+        shown("Try again")
+        absent("Trying...")
+        absent(com.example.erp.core.Recovery.BY_ITSELF)
+        noReadingByItself("refused")
+    }
+
+    /** P2 D5: while the outbox holds the signed corrected copy, the page is not read by a pass; it is once the hold ends. */
+    @Test
+    fun anUnreadDocumentIsNotReadByItselfWhileItsCorrectedCopyIsHeld() {
+        documentReply = Reply.NoConnection("timeout")
+        OutboxStoreTest.newStore()
+        Session.open(ByteArray(32) { 7 })
+        val box = OutboxStore.of(org.robolectric.RuntimeEnvironment.getApplication()).also { it.user = { "a@example.com" } }
+        try {
+            assertTrue(box.keepDecision(ApprovalDocument.AMEND, mapOf("doctype" to "Payment Entry", "name" to "DOC-payment", "version" to version, "reason" to "wrong rate", "request_id" to "req-3"), "req-3", "eyJ1Ijoi.MEUCIQ"))
+            showDocument()
+            waitFor(ApprovalDocument.UNREADABLE)
+            shown(ApprovalDocument.KEPT)
+            absent("Trying...")
+            absent(com.example.erp.core.Recovery.BY_ITSELF)
+            documentReply = null
+            noReadingByItself("held")
+            box.forget()
+            waitFor("Supplier: Supplier A")
+        } finally {
+            box.forget()
+            Session.lock()
+        }
+    }
+
+    /**
+     * P2 D5: a document that stands there is not read by a pass while its corrected copy is asked or sent. This does not
+     * prove the page's own `!asking && !sending`: a copy is only asked from a document that was read, and every reading anew
+     * comes after its final answer or the hold's end, so "not read" and "asked or sent" never stand together. It is a safety.
+     */
+    @Test
+    fun aDocumentThatWasReadIsNotReadAgainWhileItsCorrectedCopyIsAskedOrSent() {
+        docstatus = 2
+        val finger = java.util.concurrent.atomic.AtomicReference<((Boolean, String?) -> Unit)?>()
+        val sending = java.util.concurrent.CountDownLatch(1)
+        beforeAnswer = { _, _ -> sending.await(20, java.util.concurrent.TimeUnit.SECONDS) }
+        try {
+            showDocument(sign = { _, done -> finger.set(done) })
+            waitFor("Now: Cancelled")
+            compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("wrong rate")
+            tap("Make a corrected copy with your fingerprint")
+            compose.waitUntil(WAIT_MS) { finger.get() != null }
+            noReadingByItself("asked")
+            compose.runOnIdle { finger.get()!!(true, null) }
+            waitSent(1)
+            noReadingByItself("being sent")
+        } finally {
+            sending.countDown()
+        }
     }
 
     /** R15 (core ApprovalDocument D9, D10): a cancelled document's corrected copy: a reason, one fingerprint, one request ID. */
@@ -660,6 +796,21 @@ class ServerApprovalsTest {
         assertEquals(sent[0].args["request_id"], sent[1].args["request_id"])
         waitFor("Done: the corrected copy DOC-payment-1 is made as a draft.")
         absent("on the web")
+    }
+
+    /** The copy was made, then the document was asked to wait: "Didn't work." would be taken for the copy. */
+    @Test
+    fun aDocumentThatMustWaitNeverReadsAsAFailedCorrectedCopy() {
+        docstatus = 2
+        showDocument()
+        waitFor("Now: Cancelled")
+        compose.onNode(androidx.compose.ui.test.hasSetTextAction()).performTextInput("wrong rate")
+        answers += Reply.Answer(200, fields = mapOf("code" to "done", "doctype" to "Payment Entry", "name" to "DOC-payment-1", "amended_from" to "DOC-payment", "state" to "Draft", "version" to "v2"))
+        documentReply = Reply.Answer(429)
+        tap("Make a corrected copy with your fingerprint")
+        waitFor("Done: the corrected copy DOC-payment-1 is made as a draft.")
+        waitFor("Please try again later.")
+        absent("Didn't work.")
     }
 
     /** R15, D10: a corrected copy made earlier is named; nothing new is made. */
@@ -1508,5 +1659,76 @@ class ServerApprovalsTest {
         assertEquals("sent once", 1, sent.size)
         val done = InboxIds.doneToday(java.time.LocalDateTime.now()).single()
         assertEquals("Approved" to true, done.word to done.ok)
+    }
+
+    private val claim = kinds.single { it.second == "Expense Claim" }
+
+    private fun fact(field: String, label: String, value: String?) =
+        org.json.JSONObject(mapOf("field" to field, "label" to label, "type" to "Currency", "value" to value, "currency" to "INR")).toString()
+
+    private val claimed = fact("total_claimed_amount", "Claimed", "150000.00")
+
+    /** The claim's page, with [facts] as the transport hands the list on (its JSON text). */
+    private fun openClaim(vararg facts: String) {
+        oneReply = Reply.Answer(200, fields = fields(claim.second, claim.third) + mapOf("amount" to "120018.50", "facts" to facts.joinToString(",", "[", "]")))
+        openItem(claim.first, About.PETTY_CASH)
+        waitFor("Reference: DOC-petty_cash")
+    }
+
+    /** P27: every entry of `facts` by the server's label, in its order, above the decision; no word of ours beside the figure. */
+    @Test
+    fun p27_aClaimShowsEveryAmountAboveApprove() {
+        openClaim(claimed, fact("total_sanctioned_amount", "Granted", "120000.50"), fact("total_taxes_and_charges", "Taxes", "18.00"), fact("grand_total", "To be paid", "120018.50"))
+        // Each is one text, so the screen reader says the label with its amount.
+        val lines = listOf("₹1,20,018.50", "Claimed: ₹1,50,000.00", "Granted: ₹1,20,000.50", "Taxes: ₹18.00", "To be paid: ₹1,20,018.50")
+        val tops = lines.map { compose.onNodeWithText(it).fetchSemanticsNode().positionInRoot.y }
+        assertEquals("in the server's order", tops.sorted(), tops)
+        absent("Amount: ")
+        absent("total_")
+        assertTrue("no picture for a report while it shows", PhoneReports.payShown.get() > 0)
+        look()
+        val approve = compose.onNode(hasText("Approve with your fingerprint") and hasClickAction()).fetchSemanticsNode().positionInRoot.y
+        assertTrue("above Approve", tops.last() < approve)
+        tap("Approve with your fingerprint")
+        waitSent(1)
+        assertEquals("Approve", sent.single().args["action"])
+    }
+
+    /** P28: an entry that cannot be read: no Approve, why, and the reject goes as before. */
+    @Test
+    fun p28_aDamagedAmountLeavesOnlyTheReject() {
+        openClaim(claimed, fact("total_sanctioned_amount", "Granted", "a lot"))
+        shown(OtherApprovals.AMOUNT_UNREAD)
+        absent("Claimed")
+        absent("Amount: ")
+        look()
+        shown("Reject with your fingerprint")
+        absent("Approve with your fingerprint")
+        tap("Reject with your fingerprint")
+        waitSent(1)
+        assertEquals("Reject", sent.single().args["action"])
+    }
+
+    /** P28: a claim whose granted amount the server left out: what came is shown, and Approve is not offered. */
+    @Test
+    fun p28_aClaimWithoutItsGrantedAmountOffersNoApprove() {
+        openClaim(claimed)
+        shown("Claimed: ₹1,50,000.00")
+        shown(OtherApprovals.AMOUNT_UNREAD)
+        look()
+        shown("Reject with your fingerprint")
+        absent("Approve with your fingerprint")
+    }
+
+    /** P29: an older server sends no `facts`: the page as before. */
+    @Test
+    fun p29_aClaimWithoutFactsIsAsBefore() {
+        openItem(claim.first, About.PETTY_CASH)
+        shown("Amount: ₹1,50,000.00")
+        absent("Claimed")
+        absent(OtherApprovals.AMOUNT_UNREAD)
+        look()
+        shown("Approve with your fingerprint")
+        shown("Reject with your fingerprint")
     }
 }

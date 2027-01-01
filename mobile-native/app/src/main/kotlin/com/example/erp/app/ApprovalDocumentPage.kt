@@ -38,6 +38,9 @@ import com.example.erp.core.DriveView
 import com.example.erp.core.Inbox
 import com.example.erp.core.Jmap
 import com.example.erp.core.Said
+import com.example.erp.core.Unread
+import com.example.erp.core.SlowDown
+import com.example.erp.core.Why
 import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -76,12 +79,13 @@ internal fun ServerApprovals.fetch(file: DocFile, root: File): DriveGot<File> {
  * (`approval_document`): its stage and amount, its fields, every table (items, taxes) line by line, and its
  * attachments, opened inside the app. A cancelled document offers "Make a corrected copy" (`approval_amend`): a
  * reason, one fingerprint, one request ID kept for Try again. Nothing is kept: an opened attachment is deleted when it
- * closes and at every lock. Back returns to the approval (not while a request is on its way).
+ * closes and at every lock. Back returns to the approval (not while a request is on its way); [backLabel] is the button at
+ * the end that does the same, null (a figure's list, which has no approval behind it): only the arrow at the top.
  */
 @Composable
 internal fun DocumentPage(
     server: ServerApprovals, doctype: String, name: String, title: String, sign: (String, (Boolean, String?) -> Unit) -> Unit, onBack: () -> Unit,
-    maxSide: Int = 4096, metered: () -> Boolean = rememberMetered(),
+    maxSide: Int = 4096, metered: () -> Boolean = rememberMetered(), backLabel: String? = "Back to the approval",
 ) {
     // A whole document (lines, amounts, attachments) is never in a screenshot, in any build.
     KeepOffScreenshots()
@@ -109,7 +113,7 @@ internal fun DocumentPage(
     BackHandler(onBack = back)
     LaunchedEffect(again) {
         got = null
-        got = OfflineReads.within({ DocGot.No(ApprovalDocument.UNREADABLE) }) { server.document(doctype, name) }
+        got = OfflineReads.within({ DocGot.No(ApprovalDocument.UNREADABLE, unread = Unread(Why.NO_CONNECTION, retry = true)) }) { server.document(doctype, name) }
     }
     val file = shown
     if (file != null) {
@@ -199,8 +203,15 @@ internal fun DocumentPage(
             when (val read = got) {
                 null -> Status(StatusKind.WAIT, "Reading the whole document.")
                 is DocGot.No -> {
-                    Notice(StatusKind.NONE, read.sentence)
-                    if (read.again) MainButton("Try again", { again++ })
+                    val unread = read.unread
+                    // Read again by itself only where nothing could be read (never a refusal), and not while a corrected copy
+                    // is asked, sent or held.
+                    if (unread?.retry == true && !asking && !sending && !held) MissingRead(unread.why, { again++ }, read.sentence, auto = true, sent = said != null)
+                    else {
+                        // Beside the corrected copy "Didn't work." would be taken for the copy.
+                        Notice(StatusKind.NONE, if (unread?.why == Why.SLOW_DOWN) SlowDown.SLOW_DOWN else read.sentence)
+                        if (read.again) MainButton("Try again", { again++ })
+                    }
                 }
                 is DocGot.Yes -> {
                     val doc = read.document
@@ -245,7 +256,7 @@ internal fun DocumentPage(
                     }
                 }
             }
-            OutlineButton("Back to the approval", back)
+            if (backLabel != null) OutlineButton(backLabel, back)
         }
     }
     askingFile?.let { each ->
@@ -259,7 +270,7 @@ internal fun DocumentPage(
 }
 
 @Composable
-private fun DocLineText(line: DocLine) = Text("${line.label}: ${line.value}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+internal fun DocLineText(line: DocLine) = Text("${line.label}: ${line.value}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
 
 /** One table (items, taxes): [ApprovalDocument.ROWS_AT_ONCE] lines at a time, "Show more lines" for the next. */
 @Composable

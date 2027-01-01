@@ -35,8 +35,8 @@ package com.example.erp.core
  * |     |                                                               | 1.3 times (Spread S1 to S3); R2's arrival stays now    |
  * | R15 | the server asked to wait (b58: `SlowDown`'s busy hold)       | one pass at the hold's end, not before (a pass then    |
  * |     |                                                               | would only be answered "held"); locked or without a    |
- * |     |                                                               | network: as R3, R7. Said: "read again by itself        |
- * |     |                                                               | shortly" ([byItself])                                  |
+ * |     |                                                               | network: as R3, R7. Said: "Didn't work. Trying..."     |
+ * |     |                                                               | ([byItself])                                           |
  * | L1  | the place is still being read                                 | nothing more is asked                                  |
  * | L2  | a fix inside the site, or found where no fence is set         | done                                                   |
  * | L3  | a fix the phone marks as made up                              | done: the person reads it                              |
@@ -184,14 +184,36 @@ class Recovery(private val spread: Spread = Spread.NONE) {
         fun retries(reply: Reply): Boolean =
             (reply !is Reply.Answer || reply.fields["code"] == null) && HrRead.why(reply)?.let(::auto) == true
 
-        /** Said under a reading that a pass reads again (R11). */
-        const val BY_ITSELF = "It is read again by itself when the connection is back."
+        /**
+         * R13, R15: why a page that keeps a server failure's "Try again" (the admin's lists, Files) still reads again by
+         * itself after [reply]: no connection, or asked to wait. null: anything else, a server failure too.
+         */
+        fun waits(reply: Reply): Why? = HrRead.why(reply)?.takeIf { (it == Why.NO_CONNECTION || it == Why.SLOW_DOWN) && retries(reply) }
 
-        /** R15: said under a reading the server asked to wait for. */
-        const val BY_ITSELF_SOON = "It is read again by itself shortly."
+        /**
+         * Whether a list read before still helps after [reply]: nothing was refused, the company system was not reached,
+         * asked to wait or failed (a 5xx without a code). A refusal, by its status or any code, and an unsafe connection: no.
+         */
+        fun keeps(reply: Reply): Boolean = waits(reply) != null || (reply is Reply.Answer && reply.status >= 500 && reply.fields["code"] == null)
 
-        /** R11, R15: what is said under a reading that failed for [why] and is read again by itself. */
-        fun byItself(why: Why): String = if (why == Why.SLOW_DOWN) BY_ITSELF_SOON else BY_ITSELF
+        /** Said under a reading that found no connection; a pass reads it again (R11). */
+        const val BY_ITSELF = "Check your connection."
+
+        /** Said under a reading that failed for another reason, only while the app reads it again by itself. */
+        const val BY_ITSELF_SOON = "Didn't work. Trying..."
+
+        /** Said of a reading once the app's own tries did not help, beside "Try again"; never of something sent or signed. */
+        const val NOT_HELPED = "Didn't work."
+
+        /** Beside the answer to something sent or signed "Didn't work." could be taken for that answer: these words stay there. */
+        const val AFTER_SEND = "It is read again by itself shortly."
+
+        /** R11, R12, R15: what is said under a reading that failed for [why] and is read again by itself; [slow]: its tries slowed down. */
+        fun byItself(why: Why, slow: Boolean = false): String = when {
+            why == Why.NO_CONNECTION -> BY_ITSELF
+            slow -> NOT_HELPED
+            else -> BY_ITSELF_SOON
+        }
 
         // ---- The place (L rows).
 

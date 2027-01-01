@@ -57,9 +57,11 @@ private class ReceiverOpened(val step: ReceiverStep, val row: ReceiverRow?)
 fun ReceiversScreen(server: ServerAdminLists, sign: (String, (Boolean, String?) -> Unit) -> Unit, onLeave: () -> Unit, hears: Boolean = false) {
     val scope = rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
-    val read = rememberListed(version) { server.receivers() }
     // The receiver whose test message is being asked for; the answer of the last one in words.
     var asking by remember { mutableStateOf<String?>(null) }
+    // Read again by itself without a connection or when asked to wait, not while a test message is asked for; no step is open then (one opens
+    // only from a list just read). The last answer in words stays.
+    val read = rememberListed(version, byItself = asking == null) { server.receivers() }
     var answer by remember { mutableStateOf<Pair<StatusKind, String>?>(null) }
     var opened by remember { mutableStateOf(false) }
     var step by remember { mutableStateOf<ReceiverOpened?>(null) }
@@ -94,9 +96,9 @@ fun ReceiversScreen(server: ServerAdminLists, sign: (String, (Boolean, String?) 
     AdminPage(onLeave, "Number-check receivers") {
         when {
             read == null -> Status(StatusKind.WAIT, "Reading the receivers.")
-            read.value == null -> ActionMessage(if (read.offline) StatusKind.NONE else StatusKind.BAD, read.problem ?: "", "Try again", onAct = again)
+            read.value == null -> ListedProblem(read, byItself = asking == null, again = again)
             else -> {
-                if (read.problem != null) ActionMessage(StatusKind.NONE, read.problem, "Try again", onAct = again)
+                if (read.problem != null) ListedProblem(read, byItself = asking == null, again = again)
                 val list = read.value
                 val fresh = read.problem == null && !AdminListIds.sending
                 if (!hears) Notice(StatusKind.WARN, RECEIVER_OFF) else {

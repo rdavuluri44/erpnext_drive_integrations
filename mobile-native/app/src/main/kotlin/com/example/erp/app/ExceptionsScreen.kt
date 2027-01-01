@@ -78,6 +78,7 @@ import com.example.erp.core.Tracer
 import com.example.erp.core.Transport
 import com.example.erp.core.Why
 import com.example.erp.core.SignedDecision
+import com.example.erp.core.SlowDown
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.Dispatchers
@@ -220,7 +221,8 @@ fun ExceptionsScreen(server: ServerExceptions, sign: (String, (Boolean, String?)
                 }
                 when (val shown = read) {
                     null -> Status(StatusKind.WAIT, "Reading the attendance problems.")
-                    is Part.Missing -> ActionMessage(if (shown.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, shown.why.sentence, "Try again", onAct = again)
+                    // Beside an open problem (a tablet) its answer may stand at the right: as on its own page.
+                    is Part.Missing -> ActionMessage(if (shown.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, if (opened != null && shown.why == Why.SLOW_DOWN) SlowDown.SLOW_DOWN else shown.why.sentence, "Try again", onAct = again)
                     is Part.Shown -> {
                         if (shown.value.isEmpty()) {
                             Column(Modifier.fillMaxWidth().widthIn(max = 460.dp).padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -410,7 +412,8 @@ private fun ExceptionPageView(server: ServerExceptions, name: String, sign: (Str
                 answer?.takeIf { !(held && it.second == SignedDecision.KEPT) }?.let { (kind, words) -> Notice(kind, words) }
                 when (val now = read) {
                     null -> Status(StatusKind.WAIT, if (sending) "Sending. Wait for the answer." else "Reading the problem.")
-                    is Part.Missing -> ActionMessage(if (now.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, now.why.sentence, "Try again", onAct = { version++ })
+                    // Beside the answer to a signed review "Didn't work." would be taken for the review: the sent words stay.
+                    is Part.Missing -> ActionMessage(if (now.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, if ((answer != null || answeredElsewhere) && now.why == Why.SLOW_DOWN) SlowDown.SLOW_DOWN else now.why.sentence, "Try again", onAct = { version++ })
                     is Part.Shown -> {
                         if (answeredElsewhere) Notice(StatusKind.WARN, Exceptions.answeredBy(now.value.exception))
                     lostNote?.let { SelectionContainer { Text("What was done: $it", style = MaterialTheme.typography.bodyLarge, color = Look.Ink) } }

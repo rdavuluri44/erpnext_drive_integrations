@@ -39,6 +39,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,7 +55,8 @@ class CockpitCardsTest {
     private companion object {
         const val WAIT_MS = 30_000L
 
-        fun card(name: String, doctype: String, status: String, currency: String = "", function: String = "Count") = """{"name": "$name", "label": "$name", "type": "Document Type", "function": "$function",
+        /** [facts]: what the server says about the card's list (core Cockpit K9), as JSON with a comma after each; none: an older server. */
+        fun card(name: String, doctype: String, status: String, currency: String = "", function: String = "Count", facts: String = "") = """{$facts"name": "$name", "label": "$name", "type": "Document Type", "function": "$function",
             "currency": "$currency", "money": ${currency.isNotEmpty()}, "color": "", "show_percentage_stats": false, "call": "${Cockpit.GET_RESULT}",
             "args": {"doc": {"name": "$name", "document_type": "$doctype", "function": "$function", "aggregate_function_based_on": null, "parent_document_type": null},
             "filters": [["$doctype", "status", "=", "$status", false]]}}"""
@@ -62,6 +64,10 @@ class CockpitCardsTest {
 
     @get:Rule
     val compose = createComposeRule()
+
+    /** The network state another test left behind changes the words of a failed reading. */
+    @Before
+    fun fresh() = Recover.reset()
 
     private val calls = CopyOnWriteArrayList<Pair<String, Map<String, String?>>>()
     private val figures = ConcurrentHashMap<String, Reply>()
@@ -87,7 +93,7 @@ class CockpitCardsTest {
     private var list: Reply = Reply.Answer(
         200,
         fields = mapOf(
-            "cards" to "[${card("Leave applications waiting", "Leave Application", "Open")}, ${card("Paid this month", "Payment Entry", "Submitted", "INR", "Sum")}]",
+            "cards" to "[${card("Leave applications waiting", "Leave Application", "Open", facts = """"submittable": true, "code_names": false, """)}, ${card("Paid this month", "Payment Entry", "Submitted", "INR", "Sum")}]",
             "skipped" to """[{"name": "Old report", "reason": "report_card"}]""",
         ),
     )
@@ -180,7 +186,7 @@ class CockpitCardsTest {
     /** R20 (core DocLists L1 to L3): a card's list in the app: its type with the card's own filters, paged; a row opens the whole document. */
     @Test
     fun aCardsListIsReadWithItsOwnFiltersPagedAndARowOpensTheWholeDocument() {
-        val card = NumberCard("Paid this month", "Paid this month", "INR", true, "Sum", Cockpit.GET_RESULT, emptyMap(), "Payment Entry", listOf(listOf("Payment Entry", "posting_date", "Timespan", "this month", false)))
+        val card = NumberCard("Paid this month", "Paid this month", "INR", true, "Sum", Cockpit.GET_RESULT, emptyMap(), "Payment Entry", listOf(listOf("Payment Entry", "posting_date", "Timespan", "this month", false)), opensApproval = true, codeNames = false)
         val documents = CopyOnWriteArrayList<Map<String, String?>>()
         val approvals = ServerApprovals(Transport { method, args, _ -> if (method == com.example.erp.core.ApprovalDocument.READ) documents += args; Reply.Answer(404) }, Transport { _, _, _ -> Reply.Answer(404) }, com.example.erp.core.Tracer())
         var back = 0
@@ -204,13 +210,71 @@ class CockpitCardsTest {
         assertEquals("Payment Entry", documents.single()["doctype"])
     }
 
+    /** One row in the list of [card], with a pretend approval service; answers the documents it was asked for. */
+    private fun showList(card: NumberCard, row: String): List<Map<String, String?>> {
+        rowsReply = Reply.Answer(200, fields = mapOf("value" to "[$row]"))
+        val documents = CopyOnWriteArrayList<Map<String, String?>>()
+        val approvals = ServerApprovals(Transport { method, args, _ -> if (method == com.example.erp.core.ApprovalDocument.READ) documents += args; Reply.Answer(404) }, Transport { _, _, _ -> Reply.Answer(404) }, com.example.erp.core.Tracer())
+        compose.setContent { ErpTheme(Palettes.LIGHT) { CardListScreen(server, card, approvals, { _, done -> done(true, null) }, onBack = {}) } }
+        return documents
+    }
+
+    /** The row says [heading], is no button, and a tap on it asks for no document. */
+    private fun plain(heading: String, documents: List<Map<String, String?>>) {
+        shown(heading)
+        assertEquals(0, compose.onAllNodes(hasText(heading, substring = true) and hasClickAction()).fetchSemanticsNodes().size)
+        compose.onNodeWithText(heading, substring = true).performClick()
+        compose.waitForIdle()
+        assertTrue(documents.isEmpty())
+        absent("Draft")
+        absent("Submitted")
+    }
+
+    /** An admin alert has no approval steps: its title as plain text, no arrow, no tap, no document asked for. */
+    @Test
+    fun aRowWithoutApprovalStepsIsPlainText() {
+        val card = NumberCard("Open admin alerts", "Open admin alerts", null, false, "Count", Cockpit.GET_RESULT, emptyMap(), "System Alert", emptyList<Any?>(), titleField = "title")
+        val documents = showList(card, """{"name": "a1b2c3", "docstatus": 0, "modified": "2026-12-26 10:42:00", "title": "Disk nearly full"}""")
+        plain("Disk nearly full", documents)
+        absent("a1b2c3")
+        // The heading says what the list is; the system's own word for it is not shown.
+        absent("System Alert")
+    }
+
+    /** An older server says nothing about the list: never "opens". */
+    @Test
+    fun anOlderServerWithoutTheFieldGivesPlainText() {
+        list = Reply.Answer(200, fields = mapOf("cards" to "[${card("Paid this month", "Payment Entry", "Submitted", "INR", "Sum")}]", "skipped" to "[]"))
+        val old = (server.cards() as com.example.erp.core.Part.Shown).value.cards.single()
+        val documents = showList(old, """{"name": "PAY-0001", "docstatus": 1, "modified": "2026-12-26 10:42:00"}""")
+        plain("Paid this month, 26-Dec-26, 10:42", documents)
+        absent("PAY-0001")
+    }
+
+    /** A document opened from a figure has no approval to go back to: only the arrow at the top, which returns to the list. */
+    @Test
+    fun aFigureListsDocumentHasNoBackToTheApproval() {
+        val card = NumberCard("Paid this month", "Paid this month", "INR", true, "Sum", Cockpit.GET_RESULT, emptyMap(), "Payment Entry", emptyList<Any?>(), opensApproval = true, codeNames = false)
+        val documents = showList(card, """{"name": "PAY-0001", "docstatus": 1, "modified": "2026-12-26 10:42:00"}""")
+        shown("PAY-0001")
+        compose.onNode(hasText("PAY-0001") and hasClickAction()).performClick()
+        shown("Reference: PAY-0001")
+        compose.waitUntil(WAIT_MS) { documents.isNotEmpty() }
+        absent("Back to the approval")
+        reach(compose.onNode(hasContentDescription("Back") and hasClickAction())).performClick()
+        shown("Paid this month")
+        absent("Reference: PAY-0001")
+    }
+
     /** A card's list that cannot be read is said, never "nothing in this list". */
     @Test
     fun aCardsListThatCannotBeReadIsNeverEmpty() {
         rowsReply = Reply.Answer(500)
         val card = NumberCard("Paid", "Paid", null, false, "Count", Cockpit.GET_RESULT, emptyMap(), "Payment Entry", emptyList<Any?>())
         compose.setContent { ErpTheme(Palettes.LIGHT) { CardListScreen(server, card, null, { _, done -> done(true, null) }, onBack = {}) } }
-        shown(Why.SERVER_FAILED.sentence)
+        shown("Didn't work.")
+        // P412: the short text stands alone.
+        absent(Why.SERVER_FAILED.sentence)
         absent("Nothing in this list now.")
     }
 

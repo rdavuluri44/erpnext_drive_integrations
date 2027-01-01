@@ -45,6 +45,7 @@ import com.example.erp.core.TaskResult
 import com.example.erp.core.Tasks
 import com.example.erp.core.Tracer
 import com.example.erp.core.Transport
+import com.example.erp.core.Why
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -379,7 +380,7 @@ fun ServerTasksScreen(
                 // tries slowed down; a refusal or a damaged answer keeps its own sentence and its "Try again".
                 if (retry) {
                     AutoRecover(true) { loaded = false; version++ }
-                    Notice(StatusKind.NONE, "$why ${Recovery.BY_ITSELF}")
+                    Notice(StatusKind.NONE, "$why ${byItselfNow(if (why == Tasks.NO_CONNECTION) Why.NO_CONNECTION else Why.SERVER_FAILED)}")
                     QuietRetry { loaded = false; version++ }
                 } else {
                     Notice(StatusKind.NONE, why)

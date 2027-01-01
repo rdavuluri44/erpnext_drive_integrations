@@ -62,12 +62,40 @@ def may_read(card, user):
     return bool(frappe.has_permission(card['document_type'], 'read', user=user))
 
 
+def _title_field(meta, user):
+    """The document type's own title field, or empty: none set, no real column, or one this person may not read
+    (Frappe's perm levels)."""
+    name = meta.get_title_field()
+    field = meta.get_field(name) if name and name != 'name' else None
+    if not field or field.get('is_virtual'):
+        return ''
+    return name if int(field.get('permlevel') or 0) in meta.get_permlevel_access('read', user=user) else ''
+
+
+def _code_names(meta):
+    """Whether the type's records are named by a random code, which says nothing to a person: Frappe's `hash` and
+    `UUID`, a type without any rule (Frappe then takes a hash), and our crash report, named by the phone's own UUID."""
+    rule = str(meta.get('autoname') or '').strip().lower()
+    return rule in ('hash', 'uuid', 'field:report_id') or (not rule and meta.get('naming_rule') != 'By script')
+
+
+def list_facts(doctype, user, decided):
+    """What a figure's list is, so the phone never offers a way that ends nowhere: `opens` ("approval" when a record
+    is opened as an approval, by the approval page's own rule: `decided` is `approvals.decided_doctypes()`; else
+    empty), `submittable`, `title_field` and `code_names`."""
+    meta = frappe.get_meta(doctype)
+    return {'opens': 'approval' if doctype in decided else '', 'submittable': bool(int(meta.get('is_submittable') or 0)),
+            'title_field': _title_field(meta, user), 'code_names': _code_names(meta)}
+
+
 def cards(user):
     """The person's cards: {cards: [...], skipped: [{name, reason}]}. A card the person may not read is left out
     silently (it is not theirs) before the twelve are counted; a card the phone cannot read is listed under
-    `skipped`, so the admin can see why."""
+    `skipped`, so the admin can see why. Each card also says what its list is (`list_facts`)."""
+    from erpnext_drive_integrations.notifications import approvals  # here: its service loads this package again
     names = rules.cards_for(frappe.get_roles(user), rows())
     methods = allowed_methods()
+    decided = approvals.decided_doctypes() if names else []  # once for all cards
     out, skipped = [], []
     for name in names:
         if len(out) >= rules.MAX_CARDS:
@@ -85,7 +113,7 @@ def cards(user):
         if reason:
             skipped.append({'name': name, 'reason': reason})
         else:
-            out.append(described)
+            out.append(dict(described, **list_facts(card['document_type'], user, decided)))
     return {'cards': out, 'skipped': skipped}
 
 

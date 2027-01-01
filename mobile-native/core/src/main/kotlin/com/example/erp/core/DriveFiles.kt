@@ -22,10 +22,13 @@ import java.util.Locale
  * | DF2  | `places` has no project                                       | "No project files for you."                                    |
  * | DF3  | `not_available` (the switch is off)                           | "Files are not switched on yet. Ask your admin."               |
  * | DF4  | no signal                                                     | "Files need a connection." + Try again; nothing kept           |
+ * |      |                                                               | once the app's own tries slowed down (`waits`: read again by   |
+ * |      |                                                               | itself once the connection is back, and the page says so)      |
  * | DF5  | `too_large` (no parts), `too_large_for_parts`, `file_too_large`| TOO_BIG ("larger than the app may download. Ask your admin")  |
  * | DF6  | the bytes' SHA-256 or length differ from the server's         | the file deleted; "The file arrived damaged. Try again."       |
  * | DF7  | `no_access`, `path_invalid`, `file_not_found`                 | its sentence; back to the folder                               |
  * | DF8  | `drive_unavailable`, `rate_limited`                           | "Drive is not answering. Try again in a few minutes."          |
+ * | DF8b | a 429 without a code (the phone's own hold too), at a reading | "Didn't work. Trying..."; "Didn't work." once the tries slowed  |
  * | DF9  | a picture or a PDF                                            | shown inside the app; the file gone after closing              |
  * | DF10 | another kind, ordinary                                        | the chooser, read-only grant; revoked and deleted on return    |
  * | DF11 | another kind, `sensitive`                                     | PRIVATE_NOT_SHOWN; no chooser (office preview: later, R28)     |
@@ -111,10 +114,13 @@ enum class LinkState(val wire: String, val word: String) {
 /** How one file opens (DF9 to DF11). */
 enum class DriveView { PICTURE, PDF, TEXT, OTHER_APP, NOT_SHOWN }
 
-/** A reading or a write's answer: the value, or the sentence and whether Try again can help. */
+/**
+ * A reading or a write's answer: the value, or the sentence and whether Try again can help. `waits`: why a reading is read
+ * again by itself, no connection (DF4) or asked to wait (DF8b); never for a refusal or a refused certificate (DF21).
+ */
 sealed interface DriveGot<out T> {
     data class Yes<T>(val value: T) : DriveGot<T>
-    data class No(val sentence: String, val again: Boolean = true, val code: String? = null) : DriveGot<Nothing>
+    data class No(val sentence: String, val again: Boolean = true, val code: String? = null, val waits: Why? = null) : DriveGot<Nothing>
 }
 
 object DriveFiles {
@@ -208,13 +214,13 @@ object DriveFiles {
         return DriveGot.No(words, again, code)
     }
 
-    /** DF4, DF20: any reading, parsed by [parse] (null: damaged). */
+    /** DF4, DF8b, DF20: any reading, parsed by [parse] (null: damaged). */
     fun <T> read(reply: Reply, parse: (Map<String, String?>) -> T?): DriveGot<T> = when (reply) {
-        is Reply.NoConnection -> DriveGot.No(OFFLINE)
+        is Reply.NoConnection -> DriveGot.No(OFFLINE, waits = Why.NO_CONNECTION)
         // DF21: a certificate refused, or the phone's date wrong: never "no signal".
         is Reply.Unsafe -> DriveGot.No(reply.sentence)
         is Reply.Answer -> if (reply.status in 200..299) parse(reply.fields)?.let { DriveGot.Yes(it) } ?: DriveGot.No(UNREADABLE)
-        else refused(reply.status, reply.fields["code"], reply.message)
+        else Recovery.waits(reply)?.let { DriveGot.No(it.sentence, waits = it) } ?: refused(reply.status, reply.fields["code"], reply.message)
     }
 
     /** DF17: `chat_file`'s ordinary answer `{ok: false, code, message}`; null when it is not one (the file came). */

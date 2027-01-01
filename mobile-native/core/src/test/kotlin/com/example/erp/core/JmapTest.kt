@@ -487,6 +487,48 @@ class JmapTest {
         assertNull(Jmap.firstFolder(kept.copy(folders = emptyList())))
     }
 
+    /** One folder of every group, in their fixed order; "Alpha" and "Snoozed" stand where the person's own do. */
+    private val fixedOrder = listOf("inbox", "drafts", "sent", "archive", null, "snoozed", "junk", "trash")
+
+    /** The same folders by name, all with the server's number 0: the order the older app showed and kept. */
+    private val byName = listOf(
+        folderOf("own", "Alpha", null, 0, 0), folderOf("a", "Archive", "archive", 0, 0), folderOf("t", "Deleted Items", "trash", 0, 0),
+        folderOf("d", "Drafts", "drafts", 0, 0), folderOf("i", "Inbox", "inbox", 0, 0), folderOf("j", "Junk", "junk", 0, 0),
+        folderOf("s", "Sent", "sent", 0, 0), folderOf("z", "Snoozed", "snoozed", 0, 0),
+    )
+
+    private fun foldersRead(folders: List<Map<String, Any?>>): MailWindow {
+        val answer = ok(
+            listOf("Mailbox/get", mapOf("list" to folders), "f"), listOf("Email/query", mapOf("ids" to emptyList<String>()), "q"),
+            listOf("Email/get", mapOf("state" to "e1", "list" to emptyList<Any>()), "m"),
+        )
+        return (Jmap.window(answer, session, "a") as MailResult.Got).value
+    }
+
+    @Test
+    fun j37FoldersStandInAFixedOrderAlsoWithEqualNumbers() {
+        val window = foldersRead(byName)
+        assertEquals(fixedOrder, window.folders.map { it.role })
+        assertEquals("i", Jmap.firstFolder(window)?.id)
+        // The kind goes before the server's number; inside one group the number, then the name.
+        val numbered = foldersRead(
+            listOf(
+                folderOf("t", "Deleted Items", "trash", 1, 0), folderOf("c", "charlie", null, 5, 0), folderOf("b", "Bravo", null, 5, 0),
+                folderOf("y", "Yard", null, 2, 0), folderOf("i", "Inbox", "inbox", 9, 0),
+            ),
+        )
+        assertEquals(listOf("i", "y", "b", "c", "t"), numbered.folders.map { it.id })
+        // The name shown decides nothing: a folder of the person's own called "Inbox" is no received mail.
+        assertEquals(listOf("i", "own"), foldersRead(listOf(folderOf("own", "Inbox", null, 0, 0), folderOf("i", "Post", "inbox", 3, 0))).folders.map { it.id })
+    }
+
+    @Test
+    fun j37AKeptCopyInTheOldOrderIsShownInTheNewOne() {
+        val old = Jmap.kept(Jmap.keep(kept) + ("folders" to byName))
+        assertEquals(fixedOrder, old?.folders?.map { it.role })
+        assertEquals("the mails stay", kept.mails, old?.mails)
+    }
+
     @Test
     fun j32OnlyTheFoldersOwnMailsNewestFirst() {
         val window = (Jmap.window(firstAnswer(mailOf("m1", "2026-12-08T09:00:00Z"), mailOf("m2", "2026-12-08T10:00:00Z", box = "s"), mailOf("m3", "2026-12-08T11:00:00Z")), session, "a") as MailResult.Got).value

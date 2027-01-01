@@ -121,6 +121,10 @@ class CockpitFrameTest {
 
     private val shift = """[{"name": "DAY", "label": "Day", "start": "07:00", "end": "19:00", "attendance_date": "$today"}]"""
 
+    /** Set: the start answer's `sites` of a person with no check-in site (a project manager). */
+    @Volatile
+    private var managerSites: String? = null
+
     /** b42 (Opus B1): the start answer reads, `my_attendance` does not. */
     @Volatile
     private var attendanceFails = false
@@ -133,8 +137,8 @@ class CockpitFrameTest {
         when (name) {
             "bootstrap" -> Reply.Answer(200, fields = mapOf(
                 "user" to ME, "employee" to "ME",
-                "check_in_sites" to """[{"name": "S1", "label": "Pretend Site", "shifts": $shift, "shift_now": "DAY"}]""",
-                "sites" to """[{"name": "S1", "label": "Pretend Site", "supervisor": true, "shifts": $shift, "shift_now": "DAY", "assets": []}]""",
+                "check_in_sites" to if (managerSites != null) "[]" else """[{"name": "S1", "label": "Pretend Site", "shifts": $shift, "shift_now": "DAY"}]""",
+                "sites" to (managerSites ?: """[{"name": "S1", "label": "Pretend Site", "supervisor": true, "shifts": $shift, "shift_now": "DAY", "assets": []}]"""),
             ))
             "my_attendance" -> if (attendanceFails) Reply.NoConnection("test") else Reply.Answer(200, fields = mapOf("value" to "[]"))
             "my_records" -> Reply.Answer(200, fields = mapOf("value" to (1..rejected).joinToString(",", "[", "]") {
@@ -194,7 +198,7 @@ class CockpitFrameTest {
                 AppFrame(
                     FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, settings = settings,
                         attendance = attendance, inbox = if (other) otherInbox else inbox, tasks = if (other) otherTasks to "other@example.com" else tasks to ME, screens = screens,
-                        person = if (other) null else "Vasu Dev", signInScope = signInScope),
+                        person = if (other) null else "Vasu Dev", signinUser = "user.a@example.com", signInScope = signInScope),
                     { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {}, inboxChanged = changed, today = { phoneDay },
                 )
             }
@@ -461,6 +465,7 @@ class CockpitFrameTest {
         // The route's own screen: its steps and its Scan button (the steps also name the button).
         reach(compose.onNode(hasText(com.example.erp.app.hybrid.ComputerWords.SCAN) and hasClickAction())).assertIsDisplayed()
         reach(compose.onNodeWithText(com.example.erp.app.hybrid.ComputerWords.STEPS)).assertIsDisplayed()
+        reach(compose.onNodeWithText("user.a@example.com")).assertIsDisplayed() // P383: from the frame's state to the card
         place(Place.COCKPIT).assertIsSelected()
         absent(COMPUTER_LATER)
         absent(com.example.erp.app.hybrid.ComputerWords.TABLET)
@@ -477,7 +482,7 @@ class CockpitFrameTest {
         val tablet = com.example.erp.app.hybrid.ComputerWords.TABLET
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
-                TodayScreen("Site A", TodayFacts(), LocalDateTime.now(), onOpen = {}, onRefresh = {}, onComputer = if (offered) ({ opened++ }) else null, computerNote = tablet)
+                TodayScreen("Site A", TodayFacts(online = true), LocalDateTime.now(), onOpen = {}, onRefresh = {}, onComputer = if (offered) ({ opened++ }) else null, computerNote = tablet)
             }
         }
         compose.onNodeWithContentDescription("Computer sign-in").performClick()
@@ -498,7 +503,7 @@ class CockpitFrameTest {
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, scale)) {
-                    TodayScreen("A long site name, Another site", TodayFacts(), LocalDateTime.of(2026, 12, 25, 9, 0), onOpen = {}, onRefresh = {}, person = "Vasu Dev", onAccount = {})
+                    TodayScreen("A long site name, Another site", TodayFacts(online = true), LocalDateTime.of(2026, 12, 25, 9, 0), onOpen = {}, onRefresh = {}, person = "Vasu Dev", onAccount = {})
                 }
             }
         }
@@ -581,7 +586,7 @@ class CockpitFrameTest {
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, scale)) {
-                    TodayScreen(who, TodayFacts(), LocalDateTime.of(2026, 12, 25, 9, 0), onOpen = {}, onRefresh = {}, person = "Vasu Dev", onAccount = {})
+                    TodayScreen(who, TodayFacts(online = true), LocalDateTime.of(2026, 12, 25, 9, 0), onOpen = {}, onRefresh = {}, person = "Vasu Dev", onAccount = {})
                 }
             }
         }
@@ -622,7 +627,7 @@ class CockpitFrameTest {
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, scale)) {
-                    TodayScreen(who, TodayFacts(), LocalDateTime.of(2026, 12, 25, 9, 0), onOpen = {}, onRefresh = {}, person = "Vasu Dev", onAccount = {})
+                    TodayScreen(who, TodayFacts(online = true), LocalDateTime.of(2026, 12, 25, 9, 0), onOpen = {}, onRefresh = {}, person = "Vasu Dev", onAccount = {})
                 }
             }
         }
@@ -659,7 +664,7 @@ class CockpitFrameTest {
         compose.setContent {
             ErpTheme(Palettes.LIGHT) {
                 androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(androidx.compose.ui.platform.LocalDensity.current.density, 2f)) {
-                    TodayScreen("A long site name, Another site", TodayFacts(), LocalDateTime.now(), onOpen = {}, onRefresh = {}, person = name, onAccount = {})
+                    TodayScreen("A long site name, Another site", TodayFacts(online = true), LocalDateTime.now(), onOpen = {}, onRefresh = {}, person = name, onAccount = {})
                 }
             }
         }
@@ -982,6 +987,17 @@ class CockpitFrameTest {
                 ServerCockpitScreen(attendance, onOpen = onOpen, open = Lead.entries.toSet(), inbox = inbox, tasks = tasks?.let { it to AppSettings.DEFAULTS.tasksCount }, onReload = onReload)
             }
         }
+    }
+
+    /** A project manager has no check-in site and marks nobody: the heading names the sites he approves, and no other. */
+    @Test
+    fun aProjectManagerSeesTheSitesHeApproves() {
+        fun site(name: String, approver: Boolean) = """{"name": "$name", "label": "Pretend $name", "supervisor": false, "approver": $approver, "verifier": false, "shifts": [], "assets": []}"""
+        managerSites = listOf(site("North", true), site("South", true), site("West", false)).joinToString(",", "[", "]")
+        cockpit()
+        waitFor("Pretend North, Pretend South")
+        absent("No site yet")
+        absent("Pretend West")
     }
 
     /** S7: the tasks card through the server's Cockpit with the book read: counts by kind, one tap to Tasks. */

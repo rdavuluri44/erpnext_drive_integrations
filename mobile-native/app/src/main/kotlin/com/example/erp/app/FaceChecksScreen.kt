@@ -186,7 +186,8 @@ fun FaceChecksScreen(
     var switchedOff by remember(approveOnPhone) { mutableStateOf(false) }
     val currentSwitchedOff by rememberUpdatedState(onSwitchedOff)
     val currentSign by rememberUpdatedState(sign)
-    LaunchedEffect(version) { read = withContext(Dispatchers.IO) { server.read() } }
+    // Ends after OfflineReads.LIMIT_MS with the no-connection words. `within`, never `read`: nothing of it is kept on the phone.
+    LaunchedEffect(version) { read = OfflineReads.within({ Part.Missing(Why.NO_CONNECTION) }) { server.read() } }
     val again: () -> Unit = { read = null; version++ }
     // Whenever a decision ends, the list is read again; an open page keeps what it showed (its own copy) and its answer.
     var wasSending by remember { mutableStateOf(FaceCheckIds.sending) }
@@ -219,7 +220,9 @@ fun FaceChecksScreen(
             said?.let { Notice(StatusKind.BAD, it) }
             when (val now = read) {
                 null -> Status(StatusKind.WAIT, "Reading what waits for you.")
-                is Part.Missing -> ActionMessage(if (now.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, now.why.sentence, "Try again", onAct = again)
+                // The list alone reads again by itself (an open page keeps its own copy and what was typed), never while a decision is on its way.
+                // [said], or on a tablet the open one's answer, may stand beside the list.
+                is Part.Missing -> MissingRead(now.why, again = { if (!FaceCheckIds.sending) again() }, sent = said != null || open != null, tap = again)
                 is Part.Shown -> FaceLists(now.value, key, onOpen = { if (!FaceCheckIds.sending) { said = null; open = it } }, again)
             }
         }

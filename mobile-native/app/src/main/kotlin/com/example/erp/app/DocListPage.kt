@@ -87,7 +87,8 @@ internal fun PagedRows(paged: Paged, icon: Int, empty: String, onOpen: ((ListRow
 
 /**
  * R20: the list behind a Cockpit card, in the app: the card's document type with the card's own filters, newest change
- * first; a row opens the whole document ([DocumentPage], read live as the person). [documents] null: rows only.
+ * first; where its type has approval steps (core Cockpit K9) a row opens the whole document ([DocumentPage], read live as
+ * the person), else the rows are plain text. [documents] null: rows only.
  */
 @Composable
 internal fun CardListScreen(
@@ -98,10 +99,10 @@ internal fun CardListScreen(
     val paged = rememberPaged(card) { start -> list?.let { server.list(it, start) } ?: Part.Missing(Why.NOT_THERE) }
     var opened by remember(card) { mutableStateOf<ListRow?>(null) }
     val row = opened
-    if (row != null && documents != null && list != null) return DocumentPage(documents, list.doctype, row.name, row.title, sign, onBack = { opened = null })
+    val opens = documents?.takeIf { card.opensApproval }
+    if (row != null && opens != null && list != null) return DocumentPage(opens, list.doctype, row.name, row.title, sign, onBack = { opened = null }, backLabel = null)
     AdminPage(onBack, Inbox.short(card.label)) {
-        list?.let { Text(Inbox.short(it.doctype), style = MaterialTheme.typography.bodyLarge, color = Look.Muted) }
-        PagedRows(paged, R.drawable.ic_doc, "Nothing in this list now.", onOpen = documents?.let { { opened = it } })
+        PagedRows(paged, R.drawable.ic_doc, "Nothing in this list now.", onOpen = opens?.let { { opened = it } })
     }
 }
 

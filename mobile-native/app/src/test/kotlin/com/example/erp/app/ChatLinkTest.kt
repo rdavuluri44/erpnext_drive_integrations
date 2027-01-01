@@ -3,6 +3,7 @@ package com.example.erp.app
 import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -675,6 +676,47 @@ class ChatLinkTest {
         ask(Place.MORE, Tool.MAIL)
         assertTrue(shows(NOT_FOR_YOU))
         assertFalse(shows(SIGN_IN_TO_MAIL))
+    }
+
+    /** A test build's frame on More, with the real parts handed in and the stand-ins' numbers for the rest. */
+    private fun testBuildOnMore(chat: ChatHere? = null, mail: MailHere? = null) {
+        compose.setContent {
+            ErpTheme(com.example.erp.core.Palettes.LIGHT) {
+                AppFrame(
+                    FrameState(com.example.erp.core.Palettes.LIGHT, testBuild = true, emptyList(), PhoneCheck(emptyList(), usable = true), "Test Phone", "0.1.0", true, true, false, lux = 24f, settings = STAND_IN_SETTINGS.settings, chat = chat, mail = mail),
+                    { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {},
+                )
+            }
+        }
+        compose.onNode(androidx.compose.ui.test.hasText(Place.MORE.label) and androidx.compose.ui.test.isSelectable()).performClick()
+        compose.waitForIdle()
+    }
+
+    /** Whether the bar has a number at [place], as it is spoken ("Chat: 2"). */
+    private fun numbered(place: Place) = compose.onAllNodesWithContentDescription("${place.label}: ", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** Whether More's Mail row says how many are unread. */
+    private fun mailRowCounts() = compose.onAllNodesWithText("unread. ${Tool.MAIL.text}", substring = true).fetchSemanticsNodes().isNotEmpty()
+
+    /** The real Chat has no number yet, so none is shown; Mail, still the stand-in, keeps its made-up one. */
+    @Test
+    fun theRealChatShowsNoMadeUpNumberOnTheBar() {
+        val chat = link()
+        testBuildOnMore(chat = ChatHere(chat, 0, start = { start(chat) }, walk = noWalk))
+        assertFalse(numbered(Place.CHAT))
+        assertTrue(numbered(Place.MORE))
+        assertTrue(mailRowCounts())
+    }
+
+    /** The real Mail has no number yet: none on More and no "unread" in its row; Chat, still the stand-in, keeps its own. */
+    @Test
+    fun theRealMailShowsNoMadeUpNumberOnMore() {
+        val box = MailLink(app, com.example.erp.core.MailSignInConfig("https://$signInHost", "office-mail", appHost, "/mail-signed-in", "https://$appHost/jmap"), http = null, running = { 1_000L }, user = { null })
+        testBuildOnMore(mail = MailHere(box, 0, gate = { box.gate(listOf("mail"), hasMailbox = true, open = Session.isOpen, offlineDue = false) }, mailboxes = emptyList(), open = { true }, walk = noWalk))
+        assertFalse(numbered(Place.MORE))
+        assertFalse(mailRowCounts())
+        assertTrue("the row itself is there", shows(Tool.MAIL.text))
+        assertTrue(numbered(Place.CHAT))
     }
 
     /** The stand-in has read no rooms yet. */

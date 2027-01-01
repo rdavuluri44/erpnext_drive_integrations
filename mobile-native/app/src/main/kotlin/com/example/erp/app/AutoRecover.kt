@@ -19,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import com.example.erp.core.Attendance
 import com.example.erp.core.Fence
 import com.example.erp.core.LostNext
@@ -28,6 +29,7 @@ import com.example.erp.core.Recovery
 import com.example.erp.core.RequestStatus
 import com.example.erp.core.Spread
 import com.example.erp.core.Why
+import com.example.erp.core.SlowDown
 import java.util.concurrent.CopyOnWriteArraySet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -233,18 +235,38 @@ internal fun QuietRetry(onClick: () -> Unit) {
     if (Recover.slow) SmallAction("Try again", onClick)
 }
 
+/** [Recovery.byItself] now: without a network no pass goes (R7), so nothing is tried, whatever [why] was; a page that keeps no [Why] leaves it out. */
+internal fun byItselfNow(why: Why = Why.SERVER_FAILED): String = Recovery.byItself(if (Recover.online == false) Why.NO_CONNECTION else why, Recover.slow)
+
 /**
  * A part that could not be read, in place of a "Try again" card: read again by itself where that can help (R11), with
  * the quiet "Try again" once the automatic tries slowed down; otherwise (a refusal the person or the admin must act
- * on) the card with its "Try again" as before.
+ * on) the card with its "Try again" as before. [sent]: the answer to something sent stands beside it ([Recovery.AFTER_SEND]).
  */
 @Composable
-internal fun MissingRead(why: Why, again: () -> Unit, text: String = why.sentence, auto: Boolean = Recovery.auto(why), tap: () -> Unit = again) {
+internal fun MissingRead(why: Why, again: () -> Unit, text: String = why.sentence, auto: Boolean = Recovery.auto(why), sent: Boolean = false, tap: () -> Unit = again) {
     if (!auto) return ActionMessage(StatusKind.BAD, text, "Try again", tap)
     AutoRecover(true, again)
+    WaitingRead(why, text, sent, tap)
+}
+
+/** What [MissingRead] shows of a reading that is read again by itself, for a page that joins the recovery on its own. */
+@Composable
+internal fun WaitingRead(why: Why, text: String, sent: Boolean = false, tap: () -> Unit) {
     Panel {
-        Status(if (why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, text, report = true)
-        Text(Recovery.byItself(why), style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+        val after = sent && why != Why.NO_CONNECTION
+        // Without a network nothing is read by itself: "shortly" would be untrue.
+        val line = if (after && Recover.online != false) Recovery.AFTER_SEND else byItselfNow(why)
+        val own = text == why.sentence
+        val busy = why == Why.SLOW_DOWN && own
+        // A 429's own sentence is that line already, and a server that failed says only the line (P412). Reported under the
+        // reason's sentence, which stays the same while the line changes: one fault is one report.
+        if (own && !after && (busy || why == Why.SERVER_FAILED)) Status(StatusKind.BAD, line, Modifier.reportError(StatusKind.BAD, text))
+        else {
+            if (busy) Status(StatusKind.BAD, SlowDown.SLOW_DOWN, report = true)
+            else Status(if (why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, text, report = true)
+            Text(line, style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
+        }
         QuietRetry(tap)
     }
 }

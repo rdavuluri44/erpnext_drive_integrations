@@ -24,12 +24,15 @@ import com.example.erp.core.Presence
 import com.example.erp.core.Reply
 import com.example.erp.core.Tracer
 import com.example.erp.core.Transport
+import com.example.erp.core.Why
 import com.example.erp.core.Zones
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +57,13 @@ class ZonesScreenTest {
     @get:Rule
     val compose = createComposeRule()
 
+    @Before
+    @After
+    fun recovery() {
+        Recover.reset()
+        Recover.clock = android.os.SystemClock::elapsedRealtime
+    }
+
     private class Sent(val method: String, val args: Map<String, String?>)
 
     private val sent = CopyOnWriteArrayList<Sent>()
@@ -65,6 +75,10 @@ class ZonesScreenTest {
 
     @Volatile
     private var mayDecide = "true"
+
+    /** Set: what the walk invitations answer instead. */
+    @Volatile
+    private var invitationsInstead: Reply? = null
 
     /** #225: whether this server takes one fingerprint for a new zone and its approval; null: it does not say. */
     @Volatile
@@ -88,8 +102,22 @@ class ZonesScreenTest {
          "proposed_by_role_word": "Admin", "proposed_on": "2026-12-09 09:00:00", "decided_by": "admin@example.com", "decided_by_name": "Asha", "decided_by_role_word": "Admin", "decided_on": "2026-12-09 09:00:00"}
     ]"""
 
+    /** P2 D3: the calls without a signal now, and every call read. */
+    @Volatile
+    private var dead: Set<String> = emptySet()
+    private val calls = CopyOnWriteArrayList<String>()
+
+    @Volatile
+    private var refused: String? = null
+
+    /** The zones' reading waits here (the test lets it go). */
+    @Volatile
+    private var hold: java.util.concurrent.CountDownLatch? = null
+
     private val reader = Transport { method, args, _ ->
-        when (method) {
+        calls += method
+        if (method == Zones.ZONES) hold?.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        if (method in dead) Reply.NoConnection("no signal") else if (method == refused) Reply.Answer(403, fields = mapOf("code" to "not_allowed")) else when (method) {
             ServerAttendance.BOOTSTRAP -> Reply.Answer(200, fields = mapOf("user" to "admin@example.com", "sites" to BOOT, "contract" to contract))
             Zones.ZONES -> Reply.Answer(
                 200,
@@ -98,7 +126,7 @@ class ZonesScreenTest {
                     "outside_zones" to "refuse", "zone_max_distance_km" to "30.0", "may_decide" to mayDecide, "margin_m" to "10", "max_zones" to "8", "approve_signed" to approveSigned,
                 ),
             )
-            Zones.INVITATIONS -> Reply.Answer(
+            Zones.INVITATIONS -> invitationsInstead ?: Reply.Answer(
                 200,
                 fields = mapOf(
                     "ok" to "true",
@@ -146,6 +174,7 @@ class ZonesScreenTest {
         reach(compose.onAllNodesWithText(text, substring = true)[0]).assertIsDisplayed()
     }
     private fun absent(text: String) = assertEquals(text, 0, compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().size)
+    private fun gone(text: String) = compose.waitUntil(WAIT_MS) { passNow(); compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isEmpty() }
     private fun type(label: String, text: String) {
         waitFor(label)
         val field = reach(compose.onNode(hasSetTextAction() and hasText(label, substring = true)))
@@ -307,6 +336,129 @@ class ZonesScreenTest {
         assertEquals(1, sent.size)
     }
 
+    private fun reads(method: String) = calls.count { it == method }
+
+    /** P2 D3: read again without a tap once the connection is back; the invitations alone without touching the zones. */
+    @Test
+    fun theZonesAreReadAgainWhenTheConnectionReturns() {
+        dead = setOf(Zones.ZONES, Zones.INVITATIONS)
+        show()
+        waitFor(Why.NO_CONNECTION.sentence)
+        absent("North camp")
+        dead = setOf(Zones.INVITATIONS)
+        passNow()
+        shown("North camp")
+        waitFor(Why.NO_CONNECTION.sentence)
+        val before = reads(Zones.ZONES)
+        dead = emptySet()
+        compose.waitUntil(WAIT_MS) { passNow(); compose.onAllNodesWithText("Ravi", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("the zones stood there: not read again", before, reads(Zones.ZONES))
+        val invites = reads(Zones.INVITATIONS)
+        passNow()
+        compose.waitForIdle()
+        assertEquals("nothing is missing: nothing is read", listOf(before, invites), listOf(reads(Zones.ZONES), reads(Zones.INVITATIONS)))
+        assertTrue(sent.isEmpty())
+    }
+
+    /** A list read before stays on the page, with its time and closed to every step, however often it is tried without a signal. */
+    @Test
+    fun aKeptListStaysDrawnWhileItIsReadAgain() {
+        show()
+        shown("Approve North camp")
+        answers += Reply.Answer(200, fields = mapOf("ok" to "true"))
+        tap("Cancel the invitation of Ravi")
+        dead = setOf(Zones.ZONES, Zones.INVITATIONS)
+        tap("Read the list again")
+        shown("As of")
+        repeat(3) {
+            val before = reads(Zones.ZONES)
+            val gate = java.util.concurrent.CountDownLatch(1)
+            hold = gate // this reading is on its way until the test lets it go
+            // More than one is offered: a pass is left out while the reading before it still ends.
+            compose.waitUntil(WAIT_MS) { if (reads(Zones.ZONES) == before) passNow(); reads(Zones.ZONES) > before }
+            compose.waitForIdle()
+            absent("Reading the zones.") // at once: [shown] waits, and would outlast the reading
+            shown("North camp")
+            absent("Approve North camp")
+            hold = null
+            gate.countDown()
+            shown("As of")
+        }
+        dead = emptySet()
+        compose.waitUntil(WAIT_MS) { passNow(); compose.onAllNodesWithText("Approve North camp", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        gone("As of") // the zones and the invitations are two readings
+    }
+
+    /** The invitations alone without a signal: the kept ones say from when they are, and none can be cancelled. */
+    @Test
+    fun keptInvitationsSayTheirTimeAndAreClosed() {
+        show()
+        shown("Approve North camp")
+        answers += Reply.Answer(200, fields = mapOf("ok" to "true"))
+        tap("Cancel the invitation of Ravi")
+        dead = setOf(Zones.INVITATIONS)
+        tap("Read the list again")
+        shown("Approve North camp")
+        shown("As of")
+        shown("Ravi")
+        absent("Cancel the invitation of Ravi")
+        dead = emptySet()
+        compose.waitUntil(WAIT_MS) { passNow(); compose.onAllNodesWithText("Cancel the invitation of Ravi", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        gone("As of") // the zones and the invitations are two readings
+    }
+
+    /** A kept list without a single invitation says from when it is too. */
+    @Test
+    fun aKeptEmptyInvitationsListSaysItsTime() {
+        invitationsInstead = Reply.Answer(200, fields = mapOf("ok" to "true", "invitations" to "[]"))
+        show()
+        shown("No open invitation.")
+        answers += Reply.Answer(200, fields = mapOf("ok" to "true"))
+        tap("Approve North camp")
+        type(Zones.REASON_LABEL, "Checked on the map")
+        tap("Approve with your fingerprint")
+        dead = setOf(Zones.INVITATIONS)
+        tap("Back to the zones")
+        shown("As of")
+        shown("No open invitation.")
+    }
+
+    @Test
+    fun theSitesAreReadAgainWhenTheConnectionReturns() {
+        dead = setOf(ServerAttendance.BOOTSTRAP)
+        show()
+        waitFor(Why.NO_CONNECTION.sentence)
+        dead = emptySet()
+        passNow()
+        shown("North camp")
+    }
+
+    @Test
+    fun refusedZonesAreNotReadByThemselves() {
+        refused = Zones.ZONES
+        show()
+        waitFor("Try again")
+        val before = reads(Zones.ZONES)
+        repeat(3) { passNow(); compose.waitForIdle() }
+        assertEquals(before, reads(Zones.ZONES))
+    }
+
+    /** P2 D3: a reading closes an open page, so none comes by itself while one is open: what was typed stays. */
+    @Test
+    fun aFormIsNotClosedByAReading() {
+        dead = setOf(Zones.INVITATIONS)
+        show()
+        waitFor(Why.NO_CONNECTION.sentence)
+        tap("Change the zone settings")
+        type(Zones.REASON_LABEL, "Workers wait at the gate")
+        val before = listOf(reads(Zones.ZONES), reads(Zones.INVITATIONS))
+        dead = emptySet()
+        repeat(3) { passNow(); compose.waitForIdle() }
+        assertEquals(before, listOf(reads(Zones.ZONES), reads(Zones.INVITATIONS)))
+        shown("Workers wait at the gate")
+        shown("Save with your fingerprint")
+    }
+
     @Test
     fun nothingSentWithoutSignalKeepsTheForm() {
         show()
@@ -396,6 +548,19 @@ class ZonesScreenTest {
         tap("Add a circle zone")
         shown(Zones.WAITS)
         absent("Why?")
+    }
+
+    /** The invitations are read again by themselves only without a connection, so another failure there has its button. */
+    @Test
+    fun invitationsThatDidNotLoadHaveTheirButton() {
+        invitationsInstead = Reply.Answer(429)
+        show()
+        shown("Didn't work.")
+        invitationsInstead = null
+        tap("Try again")
+        shown("Cancel the invitation of Ravi")
+        absent("Didn't work.")
+        assertEquals(0, sent.size)
     }
 
     @Test

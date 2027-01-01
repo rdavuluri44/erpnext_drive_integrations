@@ -656,8 +656,9 @@ class Request(unittest.TestCase):
         reset()
 
     def test_a_known_and_an_unknown_person_get_the_same_answer(self):
-        known = ask()
-        unknown = ask(email='nobody@example.com', mobile='9000000999')
+        with mock.patch.object(time, 'time', return_value=time.time()):  # one moment: else a second may pass between the two
+            known = ask()
+            unknown = ask(email='nobody@example.com', mobile='9000000999')
         self.assertEqual(set(known), set(unknown))
         self.assertEqual(known['state'], unknown['state'])
         self.assertEqual(len(known['signup_id']), len(unknown['signup_id']))

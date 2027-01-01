@@ -33,11 +33,16 @@ import java.math.BigDecimal
  * |     |                  | DocLists L1)                                       | its own place for: no list, the figure only          |
  * | K6  | in the app       | a Field Attendance Entry card leads to Inbox, where | any other document type: its in-app list (K5)        |
  * |     |                  | its entries are decided; a Presence Incident card  |                                                      |
- * |     |                  | to the Away-day incidents tool ([Approvals.lead])  |                                                      |
+ * |     |                  | to the Away-day incidents tool ([Approvals.lead]); |                                                      |
+ * |     |                  | a Field Face Capture card to Faces to check (for a |                                                      |
+ * |     |                  | figure only: Inbox and alerts never carry one)     |                                                      |
  * | K7  | its icon         | a Field Attendance Entry card with an "=" filter on | anything else: by where the card leads, never by the |
  * |     |                  | `state` for the engineer's state: the hourglass    | words of its label                                   |
  * | K8  | skipped (R22)    | for the admin: each skipped card by its name with  | a reason this app does not know, a damaged entry:    |
  * |     |                  | its `reason` in words ([why])                      | "a reason this app does not know"; never hidden      |
+ * | K9  | its list's facts | `opens` "approval": a row opens the whole document; | a fact missing (an older server) or of another kind: |
+ * |     |                  | `submittable`, `title_field`, `code_names`: what a | the strict side: plain rows, no stage, no title, the |
+ * |     |                  | row says (DocLists L3)                             | record's name taken for a code                       |
  */
 
 /** One Number Card the server lists for the person. [args] are sent as they came, each as JSON. */
@@ -56,6 +61,14 @@ data class NumberCard(
     val filters: Any?,
     /** A child-table card counts rows of [doctype] inside this parent type: no list of its own (K5). */
     val parent: String? = null,
+    /** K9: the records behind it have approval steps the app opens (the server's `opens`); else its rows are plain text. */
+    val opensApproval: Boolean = false,
+    /** K9: its documents can be submitted, so Draft, Submitted and Cancelled say something true. */
+    val submittable: Boolean = false,
+    /** K9: the field with the readable title, only one this person may read. */
+    val titleField: String? = null,
+    /** K9: a record's name is a random code, which says nothing to a person. */
+    val codeNames: Boolean = true,
 )
 
 /** K8: a card that is not shown, by its name, and the server's (or the phone's) reason code. */
@@ -108,6 +121,10 @@ object Cockpit {
                 doctype = map(args["doc"])?.text("document_type"),
                 filters = args["filters"],
                 parent = map(args["doc"])?.text("parent_document_type"),
+                opensApproval = card["opens"] == "approval",
+                submittable = card["submittable"] == true,
+                titleField = card.text("title_field"),
+                codeNames = card["code_names"] != false,
             )
             if (callable(type, call)) {
                 made
@@ -142,7 +159,7 @@ object Cockpit {
     fun listable(card: NumberCard): Boolean = card.doctype?.let(DOCTYPE::matches) == true && (card.filters is List<*> || card.filters is Map<*, *>) &&
         card.parent == null && inApp(card) == null
 
-    const val NO_LIST = "This figure has no list to open."
+    const val NO_LIST = "No list for this."
 
     /** K8: the phone's own reasons, beside the server's codes. */
     const val PHONE_REFUSED = "phone_refused"
@@ -165,8 +182,10 @@ object Cockpit {
     /** K8: one line per skipped card, for the admin. */
     fun skippedLine(card: SkippedCard): String = "${Inbox.short(card.name)}: ${why(card.reason)}."
 
+    private const val FACE_CAPTURE = "Field Face Capture"
+
     /** K6: the place in the app a card's entries are decided, by its document type; null when the app has none. */
-    fun inApp(card: NumberCard): Lead? = Approvals.lead(card.doctype)
+    fun inApp(card: NumberCard): Lead? = if (card.doctype == FACE_CAPTURE) Lead.FACE_CHECKS else Approvals.lead(card.doctype)
 
     /** K7: the card counts the entries waiting for the engineer's check, by the server's fields only (never its label). */
     fun withEngineer(card: NumberCard): Boolean = card.doctype == Approvals.ATTENDANCE && (card.filters as? List<*>).orEmpty().any { item ->

@@ -101,15 +101,19 @@ tap leads to a finished screen. This folder currently holds the foundation every
     5 s, 15 s, 60 s and then every 5 minutes while something on screen still fails; at most one every 2 s, nothing
     while locked. A pass reads again what could not be read for the connection (Cockpit and its figures, the bar's
     numbers, Inbox, Tasks, HR, attendance and team, away-day incidents, number checks, other sign-ins, sign-up
-    checks, faces of the team), asks `request_status` for a check-in or mark whose answer was lost (settled once it
+    checks, faces of the team, the admin's Phones, Receivers, People, Settings and Site setup, Site zones (only without a connection), and Files), asks `request_status` for a check-in or mark whose answer was lost (settled once it
     arrived, never sent twice), and looks for the place again (a rough fix or outside the site: every 3 s for 20 s;
     location off: every 3 s; no fix: at the pass). The waits are shared by all screens: one pass serves every screen,
     and while any screen still fails, all wait the same steps. "Try again" shows only after the fast tries, or after a
     minute of failing (a network the phone never marks validated), as a quiet text button. Refusals keep their card and
     are never read again by themselves (core `Recovery` R11, R13) where the screen knows the reason: Cockpit's figures,
-    HR, number checks, away-day incidents, other sign-ins (by `Why`), Tasks' list and the faces' agreement and workers
+    HR, number checks, away-day incidents, other sign-ins (by `Why`), Tasks' list, an approval's whole document and the faces' agreement and workers
     (by the answer's code, R13). Cockpit's attendance, My attendance, My team, Inbox, approvals and sign-up checks do
     not yet carry the reason out of their reads: a refusal there is read again at the passes (a read only; cleanup row).
+    The admin's pages and Files are read again only without a connection or when asked to wait (a 429 without a code;
+    `Recovery.waits`), and say so under the reason; a failing server keeps "Try again" there. No such reading runs
+    beside a form that would be sent (a site, a setting's new value, a reason), an open step or a step on its way; the
+    words typed to search on People and Settings stay while the list is read.
     Nothing that decides, approves, pays or signs is automatic. One write is (OUT-2, MD 8 Dec): an own check-in or
     check-out whose answer was lost waits in the outbox for its minutes, and while it waits each pass runs the outbox,
     which asks `request_status` and sends the same request, unchanged, only when it never arrived (`ResendLost`).
@@ -412,9 +416,9 @@ tap leads to a finished screen. This folder currently holds the foundation every
   deleted with its record (b109). Only the signed-in person's items are shown or sent; the sign-out question lists them before
   they are erased, with what waits outside the outbox (P370, `otherUnsent`: a kept site walk, the signed
   fences drawn on the map (read from the safe when the question opens), a sealed leave draft, site
-  entry and exit times, the receiver's messages, how many chat messages (`ChatStore.unsentCount`; while chat is closed the number in `noBackupFilesDir/chat/unsent`, a count only; a chat sign-in that made a new, empty store notes 0 there), team marks and drawn fences refused for good; past the offline hours only how many); a key erase and another person erase them too, and so does `no_access`. An outbox that
+  entry and exit times, the receiver's messages, how many chat messages (`ChatStore.unsentCount`; while chat is closed the number in `noBackupFilesDir/chat/unsent`, while it is open the higher of the two, a count only; a chat sign-in that made a new, empty store notes 0 there), team marks and drawn fences refused for good; past the offline hours only how many); a key erase and another person erase them too, and so does `no_access`. An outbox that
   cannot be read (`Safe.read`: stored, but not opened by the open key; never a locked app) is never written over: a line over
-  the app and the sign-out question say so, and `no_access` or `account_disabled` erases it uncounted; both take the kept site walk, the sealed leave draft and the signed drawn fences too (`Account.forgetUnsent`; a fence the server had refused goes uncounted), counted with the site times and the unsent chat messages that go at the same moment; the same person let in again before they read the count reads it once in the app (`OutboxStore.tellErased`). The question is read off the main thread (`unsentParts`, at most 5 s); until then "Sign out" cannot be tapped. **Not yet:** team face marking without
+  the app and the sign-out question say so, and `no_access` or `account_disabled` erases it uncounted; both take the kept site walk, the sealed leave draft and the signed drawn fences too (`Account.forgetUnsent`; a fence the server had refused goes uncounted), counted with the site times and the unsent chat messages that go at the same moment; the same person let in again before they read the count reads it once in the app (`OutboxStore.tellErased`). The question is read off the main thread (`unsentParts`; `SignOutDialog` waits at most 5 s in all); until then "Sign out" cannot be tapped. **Not yet:** team face marking without
   signal (the next piece), sending while the app is closed, an offline check-out without the offline copies (b34),
   the correction (`self_correct`: a late save, but no screen calls it), and the ASK rows (leave, chat, mail, a
   manager's done on someone else's task) until the owner decides. Cleanup row 2.78. Only a phone shows the camera's step and the
@@ -962,7 +966,9 @@ tap leads to a finished screen. This folder currently holds the foundation every
 - **Other approvals of any kind** (R12): a workflow document without its own kind code (a Journal Entry, a Sales
   Order, a Task) opens on the same approval page as payments and purchases, through the same `approval` and
   `approval_decide` calls and the same signed decision; a document without a kind is money unless the server sends `money` false, so one without
-  its amount is "Amount hidden from you" and not decided (fail closed); such rows never promise a fingerprint in Cockpit's counts. Only a kind code this app does not know is not decided,
+  its amount is "Amount hidden from you" and not decided (fail closed); such rows never promise a fingerprint in Cockpit's counts.
+  Where the server sends `facts` (an expense claim: claimed, granted, and taxes, an advance or what is left to pay where there are any), the page shows
+  every entry by the server's label above the decision; one that cannot be read, or a claim without its granted amount, leaves only the reject. Only a kind code this app does not know is not decided,
   with words that never point to the web.
 - **Attendance exceptions** (`core` `Exceptions`, `app` `ExceptionsScreen.kt`; AD3, the owner's API.md "Attendance
   exceptions"): under More (group Work) for the admin, HR and a project manager (core `Access.exceptions`, R18), only
@@ -1210,7 +1216,8 @@ tap leads to a finished screen. This folder currently holds the foundation every
   without `number_receiver`, every wipe and sign-out empty the file. The page says only how many wait. A sealed list that cannot be read is never replaced by the
   next message: the page asks before it is removed, and new ones are sealed beside it until then; one message that cannot be read stays in the list the same way (P370). Not yet: check-ins and hand-overs while the app is
   closed or locked, and `receiver_wake` (cleanup 3.58). Without signal a list read before stays on screen "As of 10:42,
-  no connection". "Block this person now" (`person_block`, MD-3) on a phone's page: a reason of 5 to 1,000
+  no connection", closed to every step, and is read again by itself; so it is after "wait" or a failing server (a 5xx
+  without a code) came between, but a refusal, an unsafe connection or an answer that cannot be read ends it for good (`Recovery.keeps`). "Block this person now" (`person_block`, MD-3) on a phone's page: a reason of 5 to 1,000
   characters, the fingerprint, one request ID; each of its three steps is said in words, and "Partly done. See what
   failed below." when one failed. Its request ID, like every admin step's, is kept in memory only: an app that is closed
   before the answer comes sends a new one next time (the server's steps then mostly find nothing to do, and its log may
@@ -1592,7 +1599,10 @@ tap leads to a finished screen. This folder currently holds the foundation every
   key, with its own sentence), before the relay or the advert (H24); a fault while starting opens the one-at-a-time
   gate again; the handshake is tested against a computer without the QR code's private key (its frames are never
   accepted) and against a fixed-key vector from an independent Noise library (noiseprotocol 0.3.1;
-  made again with `tools/noise_vector.py`, not run by `checkAll`). Whether the test site's sign-in service
+  made again with `tools/noise_vector.py`, not run by `checkAll`). Under the title a card shows the exact name to type on
+  the computer (P383; the start answer's `signin_user`, never guessed), whole at every text size, or whom to ask when the server
+  has not told it. It is there only before scanning. "Copy" marks the name private for the clipboard; a long press does nothing;
+  Android 12 and older then shows "Copied.", newer ones say it themselves. The name is in no log line. Whether the test site's sign-in service
   accepts a computer signed in through the app's key is not known here.
   Risk notes: (L6) the Bluetooth nearness check proves that the computer heard this phone's advert, not that it is in
   the room: someone with a Bluetooth relay near the phone can forward the advert to a computer far away, and the
@@ -1892,8 +1902,8 @@ shown, every 20 s +-20 % (core `PollSpread`), and the tasks are no longer read a
 lane and wait only for their own call's "slow down"; the person's tap (lane 2: a screen opened, Try again there) waits
 in no lane either, one try (both take their turn among the 4 ordinary calls, P333; a signed decision has the 2 kept ones); background reads (lane 3: Cockpit's readings and the bar's numbers, marked by `OfflineReads.background`
 and decided in `KeptCopies.around`, where every screen read passes) go at most two at a time, are not sent during the
-busy hold (a kept copy with its "Shown as of" line, else "Please try again later."), and the same read within 5 s is not
-sent again unless the person tapped, a save went through or something arrived in between; one recovery pass runs at the hold's end (core `Recovery` R15: "It is read again by itself shortly."); big transfers (lane 4: the face files, through
+busy hold (a kept copy with its "Shown as of" line, else "Didn't work. Trying..."), and the same read within 5 s is not
+sent again unless the person tapped, a save went through or something arrived in between; one recovery pass runs at the hold's end (core `Recovery` R15: "Didn't work. Trying...", and "Didn't work." with "Try again" once the tries slowed down); big transfers (lane 4: the face files, through
 `Account.fetch`) go one at a time and wait while waiting attendance is being sent or the busy hold is on (at most 30 min).
 The busy hold is one shared "come back after" time from any 429 or 503 with Retry-After (b56 `SlowDown`, steady clock,
 so a change of the phone's clock does not move it); every sign-out, ending and key erase clears it.

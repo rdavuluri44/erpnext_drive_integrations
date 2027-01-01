@@ -97,7 +97,7 @@ internal class KeptCopies(
             batch.stage { keep(name, fields, at, made) }
         }
         // b58 L4: a background read held by the busy hold is shown from its copy as without a connection; without one, the
-        // held answer ("Please try again later.").
+        // held answer (a 429; the page says "Didn't work. Trying...").
         val offline = live is Reply.NoConnection || held
         val (shown, at) = OfflineCopies.answer(if (held) Reply.NoConnection("busy") else live, if (offline && signIn() == made) copy(name) else null, offline && hidden())
         at?.let(batch::served)

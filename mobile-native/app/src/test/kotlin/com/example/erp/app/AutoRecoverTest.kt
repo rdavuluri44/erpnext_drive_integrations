@@ -1,6 +1,9 @@
 package com.example.erp.app
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -47,6 +50,17 @@ internal fun passNow() {
     Recover.tick(open = true)
     // The pass was written from the test's thread: hand it to Compose at once, as the app's main thread does.
     androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+}
+
+/** Something on the screen fails for a minute: the app's own tries slowed down, so the quiet "Try again" shows (R12). Locked meanwhile: nothing is read by it. */
+internal fun slowNow() {
+    val from = Recover.clock()
+    for (after in listOf(0L, 30_000L, 60_000L)) {
+        Recover.clock = { from + after }
+        Recover.tick(open = false)
+    }
+    androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+    org.junit.Assert.assertTrue("nothing on the screen fails", Recover.slow)
 }
 
 /**
@@ -117,6 +131,62 @@ class AutoRecoverTest {
         tick()
         waitFor("No figures are set up for you.")
         assertEquals(2, reads())
+    }
+
+    /** Not the connection: "Trying..." only while the app's own tries run, then "Didn't work." beside "Try again". */
+    @Test
+    fun aFailingServerSaysTryingThenDidntWork() {
+        list = Reply.Answer(503)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { Column { CockpitFigures(cockpit) } } }
+        waitFor(Recovery.BY_ITSELF_SOON)
+        absent(Recovery.BY_ITSELF)
+        fun buttons() = compose.onAllNodes(hasText("Try again") and hasClickAction()).fetchSemanticsNodes().size
+        assertEquals(0, buttons())
+        compose.runOnIdle { slowNow() }
+        compose.waitUntil(WAIT_MS) { buttons() == 1 }
+        waitFor(Recovery.NOT_HELPED)
+        absent("Trying...")
+    }
+
+    /** R7: without a network no pass goes, so "Trying..." would be untrue, also after a server that failed. */
+    @Test
+    fun aFailingServerThenNoNetworkSaysCheckYourConnection() {
+        list = Reply.Answer(429)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { Column { CockpitFigures(cockpit) } } }
+        waitFor(Recovery.BY_ITSELF_SOON)
+        compose.runOnIdle { Recover.network(false) }
+        waitFor(Recovery.BY_ITSELF)
+        absent("Trying...")
+        assertEquals("Check your connection.", byItselfNow())
+        compose.runOnIdle { Recover.known(true) }
+        waitFor(Recovery.BY_ITSELF_SOON)
+        assertEquals("Didn't work. Trying...", byItselfNow())
+    }
+
+    /** P412: a server that failed says only the short text; beside something sent its own sentence stays. */
+    @Test
+    fun aServerThatFailedSaysOnlyTheShortText() {
+        var sent by mutableStateOf(false)
+        compose.setContent { ErpTheme(Palettes.LIGHT) { WaitingRead(Why.SERVER_FAILED, Why.SERVER_FAILED.sentence, sent = sent) {} } }
+        waitFor(Recovery.BY_ITSELF_SOON)
+        absent(Why.SERVER_FAILED.sentence)
+        compose.runOnIdle { sent = true }
+        waitFor(Why.SERVER_FAILED.sentence)
+        waitFor(Recovery.AFTER_SEND)
+        absent("Didn't work.")
+    }
+
+    /** Beside something sent, "shortly" is said only while the phone has a network. */
+    @Test
+    fun besideSomethingSentTheReadingSaysShortlyOnlyWithANetwork() {
+        compose.setContent { ErpTheme(Palettes.LIGHT) { WaitingRead(Why.SLOW_DOWN, Why.SLOW_DOWN.sentence, sent = true) {} } }
+        waitFor("Please try again later.")
+        waitFor(Recovery.AFTER_SEND)
+        compose.runOnIdle { Recover.network(false) }
+        waitFor(Recovery.BY_ITSELF)
+        waitFor("Please try again later.")
+        absent(Recovery.AFTER_SEND)
+        absent("Didn't work.")
     }
 
     @Test
@@ -217,7 +287,7 @@ class AutoRecoverTest {
 
     private fun lost() {
         val draft = AttendanceDraft().apply { id(request.key); noAnswer(request) }
-        compose.setContent { ErpTheme(Palettes.LIGHT) { AttendanceScreen(OwnFacts("EMP-ME", listOf(site), emptyList()), actions(), onLeave = {}, draft = draft) } }
+        compose.setContent { ErpTheme(Palettes.LIGHT) { AttendanceScreen(OwnFacts("EMP-ME", listOf(site), emptyList(), online = true), actions(), onLeave = {}, draft = draft) } }
         waitFor("No answer yet")
     }
 
@@ -308,7 +378,7 @@ class AutoRecoverTest {
             status = RequestStatus(true, RequestProgress.DONE, 90)
             // Answered "done" at once: the page goes straight to the arrival.
             val draft = AttendanceDraft().apply { id(request.key); noAnswer(request) }
-            compose.setContent { ErpTheme(Palettes.LIGHT) { AttendanceScreen(OwnFacts("EMP-ME", listOf(site), emptyList()), actions(), onLeave = {}, draft = draft) } }
+            compose.setContent { ErpTheme(Palettes.LIGHT) { AttendanceScreen(OwnFacts("EMP-ME", listOf(site), emptyList(), online = true), actions(), onLeave = {}, draft = draft) } }
             waitFor(Recovery.arrived("My days"))
             assertTrue("arrived: no longer in the outbox", store.waiting.none { it.id == request.id })
         } finally {
@@ -420,7 +490,7 @@ class AutoRecoverTest {
     }
 
     private fun home() {
-        compose.setContent { ErpTheme(Palettes.LIGHT) { AttendanceScreen(OwnFacts("EMP-ME", listOf(site), emptyList()), actions(), onLeave = {}) } }
+        compose.setContent { ErpTheme(Palettes.LIGHT) { AttendanceScreen(OwnFacts("EMP-ME", listOf(site), emptyList(), online = true), actions(), onLeave = {}) } }
     }
 
     @Test

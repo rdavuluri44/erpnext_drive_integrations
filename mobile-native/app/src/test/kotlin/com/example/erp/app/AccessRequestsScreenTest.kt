@@ -37,6 +37,7 @@ import com.example.erp.core.Access
 import com.example.erp.core.OtherApprovals
 import com.example.erp.core.Palette
 import com.example.erp.core.Palettes
+import com.example.erp.core.Recovery
 import com.example.erp.core.Reply
 import com.example.erp.core.SignupChecks
 import com.example.erp.core.Tracer
@@ -437,6 +438,93 @@ class AccessRequestsScreenTest {
         tap("Try again")
         shown("Worker A")
         assertEquals(2, pendingReads.get())
+    }
+
+    /** Fault 15: the list that could not be read is read again by itself, without a tap. */
+    @Test
+    fun theAccessListIsReadAgainWhenTheConnectionReturns() {
+        pendingFails = Reply.NoConnection("no signal")
+        show()
+        shown(Why.NO_CONNECTION.sentence)
+        shown(Recovery.BY_ITSELF)
+        assertEquals(1, pendingReads.get())
+        pendingFails = null
+        passNow()
+        shown("Worker A")
+        assertEquals(2, pendingReads.get())
+    }
+
+    /** A refusal is not asked for again and again; its "Try again" stays. */
+    @Test
+    fun aRefusedAccessListKeepsItsTryAgainAndIsNotReadByItself() {
+        pendingFails = Reply.Answer(403, "Not permitted")
+        show()
+        shown(Why.NOT_ALLOWED.sentence)
+        shown("Try again")
+        repeat(3) { passNow(); compose.waitForIdle() }
+        assertEquals(1, pendingReads.get())
+    }
+
+    /** On a tablet the list is read again by itself beside the open request: the half-typed reason stays, and is what is sent. */
+    @Test
+    @Config(qualifiers = "w1100dp-h800dp")
+    fun theAccessListReadAgainByItselfKeepsWhatWasTyped() {
+        show()
+        tap("Worker A")
+        pendingFails = Reply.NoConnection("no signal")
+        tap("Read it again")
+        shown(Why.NO_CONNECTION.sentence)
+        tap("Refuse")
+        compose.onNode(hasSetTextAction()).performTextInput("Not our employee")
+        pendingFails = null
+        passNow()
+        waitFor("Worker B")
+        shown("Refuse this request")
+        shown("Not our employee")
+        tap("Refuse with fingerprint")
+        compose.waitUntil(WAIT_MS) { sent.size == 1 }
+        assertEquals("Not our employee", sent.single().args["reason"])
+    }
+
+    /** On a tablet the list beside an answered decision is asked to wait: "Didn't work." would be taken for the decision. */
+    @Test
+    @Config(qualifiers = "w1100dp-h800dp")
+    fun anAccessListThatMustWaitNeverReadsAsAFailedDecision() {
+        show()
+        tap("Worker A")
+        pendingFails = Reply.Answer(429)
+        tap("Approve with fingerprint")
+        shown("Approved. The person's phone makes its key the next time the app is open.")
+        waitFor("Please try again later.")
+        absent("Didn't work.")
+    }
+
+    /** While a decision is on its way no reading starts by itself; once it ended, the list is read once. */
+    @Test
+    @Config(qualifiers = "w1100dp-h800dp")
+    fun theAccessListIsNotReadByItselfWhileADecisionIsOnItsWay() {
+        val held = CountDownLatch(1)
+        hold = held
+        try {
+            show()
+            tap("Worker A")
+            pendingFails = Reply.NoConnection("no signal")
+            tap("Read it again")
+            shown(Why.NO_CONNECTION.sentence)
+            tap("Approve with fingerprint")
+            compose.waitUntil(WAIT_MS) { sent.size == 1 }
+            shown("Sending. Wait for the answer.")
+            val before = pendingReads.get()
+            pendingFails = null
+            passNow()
+            compose.waitForIdle()
+            held.countDown()
+            shown("Approved. The person's phone makes its key the next time the app is open.")
+            waitFor("Worker B")
+            assertEquals("only the reading after the decision", before + 1, pendingReads.get())
+        } finally {
+            held.countDown()
+        }
     }
 
     @Test

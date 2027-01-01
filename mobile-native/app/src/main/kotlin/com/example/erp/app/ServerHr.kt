@@ -695,6 +695,8 @@ private fun factsOf(home: HrHome): HrFacts? {
         checkIns = null,
         holidays = (home.holidays as? Part.Shown)?.value,
         payslips = null,
+        // Always yes, on purpose: without signal the form stays usable, because the request is kept and sent later (Outbox C51).
+        online = true,
     )
 }
 
@@ -724,7 +726,7 @@ private fun HomeParts(
     // b42: parts lost to the connection are read again by itself; a refusal among them keeps the "Try again" card.
     if (missing.isNotEmpty() && missing.all { Recovery.auto(it.why) }) {
         AutoRecover(true, onAgain)
-        Notice(StatusKind.WARN, "Some parts could not be read. Each says why. ${Recovery.BY_ITSELF}")
+        Notice(StatusKind.WARN, "Some parts could not be read. Each says why. ${byItselfNow(if (missing.any { it.why == Why.NO_CONNECTION }) Why.NO_CONNECTION else Why.SERVER_FAILED)}")
         QuietRetry(onAgain)
     } else if (missing.isNotEmpty()) ActionMessage(StatusKind.WARN, "Some parts could not be read. Each says why.", "Try again", onAgain)
 
@@ -805,8 +807,9 @@ private fun MonthPart(entries: List<OwnEntry>, today: LocalDate, settings: AppSe
     val shownMonth = months[at.coerceIn(months.indices)]
     val byMonth = full && !shownMonth.isAfter(listed.last())
     var read by remember { mutableStateOf<Pair<YearMonth, Part<List<OwnEntry>>>?>(null) }
-    LaunchedEffect(shownMonth, byMonth) {
-        if (byMonth && read?.first != shownMonth) {
+    var round by remember { mutableIntStateOf(0) }
+    LaunchedEffect(shownMonth, byMonth, round) {
+        if (byMonth && (read?.first != shownMonth || read?.second is Part.Missing)) {
             read = null
             read = shownMonth to withContext(Dispatchers.IO) { readMonth?.invoke(shownMonth) ?: Part.Missing(Why.NOT_THERE) }
         }
@@ -816,7 +819,11 @@ private fun MonthPart(entries: List<OwnEntry>, today: LocalDate, settings: AppSe
     val month = if (!byMonth) HrRead.month(entries, shownMonth) else when (val got = read?.takeIf { it.first == shownMonth }?.second) {
         null -> return Status(StatusKind.WAIT, "Reading ${MyHr.month(shownMonth)}.")
         // A server without `month` (before P237): the newest 100 only, said as such.
-        is Part.Missing -> if (got.why == Why.NOT_THERE) HrRead.month(entries, shownMonth) else return Status(if (got.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, got.why.sentence, report = true)
+        is Part.Missing -> if (got.why == Why.NOT_THERE) HrRead.month(entries, shownMonth) else {
+            // Not read again by itself (it is no part of the page's own reading), so it has the button.
+            Status(if (got.why == Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, got.why.sentence, report = true)
+            return SmallAction("Try again", { round++ })
+        }
         is Part.Shown -> HrRead.month(got.value, shownMonth).copy(partial = false)
     }
     Panel {

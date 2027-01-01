@@ -1,13 +1,11 @@
 package com.example.erp.app
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -15,7 +13,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import android.graphics.BitmapFactory
@@ -32,6 +29,7 @@ import com.example.erp.core.FaceIdentify
 import com.example.erp.core.FacePerson
 import com.example.erp.core.FaceRegistration
 import com.example.erp.core.Unanswered
+import com.example.erp.core.Unread
 import com.example.erp.core.People
 import com.example.erp.core.WorkerFace
 import com.example.erp.core.Identified
@@ -87,11 +85,12 @@ class ServerAttendance(
      */
     fun read(method: String, args: Map<String, String?> = emptyMap()): Map<String, Any?>? = readCode(method, args).first
 
-    /** [read], the refusal's `code` when there is no answer to read, and whether a pass reads it again (b42, Recovery R13). */
-    private fun readCode(method: String, args: Map<String, String?> = emptyMap()): Triple<Map<String, Any?>?, String?, Boolean> {
+    /** [read], the refusal's `code` when there is no answer to read, and why there is none (null: there is one). */
+    private fun readCode(method: String, args: Map<String, String?> = emptyMap()): Triple<Map<String, Any?>?, String?, Unread?> {
         val reply = reader.call(method, args, UUID.randomUUID().toString())
-        if (reply !is Reply.Answer || reply.status !in 200..299) return Triple(null, (reply as? Reply.Answer)?.fields?.get("code"), com.example.erp.core.Recovery.retries(reply))
-        return Triple(reply.fields.mapValues { (name, value) -> if (name in LISTS) nested(value) else value }, null, false)
+        val why = com.example.erp.core.HrRead.why(reply)
+        if (reply !is Reply.Answer || why != null) return Triple(null, (reply as? Reply.Answer)?.fields?.get("code"), why?.let { Unread(it, com.example.erp.core.Recovery.retries(reply)) })
+        return Triple(reply.fields.mapValues { (name, value) -> if (name in LISTS) nested(value) else value }, null, null)
     }
 
     /** [order]: [withdrawFace], taken before the call that [code] answers. */
@@ -131,6 +130,9 @@ class ServerAttendance(
         )
     }
 
+    /** [team], and why the start answer could not be read (null: it was read). */
+    fun teamOrWhy(): Pair<TeamFacts, Unread?> = readCode(BOOTSTRAP).let { (boot, _, unread) -> team(boot) to unread }
+
     /** T33: the pages after [first] up to [wanted] in all; a page that cannot be read ends it, its button stays. */
     private fun pagesOf(site: String, shift: String, first: TeamSheet, wanted: Int): TeamSheet {
         var sheet = first
@@ -149,9 +151,9 @@ class ServerAttendance(
             .let { withdrawn((it as? Identified.Refused)?.code, order, it) }
     }
 
-    /** `face_agreement` (P155): its version and English text, or null; and whether a failure is read again by itself (b42). */
-    fun agreement(): Pair<Agreement?, Boolean> = readCode(FaceRegistration.AGREEMENT).let { (fields, _, retry) ->
-        FaceRegistration.agreement(fields?.let { f -> f + ("texts" to nested(f["texts"]?.toString())) }) to retry
+    /** `face_agreement` (P155): its version and English text, or null; and why it could not be read. */
+    fun agreement(): Pair<Agreement?, Unread?> = readCode(FaceRegistration.AGREEMENT).let { (fields, _, unread) ->
+        FaceRegistration.agreement(fields?.let { f -> f + ("texts" to nested(f["texts"]?.toString())) }) to unread
     }
 
     /** `face_sites` (P155): the sites the person may use for faces; null when not readable. */
@@ -161,11 +163,11 @@ class ServerAttendance(
     fun facePeople(sites: List<String>?, me: String?): People {
         val all = mutableListOf<FacePerson>()
         var order = withdrawFace()
-        val names = sites ?: readCode(FaceRegistration.SITES).let { (f, code, retry) -> f?.let { FaceRegistration.sites(it["sites"]) } ?: return withdrawn(code, order, People(null, off = code == "face_off", retry = retry)) }
+        val names = sites ?: readCode(FaceRegistration.SITES).let { (f, code, unread) -> f?.let { FaceRegistration.sites(it["sites"]) } ?: return withdrawn(code, order, People(null, off = code == "face_off", unread = unread)) }
         for (site in names) {
             order = withdrawFace()
-            val (fields, code, retry) = readCode(FaceRegistration.PEOPLE, mapOf("site" to site))
-            all += fields?.let { f -> FaceRegistration.people(f["workers"], me)?.let { it + FaceRegistration.removed(f["removed"], me) } } ?: return withdrawn(code, order, People(null, off = code == "face_off", retry = retry))
+            val (fields, code, unread) = readCode(FaceRegistration.PEOPLE, mapOf("site" to site))
+            all += fields?.let { f -> FaceRegistration.people(f["workers"], me)?.let { it + FaceRegistration.removed(f["removed"], me) } } ?: return withdrawn(code, order, People(null, off = code == "face_off", unread = unread))
         }
         return People(all.distinctBy { it.employee })
     }
@@ -348,9 +350,12 @@ internal fun rememberCheckInKey(server: ServerAttendance, keys: KeyQuestions?): 
     }
 }
 
-/** What a screen shows while the server is first asked. */
+/** What a screen shows while the server is first asked: its Back arrow is there from the start. */
 @Composable
-private fun Reading(what: String) = Column(Modifier.fillMaxSize().padding(Look.Gap)) { Status(StatusKind.WAIT, "Reading $what.") }
+private fun Reading(what: String, onBack: () -> Unit) = AttendancePage {
+    TopBar(onBack = onBack)
+    Status(StatusKind.WAIT, "Reading $what.")
+}
 
 /** My attendance, from the server. */
 @Composable
@@ -376,7 +381,7 @@ fun ServerAttendanceScreen(server: ServerAttendance, sign: (String, (Boolean, St
     val actions = serverActions(server, sign, senses, refresh = { version++ }, key = rememberCheckInKey(server, keys), toPhone = onPhone)
     Box {
         when (val shown = facts) {
-            null -> Reading("your attendance")
+            null -> Reading("your attendance", onLeave)
             else -> KeptCopy(asOf, { version++ }, fill = true, late = late) { AttendanceScreen(shown, actions, onLeave, ServerOwnDraft, settings) }
         }
         senses.Camera()
@@ -421,7 +426,7 @@ fun ServerTeamScreen(server: ServerAttendance, sign: (String, (Boolean, String?)
     val registrar = rememberRegistrar(server, sites, facts?.employee) { answer ->
         serverFaces = answer.list?.filter { it.event != FaceRegistration.REMOVED }?.associate { it.employee to it.face }
         serverPeople = answer.list.orEmpty()
-        peopleRefused = answer.list == null && !answer.retry
+        peopleRefused = answer.list == null && answer.unread?.retry != true
     }
     val reregister = { employee: String, reason: String, done: (String) -> Unit ->
         scope.launch { done(withContext(Dispatchers.IO) { server.askReregistration(employee, reason) }) }
@@ -452,7 +457,7 @@ fun ServerTeamScreen(server: ServerAttendance, sign: (String, (Boolean, String?)
     }
     Box {
         when (val shown = facts) {
-            null -> Reading("your team")
+            null -> Reading("your team", onLeave)
             // The workers' faces are the server's (`face_people`, P155) once read; the phone's own store until then.
             else -> KeptCopy(asOf, { version++ }, fill = true, late = late) {
                 TeamScreen(shown, actions, pages, onLeave, ServerTeamDraft, faces?.let { f ->
@@ -471,7 +476,7 @@ private fun rememberRegistrar(server: ServerAttendance, sites: List<String>?, me
     val scope = rememberCoroutineScope()
     return remember(server, sites, me) {
         FaceRegistrar(
-            agreement = { done -> scope.launch { withContext(Dispatchers.IO) { server.agreement() }.let { (agreement, retry) -> done(agreement, retry) } } },
+            agreement = { done -> scope.launch { withContext(Dispatchers.IO) { server.agreement() }.let { (agreement, unread) -> done(agreement, unread) } } },
             people = { done -> scope.launch { withContext(Dispatchers.IO) { server.facePeople(sites, me) }.also(onPeople).let(done) } },
             save = { method, args, done -> scope.launch { done(withContext(Dispatchers.IO) { server.saveFace(method, args) }) } },
         )
@@ -534,21 +539,43 @@ fun rememberTeamFaces(allowed: Boolean): TeamFaces? {
  * signed in (a test build), so there is no list.
  */
 @Composable
-fun FacesScreen(server: ServerAttendance?, everywhere: Boolean, onLeave: () -> Unit) {
+fun FacesScreen(
+    server: ServerAttendance?, everywhere: Boolean, onLeave: () -> Unit,
+    /** The page itself; a test gives one that needs no face files. */
+    page: @Composable (online: Boolean, me: String?, registrar: FaceRegistrar) -> Unit = { online, me, registrar ->
+        FaceRegister(emptyList(), online, onBack = onLeave, me = me, registrar = registrar, hrOrAdmin = everywhere)
+    },
+) {
     var loaded by remember { mutableStateOf(false) }
     var online by remember { mutableStateOf(false) }
     var me by remember { mutableStateOf<String?>(null) }
     var sites by remember { mutableStateOf<List<String>?>(emptyList()) }
-    LaunchedEffect(server) {
-        val facts = server?.let { withContext(Dispatchers.IO) { it.team() } }
+    var version by remember { mutableIntStateOf(0) }
+    var unread by remember { mutableStateOf<Unread?>(null) }
+    // While the team is not read: the page's last ask for the workers, answered when the next reading of the team fails too.
+    var asked by remember { mutableStateOf<((People) -> Unit)?>(null) }
+    LaunchedEffect(server, version) {
+        unread = null
+        val (facts, why) = server?.let { withContext(Dispatchers.IO) { it.teamOrWhy() } } ?: (null to null)
         online = facts?.online == true
         me = facts?.employee
         // P159: the sites where the person registers faces (`may_register`: every enabled site for the HR Head and
         // the admin, their project's for an HR Exec), so HR registers staff at the office too (R5).
         sites = facts?.sites.orEmpty().filter { it.mayRegister }.map { it.name }
+        unread = why
         loaded = true
+        if (!online) asked?.invoke(People(null, unread = why))
     }
-    val registrar = server?.let { rememberRegistrar(it, sites, me) }
+    // Read once without a connection: read again by itself once it is back, never beside a reading on its way.
+    AutoRecover(unread?.retry == true) { version++ }
+    val whole = server?.let { rememberRegistrar(it, sites, me) }
+    // The workers are asked for only once the team was read (whose sites, and who is never on the list). Until then the page
+    // says they could not be loaded, and asking again (its "Try again", a pass) reads the team.
+    val registrar = if (online) whole else whole?.let { team ->
+        remember(team) {
+            FaceRegistrar(team.agreement, { done -> if (asked == null) done(People(null, unread = unread)) else version++; asked = done }, team.save)
+        }
+    }
     when {
         // Nobody signed in (a test build): there is no server to list the workers.
         registrar == null -> AttendancePage {
@@ -556,8 +583,9 @@ fun FacesScreen(server: ServerAttendance?, everywhere: Boolean, onLeave: () -> U
             Text("Faces of the team", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
             Notice(StatusKind.INFO, "Not available yet. The worker list comes from the company system, and it is not on this phone yet.")
         }
-        !loaded -> Reading("the workers")
+        !loaded -> Reading("the workers", onLeave)
         // The workers come from `face_people` (R5); nobody removes a face (P159).
-        else -> FaceRegister(emptyList(), online, onBack = onLeave, me = me, registrar = registrar, hrOrAdmin = everywhere)
+        // Another registrar (the team was read after all) starts the page anew: no late answer of the one before lands in it.
+        else -> key(registrar) { page(online, me, registrar) }
     }
 }

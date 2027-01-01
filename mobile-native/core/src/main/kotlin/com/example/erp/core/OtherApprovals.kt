@@ -47,6 +47,9 @@ import java.time.LocalDateTime
  * | P25 | P173: `away_today`, `key_suspended` (a decision or a reading) | the sessions end: said, and "Sign out"                             |
  * | P26 | P173, R11: the web decides nothing (web sessions are `phone_only`) | no sentence sends anyone to the web; the whole document (`ApprovalDocument`) opens in the app |
  * | P21 | `approval` refused                                           | `not_allowed`/404: may be decided already; `own_screen`/`no_workflow`: nothing to decide here (the whole document opens in the app); signed out: sign in again; unreadable: Try again |
+ * | P27 | `facts` (a list: `field`, `label`, `type`, `value`, `currency`) | every entry in the server's order, by the server's label, each amount exact (as P5); the headline figure then carries no word of the app's own |
+ * | P28 | `facts` with an entry that cannot be read, or an Expense Claim whose `facts` carry no `total_sanctioned_amount` | no action but a reject ([withheld]), and why ([AMOUNT_UNREAD]); a damaged list shows no entry, never a shorter one |
+ * | P29 | no `facts` (an older server, every other type)                | the page as before                                                 |
  * | P22 | `others`                                                     | "Also waiting for: <names>" (names only, never a user ID)          |
  */
 data class Actor(val user: String?, val name: String?) {
@@ -77,6 +80,10 @@ data class OtherItem(
     val mark: String?,
     /** b132 (review): the server's `intents`, action -> [OtherApprovals.POSITIVE] / [OtherApprovals.NEGATIVE]; empty when it sends none. */
     val intents: Map<String, String> = emptyMap(),
+    /** P27: the server's `facts` as label and value, in its order; null when it sent none, or when they cannot be read ([factsMissing]). */
+    val facts: List<DocLine>? = null,
+    /** P28: `facts` came, but an entry cannot be read or an Expense Claim's granted amount is not among them. */
+    val factsMissing: Boolean = false,
 )
 
 /** P24, P25: the one way on after a refusal: My attendance to check in, or signing out. */
@@ -169,8 +176,18 @@ object OtherApprovals {
      */
     const val AMOUNT_MISSING = "The company system did not send this document's amount, so it cannot be approved on the phone yet."
 
+    /** P28: one of the amounts the server sent cannot be read, or the claim came without the amount it grants. */
+    const val AMOUNT_UNREAD = "An amount can't be read, so this can't be approved."
+
     /** P6b: the last guard for an amount without its currency: never shown as rupees, never decided. */
     const val CURRENCY_MISSING = "The company system did not send the currency of this amount to you, so it cannot be decided. Ask your admin to let your role read the currency."
+
+    /** P28: the one field looked for by its name; the page never shows a field's name, only the server's label. */
+    private const val CLAIM = "Expense Claim"
+    private const val GRANTED = "total_sanctioned_amount"
+
+    /** P28: ERPNext's own action code for a reject (what `approval_decide` takes), for a server that sends no `intents`. */
+    private const val REJECT = "Reject"
 
     /** P6: kinds that are always about money, whatever the document type (fail closed), but a Material Request. */
     private val MONEY = setOf(About.PAYMENT, About.PETTY_CASH, About.PURCHASE)
@@ -203,6 +220,20 @@ object OtherApprovals {
         else -> throw Damaged()
     }
 
+    /** P27: `facts` as (field, line) in the server's order; null when any entry cannot be read. */
+    private fun facts(raw: Any?): List<Pair<String, DocLine>>? = readable {
+        (raw as? List<*> ?: throw Damaged()).map { entry ->
+            val map = entry as? Map<*, *> ?: throw Damaged()
+            if (map.must("type") != "Currency") throw Damaged()
+            val value = Money.parse(map.must("value"))
+            // Money.shown writes at most this many decimals: more would be rounded, so it is not an amount to show.
+            if (value.scale() > Money.MOST_DECIMALS) throw Damaged()
+            val label = Inbox.short(map.must("label")).trim().ifEmpty { throw Damaged() }
+            val currency = Inbox.short(map.must("currency")).trim().ifEmpty { throw Damaged() }
+            map.must("field") to DocLine(label, Money.shown(value, currency))
+        }
+    }
+
     private fun parse(row: Any?): OtherItem {
         val map = row as? Map<*, *> ?: throw Damaged()
         val code = map.text("about")
@@ -216,12 +247,16 @@ object OtherApprovals {
             is List<*> -> list.map { person(it) ?: throw Damaged() }
             else -> throw Damaged()
         }
+        val sent = map.containsKey("facts")
+        val facts = if (sent) facts(map["facts"]) else null
         return OtherItem(
             map.must("doctype"), map.must("name"), map.text("path"), About.of(code), code, map.must("title"), map.text("state"), map.must("version"),
             person(map["sent_by"]), map.text("since")?.let { Attendance.time(it) ?: throw Damaged() },
             map.text("amount")?.let(Money::parse), map.text("currency")?.let(Inbox::short)?.trim()?.ifEmpty { null }, map["money"]?.let { map.yes("money") },
             actions, map.yes("own"), others, map.text("mark")?.also { if (!MARK.matches(it)) throw Damaged() },
             intents = intents(map["intents"], actions),
+            facts = facts?.map { it.second },
+            factsMissing = sent && (facts == null || map.text("doctype") == CLAIM && facts.none { it.first == GRANTED }),
         )
     }
 
@@ -297,9 +332,22 @@ object OtherApprovals {
         else -> null
     }
 
-    /** P4, P6, P8: why no button is offered; null when the server's actions are. */
-    fun notHere(item: OtherItem): String? = blocked(item)
-        ?: if (item.actions.isEmpty()) "You cannot decide this one now. If you think you should, ask your admin." else null
+    /**
+     * P28: whether [action] is held back because the amounts could not all be read. Only a reject stays: the server's
+     * `intents` say which that is, or ERPNext's own action code where it sends none. Any other action is held back.
+     */
+    fun withheld(item: OtherItem, action: String): Boolean =
+        item.factsMissing && (item.intents[action]?.let { it != NEGATIVE } ?: (action != REJECT))
+
+    /** P9, P28: the actions with a button, in the server's order. */
+    fun offered(item: OtherItem): List<String> = item.actions.filterNot { withheld(item, it) }
+
+    /** P4, P6, P8, P28: why no button is offered; null when at least one of the server's actions is. */
+    fun notHere(item: OtherItem): String? = blocked(item) ?: when {
+        item.actions.isEmpty() -> "You cannot decide this one now. If you think you should, ask your admin."
+        offered(item).isEmpty() -> AMOUNT_UNREAD
+        else -> null
+    }
 
     /** P10: exactly what the fingerprint signs. The amount comes before the title, which the sender wrote. */
     fun question(action: String, item: OtherItem): String =

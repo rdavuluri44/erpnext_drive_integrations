@@ -411,10 +411,15 @@ private fun Scrolling(content: @Composable () -> Unit) {
     }
 }
 
-/** A reading's sentence: Try again where it can help, else the refusal. */
+/**
+ * A reading's sentence: Try again where it can help, else the refusal. Without a connection or when asked to wait
+ * ([DriveGot.No.waits]) it is read again by itself and says so, not while [hold]; a refused certificate never is.
+ */
 @Composable
-private fun Missing(no: DriveGot.No, again: () -> Unit) {
-    if (no.again) ActionMessage(if (no.sentence == DriveFiles.OFFLINE) StatusKind.NONE else StatusKind.BAD, no.sentence, "Try again", onAct = again)
+private fun Missing(no: DriveGot.No, hold: Boolean = false, again: () -> Unit) {
+    val waits = no.waits
+    if (waits != null && !hold) MissingRead(waits, again, no.sentence, auto = true)
+    else if (no.again) ActionMessage(if (waits == com.example.erp.core.Why.NO_CONNECTION) StatusKind.NONE else StatusKind.BAD, no.sentence, "Try again", onAct = again)
     else RefusalNotice(no.sentence)
 }
 
@@ -574,6 +579,8 @@ private fun FilePage(server: ServerFiles, page: FilesPage.OneFile, back: () -> U
     }
 
     LaunchedEffect(reads) {
+        // The tap on Try again ended with this reading: a later one, by itself, never fetches the file (null: one still runs).
+        if (got is DriveGot.No) refetch = false
         val details = (got as? DriveGot.Yes)?.value ?: return@LaunchedEffect
         if (!refetch) return@LaunchedEffect
         refetch = false
@@ -750,7 +757,7 @@ private fun LinksPage(server: ServerFiles, back: () -> Unit) {
         }
         when {
             reading -> Status(StatusKind.WAIT, "Reading your links.")
-            failed != null -> failed?.let { Missing(it) { version++ } }
+            failed != null -> failed?.let { Missing(it, hold = busy != null || withdrawing != null) { version++ } }
             more -> OutlineButton("Show more links", { start = links.size })
         }
     }

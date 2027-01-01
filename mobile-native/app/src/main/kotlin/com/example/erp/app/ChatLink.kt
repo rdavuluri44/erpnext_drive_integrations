@@ -161,12 +161,15 @@ object ChatStore {
      * P370 (the owner's C3 of 23 Dec 2026): how many chat messages a sign-out would erase unsent: typed ones the library has
      * not queued, and its own queue, or while chat is closed the number it left ([note]). Null: chat is signed in here and
      * that number is missing (chat not opened since an update) or cannot be read; a sign-in on a new store leaves 0 ([ChatLink.signedIn]). The safe is asked before
-     * this store's lock is taken (as [goodbye]).
+     * this store's lock is taken (as [goodbye]). While chat is open the higher of the two numbers: a message just handed
+     * over that the library has not named yet is only in the one [note] wrote before. Read in the order a message goes
+     * (typed, noted, queued), so one that moves on meanwhile is counted twice at worst, never left out (but when the phone could not write the number).
      */
     fun unsentCount(context: Context): Int? {
+        val typed = unsent.size
         val signedIn = Safe(context).sealed(SESSION) != null
         val noted = runCatching { File(dir(context), UNSENT).readText().toInt() }.getOrNull()?.takeIf { it >= 0 }
-        return synchronized(this) { if (signedIn) (client?.queued ?: noted)?.plus(unsent.size) else unsent.size }
+        return synchronized(this) { if (signedIn) listOfNotNull(noted, client?.queued).maxOrNull()?.plus(typed) else typed }
     }
 
     @Synchronized

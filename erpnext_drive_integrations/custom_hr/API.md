@@ -266,7 +266,7 @@ System Manager without one is let in, with `employee` null and no `check_in_site
 | Field | Meaning |
 |---|---|
 | `user`, `full_name` | The signed-in person |
-| `signin_user` | P284: the person's sign-in username at the sign-in service (the user name of their phone key), kept by the business system at every sign-in through the sign-in service; null until their next such sign-in. The app compares it with its key's user name to tell the same person from a different one |
+| `signin_user` | P284: the person's sign-in username at the sign-in service (the user name of their phone key), kept by the business system at every sign-in through the sign-in service; null until their next such sign-in. The app shows it on "Sign in on a computer" as the exact name to type there (P383); it does not compare it with its key's user name |
 | `drawn_zones` | P298: this server takes a zone drawn on the map (`site_zones.propose_drawn`): `{min_area_m2, max_area_m2, max_points, margin_m}`, the shape limits the phone checks before signing (the walk's own, but `max_area_m2` is a drawing's: the smaller of `drawn_max_area_m2` and `max_area_m2`) and the check-in margin around the line. An app shows drawing on the map only when it is there; null while a limit cannot be used |
 | `employee` | Their Employee ID, or null when no active employee record is linked |
 | `fence_times` | P288: true when this person's key phone notes site entries and exits: the owner's `fence_times` is yes, the person checks themselves in and accepted agreement version 6 or later; false otherwise |
@@ -2582,7 +2582,8 @@ contract fingerprint:
   that is no employee and has none of the app's roles), `not_available` (the feature is off).
 - `erpnext_drive_integrations.phone_app.api.cockpit_cards` (GET): the person's Cockpit cards, which are ERPNext's own
   Number Cards chosen per role by the admin. Answers `{cards: [{name, label, type, function, currency, money, color,
-  show_percentage_stats, call, args}], skipped: [{name, reason}]}`. The phone reads each figure by calling `call`
+  show_percentage_stats, call, args, opens, submittable, title_field, code_names}], skipped: [{name, reason}]}`; the last
+  four say what the card's list is (`cockpit.list_facts`). The phone reads each figure by calling `call`
   with `args`, as the person, so ERPNext's permissions decide what is counted. `call` is
   `frappe.desk.doctype.number_card.number_card.get_result`, or a Custom card's method only when the admin allowed it
   (otherwise the card is skipped with `custom_card`); an allowed method is a whitelisted GET method, never

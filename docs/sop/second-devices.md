@@ -15,6 +15,7 @@ the person's own phone (P172, decision of 2 December 2026).
   Every other build has it off, and a production release refuses to build with it on, until it works
   end to end on the test site and the owner decides (owner, 20 December 2026). With it off, the phone says "Sign in
   on a computer comes in a later build."; sign in on the computer with the passkey as usual.
+  With it on, the phone's page shows the exact sign-in name to type on the computer (P383).
 - **Tablets with their own key** are only for top executives, case by case. The admin decides and records why.
 - **On a second device you can view, draft and submit. Verify, approve and pay are only on your phone.** The second
   device shows "Approve on your phone".

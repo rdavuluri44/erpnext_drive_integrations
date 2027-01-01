@@ -172,7 +172,7 @@ fun SessionsScreen(server: ServerSessions, sign: (String, (Boolean, String?) -> 
                 when (part) {
                     null -> Status(StatusKind.WAIT, "Reading your other sign-ins.")
                     is Part.Missing -> if (read?.phoneOnly == true) MissingRead(part.why, { read = null; version++ }, Sessions.PHONE_ONLY, auto = false)
-                        else MissingRead(part.why, { read = null; version++ })
+                        else MissingRead(part.why, { read = null; version++ }, sent = answer != null || tabletAnswer != null)
                     is Part.Shown -> {
                         if (part.value.isEmpty()) Notice(StatusKind.OK, Sessions.NONE_OPEN)
                         for (row in part.value) RowCard(R.drawable.ic_computer, row.device.words, Sessions.line(row, now(), zone))

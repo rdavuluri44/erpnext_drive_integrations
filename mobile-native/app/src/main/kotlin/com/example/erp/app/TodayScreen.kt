@@ -29,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import com.example.erp.core.Recovery
 import com.example.erp.core.Source
 import com.example.erp.core.TaskBook
 import com.example.erp.core.TaskRow
@@ -166,7 +165,7 @@ fun TodayScreen(
                 for (warning in Today.warnings(facts)) Notice(StatusKind.WARN, warning)
                 // An Inbox list that is not known is said once, by the vault card, which has "Try again" itself.
                 Today.failedLine(facts, said = if (hero != null && !hero.open) setOf(Source.APPROVALS) else emptySet())?.let {
-                    if (retry) ActionMessage(StatusKind.BAD, it, "Try again", onRefresh) else Notice(StatusKind.BAD, "$it ${Recovery.BY_ITSELF}")
+                    if (retry) ActionMessage(StatusKind.BAD, it, "Try again", onRefresh) else Notice(StatusKind.BAD, "$it ${byItselfNow()}")
                 }
 
                 // "Nothing is waiting" also counts the vault's cards and the tasks: never over something that waits.
@@ -466,8 +465,8 @@ fun ServerCockpitScreen(
     val (own, team) = shown
 
 
-    // The sites in view by their names (never "Site A" from a stand-in): check-in sites, then the sites marked for.
-    val who = (own.sites.orEmpty().map { it.label } + team.sites.orEmpty().filter { it.supervisor || it.verifier }.map { it.label }).distinct().joinToString(", ").ifEmpty { "No site yet" }
+    // The sites in view by their names (never "Site A" from a stand-in): check-in sites, then the sites marked for or approved.
+    val who = (own.sites.orEmpty().map { it.label } + team.sites.orEmpty().filter { it.supervisor || it.verifier || it.approver }.map { it.label }).distinct().joinToString(", ").ifEmpty { "No site yet" }
     val book = tasks?.first?.value
     val facts = Today.fromServer(own, team)
         .let { if (inbox != null) Today.withInbox(it, inbox.value, now, facesApart = faces?.value != null) else it }

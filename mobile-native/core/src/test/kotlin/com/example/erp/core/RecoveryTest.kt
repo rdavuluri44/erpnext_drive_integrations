@@ -18,6 +18,28 @@ class RecoveryTest {
     /** A pass now, so the next ones are timed from here. */
     private fun started(): Recovery = Recovery().apply { known(true); arrived(0); assertTrue(pass(0, open)) }
 
+    /** What was read before helps on after no connection, "wait" and a failing server; never after a refusal, whatever its status. */
+    @Test
+    fun aRefusalEndsWhatWasReadBefore() {
+        val coded = mapOf("code" to "refused")
+        for (kept in listOf(Reply.NoConnection("no signal"), Reply.Answer(429), Reply.Answer(500), Reply.Answer(503))) assertEquals(kept.toString(), true, Recovery.keeps(kept))
+        for (ended in listOf(
+            Reply.Answer(401), Reply.Answer(403), Reply.Answer(404), Reply.Answer(417), Reply.Answer(417, fields = coded),
+            Reply.Answer(429, fields = coded), Reply.Answer(503, fields = coded), Reply.Unsafe("SSLPeerUnverifiedException"),
+        )) assertEquals(ended.toString(), false, Recovery.keeps(ended))
+    }
+
+    /** R13, R15: the admin's lists and Files: only no connection and a 429 without a code. */
+    @Test
+    fun r15WhatAnAdminListWaitsFor() {
+        assertEquals(Why.NO_CONNECTION, Recovery.waits(Reply.NoConnection("no signal")))
+        assertEquals(Why.SLOW_DOWN, Recovery.waits(Reply.Answer(429)))
+        for (other in listOf(
+            Reply.Answer(200), Reply.Answer(429, fields = mapOf("code" to "rate_limited")), Reply.Answer(417, fields = mapOf("code" to "refused")),
+            Reply.Answer(417), Reply.Answer(503), Reply.Answer(403), Reply.Answer(401), Reply.Unsafe("SSLPeerUnverifiedException"),
+        )) assertEquals(other.toString(), null, Recovery.waits(other))
+    }
+
     @Test
     fun r1_aReturnedNetworkIsOnePassTwoSecondsLaterAndAFlappingOneIsOne() {
         val rule = Recovery().apply { known(false) }
@@ -205,8 +227,12 @@ class RecoveryTest {
         val two = Recovery().apply { known(true); held(10_000, 0); held(2_000, 1_000) }
         assertFalse(two.pass(9_999, open))
         assertTrue(two.pass(10_000, open))
-        // The words: "shortly" for a wait, "when the connection is back" for the rest.
-        assertEquals("It is read again by itself shortly.", Recovery.byItself(Why.SLOW_DOWN))
+        // The words: check the connection without one; for the rest that the app tries, until its tries slowed down.
+        assertEquals("Check your connection.", Recovery.byItself(Why.NO_CONNECTION, slow = true))
+        for (why in listOf(Why.SLOW_DOWN, Why.SERVER_FAILED)) {
+            assertEquals("Didn't work. Trying...", Recovery.byItself(why))
+            assertEquals("Didn't work.", Recovery.byItself(why, slow = true))
+        }
         assertEquals(Recovery.BY_ITSELF, Recovery.byItself(Why.NO_CONNECTION))
     }
 

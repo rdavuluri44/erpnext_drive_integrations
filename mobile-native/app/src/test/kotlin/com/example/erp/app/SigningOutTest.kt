@@ -172,7 +172,7 @@ class SigningOutTest {
         "chat_name" to "@a:chat.example.com", "sites" to "[]", "check_in_sites" to "[]", "contract" to com.example.erp.core.SignIn.KNOWN_CONTRACTS.first(), "minimum_app_version" to "0.0.0") + more)
 
     /** Signed in and open through the app's own way, on an [Account] with this test's server and clocks. */
-    private fun signInAndOpen() {
+    private fun signInAndOpen(first: Reply = answer()) {
         PlayedKeyStore.install()
         PlayedKeyStore.keys["app-lock"] = javax.crypto.spec.SecretKeySpec(ByteArray(32) { 9 }, "AES")
         val config = SignInConfig(base, "client-1", "erp.example.invalid", "/signed-in")
@@ -187,7 +187,7 @@ class SigningOutTest {
         })
         oneAccount.set(null, account)
         oneDesk.set(null, SignupDesk(app, account, HttpTransport(base, "0.1.0", base), KeyScope.of("example.invalid")!!, base to base, "erp.example.invalid", main = { it() }, worker = { it() }))
-        says = answer()
+        says = first
         Session.open(ByteArray(32) { 7 })
         val state = account.begin()!!.substringAfter("&state=").substringBefore("&")
         account.returned(config.returnAddress + "?code=code-1&state=" + state)
@@ -325,6 +325,45 @@ class SigningOutTest {
         shadowOf(app).grantPermissions(alerts)
         screen.pause().stop().start().resume()
         compose.waitUntil(10_000) { !shows(ALERTS_OFF) }
+    }
+
+    /**
+     * P383, the app's own wiring: the name the server told at the sign-in stands on "Sign in on a computer"; after a sign-out
+     * the next person sees only their own.
+     */
+    @Test
+    fun p383_theComputerPageShowsOnlyTheSignedInPersonsName() {
+        val (nameA, nameB) = "user.a@example.com" to "user.b@example.com"
+        fun computerPage() {
+            screen()
+            compose.onNodeWithText("More").performClick()
+            compose.onNodeWithText(Tool.COMPUTER.title).performScrollTo().performClick()
+            compose.waitUntil(5_000) { shows(com.example.erp.app.hybrid.ComputerWords.STEPS) }
+        }
+        val route = com.example.erp.app.hybrid.HybridRoute
+        val (on, scope) = route.ON to route.scope
+        // Bluetooth switched off is no reason against the page: it says so at the scan.
+        shadowOf(app.packageManager).setSystemFeature(android.content.pm.PackageManager.FEATURE_BLUETOOTH_LE, true)
+        shadowOf(app.getSystemService(android.bluetooth.BluetoothManager::class.java).adapter).setEnabled(false)
+        route.ON = true
+        route.scope = { KeyScope.of("login.example.org") }
+        try {
+            signInAndOpen(answer("signin_user" to nameA))
+            computerPage()
+            assertTrue(shows(nameA))
+            screens.forEach { it.pause().stop().destroy() }
+            screens.clear()
+            Session.back()
+            account.signOut(null)
+            lockFile.edit().putString(PhoneLock.WRAPPED, "another-locked-data-key").commit()
+            signInAndOpen(answer("user" to "b@example.com", "full_name" to "Person B", "signin_user" to nameB))
+            computerPage()
+            assertTrue(shows(nameB))
+            assertFalse("the earlier person's name", shows(nameA))
+        } finally {
+            route.ON = on
+            route.scope = scope
+        }
     }
 
     /** The review of 4a238991e: a sign-up link's fingerprint question, asked for in those seconds. */
