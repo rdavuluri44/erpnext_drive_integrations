@@ -478,7 +478,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const tabId = sender.tab.id, frameId = sender.frameId;
       chrome.webNavigation.getFrame({tabId, frameId}, (f) => {
         if (chrome.runtime.lastError || !f) return;
-        frameFailed(tabId, frameId, f.parentFrameId, sender.origin || f.url || sender.url, 'SERVER_ERROR');
+        // the frame's own address (a sandboxed frame's sender.origin is "null")
+        frameFailed(tabId, frameId, f.parentFrameId, f.url || sender.url, 'SERVER_ERROR');
       });
     }
     return;

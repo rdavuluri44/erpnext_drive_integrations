@@ -992,6 +992,9 @@ class FrameFailed(unittest.TestCase):
                          [(10, {'type': 'frame-failed', 'origin': 'https://drive.example.com', 'code': 'SERVER_ERROR'},
                            'https://erp.example.com', {'frameId': 0})])
         self.assertEqual(self.run_case([{'status': 404, 'sender': sender}], frames=frames), [], 'below 500')
+        sandboxed = dict(sender, origin='null')
+        self.assertEqual(self.run_case([{'status': 500, 'sender': sandboxed}], frames=frames)[0][1]['origin'],
+                         'https://drive.example.com', 'a sandboxed frame: its own address')
         self.assertEqual(self.run_case([{'status': 503, 'sender': sender}],
                                        frames={'5': {'parentFrameId': 2}}), [], 'deeper inside')
 
