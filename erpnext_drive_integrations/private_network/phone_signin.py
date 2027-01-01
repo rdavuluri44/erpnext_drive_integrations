@@ -77,14 +77,33 @@ def _call(fn):
         except frappe.RateLimitExceededError:
             raise
         except Exception as error:  # noqa: BLE001
-            frappe.db.rollback()
-            at, last = error.__traceback__, None
-            while at is not None:
-                last, at = at, at.tb_next
-            frappe.log_error(title='Computer sign-in by phone: a call failed',
-                             message=f'{fn.__name__}: {type(error).__name__}, {last.tb_frame.f_code.co_filename.rsplit("/", 1)[-1]}:{last.tb_lineno}')
+            _failed(fn, error)
             return {'ok': False, 'code': 'not_available'}
     return inner
+
+
+def _job(fn):
+    """The same for what runs by the clock or in the background: a failed job's own log would hold every value too. A busy lock is no error; the
+    next run does it."""
+    @functools.wraps(fn)
+    def inner(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except No:
+            return None
+        except Exception as error:  # noqa: BLE001
+            _failed(fn, error)
+            return None
+    return inner
+
+
+def _failed(fn, error):
+    frappe.db.rollback()
+    at, last = error.__traceback__, None
+    while at is not None:
+        last, at = at, at.tb_next
+    frappe.log_error(title='Computer sign-in by phone: a call failed',
+                     message=f'{fn.__name__}: {type(error).__name__}, {last.tb_frame.f_code.co_filename.rsplit("/", 1)[-1]}:{last.tb_lineno}')
 
 
 def _limited(calls):
@@ -197,6 +216,7 @@ def why_not_on():
     return None if standing() else 'sign_in_service_not_ready'
 
 
+@_job
 def tick():
     """Every five minutes: ask again, tell the administrators of a change, close what nobody asked for any more."""
     sweep()
@@ -211,6 +231,7 @@ def tick():
                             update_modified=False)
 
 
+@_job
 def sweep():
     """Every minute: what is over ends, though neither the phone nor the PC asks any more."""
     if _live_names():
@@ -218,6 +239,7 @@ def sweep():
             _live()
 
 
+@_job
 def clean_up():
     """Daily: the log and the counted codes go after their days."""
     before = _ago(days=int(_value('computer_sign_in_keep_days')))
@@ -230,6 +252,7 @@ def _strike(number_hash, until):
     frappe.enqueue(JOB, queue='short', enqueue_after_commit=False, number_hash=number_hash, until=until)
 
 
+@_job
 def strike_out(number_hash, until, tries=1):
     """Background: one try. True: done. What is not done is queued again, behind the jobs of others, never waited for here."""
     from erpnext_drive_integrations.custom_hr import signin_service
@@ -240,14 +263,19 @@ def strike_out(number_hash, until, tries=1):
     except signin_service.Unavailable:
         answered = False
     if clock() > until:
-        if not answered:
-            frappe.log_error(title='Computer sign-in by phone: a strike did not reach the sign-in service',
-                             message='A computer may still be signed in though the phone says it is not. The list "Computer Sign-in" says whose.')
-        return False
-    if answered and tries >= STRIKE_TRIES:          # used, and a guard after it refused: there is no login
-        return False
+        return _not_ended(number_hash, 'The sign-in service did not answer.')
+    if answered and tries >= STRIKE_TRIES:
+        return _not_ended(number_hash, 'The proof was used, and the sign-in service finds no login of it: a rule refused it after that, or it ended already, as every login for an unlock does.')
     time.sleep(1)
     frappe.enqueue(JOB, queue='short', enqueue_after_commit=False, number_hash=number_hash, until=until, tries=tries + (1 if answered else 0))
+    return False
+
+
+def _not_ended(number_hash, why):
+    """Never in silence: the phone says "Not signed in", and here that could not be made sure."""
+    row = (frappe.get_all(LOG, filters={'number_hash': number_hash}, pluck='name', limit=1) or ['?'])[0]
+    frappe.log_error(title='Computer sign-in by phone: a sign-in could not be ended for sure',
+                     message=f'{why} See "{LOG}" {row}: look whether that computer is signed in or its desk open.')
     return False
 
 
@@ -306,7 +334,7 @@ def _left(start, now=None):
     elif state == 'confirm':
         end = start['asked'] + _value('computer_sign_in_answer_seconds')
     else:
-        end = start['noted'] + _value('computer_sign_in_finish_seconds')
+        return start['noted'] + _value('computer_sign_in_finish_seconds') - now          # the note is out: the proof's age no longer matters here
     return min(end, start['at'] + LIFE_SECONDS) - now
 
 
@@ -320,11 +348,11 @@ def _over(start):
 
 def _end(start, result, code='too_late', strike=True):
     """Over. Without success the phone says "not signed in", so that is made true as well: whatever the PC said, a login that did happen ends."""
+    if strike and result not in GOOD:          # first: should the rest fail, this is on its way, and the start is ended again by the next who asks
+        _strike(start['r'], clock() + STRIKE_SECONDS)
     start.update(state='ended', result=result, code=code)
     _save(start)
     _write(start, result=result, ended_at=client_renewal._now())
-    if strike and result not in GOOD:
-        _strike(start['r'], clock() + STRIKE_SECONDS)
 
 
 def _write(start, **values):
@@ -490,16 +518,16 @@ def sign_out(number_hash=None):
         if it and it['user'] == user and it['state'] != 'ended':
             _end(it, 'Stopped', strike=False)
         frappe.db.set_value(LOG, rows[0], 'signed_out_at', client_renewal._now(), update_modified=False)
-    _sign_out(user, number_hash, known=it is not None)
+    _sign_out(user, number_hash, known=it is not None, over=bool(it) and it.get('result') in GOOD)
     return {}
 
 
-def _sign_out(user, number_hash, known=True):
+def _sign_out(user, number_hash, known=True, over=False):
     """First nothing new can come, then what is there ends. A login that came at the same instant is ended by the strike, which goes on until it
-    found it; only that one, so a sign-in the person makes meanwhile stays."""
+    found it; only that one, so a sign-in the person makes meanwhile stays. `over`: the PC said it was in, so a login not found has ended already."""
     from erpnext_drive_integrations.custom_hr import signin_service
     try:
-        struck = not known or _command('strike', number_hash)
+        struck = not known or _command('strike', number_hash) or over
     except signin_service.Unavailable:
         struck = False
     _end_now(user)
@@ -710,11 +738,16 @@ def _forgive(it):
             frappe.db.set_value(WRONG, same, 'pc_forgiven', 1, update_modified=False)
 
 
+def _ended(it, name, end):
+    return {'state': 'ended', **({'accepted': it['result'] in GOOD and it.get('pc') == name} if end else {})}
+
+
 @frappe.whitelist(allow_guest=True, methods=['POST'])
 @_limited(FLOOD)
 @_call
 def state(secret=None, end=None):
-    """How a start stands, for a PC that opened its window for it; `end`: how it ended there."""
+    """How a start stands, for a PC that opened its window for it; `end`: how it ended there. Only with `accepted` does the phone say that it is
+    in: a thin client that hears no `accepted` for its `unlocked` locks the desk again."""
     if end is not None and not (isinstance(end, str) and end in ENDS):
         raise No('bad_request')
     try:
@@ -726,17 +759,17 @@ def state(secret=None, end=None):
         it, name = _by_secret(secret)
         _over(it)
         if it['state'] == 'ended':
-            return {'state': 'ended'}
+            return _ended(it, name, end)
         here = it['state'] in ('typed', 'confirm') and it['pc'] == name
         if it['state'] == 'confirm' and here and end:       # the PC gave up: the question on the phone has nothing left to decide
             _end(it, 'Another way' if end == 'other_way' else 'Failed')
-            return {'state': 'ended'}
+            return _ended(it, name, end)
         if it['state'] == 'typed' and here and end:
             good = {'signed_in': 'sign_in', 'unlocked': 'unlock'}.get(end) == it['purpose']
             _end(it, ENDS[end] if good or end not in ('signed_in', 'unlocked') else 'Failed')
             if good:
                 _forgive(it)
-            return {'state': 'ended'}
+            return _ended(it, name, end)
         if it['state'] == 'typed':
             return {'state': 'typed', **({'note': it['note']} if here and it.get('asked') else {})}
         return {'state': 'typed' if it['state'] == 'confirm' and not here else 'waiting'}

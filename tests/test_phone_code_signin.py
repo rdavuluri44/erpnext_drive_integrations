@@ -288,8 +288,8 @@ class TheWay(Case):
         self.assertEqual(s.m.state(secret=second['secret']), {'ok': True, 'state': 'typed'})
         self.assertEqual(s.phone(RAVI, 'get', r), {'ok': True, 'wait': 'pc', 'pc': s.two.name, 'desk': None, 'purpose': 'sign_in'})
         s.m.state(secret=first['secret'], end='failed')          # not its sign-in: changes nothing
-        self.assertEqual(s.m.state(secret=second['secret'], end='signed_in'), {'ok': True, 'state': 'ended'})
-        self.assertEqual(s.m.state(secret=second['secret'], end='failed'), {'ok': True, 'state': 'ended'}, 'the first one counts')
+        self.assertEqual(s.m.state(secret=second['secret'], end='signed_in'), {'ok': True, 'state': 'ended', 'accepted': True})
+        self.assertEqual(s.m.state(secret=second['secret'], end='failed'), {'ok': True, 'state': 'ended', 'accepted': True}, 'the first one counts')
         self.assertEqual(s.phone(RAVI, 'get', r), {'ok': True, 'done': True, 'pc': s.two.name, 'desk': None, 'purpose': 'sign_in'})
         row = s.rows()[0]
         self.assertEqual((row['person'], row['pc'], row['desk'], row['result'], row['wrong_tries']), (RAVI, s.two.name, 0, 'Signed in', 0))
@@ -670,7 +670,62 @@ class Stopping(Case):
         s.m.strike_out('b' * 64, s.now + 95)
         while s.jobs:
             s.work()
-        self.assertEqual((len(s.struck), s.errors), (10, []), 'used, and no login came of it')
+        self.assertEqual((len(s.struck), len(s.errors)), (10, 1), 'used, and no login of it found: written down too, never in silence')
+        self.assertNotIn('b' * 64, str(s.errors))
+
+    def test_sign_out_of_what_has_ended_is_no_error(self):
+        s = self.s
+        r, secret, characters = s.ready()
+        s.type(s.one, secret, characters)
+        s.m.state(secret=secret, end='signed_in')
+        s.coming.add(r)          # used, and its login is gone: the person signed out there before
+        s.phone(RAVI, 'sign_out', r)
+        self.assertEqual((s.jobs, s.errors, len(s.ended)), ([], [], 2))
+
+    def test_a_failing_job_writes_no_values(self):
+        """Frappe writes a failed job's traceback with all its values into its own log."""
+        def attack(s):
+            r, secret, characters = s.ready()
+            note = s.type(s.one, secret, characters)['note']
+            s.now += 90
+
+            def broken(*_, **__):
+                raise RuntimeError(note + secret)
+            s.m._write = broken
+            for job in (s.m.sweep, s.m.tick):
+                try:
+                    job()
+                except RuntimeError:
+                    return True
+            self.assertEqual(s.errors[0], ('Computer sign-in by phone: a call failed', s.errors[0][1]))
+            self.assertFalse([one for one in (r, secret, note, characters + ' ') if one in str(s.errors)])
+            self.assertEqual(s.cache[s.m.STANDING][0]['at'], s.now, 'the sign-in service was asked all the same')
+            s.work()
+            self.assertIn(r, s.struck, 'and the sign-in is ended, though the list could not be written')
+            return False
+        self.guard('a failing list', attack, ('@_job\ndef sweep', 'def sweep'))
+
+    def test_a_busy_lock_is_no_error(self):
+        s = self.s
+        s.ready()
+        s.frappe.db.sql = lambda query, values: [[0]]
+        s.m.sweep()
+        s.m.tick()
+        self.assertEqual(s.errors, [])
+
+    def test_the_finish_time_is_whole_however_late_the_code_came(self):
+        s = self.s
+        s.values.update(computer_sign_in_wait_seconds=45, computer_sign_in_finish_seconds=30)
+        r, _ = s.begin()
+        s.now += 44
+        secret = s.hear(s.one, r)['secret']
+        s.now += 14
+        characters = s.phone(RAVI, 'get', r)['characters']
+        self.assertTrue(s.type(s.one, secret, characters)['ok'])
+        s.now += 29.5
+        s.m.sweep()
+        s.now += 0.4
+        self.assertEqual(s.m.state(secret=secret, end='signed_in'), {'ok': True, 'state': 'ended', 'accepted': True})
 
     def test_not_signed_in_is_true(self):
         """However a typed start ends without success, a login it did make ends, and no other."""
@@ -746,7 +801,7 @@ class Question(Case):
         self.guard('a yes after the PC gave up', attack, ("        if it['state'] == 'confirm' and here and end:", '        if False:'))
         s = self.s
         r, secret, _ = self.suspicious(s)
-        self.assertEqual(s.m.state(secret=secret, end='signed_in'), {'ok': True, 'state': 'ended'}, 'it has no note, so it signed nobody in')
+        self.assertEqual(s.m.state(secret=secret, end='signed_in'), {'ok': True, 'state': 'ended', 'accepted': False}, 'it has no note, so it signed nobody in')
         self.assertEqual(s.rows()[-1]['result'], 'Failed')
         self.assertEqual(s.phone(RAVI, 'get', r), {'ok': False, 'code': 'too_late'})
         s.work()
@@ -883,6 +938,28 @@ class Unlocking(Case):
             self.at(s, SITA)
             return s.type(s.one, secret, characters)['ok']
         self.guard('somebody else sits there by now', changed, (" or it['pcs'][name]['place'] == 'locked' and not _own_desk(name, it['user'])", ''))
+
+    def test_an_unlock_told_too_late(self):
+        """The thin client must hear that it wasn't accepted, or the phone says "Not signed in" and the desk stands open."""
+        def attack(s):
+            self.at(s, RAVI)
+            r, secret, characters = s.ready(place='locked')
+            s.type(s.one, secret, characters)
+            s.now += 31
+            s.coming.add(r)          # the thin client ended the unlock's own login: the strike finds none
+            told = s.m.state(secret=secret, end='unlocked')
+            self.assertEqual(s.phone(RAVI, 'get', r)['code'], 'too_late')
+            while s.jobs:
+                s.work()
+            self.assertEqual(len(s.errors), 1, 'the strike for it never ends in silence')
+            self.assertIn(s.rows()[0]['name'], s.errors[0][1])
+            return told.get('accepted') is not False
+        self.guard('told too late', attack, ("{'accepted': it['result'] in GOOD and it.get('pc') == name}", '{}'))
+        self.at(self.s, RAVI)
+        r, secret, characters = self.s.ready(place='locked')
+        self.s.type(self.s.one, secret, characters)
+        for _ in range(2):
+            self.assertEqual(self.s.m.state(secret=secret, end='unlocked'), {'ok': True, 'state': 'ended', 'accepted': True}, 'the first answer may be lost')
 
     def test_an_end_that_does_not_fit_is_no_sign_in(self):
         s = self.s

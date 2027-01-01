@@ -47,6 +47,7 @@ The person types the two characters at the one they mean and is signed in there.
 | One try for each desk, not for each PC: the desks of one PC are different people's, and a neighbour's mistyping must not close their field. Three tries for each start is the limit however many desks or PCs there are, and the count over 30 days is for the whole PC | ours | |
 | Who started it and who gave the fingerprint are the same person. The signed note names the person, and the sign-in service compares | ours | |
 | "Not signed in" on the phone is true: however a start ends without success after the code was typed, a sign-in that did happen ends too. Only that one; a sign-in by QR code meanwhile stays | ours | |
+| A thin client locks the desk again when the business system didn't accept its `unlocked` in time. The open work stays. The server can't lock it: the unlock's own login has ended by then | ours | |
 | The switch can't be turned on, and the way closes by itself, while the sign-in service doesn't confirm all guards of today's sign-in, the rules of the phones' keys (P173) by name among them | ours | |
 
 **What is actually exchanged.** The two characters only choose the computer. The app makes a secret number, proves the person to the sign-in service with the phone's key for the
@@ -73,7 +74,7 @@ wrong computer's name and presses "Sign out". Every approval still needs their o
 | `start`, `get`, `answer`, `refuse`, `sign_out` | the person, on their own key phone | begin; what the phone shows now, once a second; the question's answer; stop; end the computer sign-in. The app sends the number by Bluetooth only after `start` said ok. `start` sent again with the same number by the same person gets the same answer with the seconds that are left, and counts once; after the code was typed or the start is over, `too_late` |
 | `offered` | anybody | whether the way is on, and the weakest Bluetooth signal |
 | `heard`, `typed` | an approved computer, signed with its own key | it heard a phone; the characters typed there |
-| `state` | whoever holds the secret of that field | how the start stands, and how it ended at the computer |
+| `state` | whoever holds the secret of that field | how the start stands, and how it ended at the computer. With an end the answer has `accepted`: whether the phone now says "Signed in" or "Unlocked" |
 
 **Refusal codes:** `bad_request`, `limited` (with `retry_after`), `not_allowed`, `not_available`, `not_proven`, `not_yours`, `too_late`, `wrong_code`. Turning the switch on is refused with `sign_in_service_not_ready`.
 
@@ -97,9 +98,12 @@ wrong computer's name and presses "Sign out". Every approval still needs their o
 Fixed: the 15 seconds, one try for each computer and start, three for each start, 30 days of counting. A computer that opened its field three times in 5 minutes with nothing typed stays quiet for a while; it counts that itself.
 
 **Calls in a minute, fixed** (then HTTP 429): 600 for each PC or desk and for each field, counted after its signature or secret was right; 600 wrong ones for each address, counted apart, so a stranger
-behind the same gate doesn't close the way for the PCs there; 30000 of any kind for each address, against a flood.
+behind the same gate doesn't close the way for the PCs there; 30000 of each call for each address, against a flood.
 
-**When the sign-in service doesn't answer** while a sign-in must end, a job asks again each second for 95 seconds. After that the error log says "a strike did not reach the sign-in service"; an administrator then ends that person's sessions.
+**When the sign-in service doesn't answer** while a sign-in must end, a job asks again each second for 95 seconds. After that, and when the sign-in service finds no sign-in to end, the error log says
+"a sign-in could not be ended for sure" with the row of the list; an administrator looks at that computer and, if needed, ends the person's sessions. For an unlock that came too late this line is normal: the thin client has locked again.
+
+**A computer that never says how it went** is signed out after the finish seconds, when the phone or the computer asks; when neither does, by a job each minute, about 90 seconds after the typing at the latest.
 
 **Clearing the count:** an administrator who looked into it deletes the rows of that computer or person in "Computer Sign-in Wrong Code".
 
