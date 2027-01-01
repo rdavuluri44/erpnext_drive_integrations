@@ -61,12 +61,15 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   shows "Initiate login on your phone" and "Show QR" (today's Unlock: the sign-in service's passkey page, for
   everybody). While the helper says a start was heard (place "locked"), the page shows a field for two characters
   and a bar; the page puts what was typed after its fragment (k=, tclock.typed_in), which this service reads from the
-  browser-level control channel. This service then runs the sign-in service's computer-signin flow itself, in a cookie
-  jar of its own (tclock.computer_signin; the helper gives the note and N), asks "who am I" with the sign-in it got
-  and compares the person exactly as after a passkey (tclock.same_person). Only that unlocks, through _unlock; every
-  other outcome keeps the screen locked and shows "Wrong code. Start again on your phone." or "Not signed in. Start
-  again on your phone." (another person: Table 6's text). The lock never signs in to the business system. N and the
-  note are in no address, no page and no log.
+  browser-level control channel. This service then runs the sign-in service's computer-unlock flow itself, in a
+  cookie jar of its own that lives only in memory for this one run (tclock.code_unlock; the helper gives the note and
+  N), asks "who am I" with the login it got, and ends that login at once at the sign-in service (its invalidation
+  flow, also after an error or a time-out). Its requests go the lock browser's way: no proxy, the sign-in host by name
+  through the hosts file, so through the sign-in gate (P193). The person is compared exactly as after a passkey
+  (tclock.same_person). Only the same person, with the login ended, unlocks, through _unlock; every other outcome
+  keeps the screen locked and shows "Wrong code. Start again on your phone." or "Not signed in. Start again on your
+  phone." (another person: Table 6's text). The lock never signs in to the business system. F, N, the note and the
+  jar are in no address, no page, no file, no command line and no log.
 
   The root helper (P422 part A) on PHONE_SOCK, one JSON request per connection (tcweb's header), each answered
   {ok: true, ...}; no answer counts as nothing (the field stays shut, the way stays off):
@@ -846,8 +849,8 @@ class System:
             return {}
         return answer if isinstance(answer, dict) else {}
 
-    def computer_signin(self, origin, characters, ask_note):
-        return tclock.computer_signin(origin, characters, ask_note)
+    def code_unlock(self, origin, characters, ask_note):
+        return tclock.code_unlock(origin, characters, ask_note)
 
     def start_browser(self, url):
         """The lock browser as the kiosk user, on sway's Wayland socket, with a new empty profile in memory and its
@@ -1396,34 +1399,37 @@ class Locker:
         return answer if ('note' in answer or 'code' in answer) else None
 
     def _phone_run(self, gen, origin, characters):
-        """The code sign-in (in its own thread in the service): the flow, then "who am I" with the sign-in it got. Its
-        outcome is only noted; the round decides. Nothing here unlocks."""
-        outcome, me = 'failed', None
+        """The code unlock (in its own thread in the service): the flow, "who am I" with the login it got, and the end
+        of that login at the sign-in service (tclock.code_unlock). Its outcome is only noted; the round decides. Nothing
+        here unlocks."""
+        outcome, me, ended = 'failed', None, False
         try:
-            outcome, cookie = self.system.computer_signin(origin, characters,
-                                                          lambda browser: self._phone_note(characters, browser))
-            if outcome == 'signed_in':
-                me = self.system.whoami(origin, cookie)
+            outcome, me, ended = self.system.code_unlock(origin, characters,
+                                                         lambda browser: self._phone_note(characters, browser))
         except Exception as exc:            # noqa: BLE001 - whatever went wrong, it stays locked
             tclock.log(f'lock: the code sign-in failed ({type(exc).__name__}); still locked')
-            outcome, me = 'failed', None
+            outcome, me, ended = 'failed', None, False
         with self.lock:
             if gen == self.phone_gen and self.phone_running:
-                self.phone_done = (outcome, me)
+                self.phone_done = (outcome, me, ended)
 
     def _phone_finish(self):
-        """The code sign-in's outcome: only the signed-in person, compared as after a passkey, unlocks (_unlock)."""
-        outcome, me = self.phone_done
+        """The code sign-in's outcome: only the signed-in person, compared as after a passkey, whose login at the
+        sign-in service was ended, unlocks (_unlock). Every other answer and every doubt keeps the screen locked."""
+        outcome, me, ended = self.phone_done
         self.phone_done, self.phone_running = None, False
         known = self.accounts.get(self.session) if self.session else None
-        if outcome == 'signed_in' and tclock.same_person(self.user, me, known):
+        if outcome == 'signed_in' and ended is True and tclock.same_person(self.user, me, known):
             self._note_account(me, known)
             self._phone_end('unlocked')
             tclock.log('lock: the code sign-in named the signed-in person')
             self._unlock()
             return
         self._phone_end('failed')
-        if outcome == 'signed_in' and me is not None:
+        if outcome == 'signed_in' and ended is not True:
+            tclock.log('lock: the code sign-in could not be ended at the sign-in service; still locked')
+            self._show('locked', {'say': 'failed'})
+        elif outcome == 'signed_in' and me is not None:
             tclock.log('lock: the code sign-in named another person; still locked')
             self._show('other')
         elif outcome == 'wrong_code':

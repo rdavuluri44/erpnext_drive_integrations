@@ -26,8 +26,10 @@ be tested:
 - the lock state file that tcwindow reads, so no other window is focused, made full screen or brought forward while
   the screen is locked;
 - P422 (owner, 1 January 2027): unlocking with the two characters the company phone app shows: the lock page's line,
-  field and bar (page_url's phone part, typed_in), and the sign-in service's computer-signin flow, run by this
-  service (computer_signin). The person is then compared exactly as after a passkey (same_person).
+  field and bar (page_url's phone part, typed_in), and the sign-in service's computer-unlock flow, run by this
+  service in a cookie jar of its own that lives only in memory (code_unlock, computer_unlock). The person is then
+  compared exactly as after a passkey (same_person), and that login is ended at once at the sign-in service
+  (end_signin).
 
 Written with AI assistance (Claude).
 """
@@ -94,9 +96,22 @@ PHONE_TEXTS = {
 # The code (contract, "The code"): 2 to 9 and A to Z without I, L and O, 31 characters; small letters count as large.
 PHONE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
 PHONE_FIELD_MOST = 60           # seconds left a field may be opened with (the code lives 15; a safe upper bound)
-# The browser's side of the computer sign-in (contract, "The browser's side"): the sign-in service's own flow, through
-# its ordinary executor address. Nothing is ever put into its address: N and the note go in the body only.
-EXECUTOR = '/api/v3/flows/executor/computer-signin/'
+# The lock's side of the code (contract, "Unlocking the thin client", 1 January 2027): the sign-in service's own flow
+# computer-unlock, with the same steps and fields as the page's computer-signin; its note is made for unlocking, and
+# each flow refuses the other's note. Through its ordinary executor address; nothing is ever put into an address: N
+# and the note go in the body only.
+UNLOCK_EXECUTOR = '/api/v3/flows/executor/computer-unlock/'
+# The sign-in service's own end of a session (authentik's invalidation flow: its logout stage ends the session of the
+# request it runs in, and only that one), asked in the same jar right after "who am I" (contract side, 1 January 2027).
+END_EXECUTOR = '/api/v3/flows/executor/default-invalidation-flow/'
+# The headers of the lock's calls at the sign-in service, in this one place (contract side, 1 January 2027: whether
+# the executor takes a POST from a program outside a browser is being tried there: an empty jar, JSON, no Referer, no
+# CSRF token). No Referer and no Origin are ever sent. FLOW_CSRF_HEADER '' sends no CSRF token; a header name (such
+# as 'X-authentik-CSRF') sends the jar's FLOW_CSRF_COOKIE with each POST.
+FLOW_HEADERS = {'Accept': 'application/json'}
+FLOW_POST_HEADERS = {'Content-Type': 'application/json'}
+FLOW_CSRF_HEADER = ''
+FLOW_CSRF_COOKIE = 'authentik_csrf'
 HEX32 = re.compile(r'^[0-9a-f]{32}$')
 HEX16 = re.compile(r'^[0-9a-f]{16}$')
 NOTE_MOST = 1000
@@ -311,16 +326,28 @@ def whoami(origin, cookie, opener=None, timeout=10):
     return data if isinstance(data, dict) else None
 
 
+def flow_opener(jar):
+    """The opener of the lock's calls at the sign-in service: the jar's cookies, no redirect followed, and no proxy
+    (ProxyHandler({}), so no proxy setting of the environment applies). That is the way the lock browser goes today: it
+    starts with no proxy flag and no proxy in its environment (start_browser), and both find the sign-in host by name
+    in the system's hosts file, where thinclient-tailnet puts the sign-in gate's private-network address (P193). So
+    these requests leave through the same gate, from the same address, as the lock browser's passkey step, and the
+    sign-in service's "thin client only" rule sees them as it sees that step."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPCookieProcessor(jar),
+                                       _NoRedirect)
+
+
 def _flow_step(opener, url, body, csrf, timeout):
     """One call of the sign-in service's flow executor: GET (body None) or POST with a JSON body; its answer, parsed,
-    or None (an error, a redirect, another status, unreadable text)."""
-    headers = {'Accept': 'application/json'}
+    or None (an error, a redirect, another status, unreadable text). The headers come from FLOW_HEADERS and
+    FLOW_POST_HEADERS only."""
+    headers = dict(FLOW_HEADERS)
     data = None
     if body is not None:
         data = json.dumps(body).encode('utf-8')
-        headers['Content-Type'] = 'application/json'
-        if csrf:
-            headers['X-authentik-CSRF'] = csrf
+        headers.update(FLOW_POST_HEADERS)
+        if FLOW_CSRF_HEADER and csrf:
+            headers[FLOW_CSRF_HEADER] = csrf
     request = urllib.request.Request(url, data=data, headers=headers, method='POST' if data is not None else 'GET')
     try:
         with opener.open(request, timeout=timeout) as answer:
@@ -348,26 +375,20 @@ def jar_cookie(jar, origin):
     return cookie_header([{'name': c.name, 'value': c.value, 'domain': c.domain} for c in jar], origin)
 
 
-def computer_signin(origin, characters, ask_note, opener=None, jar=None, timeout=10):
-    """P422: the computer sign-in on the lock, run by this service itself at the sign-in service (origin), in a cookie
-    jar of its own that starts empty and is thrown away after the answer: the lock browser has no extension and its
-    control channel is browser level only (it cannot run a page's script), so it cannot send a body itself. The
-    requests take the same way as whoami and the lock browser's (the sign-in gate), so "only through a gate" holds.
-    Only after the two characters were typed (contract: the GET replaces a running plan): GET the flow
-    (ak-stage-prompt, F from the field "browser"); ask_note(F) asks the root helper (typed, and state after wait) and
-    gives its answer: {note, number} (N, 16 small hex digits, of the start the note belongs to) or {code}; POST
-    {component, browser, note, number} in the body. ('signed_in', Cookie header) only for xak-flow-redirect, whose
-    "to" is not followed; ('wrong_code', '') when the helper refused the characters; ('failed', '') for anything
-    else. The caller then asks whoami with the header and compares the person (same_person): this signs nobody in to
-    the business system. N and the note are in no address, no log and no answer of this function."""
+def computer_unlock(origin, characters, ask_note, opener, jar, timeout=10):
+    """P422: the computer-unlock flow, run by this service itself at the sign-in service (origin), in the jar of
+    code_unlock: the lock browser has no extension and its control channel is browser level only (it cannot run a
+    page's script), so it cannot send a body itself. Only after the two characters were typed (contract: a GET
+    replaces a running plan): GET the flow (ak-stage-prompt; F, of this very run, from the field "browser");
+    ask_note(F) asks the root helper (typed, and state after wait) and gives its answer: {note, number} (N, 16 small
+    hex digits, of the start the note belongs to) or {code}; POST {component, browser, note, number} in the body.
+    ('signed_in', Cookie header) only for xak-flow-redirect, whose "to" is not followed; ('wrong_code', '') when the
+    helper refused the characters; ('failed', '') for anything else. This signs nobody in to the business system. N
+    and the note are in no address, no log and no answer of this function."""
     characters = code_chars(characters)
     if not characters or origin_of(origin) != origin or not origin.startswith('https://'):
         return 'failed', ''
-    if jar is None:
-        jar = http.cookiejar.CookieJar()
-    if opener is None:
-        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
-    url = origin + EXECUTOR
+    url = origin + UNLOCK_EXECUTOR
     browser = flow_browser(_flow_step(opener, url, None, '', timeout))
     if not browser:
         return 'failed', ''
@@ -382,13 +403,64 @@ def computer_signin(origin, characters, ask_note, opener=None, jar=None, timeout
     note, number = answer.get('note'), answer.get('number')
     if not (isinstance(note, str) and 0 < len(note) <= NOTE_MOST and isinstance(number, str) and HEX16.match(number)):
         return 'failed', ''
-    csrf = next((c.value for c in jar if c.name == 'authentik_csrf'), '')
+    csrf = next((c.value for c in jar if c.name == FLOW_CSRF_COOKIE), '')
     last = _flow_step(opener, url, {'component': 'ak-stage-prompt', 'browser': browser, 'note': note,
                                     'number': number}, csrf, timeout)
     if not isinstance(last, dict) or last.get('component') != 'xak-flow-redirect':
         return 'failed', ''
     cookie = jar_cookie(jar, origin)
     return ('signed_in', cookie) if cookie else ('failed', '')
+
+
+def _nobody(origin, opener, timeout):
+    """Whether the sign-in service says nobody is signed in in the jar: its "who am I" refused (401 or 403). Any other
+    answer, or none, is a doubt."""
+    request = urllib.request.Request(origin + ME_PATH, headers=dict(FLOW_HEADERS))
+    try:
+        with opener.open(request, timeout=timeout) as answer:
+            answer.read(65536)
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        return exc.code in (401, 403)
+    except (OSError, ValueError):
+        return False
+    return False
+
+
+def end_signin(origin, opener, jar, timeout=10):
+    """P422 (contract side, 1 January 2027): the login a code unlock made is ended at once, with the sign-in service's
+    own end of a session: its invalidation flow (END_EXECUTOR), asked in the same jar. authentik's logout stage ends
+    the session of the request it runs in, so only this jar's login goes: never the Desk's sign-in behind the lock,
+    nor the phone's. The jar is emptied afterwards, whatever happened. True only when the service then says nobody is
+    signed in in the jar; True also for a jar the service never gave a cookie (there is nothing to end).
+    (Today's passkey unlock does not do this: it only deletes the lock browser's cookies, and its login stays at the
+    sign-in service until it lapses.)"""
+    try:
+        if not any(True for _ in jar):
+            return True
+        _flow_step(opener, origin + END_EXECUTOR, None, '', timeout)
+        return _nobody(origin, opener, timeout)
+    finally:
+        jar.clear()
+
+
+def code_unlock(origin, characters, ask_note, opener=None, jar=None, timeout=10):
+    """P422: the whole code unlock at the sign-in service, for thinclient-lock: computer_unlock, then "who am I" with
+    the login it got (as today), then end_signin, which runs also after an error, a refusal or a time-out. The jar is
+    an http.cookiejar.CookieJar in memory, made here for this one run and emptied at its end: no file, no log, no
+    other process (no command line) ever holds F, N, the note or a cookie. (outcome, me, ended): outcome as
+    computer_unlock's; me, the answer of "who am I" or None; ended, end_signin's answer. The caller unlocks only for
+    'signed_in', ended True and the same person."""
+    jar = http.cookiejar.CookieJar() if jar is None else jar
+    opener = opener or flow_opener(jar)
+    outcome, me, ended = 'failed', None, False
+    try:
+        outcome, cookie = computer_unlock(origin, characters, ask_note, opener, jar, timeout)
+        if outcome == 'signed_in':
+            me = whoami(origin, cookie, opener=opener.open, timeout=timeout)
+    finally:
+        ended = end_signin(origin, opener, jar, timeout)
+    return outcome, me, ended
 
 
 # ---------- when ----------
