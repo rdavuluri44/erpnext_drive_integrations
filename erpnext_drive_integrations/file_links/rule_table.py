@@ -103,9 +103,9 @@ def check(place, source, *names, sending=False):
     """Refuses a file that the table refuses, with the sentence for the person; one that could not be checked too."""
     try:
         found = look(place, source, *names, sending=sending)
-    except file_rule.Unchecked:
+    except file_rule.Unchecked as error:
         from erpnext_drive_integrations.file_links import inside_rules, service
-        service.refuse(inside_rules.MESSAGES['not_scanned'], 'not_scanned')
+        service.refuse(inside_rules.MESSAGES['not_scanned'] if str(error) == 'memory' else file_rule.UNCHECKED_TEXT, 'not_scanned')
     if found:
         refuse(found)
 

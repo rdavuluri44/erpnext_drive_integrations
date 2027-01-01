@@ -28,6 +28,7 @@ DEFAULT = frozenset((PROGRAM, ARCHIVE, OFFICE, OTHER))       # refused; macros a
 PROGRAM_TEXT = 'Programs are not allowed.'
 LOCKED_TEXT = 'Locked files are not allowed. Unlock it and attach it again.'
 MACRO_TEXT = 'Files with macros are not allowed.'
+UNCHECKED_TEXT = "This file can't be checked. Send it another way."
 
 OLE, ZIP = programs.OLE, programs.ZIP
 SEVEN, RAR4, RAR5 = b"7z\xbc\xaf'\x1c", b'Rar!\x1a\x07\0', b'Rar!\x1a\x07\1\0'

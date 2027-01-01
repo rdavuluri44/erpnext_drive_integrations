@@ -218,6 +218,14 @@ def _finish(question):
             kept_files.remove(path)
 
 
+def _virus(path, size):
+    """The answer when this file has a virus or the scanner does not say; None when the mail goes on."""
+    said = incoming.scan(path)[0] if size <= incoming.ENTRY_MAX else incoming.CLEAN
+    if said == incoming.INFECTED:
+        return {'ok': False, 'code': 'infected', 'retry': False}
+    return dict(mail_calls.BUSY) if said == incoming.NOT_SCANNED else None
+
+
 def _keep(question, files, paths):
     clean, left, refused = [], [], []
     for row in files:
@@ -230,8 +238,10 @@ def _keep(question, files, paths):
             try:
                 with open(path, 'rb') as stream:
                     no = rule_table.look('mail', stream, name)
-            except file_rule.Unchecked:
-                left.append(row['number'])      # not kept: it stays in its mail
+            except file_rule.Unchecked:         # not kept: it stays in its mail, when it has no virus
+                if said := _virus(path, row['size']):
+                    return said
+                left.append(row['number'])
                 continue
         if no:
             refused.append((no, path, row['size']))
@@ -249,11 +259,8 @@ def _keep(question, files, paths):
         else:
             clean.append((row['number'], path, name, found))
     for _, path, size in refused:          # a virus has its own answer, and it comes first
-        said = incoming.scan(path)[0] if size <= incoming.ENTRY_MAX else incoming.CLEAN
-        if said == incoming.INFECTED:
-            return {'ok': False, 'code': 'infected', 'retry': False}
-        if said == incoming.NOT_SCANNED:
-            return dict(mail_calls.BUSY)
+        if said := _virus(path, size):
+            return said
     if refused:
         return {'ok': False, 'code': refused[0][0].kind, 'kind': str(refused[0][0].detail), 'retry': False}
     answers = [{'number': number, 'address': None} for number in left]

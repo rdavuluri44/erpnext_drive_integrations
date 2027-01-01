@@ -396,7 +396,8 @@ class Filter:
         # `unknown`: it was looked at with the table that ships, and no switch had been told yet.
         if user and word != 'unknown' and self.needed(mail, user):
             if word != 'busy' and (word != 'slow' or self.tried(mail)):
-                return self.refuse(self.no_files(mail, user) or 'cannot-change' if word == 'large' and not mail.header(REFERENCE) else 'cannot-change')
+                cannot = f'cannot-change {file_rule.UNCHECKED_TEXT}' if has_files(mail) else 'cannot-change'
+                return self.refuse(self.no_files(mail, user) or cannot if word == 'large' and not mail.header(REFERENCE) else cannot, f'cannot-change {word}')
             self.count('later')
             say('later', word)
             return [(b'y', b'451 4.3.0 later\0')]

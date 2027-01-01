@@ -42,8 +42,9 @@ def packed_seven(*names, locked=False, two=False):
 
 def odd_ways(two):
     """A list packed in a way no program writes: more of the byte before counts than the packing allows."""
-    data = bytearray(packed_seven('x.exe', two=two))
-    place = data.index(b'\x5d', 32) if two else data.rindex(b'\x5d')
+    data = bytearray(packed_seven(*(f'plan {n}.pdf' for n in range(60)), 'x.exe', two=two))
+    place = 32 + 5 if two else data.rindex(b'\x23\3\1\1\5\x5d') + 5      # in the first piece, or in the head
+    assert data[place] == 0x5d
     data[place] = 8 + 9 * 4
     return bytes(data)
 

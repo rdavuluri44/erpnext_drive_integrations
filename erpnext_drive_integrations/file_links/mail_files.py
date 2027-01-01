@@ -45,7 +45,7 @@ def state(file=None):
 @quiet.call
 def finish(file=None, sha256=None):
     """All of it has been sent: {file, name, size, ready, needs_code}. Refusals: file_not_found, part_invalid, file_changed, virus,
-    not_ready (try again), drive_unavailable."""
+    file_uncheckable, not_ready (try again), drive_unavailable."""
     return service.again(lambda: mail_sending.finish(file, sha256))
 
 

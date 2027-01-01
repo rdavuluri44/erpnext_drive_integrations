@@ -224,6 +224,16 @@ class Files(Mails):
         self.assertEqual(self.code(mail_files.state, file), 'file_not_found')
         self.assertEqual(self.drive_paths(), [])
 
+    def test_a_file_that_can_never_be_checked_is_told_once(self):
+        from erpnext_drive_integrations.file_links import file_rule, rule_table
+        file = mail_files.start('a.7z', len(PDF), self.request())['file']
+        self.piece(file, 0, PDF)
+        for word, code, after in (('memory', 'not_ready', None), ('marks', 'file_uncheckable', 'file_not_found')):
+            with mock.patch.object(rule_table, 'look', side_effect=file_rule.Unchecked(word)):
+                self.assertEqual(self.code(mail_files.finish, file, hashlib.sha256(PDF).hexdigest()), code)
+            self.assertEqual(self.code(mail_files.state, file) if after else None, after)
+        self.assertEqual(self.drive_paths(), [])
+
     def test_what_is_refused_before_anything_is_sent(self):
         self.settings(max_file_mb=1)
         for name, size, code in (('', 5, 'name_invalid'), ('a.exe', 5, 'type_refused'), ('a.pdf', 0, 'file_empty'),

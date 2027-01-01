@@ -38,6 +38,7 @@ MESSAGES = {
     'part_invalid': 'This part does not fit what has arrived.',
     'file_changed': 'The file did not arrive whole. Attach it again.',
     'virus': 'This file has a virus.',
+    'file_uncheckable': file_rule.UNCHECKED_TEXT,
     'not_ready': 'The file cannot be checked now. Try again in a few minutes.',
     'file_not_found': 'A file is no longer there. Attach it again.',
     'no_access': rules.MESSAGES['no_access'],

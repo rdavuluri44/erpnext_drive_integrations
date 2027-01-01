@@ -683,6 +683,8 @@ def hostile():
 
 @unittest.skipUnless(hasattr(__import__('os'), 'memfd_create'), 'the limits are the ones of Linux')
 class Heavy(Case):
+    UNCHECKED = "This file can't be checked. Send it another way."
+
     """No mail holds up the others, and no mail waits for ever."""
 
     def slow(self, seconds=1):
@@ -744,11 +746,11 @@ class Heavy(Case):
         self.assertEqual(self.ask(file)[0], 'pass')
         self.assertEqual(self.filter.counts['left_slow'], 1)
         self.assertEqual([self.ask(file, user=OURS, to=['c@outside.example'])[0] for _ in range(3)],
-                         ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change'], 'a busy hour refuses no mail at once')
+                         ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change ' + self.UNCHECKED], 'a busy hour refuses no mail at once')
         self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later')
         self.erp.switches['refuse_files_inside'] = False
         self.filter.beat()
-        self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later', 'the table asks for the look')
+        self.assertEqual(self.ask(file, user=OURS, to=[OTHER, 'third@example.com'])[0], '451 4.3.0 later', 'the table asks for the look')
         self.erp.rule = {'refused': []}
         self.filter.beat()
         self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass', 'no rule asks about it')
@@ -766,7 +768,7 @@ class Heavy(Case):
         file = raw(mail([('plan.pdf', PDF, 'application/pdf')]))
         with mock.patch.object(mail_filter.Filter, 'read', side_effect=ValueError('plan.pdf')):
             self.assertEqual(self.ask(file)[0], 'pass')
-            self.assertEqual(self.ask(file, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 cannot-change')
+            self.assertEqual(self.ask(file, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 cannot-change ' + self.UNCHECKED)
             self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass')
         self.assertEqual(self.filter.counts['left_error'], 2)
         self.assertNotIn('plan.pdf', self.log.getvalue())
@@ -801,11 +803,11 @@ class Heavy(Case):
         plain, real = raw(mail([('plan.pdf', PDF, 'application/pdf')])), mail_filter.ask_reader
         for answer in ({'short': True}, {'unchecked': 'memory'}):       # as one that is too slow: a few tries, not for ever
             with mock.patch.object(mail_filter, 'ask_reader', lambda *given, answer=answer: answer if 'short' in answer else {**real(*given), **answer}):
-                self.assertEqual([self.ask(plain, user=OURS, to=[OTHER])[0] for _ in range(3)], ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change'], answer)
+                self.assertEqual([self.ask(plain, user=OURS, to=[OTHER])[0] for _ in range(3)], ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change ' + self.UNCHECKED], answer)
         data = b'\1' + b'\x11\0' * 200001
         marks = b"7z\xbc\xaf'\x1c\0\4" + struct.pack('<IQQI', 0, 0, len(data), zlib.crc32(data)) + data
         crowded = raw(mail([('a.7z', marks, 'application/x-7z-compressed')]))
-        self.assertEqual(self.ask(crowded, user=OURS, to=[OTHER])[0], '554 5.7.1 cannot-change')
+        self.assertEqual(self.ask(crowded, user=OURS, to=[OTHER])[0], '554 5.7.1 cannot-change ' + self.UNCHECKED)
         both = raw(mail([('a.7z', marks, 'application/x-7z-compressed'), ('a.exe', b'MZ', 'application/x-y')]))
         self.assertEqual(self.ask(both, user=OURS, to=[OTHER])[0], '554 5.7.1 program-file Programs are not allowed.', 'the next file is looked at all the same')
         self.assertNotIn('left_partly', self.filter.counts)

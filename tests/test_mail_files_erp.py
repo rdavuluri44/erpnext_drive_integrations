@@ -337,6 +337,15 @@ class Arrivals(Case):
             self.assertEqual(self.arrive((('a.zip', bytes(locked)),))[0][1], said)
         self.assertEqual(self.arrive((('a.pdf', b'%PDF-1.7 <</Encrypt 5 0 R>>'),))[0][0], b'c')
 
+    def test_a_file_the_erp_cannot_check_is_scanned_first_and_then_stays_in_its_mail(self):
+        with mock.patch.object(mail_filter.Filter, 'rule', lambda _: {'refused': [], 'more': []}), \
+                mock.patch.object(rule_table, 'look', side_effect=file_rule.Unchecked('marks')):
+            (code, _), links = self.arrive((('a.7z', b'made up'),))
+            self.assertEqual((code, links, self.kept()), (b'c', [], []))
+            self.assertEqual(self.arrive((('a.7z', b'a VIRUS'),))[0][1], b'554 5.7.1 infected\0')
+            with mock.patch.object(requests.scanner, 'silent', True):
+                self.assertEqual(self.arrive((('a.7z', b'made up'),))[0][1], b'451 4.3.0 later\0')
+
     def test_what_is_no_program_stays_in_the_mail(self):
         files = (('a.docm', b'x'), ('a.rar', b'Rar!\x1a\x07'), ('page.html', b'<p>'), ('notes.txt', b'#!/bin/sh is how it begins'), ('disk.iso', b'x'))
         (code, _), links = self.arrive(files)
