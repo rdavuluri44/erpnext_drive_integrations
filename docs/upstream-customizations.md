@@ -4034,8 +4034,12 @@ on the pinned image 26 November 2026).
 - **You cut cells to another place, then a colleague cuts any of them from there, or pastes others over them:** your step can't be undone, and the notice says that someone changed it since. Cells that he had moved on as a whole were found and
   brought back to their first place, so his step was gone on both pages without a word; a fault of ours in builds that were never released. It goes by the colleague's own step in the record, not by what the cells hold, so it goes
   through when he has taken his cut back exactly, with Ctrl+Z or by hand. Cells that you copied with the mouse are treated the same. Rows or columns that he puts in, a word beside, and your own later moves change nothing. (`model_trial/moved-on.js`)
-- **You copy merged cells or a link with the mouse:** that step can't be undone with two people in the file. The merge and the link come along without a record of their own, and an undo left them behind without a word, also with nobody else
-  working. (`model_trial/moved-on.js`)
+- **Refused, because an area would come back a row short:** a total that stands inside the area it adds (`=SUM(B2:B6)` in B6 or B4), when an end of that area is cut within the sheet together with a row beyond it; and a step that holds several cuts, one of them to another sheet, as
+  only a macro makes it. (`model_trial/cut-alone.js`)
+- **You copy cells with the mouse:** the undo takes away all that came along, and what stood there before comes back: words, formulas, merged cells, links, notes, coloured rules, lists, tables; row heights are not copied. Merged cells and links
+  come along without a record of their own, and an undo left them behind without a word, also with nobody else working. The place was cleaned by the copy, so what is there now came with it, unless a colleague has merged, linked or written
+  there since: then it is refused, and so it is when he has put a row into the copy. **Refused in any case:** cells copied over a part of themselves (what stood in that part is in no record), a protected area, a list copied to another
+  sheet, and a table once rows have come or gone. (`model_trial/copied.js`)
 - **You cut a formula to another sheet and what it looks at stays:** `=B2` becomes `=Sheet1!B2` there. The undo wrote the old text while the cell was still on the other sheet, so it came back as `=Sheet2!B2` and showed 0, on both pages; a fault
   of ours in builds that were never released. The old text is now written when the cell is at home again. When rows have come or gone on one of the two sheets since, the undo is refused, as before. (`model_trial/cut-alone.js`)
 - **A filled-down formula that several blocks of one step move** comes back as it was. A file holds such a column as one or more shared formulas (each points to the row below, say). When cells of one move together with what they

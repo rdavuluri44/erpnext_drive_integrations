@@ -389,12 +389,13 @@ for (const one of String(seed).split(',')) for (let k = 0; k < +rounds; k++) {
 		}
 		const x = pick(w.items.filter(isArea)), b = x && x.boxes[0], isWhole = y => y.boxes.every(o => b[0] <= o[0] && o[2] <= b[2] && b[1] <= o[1] && o[3] <= b[3]);
 		if (!b || x.boxes.length > 1 || w.items.some(y => y !== x && hits(b, y) && (isArea(y) || !isWhole(y)))) return null;
-		// to cells below everything else, here or on the other sheet; nothing stands there. Not to the sheet of a sum that looks at these cells from there:
+		// to cells below everything else, here or on the other sheet; no area and no note stands there. Not to the sheet of a sum that looks at these cells from there:
 		// the editor leaves the old sheet's name in it (its own fault, before any undo)
 		const toSheet = rnd(2) || w.items.some(y => y.kind === 'sum' && y.host === 1 - sheet && y.boxes.some(o => hits(b, {boxes: [o]}))) ? sheet : 1 - sheet, by = [28 - b[0], rnd(3)], end = [b[0] + by[0], b[1] + by[1], b[2] + by[0], b[3] + by[1]], there = now[toSheet];
 		if (toSheet === sheet && !by[0] && !by[1]) return null;      // onto its own place: the editor does nothing, so there is no step to take back
 		if (toSheet !== sheet) for (let r = end[0]; r <= end[2]; r++) for (let c = end[1]; c <= end[3]; c++) if (there.vals[there.rows[r] + ' ' + there.cols[c]] !== undefined) return null;
-		return toSheet !== sheet && there.items.some(y => hits(end, y)) ? null : [{sheet, toSheet, kind: 'cut', box: b, by}];
+		// an area or a note that is pasted over goes away; what only looks there loses a part of its area, see left()
+		return there.items.some(y => y !== x && hits(end, y) && (toSheet !== sheet || !isRef(y))) ? null : [{sheet, toSheet, kind: 'cut', box: b, by}];
 	};
 	const plan = [], mine = 1 + rnd(3);
 	for (let i = 0; i < mine; i++) {
