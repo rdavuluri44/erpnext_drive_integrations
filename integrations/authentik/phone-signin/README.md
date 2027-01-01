@@ -38,7 +38,8 @@ Keep the default names of the flows and `name`: the tool of the phones' keys kno
 
 1. The sign-in tools first: `app-keys/`, `browser-block/`, `thinclient-only/`, `signin-page/`.
 2. `plan(profile)`, `apply(profile, receipt_path)`.
-3. `login-claim/` again with `computer-signin` in its `login_flows`.
+3. `login-claim/` again with `computer-signin` in its `login_flows`. Where the phones' keys' tool put its own claim `app-keys-device-claim` on the business system's provider, `login-claim/` stops and names it: read it, then
+   put its hash under `reviewed_mappings`. It gives `unformat_device` only.
 4. `check(profile)` must be `[]`. Then the owner can turn the switch on in the business system.
 
 **After `apply` of any other sign-in tool, run `apply` here again.** Until then this way is closed; that is meant so.
@@ -48,5 +49,7 @@ Keep the default names of the flows and `name`: the tool of the phones' keys kno
 ## Tests
 
 `test_guards.py` runs on a throwaway authentik with the real tools beside it, never on one in use. With `/app-keys` mounted it takes the real rules of the phones' keys, otherwise stand-ins.
+
+`test_with_app_keys.py` runs both real tools, this one and `app-keys/configure_app_keys.py`, in turn on a throwaway authentik of its own: apply, apply again, check, rollback.
 
 Written with AI assistance (Claude Code).
