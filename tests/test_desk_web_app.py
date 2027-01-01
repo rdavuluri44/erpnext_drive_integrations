@@ -437,7 +437,7 @@ class SignOut(unittest.TestCase):
     """Only downloads not saved yet; Save is the default; Delete asks twice; Stay (and Escape) keeps the session."""
 
     def test_the_notice_comes_before_the_applications_are_asked_and_can_stop_the_sign_out(self):
-        self.assertIn("for(const check of signoutChecks)if(!(await check()))return;const dirty=await askUnsaved();", SCRIPT)
+        self.assertIn("for(const check of signoutChecks)if(!(await check()))return;const dirty=await askUnsaved(),", SCRIPT)
         self.assertIn('signoutChecks.push(async()=>{', BLOCK)
         self.assertIn("if(c==='stay')return false;", BLOCK)
 

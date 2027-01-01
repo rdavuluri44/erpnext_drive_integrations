@@ -44,7 +44,7 @@ class DeskSide(unittest.TestCase):
 
     def test_it_asks_for_unsaved_work_before_it_signs_out(self):
         self.assertIn("tell(f,'unsaved?')", DESK)
-        self.assertIn("const dirty=await askUnsaved();if(!dirty.length){leave();return;}", DESK)
+        self.assertIn("const dirty=await askUnsaved(),reports=deskReport.leaving();if(!dirty.length&&!reports){leave();return;}", DESK)
         self.assertIn('<button value="stay" autofocus>', DESK)
         # Closing the question any other way (Escape) keeps the person signed in.
         self.assertIn("leaveDialog.returnValue='stay';leaveDialog.showModal()", DESK)
