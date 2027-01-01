@@ -1,10 +1,15 @@
 <!DOCTYPE html>
 <!-- The session lock's page (owner, 21 December 2026; texts agreed 22 December 2026, Table 6). thinclient-lock opens it
      in the lock window and says what to show in its address's fragment: the text (t), the button's word (b), the
-     failed text (f), where "Unlock" goes (u: the sign-in service's passkey page, as at sign-in) and, with the
-     phone-app unlock switched on only, its line (p; texts pending the owner). The logo is the organization's, as on
-     the start page (logo.js, written by thinclient-settings). The page itself decides nothing: who may unlock is
-     checked by thinclient-lock with the sign-in service. Written with AI assistance (Claude). -->
+     failed text (f) and where the button goes (u: the sign-in service's passkey page, as at sign-in). The logo is the
+     organization's, as on the start page (logo.js, written by thinclient-settings). The page itself decides nothing:
+     who may unlock is checked by thinclient-lock with the sign-in service. Written with AI assistance (Claude).
+     P422 (owner, 1 January 2027), only with the phone code way on: the line "Initiate login on your phone" (i), the
+     button then says "Show QR" and opens the same passkey page; below the line a field for two characters with a bar
+     for the seconds left (c), a bar after the code was typed (y), or a text at rest (w). Once two characters of the
+     code are typed, the page puts them after its fragment (k=) with location.replace (no history entry), where
+     thinclient-lock reads them over the lock browser's control channel; the page itself calls nobody. After the
+     seconds the field takes no keys. N and the note never come to this page. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -14,18 +19,32 @@
   body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:28px;user-select:none}
   .logo{width:min(30vw,38vh);height:min(18vw,22vh);background:center/contain no-repeat}
   p{margin:0;max-width:640px;text-align:center}
-  .phone{font-size:17px;color:#57606a}
   a.unlock{display:inline-block;padding:12px 34px;border-radius:8px;background:#1f3a5f;color:#fff;
     text-decoration:none;font-weight:600}
   a.unlock:focus{outline:3px solid #6ea8fe;outline-offset:3px}
+  .code{display:flex;flex-direction:column;align-items:center;gap:12px}
+  .code input{width:4.2em;font:600 28px/1.2 "DejaVu Sans Mono",monospace;text-align:center;letter-spacing:.35em;
+    text-transform:uppercase;padding:8px 6px;border:2px solid #57606a;border-radius:8px}
+  .code input:focus{outline:3px solid #6ea8fe;outline-offset:2px;border-color:#1f3a5f}
+  .bar{width:240px;height:6px;border-radius:3px;background:#d0d7de;overflow:hidden}
+  .bar>i{display:block;height:100%;width:100%;background:#1f3a5f;transform-origin:left}
+  .bar.busy>i{width:35%;animation:go 1.2s ease-in-out infinite}
+  @keyframes go{from{transform:translateX(-100%)}to{transform:translateX(290%)}}
+  .said{font-size:17px;color:#57606a}
 </style>
 <script src="logo.js"></script>
 </head>
 <body>
 <div class="logo" id="logo"></div>
 <p id="text"></p>
+<p id="line" hidden></p>
+<div class="code" id="code" hidden>
+  <input id="field" maxlength="2" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-labelledby="line">
+  <div class="bar" id="bar"><i id="fill"></i></div>
+</div>
+<div class="code" id="busy" hidden><div class="bar busy" role="progressbar"><i></i></div></div>
+<p class="said" id="said" hidden></p>
 <a class="unlock" id="unlock" hidden></a>
-<p class="phone" id="phone" hidden></p>
 <script>
 const q = new URLSearchParams(location.hash.slice(1));
 document.getElementById('logo').style.backgroundImage = 'url("' + (window.TC_LOGO || 'default-logo.svg') + '")';
@@ -40,17 +59,57 @@ else {
   b.href = '#';
   b.addEventListener('click', (e) => { e.preventDefault(); document.getElementById('text').textContent = q.get('f'); });
 }
-b.hidden = false;
-b.focus();
-const p = q.get('p') || '';
-if (p) { const e = document.getElementById('phone'); e.textContent = p; e.hidden = false; }
+// P422: the phone code way (only when thinclient-lock gives the line)
+const ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';   // 2 to 9, A to Z without I, L and O
+const field = document.getElementById('field');
+let open = false;
+const line = q.get('i') || '';
+if (line) {
+  const l = document.getElementById('line');
+  l.textContent = line;
+  l.hidden = false;
+  const seconds = parseInt(q.get('c') || '', 10);
+  if (seconds > 0 && seconds <= 60) {
+    open = true;
+    document.getElementById('code').hidden = false;
+    const fill = document.getElementById('fill');
+    const until = performance.now() + seconds * 1000;
+    const shut = () => { open = false; field.disabled = true; document.getElementById('code').hidden = true; };
+    const step = () => {
+      const left = until - performance.now();
+      if (!open) return;
+      if (left <= 0) { shut(); return; }     // after the seconds the field takes no keys
+      fill.style.transform = 'scaleX(' + (left / (seconds * 1000)) + ')';
+      requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+    field.addEventListener('input', () => {
+      const typed = field.value.toUpperCase().split('').filter((c) => ALPHABET.includes(c)).join('').slice(0, 2);
+      field.value = typed;
+      if (!open || typed.length !== 2) return;
+      open = false;
+      field.disabled = true;
+      location.replace('#' + location.hash.slice(1) + '&k=' + typed);
+    });
+  } else if (q.get('y') === '1') {
+    document.getElementById('busy').hidden = false;       // the code was typed: a bar, and nothing to press
+  } else if (q.get('w')) {
+    const w = document.getElementById('said');
+    w.textContent = q.get('w');
+    w.hidden = false;
+  }
+}
+b.hidden = q.get('y') === '1';
+if (open) field.focus(); else b.focus();
 // No other key does anything here: Enter or Space on the button opens the passkey page, as a click does. Enter also
 // presses the button when the focus is elsewhere on the page (after a click beside it); a key held down presses once.
+// P422: while the field is open, the letters and digits typed into it reach it.
 addEventListener('keydown', (e) => {
   if (e.repeat) { e.preventDefault(); return; }
+  if (open && e.target === field && e.key !== 'Enter') return;
   if (e.target === b && (e.key === 'Enter' || e.key === ' ')) return;
   e.preventDefault();
-  if (e.key === 'Enter') { b.focus(); b.click(); }
+  if (e.key === 'Enter' && !b.hidden) { b.focus(); b.click(); }
 });
 </script>
 </body>

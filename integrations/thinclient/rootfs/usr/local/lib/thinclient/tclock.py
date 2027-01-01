@@ -24,14 +24,17 @@ be tested:
   DeveloperToolsAvailability 2 Chromium refuses to attach to a page, "Not allowed", checked 21 December 2026 with
   Chromium 156 in Debian 13; the browser-level calls used here answer);
 - the lock state file that tcwindow reads, so no other window is focused, made full screen or brought forward while
-  the screen is locked.
+  the screen is locked;
+- P422 (owner, 1 January 2027): unlocking with the two characters the company phone app shows: the lock page's line,
+  field and bar (page_url's phone part, typed_in), and the sign-in service's computer-signin flow, run by this
+  service (computer_signin). The person is then compared exactly as after a passkey (same_person).
 
 Written with AI assistance (Claude).
 """
+import http.cookiejar
 import json
 import os
 import re
-import secrets
 import select
 import time
 import urllib.error
@@ -73,12 +76,30 @@ TEXTS = {
     # screens show the logo with "Locked. One moment." while the lock page starts"; tclock-wait draws it).
     'waiting': 'Locked. One moment.',
 }
-# Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): the phone-app unlock is
-# built switched off (lock.phone_unlock). Table 9's texts are NOT agreed: they are shown only with the switch on, and
-# must be agreed with the owner before it is ever switched on.
-TEXT_PENDING_OWNER = {
-    'phone': 'Or unlock from the company app: pick {digits} there.',
+# P422 (owner, 1 January 2027): unlocking with the two characters the company phone app shows, the same way as the
+# sign-in page (the consent extension's phone-signin.js). It replaces Decision 2's two digits (22 December 2026:
+# "build but dont apply until mobile app is ready"), which were never switched on and which nothing answered; the
+# switch stays lock.phone_unlock ("unlocking by it"), off. It shows only with the switch on AND the server's "offered"
+# answer saying unlock (the root helper keeps it). "Initiate login on your phone" is the owner's line; the rest are our
+# own short texts (owner, 1 January 2027: "skip checking texts with me. keep them short and relevant"), listed for the
+# owner's review. "Show QR" starts exactly today's unlock, the sign-in service's passkey page, for everybody (owner,
+# 1 January 2027: "normal qr continues to work until android app is launched / apple users will get eventually /
+# guests always use it this way").
+PHONE_TEXTS = {
+    'line': 'Initiate login on your phone',
+    'qr': 'Show QR',
+    'wrong': 'Wrong code. Start again on your phone.',
+    'failed': 'Not signed in. Start again on your phone.',
 }
+# The code (contract, "The code"): 2 to 9 and A to Z without I, L and O, 31 characters; small letters count as large.
+PHONE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
+PHONE_FIELD_MOST = 60           # seconds left a field may be opened with (the code lives 15; a safe upper bound)
+# The browser's side of the computer sign-in (contract, "The browser's side"): the sign-in service's own flow, through
+# its ordinary executor address. Nothing is ever put into its address: N and the note go in the body only.
+EXECUTOR = '/api/v3/flows/executor/computer-signin/'
+HEX32 = re.compile(r'^[0-9a-f]{32}$')
+HEX16 = re.compile(r'^[0-9a-f]{16}$')
+NOTE_MOST = 1000
 
 
 def log(text):
@@ -147,24 +168,47 @@ def same_person(session_user, me, known_account=None):
 
 # ---------- the page ----------
 
-def page_url(state, name, unlock_url='', digits=''):
+def page_url(state, name, unlock_url='', phone=None):
     """The lock page with what it shows, in its fragment (a page opened from a file reads nothing else): the text, the
-    "Unlock" link (when there is somewhere to go) and, with the phone-app unlock on, its line."""
+    "Unlock" link (when there is somewhere to go) and, with the phone code way on (phone: a dict, P422), its line
+    "Initiate login on your phone", the button's word "Show QR" (it opens the same passkey page as Unlock), and what
+    goes below the line: the field with its seconds left (seconds), a bar after the code was typed (busy) or a text at
+    rest (say: 'wrong' or 'failed'). phone=None: exactly today's page. Neither N nor the note is ever given here."""
     text = TEXTS.get(state, TEXTS['locked']).format(name=name or '')
     if state in ('locked', 'other') and not name:
         text = TEXTS[state + '_no_name']
     parts = {'t': text, 'b': TEXTS['button'], 'f': TEXTS['failed']}
     if unlock_url:
         parts['u'] = unlock_url
-    if digits:
-        parts['p'] = TEXT_PENDING_OWNER['phone'].format(digits=digits)
+    if phone is not None:
+        parts['i'] = PHONE_TEXTS['line']
+        parts['b'] = PHONE_TEXTS['qr']
+        seconds = phone.get('seconds')
+        if isinstance(seconds, int) and not isinstance(seconds, bool) and 0 < seconds <= PHONE_FIELD_MOST:
+            parts['c'] = str(seconds)
+        elif phone.get('busy') is True:
+            parts['y'] = '1'
+        elif phone.get('say') in ('wrong', 'failed'):
+            parts['w'] = PHONE_TEXTS[phone['say']]
     return PAGE + '#' + urllib.parse.urlencode(parts, quote_via=urllib.parse.quote)
 
 
-def phone_digits(s):
-    """The phone-app unlock's two digits, only with lock.phone_unlock on ('' otherwise: nothing shows). The phone app
-    and its server part do not exist yet (Decision 2): with the switch on the line shows and nothing answers it."""
-    return f'{secrets.randbelow(100):02d}' if s.get('phone_unlock') is True else ''
+def code_chars(text):
+    """The two characters typed, in capitals, or '' unless they are exactly two of the code's 31."""
+    if not isinstance(text, str):
+        return ''
+    up = text.strip().upper()
+    return up if len(up) == 2 and all(ch in PHONE_ALPHABET for ch in up) else ''
+
+
+def typed_in(url):
+    """The two characters the lock page says were typed (it puts them after its own fragment as k=, with
+    location.replace, so no history entry is made), or ''. Only the lock page's own address counts. The characters
+    alone are worth nothing (contract: "The characters alone are never enough"); N and the note never come here."""
+    if not isinstance(url, str) or not url.startswith(PAGE + '#'):
+        return ''
+    values = urllib.parse.parse_qs(url.split('#', 1)[1]).get('k') or []
+    return code_chars(values[-1]) if len(values) == 1 else ''
 
 
 # ---------- the sign-in service ----------
@@ -265,6 +309,86 @@ def whoami(origin, cookie, opener=None, timeout=10):
     except (OSError, ValueError):
         return None
     return data if isinstance(data, dict) else None
+
+
+def _flow_step(opener, url, body, csrf, timeout):
+    """One call of the sign-in service's flow executor: GET (body None) or POST with a JSON body; its answer, parsed,
+    or None (an error, a redirect, another status, unreadable text)."""
+    headers = {'Accept': 'application/json'}
+    data = None
+    if body is not None:
+        data = json.dumps(body).encode('utf-8')
+        headers['Content-Type'] = 'application/json'
+        if csrf:
+            headers['X-authentik-CSRF'] = csrf
+    request = urllib.request.Request(url, data=data, headers=headers, method='POST' if data is not None else 'GET')
+    try:
+        with opener.open(request, timeout=timeout) as answer:
+            if getattr(answer, 'status', 200) != 200:
+                return None
+            parsed = json.loads(answer.read(65536).decode('utf-8') or '{}')
+    except (OSError, ValueError):
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def flow_browser(challenge):
+    """F: the initial value of the field "browser" of the flow's prompt (32 small hex digits), or ''."""
+    if not isinstance(challenge, dict) or challenge.get('component') != 'ak-stage-prompt':
+        return ''
+    for field in challenge.get('fields') or []:
+        if isinstance(field, dict) and field.get('field_key') == 'browser':
+            value = field.get('initial_value')
+            return value if isinstance(value, str) and HEX32.match(value) else ''
+    return ''
+
+
+def jar_cookie(jar, origin):
+    """The Cookie header for the sign-in service from a cookie jar (http.cookiejar's cookies), as cookie_header."""
+    return cookie_header([{'name': c.name, 'value': c.value, 'domain': c.domain} for c in jar], origin)
+
+
+def computer_signin(origin, characters, ask_note, opener=None, jar=None, timeout=10):
+    """P422: the computer sign-in on the lock, run by this service itself at the sign-in service (origin), in a cookie
+    jar of its own that starts empty and is thrown away after the answer: the lock browser has no extension and its
+    control channel is browser level only (it cannot run a page's script), so it cannot send a body itself. The
+    requests take the same way as whoami and the lock browser's (the sign-in gate), so "only through a gate" holds.
+    Only after the two characters were typed (contract: the GET replaces a running plan): GET the flow
+    (ak-stage-prompt, F from the field "browser"); ask_note(F) asks the root helper (typed, and state after wait) and
+    gives its answer: {note, number} (N, 16 small hex digits, of the start the note belongs to) or {code}; POST
+    {component, browser, note, number} in the body. ('signed_in', Cookie header) only for xak-flow-redirect, whose
+    "to" is not followed; ('wrong_code', '') when the helper refused the characters; ('failed', '') for anything
+    else. The caller then asks whoami with the header and compares the person (same_person): this signs nobody in to
+    the business system. N and the note are in no address, no log and no answer of this function."""
+    characters = code_chars(characters)
+    if not characters or origin_of(origin) != origin or not origin.startswith('https://'):
+        return 'failed', ''
+    if jar is None:
+        jar = http.cookiejar.CookieJar()
+    if opener is None:
+        opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar), _NoRedirect)
+    url = origin + EXECUTOR
+    browser = flow_browser(_flow_step(opener, url, None, '', timeout))
+    if not browser:
+        return 'failed', ''
+    try:
+        answer = ask_note(browser)
+    except Exception:                       # noqa: BLE001 - whatever went wrong, nobody is signed in
+        answer = None
+    if not isinstance(answer, dict):
+        return 'failed', ''
+    if answer.get('code') == 'wrong_code':
+        return 'wrong_code', ''
+    note, number = answer.get('note'), answer.get('number')
+    if not (isinstance(note, str) and 0 < len(note) <= NOTE_MOST and isinstance(number, str) and HEX16.match(number)):
+        return 'failed', ''
+    csrf = next((c.value for c in jar if c.name == 'authentik_csrf'), '')
+    last = _flow_step(opener, url, {'component': 'ak-stage-prompt', 'browser': browser, 'note': note,
+                                    'number': number}, csrf, timeout)
+    if not isinstance(last, dict) or last.get('component') != 'xak-flow-redirect':
+        return 'failed', ''
+    cookie = jar_cookie(jar, origin)
+    return ('signed_in', cookie) if cookie else ('failed', '')
 
 
 # ---------- when ----------

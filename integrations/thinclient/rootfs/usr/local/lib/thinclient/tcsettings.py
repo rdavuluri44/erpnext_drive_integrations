@@ -198,9 +198,10 @@ DEFAULTS = {
         'idle_minutes': 15,          # no key, mouse or touchpad input for this long: the screen locks
         'unlock_seconds': 120,       # an unlock (the sign-in service's passkey page) not finished within this: back
                                      # to the lock screen with "Unlock did not work. The screen is still locked."
-        # Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): unlock from the
-        # company phone app. Off until the phone app and its server part exist; its texts are not agreed yet
-        # (tclock.TEXT_PENDING_OWNER).
+        # "Unlocking by it" (P422, owner, 1 January 2027): unlock with the two characters the company phone app shows,
+        # as on the sign-in page, when the server's "offered" also says unlock. Replaces Decision 2's two digits
+        # (22 December 2026: "build but dont apply until mobile app is ready"). Off until the phone app's code way and
+        # its server part are live.
         'phone_unlock': False,
         # owner, 1 January 2027: "yes, restart it by itself and report why": a kiosk that did not end at the session's
         # end even when killed is waited for this many seconds more (the screens covered), then a fault report

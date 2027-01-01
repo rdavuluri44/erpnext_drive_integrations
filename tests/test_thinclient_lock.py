@@ -75,14 +75,16 @@ class TextsTest(unittest.TestCase):
         text = urllib.parse.unquote(tclock.page_url('other', '', '').split('#')[1].split('&')[0][2:])
         self.assertEqual(text, tclock.TEXTS['other_no_name'])
 
-    def test_the_phone_unlock_texts_are_pending_and_off_by_default(self):
-        self.assertIn('phone', tclock.TEXT_PENDING_OWNER)
+    def test_the_phone_unlock_is_off_by_default_and_the_two_digits_are_gone(self):
+        # P422 (1 January 2027): the two-character code replaces Decision 2's two digits; the switch stays, off
+        self.assertFalse(hasattr(tclock, 'TEXT_PENDING_OWNER'))
+        self.assertFalse(hasattr(tclock, 'phone_digits'))
         self.assertIs(tcsettings.DEFAULTS['lock']['phone_unlock'], False)
-        self.assertEqual(tclock.phone_digits(tclock.settings('/nonexistent')), '')
-        self.assertNotIn('p=', tclock.page_url('locked', 'Asha', SIGNIN, tclock.phone_digits({'phone_unlock': False})))
-        digits = tclock.phone_digits({'phone_unlock': True})
-        self.assertRegex(digits, r'^[0-9]{2}$')
-        self.assertIn('p=', tclock.page_url('locked', 'Asha', SIGNIN, digits))
+        self.assertIs(tclock.settings('/nonexistent')['phone_unlock'], False)
+        url = tclock.page_url('locked', 'Asha', SIGNIN)
+        for key in ('p=', 'i=', 'c=', 'y=', 'w=', 'k='):
+            self.assertNotIn('&' + key, url)
+        self.assertIn('Initiate%20login%20on%20your%20phone', tclock.page_url('locked', 'Asha', SIGNIN, {}))
 
     def test_the_page_carries_its_text_and_where_unlock_goes(self):
         url = tclock.page_url('locked', 'Asha', SIGNIN)
@@ -107,7 +109,7 @@ class TextsTest(unittest.TestCase):
         # every key is dropped but Enter or Space on the button; Enter elsewhere presses the button; a held key once
         self.assertIn("if (e.repeat) { e.preventDefault(); return; }", script)
         self.assertIn("if (e.target === b && (e.key === 'Enter' || e.key === ' ')) return;", script)
-        self.assertIn("if (e.key === 'Enter') { b.focus(); b.click(); }", script)
+        self.assertIn("if (e.key === 'Enter' && !b.hidden) { b.focus(); b.click(); }", script)
         self.assertLess(script.index('e.repeat'), script.index('b.click()'))
         self.assertTrue((RFS / 'usr/share/thinclient/pages/lock.html').is_file())
 
