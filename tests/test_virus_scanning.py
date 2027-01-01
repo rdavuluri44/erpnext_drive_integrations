@@ -290,12 +290,47 @@ class ChatModule(Fixture):
         self.assertEqual(asyncio.run(day()), (['a message'] * 8, 10, [''] * 10))
         self.assertEqual(seen, {'now': 0, 'most': 2, 'all': 10})
 
+    def test_one_person_has_one_turn(self):
+        """Ten slow uploads of one person: another person's file is looked at meanwhile."""
+        context = types.ModuleType('synapse.logging.context')
+        now = types.SimpleNamespace(request=types.SimpleNamespace(requester='@a:x'))
+        context.current_context = lambda: now
+        rules = self.module.CompanyRules.__new__(self.module.CompanyRules)
+        running = []
+
+        async def day():
+            go = asyncio.Event()
+
+            async def thread(call, path, *names):
+                running.append(path)
+                if path.startswith('a'):
+                    await go.wait()
+                return ''
+            rules.api = types.SimpleNamespace(defer_to_thread=thread, sleep=lambda seconds: asyncio.sleep(0.01))
+            uploads = [asyncio.ensure_future(rules.ruled(f'a{n}')) for n in range(10)]
+            await asyncio.sleep(0.05)
+            now.request.requester = '@b:x'
+            other = await asyncio.wait_for(rules.ruled('b'), 5)
+            at_work = list(running)
+            go.set()
+            return other, at_work, await asyncio.wait_for(asyncio.gather(*uploads), 20)
+        with mock.patch.dict(sys.modules, {'synapse.logging': types.ModuleType('synapse.logging'), 'synapse.logging.context': context}):
+            self.assertEqual(asyncio.run(day()), ('', ['a0', 'b'], [''] * 10))
+            now.request = None
+            self.assertIsNone(self.module.who())
+        self.assertEqual((len(running), self.module.AT_IT), (11, set()))
+
     def test_a_turn_that_never_comes_refuses(self):
         rules = self.module.CompanyRules.__new__(self.module.CompanyRules)
         rules.api = types.SimpleNamespace(sleep=lambda seconds: asyncio.sleep(0))
         self.module.TURNS.acquire()
         self.module.TURNS.acquire()
         self.assertEqual(asyncio.run(rules.ruled('a')), 'error:busy')
+
+        async def at_once(call, *words):
+            return 'program'
+        rules.api.defer_to_thread = at_once
+        self.assertEqual(asyncio.run(rules.ruled('-', 'a.exe')), 'program', 'a name has its answer while both files take long')
         self.module.TURNS.release(2)
 
     def test_the_switch(self):

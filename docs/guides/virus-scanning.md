@@ -66,7 +66,7 @@ for Mail, Chat, Drive and Documents, and it stands in the ERP on the page **File
 | Kind | As it ships | The person reads |
 |:--|:--|:--|
 | Programs: what runs code when it is opened ([the list](files-in-mail.md)), also in a zip and by its name in a RAR or 7z | Refused | "Programs are not allowed." A stranger who mails one: "Programs can't be sent to us by email." |
-| Names that end in `.com`, `.pl` or `.run`, in chat and in a mail of ours | Refused as programs, whatever is in the file | "Programs are not allowed." |
+| Names that end in `.com`, `.pl` or `.run`, uploaded in chat or into a mail | Refused as programs, whatever is in the file | "Programs are not allowed." |
 | Office files with macros | Allowed | "Files with macros are not allowed." where the table refuses them |
 | Locked zip, 7z and RAR files | Refused | "Locked files are not allowed. Unlock it and attach it again." |
 | Locked Office files: Word, Excel, PowerPoint, LibreOffice | Refused | the same |
@@ -94,7 +94,7 @@ unlocked and sent again.
 - Forwarding an old mail that has a locked file is sending it: refused.
 - **Files that are in Drive, chat, documents or a mailbox already stay as they are,** and open as before. They cannot be sent again by mail or chat.
 - An upload by a [file request](file-requests.md) keeps its own stricter list: macros, other archives, web pages and disk images too.
-- A file one of us puts into a mail counts as a program also when it is a text that begins like one ("#!" or "MZ"). In chat and for a file put into a mail
+- A file one of us puts into a mail counts as a program also when it is a text that begins like one ("#!" or "MZ"). Of a file uploaded in chat or into a mail
   every ending of a program is refused by the name alone.
 - "More endings" on the page: endings that count as programs too, by the name of the file itself. The endings that were added to the
   earlier list for chat (`chat_refused_types`) were carried over by the update. `mail_refuse_programs`, the earlier switch, was not.

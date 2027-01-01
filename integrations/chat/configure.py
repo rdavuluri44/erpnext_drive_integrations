@@ -116,6 +116,8 @@ import threading
 ENCRYPTION = 'm.room.encryption'
 FILE_CHECK = '/cloud-file-rule/file_check.py'
 TURNS = threading.BoundedSemaphore(2)      # so many files are looked at together; the others wait
+NAME_TURNS = threading.BoundedSemaphore(2)     # names alone have turns of their own: a room waits for its message
+AT_IT = set()      # whose files are looked at now: one turn a person
 WAITS = 600      # of 0.2 seconds
 PICTURES = (b'\\x89PNG\\r\\n', b'\\xff\\xd8\\xff', b'GIF8')
 logger = logging.getLogger(__name__)
@@ -164,6 +166,15 @@ def file_rule(path, *names):
         return json.loads(done.stdout)['kind'] or '' if done.returncode == 0 else 'error:%s' % done.returncode
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         return 'error:' + error.__class__.__name__
+
+
+def who():
+    """Who sends the request that is worked on now, or None when the chat server does not say."""
+    try:
+        from synapse.logging.context import current_context
+        return current_context().request.requester or None
+    except (ImportError, AttributeError):
+        return None
 
 
 def file_names(event):
@@ -226,16 +237,20 @@ class CompanyRules:
 
     async def ruled(self, path, *names):
         """`file_rule` in its turn. The wait holds none of the threads the chat server shares with its other work."""
+        turns, person = (NAME_TURNS, None) if path == '-' else (TURNS, who())
         for _ in range(WAITS):
-            if TURNS.acquire(blocking=False):
+            if person not in AT_IT and turns.acquire(blocking=False):
                 break
             await self.api.sleep(0.2)
         else:
             return 'error:busy'
+        if person:
+            AT_IT.add(person)
         try:
             return await self.api.defer_to_thread(file_rule, path, *names)
         finally:
-            TURNS.release()
+            AT_IT.discard(person)
+            turns.release()
 
     async def check_media_file_for_spam(self, file_wrapper, file_info):
         from synapse.module_api import NOT_SPAM

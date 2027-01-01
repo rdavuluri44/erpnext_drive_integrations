@@ -2320,7 +2320,7 @@ clean upload 200, the EICAR test file 400).
 
 ### CHAT-14 Every upload scanned through Synapse's media spam-check callback (P273; made against Synapse 1.166.0)
 
-- **The file rule too (P17, 1 January 2027):** the same callback, and `check_event_allowed` for the names, run `/cloud-file-rule/file_check.py` with Synapse's own Python. **Upgrade: re-check** with both. Test: `tests/test_virus_scanning.py`, `tests/test_file_check.py`.
+- **The file rule too (P17, 1 January 2027):** the same callback, and `check_event_allowed` for the names, run `/cloud-file-rule/file_check.py` with Synapse's own Python. Who uploads is read from the request's log context (`synapse.logging.context.current_context().request.requester`). **Upgrade: re-check** with both. Test: `tests/test_virus_scanning.py`, `tests/test_file_check.py`.
 
 - **What:** our rules module (`company_rules.py`, written by `integrations/chat/configure.py`) registers
   `check_media_file_for_spam` when its configuration has `virus_scan` (setting `VIRUS_SCAN`, default `on`). It streams
