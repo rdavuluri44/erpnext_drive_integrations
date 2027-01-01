@@ -19,7 +19,7 @@ import faults  # noqa: E402
 WORDS = 'filtered by words, a view made from it'
 
 
-OTHERS = {f'case {n}': 'ok' for n in range(10)}                                 # `clean` has 11 cases
+OTHERS = {f'case {n}': 'ok' for n in range(faults.CASES[faults.FILTER, 'clean'] - 1)}      # all of `clean` but the one that is asked about
 
 
 class HiddenRowTests(unittest.TestCase):

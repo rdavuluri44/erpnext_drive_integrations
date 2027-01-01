@@ -213,6 +213,11 @@ const asBefore = (o, cut) => {
 	return a || b ? null : o;
 };
 
+// what one state has that the other lacks, sheet by sheet: first what stands on it, then its values
+const unlike = (x, y) => x.split('\n').flatMap((line, i) => {
+	const [has, wants] = [line, y.split('\n')[i] || ''].map(t => t.split(i % 2 ? ',' : '; ')), where = 'sheet ' + (i >> 1) + ' ';
+	return has.filter(v => !wants.includes(v)).map(v => where + 'has ' + v).concat(wants.filter(v => !has.includes(v)).map(v => where + 'lacks ' + v));
+}).slice(0, 12).join(', ') || 'right';
 const count = {right: 0, refused: 0, WRONG: 0, threw: 0, 'no right answer': 0, 'left out: issue 4065': 0, 'left out: a step that the window refuses': 0}, why = {};
 let shown = 0, alone = [0, 0];
 // plan: steps in their order, {mine, ops: [...] or a function of the sheet now}; then `undos` undos, and the last step once more
@@ -237,7 +242,7 @@ const round = (title, items, plan, undos, isAgain) => {
 			// a part of a rule whose rows are all deleted keeps its cells: ONLYOFFICE's own (DocumentServer issue 4065), before any undo
 			const bare = t => t.replace(/i\d+ [A-Z]\d[^;\n]*(; )?/g, '').replace(/; \n/g, '\n');
 			if (seen(B) !== said(now) && seen(B) === seen(A) && bare(seen(B)) === bare(said(now)) && ops.some(o => o.kind === 'out')) throw null;
-			if (seen(B) !== said(now) || seen(A) !== said(now)) throw new Error('the steps themselves differ: ' + seen(B).split('\n')[0] + ' | ' + said(now).split('\n')[0]);
+			if (seen(B) !== said(now) || seen(A) !== said(now)) throw new Error('the steps themselves differ. I: ' + unlike(seen(B), said(now)) + '. The colleague: ' + unlike(seen(A), said(now)) + '. At first: ' + JSON.stringify(items));
 		};
 		const worlds = () => {                 // without the steps taken back; a row put in just where one of mine came back can stand on either side
 			const ins = log.flatMap(x => x.isUndone ? [] : x.ops.filter(o => o.kind === 'in')), res = [];
@@ -295,7 +300,7 @@ const round = (title, items, plan, undos, isAgain) => {
 	} catch (e) {
 		if (e === null) return void count['left out: issue 4065']++;
 		count.threw++;
-		if (shown++ < +show) console.log('threw', title, does.join(' / '), String(e.stack).slice(0, 700));
+		if (shown++ < +show) console.log('threw', title, does.join(' / '), String(e.stack).slice(0, 4000));
 	}
 };
 const rows = (at, n = 1, add) => ({sheet: 0, isRow: true, kind: add ? 'in' : 'out', at: at - 1, n}), cols = (at, n = 1, add) => ({...rows(at, n, add), isRow: false});
