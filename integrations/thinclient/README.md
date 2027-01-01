@@ -1241,7 +1241,10 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   with the login it got, and ends that login at once at the sign-in service (`default-invalidation-flow` in the same
   jar, also after an error or a time-out, tried twice when "who am I" still answers; the jar is emptied). It unlocks
   only for the same person (`tclock.same_person`), through `_unlock`; every doubt about who it is keeps it locked.
-  When only the end of that login failed, the same person is unlocked all the same, with one log line. Its requests
+  When only the end of that login failed, the same person is unlocked all the same, with one log line. The ERP must
+  then accept `unlocked` (the helper's `phone-result` `told`, asked once a second); not accepted within its 30 s, or
+  no word from the helper within 40 s (`PHONE_TOLD_SECONDS`), the same session is locked again the ordinary way, with
+  its work open, so the phone's "Not signed in" stays true. Its requests
   take the lock browser's way: no proxy (`tclock.flow_opener`), the sign-in host by name through the hosts file, so
   through the sign-in gate (P193); its headers are in one place (`tclock.FLOW_HEADERS`, `FLOW_POST_HEADERS`,
   `FLOW_CSRF_HEADER`). F, N, the note and the jar are in no file, command line or log. It asks the helper on
@@ -1300,8 +1303,9 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   at the end), each over the private network, no cookie, the normal TLS check, 5 s at most (`offered` 3 s). A lost
   answer to `heard` or `typed` is asked once more with the same fields. `state` once a second only while a field is
   open or a sign-in runs; a desk that waits calls nothing but `offered` (when the sign-in page or the lock opens, and
-  every 10 minutes while it stands). How it ended is sent again once a second until the ERP answers (at most 900
-  times, the 15 minutes the ERP keeps the secret). Addresses, fields, signed lines and refusal codes checked against
+  every 10 minutes while it stands). How it ended is sent again once a second while the ERP gives no answer or says
+  `not_available`, until 30 s after it was first sent (`tcphone.END_SECONDS`); an ok answer accepts it, another
+  refusal stops it at once. `phone-result` then says `told` (telling, accepted, not_accepted) and `told_end`. Addresses, fields, signed lines and refusal codes checked against
   the ERP's `phone_signin.py` (1 January 2027).
 - **Quiet in a busy office:** after 3 windows within 5 minutes that closed with nothing typed (the time over, or the
   phone stopped), the desk opens no window by itself for 5 minutes (`tcphone.QUIET_*`, fixed). A code typed at

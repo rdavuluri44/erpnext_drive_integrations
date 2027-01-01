@@ -41,8 +41,12 @@ What the desk does with a number (Phone; in thinclient-profile-ctl, root):
 - `typed` carries the newest live start's secret; the answer names in `number_hash` which start matched, and from
   then on `state` is asked with that start's secret. A `typed` that left before the 15 seconds ended is answered
   whenever its answer comes.
-- How the sign-in ended (`state` with `end`) is sent again, once a second, until the ERP answers it (contract draft
-  6, change 7), at most END_TRIES times: after REMEMBER_SECONDS the ERP knows the secret no more anyway.
+- How the sign-in ended (`state` with `end`) is sent again, once a second, while the ERP gives no answer (none, an
+  HTTP error, 429) or says not_available (or limited), until END_SECONDS after it was first sent (contract draft 6,
+  changes 7 and 10: one busy moment of the ERP must not sign an honest person out); END_TRIES is only an outer cap.
+  An ok answer accepts it; any other refusal (not_proven, too_late, ...) stops it at once, not accepted. The outcome
+  of the last end told is kept for phone-result (told: telling | accepted | not_accepted, told_end: the end), so the
+  lock can lock again when its "unlocked" was not accepted.
 - Quiet (contract draft 6, change 6: kept by the PC itself, fixed, no setting): after QUIET_WINDOWS windows within
   QUIET_WITHIN seconds that closed with nothing typed anywhere (the time ran out, or the start ended or was refused
   without a code typed; a code typed at another PC does not count), no window opens by itself for QUIET_SECONDS: the
@@ -77,7 +81,8 @@ lock calls them itself). Every answer is an object:
                                    not_proven, bad_request, busy (a sign-in runs already) or failed (no answer). After
                                    any refusal the field is over.
   phone-result {}               -> {state: "none" | "waiting" | "note" | "ended" | "failed"}, with note and number
-                                   for "note".
+                                   for "note"; and, once an end was told, told ("telling" | "accepted" |
+                                   "not_accepted") and told_end (the end), for the lock after its "unlocked".
   phone-end {end}               -> {}: how the browser's sign-in ended (signed_in, unlocked, other_way, failed); sent
                                    to the ERP with the last `state`, and N is forgotten.
   phone-qr {on}                 -> {}: today's QR passkey step runs (on: true) or is over (false), on the sign-in page
@@ -130,8 +135,11 @@ ASK_SECONDS = 5                     # one signed question waits at most this lon
 STATE_EVERY = 1                     # `state` once a second
 SIGNIN_SECONDS = 60                 # a sign-in whose page never says how it ended: "failed" after this (the ERP's
                                     # "from the typing to the end" is 10 to 60 s)
-END_TRIES = REMEMBER_SECONDS // STATE_EVERY   # `end` again until answered, once a second; after 15 minutes the ERP
-                                    # has forgotten the secret (its KEPT_SECONDS), so a later try could change nothing
+END_SECONDS = 30                    # `end` again, once a second, until this long after it was first sent (draft 6,
+                                    # change 10)
+END_AGAIN = ('none', 'not_available', 'limited')   # the answers after which `end` is sent again (a busy moment)
+END_TRIES = REMEMBER_SECONDS // STATE_EVERY   # an outer cap only: after 15 minutes the ERP has forgotten the secret
+                                    # (its KEPT_SECONDS), so a later try could change nothing
 QUIET_WINDOWS = 3                   # windows with nothing typed ...
 QUIET_WITHIN = 300                  # ... within 5 minutes: ...
 QUIET_SECONDS = 300                 # ... then no window opens by itself for 5 minutes (draft 6: fixed, not a setting)
@@ -809,6 +817,7 @@ class Phone:
         self.qr_until = 0.0         # phone-qr: today's QR step runs until then (0: none)
         self.untyped = []           # when windows closed here with nothing typed (the last QUIET_WITHIN seconds)
         self.quiet_until = 0.0      # no window opens by itself until then
+        self.told = None            # the last end told: {'end', 'told': telling | accepted | not_accepted}
 
     def listening(self):
         """Listening really runs for this desk now: our own listener, or the host's scan (told within LISTEN_FRESH)."""
@@ -1039,16 +1048,17 @@ class Phone:
     def result(self):
         """phone-result."""
         with self.lock:
+            told = {'told': self.told['told'], 'told_end': self.told['end']} if self.told else {}
             si = self.signin
             if si is None:
-                return {'state': 'none'}
+                return dict({'state': 'none'}, **told)
             if si['failed']:
-                return {'state': 'failed'}
+                return dict({'state': 'failed'}, **told)
             if si['ended']:
-                return {'state': 'ended'}
+                return dict({'state': 'ended'}, **told)
             if si['note']:
-                return {'state': 'note', 'note': si['note'], 'number': si['start'].n.hex()}
-            return {'state': 'waiting'}
+                return dict({'state': 'note', 'note': si['note'], 'number': si['start'].n.hex()}, **told)
+            return dict({'state': 'waiting'}, **told)
 
     def end(self, how):
         """phone-end: how the browser's sign-in ended; told to the ERP, and N is forgotten."""
@@ -1060,21 +1070,40 @@ class Phone:
                 return {}
             secret = si['start'].secret
             self._forget(si['start'])
-        self.spawn(lambda: self._tell_end(secret, how))
+        self._end_told(secret, how)
         self.log('the sign-in ended: ' + how)
         return {}
 
-    def _tell_end(self, secret, how):
-        """`state` with `end` until the ERP answers it (any answer, a refusal too: the first end counts, a later one
-        changes nothing), once a second at most, END_TRIES times at most (draft 6, change 7)."""
+    def _end_told(self, secret, how):
+        """The end is told to the ERP in its own thread; phone-result says how that went (the lock asks it)."""
+        told = {'end': how, 'told': 'telling'}
+        with self.lock:
+            self.told = told
+        self.spawn(lambda: self._tell_end(secret, how, told))
+
+    def _tell_end(self, secret, how, told=None):
+        """`state` with `end`, once a second at most, while the ERP gives no answer or says not_available (END_AGAIN),
+        until END_SECONDS after it was first sent (draft 6, changes 7 and 10); END_TRIES is only an outer cap. An ok
+        answer accepts the end; another refusal stops at once, not accepted. Returns whether it was accepted."""
+        first = self.clock()
+        result = NONE
         for attempt in range(END_TRIES):
             started = self.clock()
-            if self.asker.state(secret, how).get('result') != NONE:
-                return
-            if attempt == END_TRIES - 1:
+            result = self.asker.state(secret, how).get('result')
+            if result not in END_AGAIN:
+                break
+            if attempt == END_TRIES - 1 or self.clock() - first >= END_SECONDS:
                 break
             self.sleep(max(0.0, STATE_EVERY - (self.clock() - started)))
-        self.log('how the sign-in ended was never answered')
+        accepted = result in STATES
+        if told is not None:
+            with self.lock:
+                told['told'] = 'accepted' if accepted else 'not_accepted'
+        if result in END_AGAIN:
+            self.log('how the sign-in ended was never answered')
+        elif not accepted:
+            self.log('how the sign-in ended was refused: ' + (result if result in CODES else 'an unknown answer'))
+        return accepted
 
     # -- once a second while a field is open or a sign-in runs --
     def _poll_on(self):
@@ -1116,7 +1145,7 @@ class Phone:
                     if self.clock() - si['since'] >= SIGNIN_SECONDS:
                         self.signin = None
                         self._forget(start)
-                        self.spawn(lambda secret=secret: self._tell_end(secret, 'failed'))
+                        self._end_told(secret, 'failed')
                         self.log('the sign-in did not finish in time')
                     continue
                 if start.state != 'open':

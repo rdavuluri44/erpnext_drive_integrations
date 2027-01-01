@@ -59,6 +59,7 @@ class PhoneSystem(base.FakeSystem):
         self.ended = True
         self.me = None
         self.note_answer = 'not asked'
+        self.told = {}                  # phone-result's told and told_end, once "unlocked" was told
 
     def phone(self, verb, args=None, seconds=None):
         self.calls.append((verb, dict(args or {})))
@@ -69,7 +70,7 @@ class PhoneSystem(base.FakeSystem):
         if verb == 'phone-typed':
             return dict(self.typed)
         if verb == 'phone-result':
-            return dict(self.results.pop(0)) if self.results else {}
+            return dict(self.results.pop(0)) if self.results else dict(self.told)
         return {}
 
     def verbs(self):
@@ -306,6 +307,65 @@ class LockPhoneTest(unittest.TestCase):
         self.assertIn(('phone-end', {'end': 'unlocked'}), self.system.calls)
         self.assertEqual(self.system.sway_cmds[-1], 'mode default; workspace desk')
         self.assertIsNone(tclock.locked_pid(self.state))
+
+    # ---------- "unlocked" must be accepted by the ERP (contract draft 6, change 10) ----------
+
+    def unlocked_by_code(self):
+        self.system.me = ME
+        self.lock()
+        self.open_field()
+        self.type_code('K7')
+        self.assertFalse(self.locker.locked)
+        self.system.told = {'state': 'none', 'told': 'telling', 'told_end': 'unlocked'}
+
+    def test_the_erp_unreachable_for_30_seconds_locks_the_desk_again(self):
+        self.unlocked_by_code()
+        for _ in range(30):                              # the helper tells "unlocked" for 30 s; the ERP is busy
+            self.tick()
+            self.assertFalse(self.locker.locked)
+        self.system.told = {'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'}
+        self.tick()
+        self.assertTrue(self.locker.locked)              # the ordinary lock: the work behind it stays open
+        self.assertIn('lock: the ERP did not accept the code unlock; locked again', self.said)
+        self.assertIn('lock: locked (the code unlock was not accepted)', self.said)
+        self.assertEqual(self.system.ended, [])         # the session is not ended
+        self.assertIsNone(self.locker.phone_told_since)
+
+    def test_an_ok_after_5_seconds_keeps_the_desk_open(self):
+        self.unlocked_by_code()
+        for _ in range(5):
+            self.tick()
+        self.system.told = {'state': 'none', 'told': 'accepted', 'told_end': 'unlocked'}
+        for _ in range(60):
+            self.tick()
+        self.assertFalse(self.locker.locked)
+        self.assertIsNone(self.locker.phone_told_since)
+        self.assertNotIn('lock: the ERP did not accept the code unlock; locked again', self.said)
+
+    def test_no_word_from_the_helper_locks_the_desk_again(self):
+        self.unlocked_by_code()
+        self.system.told = {}                            # profile-ctl gives no answer
+        for _ in range(lockd.PHONE_TOLD_SECONDS - 1):
+            self.tick()
+        self.assertFalse(self.locker.locked)
+        for _ in range(2):
+            self.tick()
+        self.assertTrue(self.locker.locked)
+
+    def test_the_helper_is_asked_at_most_once_a_second(self):
+        self.unlocked_by_code()
+        asked = self.system.verbs().count('phone-result')
+        for _ in range(6):
+            self.tick(0.5)
+        self.assertLessEqual(self.system.verbs().count('phone-result') - asked, 3)
+
+    def test_another_session_is_never_locked_for_it(self):
+        self.unlocked_by_code()
+        self.system.cur = {'user': 'asha@example.org', 'profile': 'work', 'session_id': 'a-new-one'}
+        self.system.told = {'state': 'none', 'told': 'not_accepted', 'told_end': 'unlocked'}
+        self.tick()
+        self.assertFalse(self.locker.locked)
+        self.assertIsNone(self.locker.phone_told_since)
 
     def test_the_note_after_wait_comes_from_state(self):
         self.system.me = ME

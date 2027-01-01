@@ -566,7 +566,7 @@ class DeskSide(unittest.TestCase):
             self.assertEqual(phone.typed('AB', F), {'result': 'wrong_code'})
         self.assertFalse(phone.quiet())
 
-    # -- how it ended: sent again until answered (contract draft 6, change 7) --
+    # -- how it ended: sent again while the ERP is busy, for 30 s (contract draft 6, changes 7 and 10) --
     def signed_in_here(self):
         phone = self.make()
         phone.number(N1, -50)
@@ -592,20 +592,58 @@ class DeskSide(unittest.TestCase):
         self.assertEqual(len(ends), 4)
         self.assertEqual(slept, [tcphone.STATE_EVERY] * 3)       # never more often than once a second
 
-    def test_a_refusal_answers_the_end_too(self):
+    def ends(self, how):
+        return len([c for c in self.asker.of('state') if c[2] == how])
+
+    def test_a_real_refusal_stops_the_end_at_once(self):
+        for code in ('not_proven', 'too_late', 'not_yours'):
+            phone = self.signed_in_here()
+            self.asker.calls.clear()
+            self.answers(phone, [{'result': code}, {'result': 'ended', 'note': None}])
+            phone.end('unlocked')
+            self.assertEqual(self.ends('unlocked'), 1, code)
+            self.assertEqual(phone.result()['told'], 'not_accepted')
+            self.assertEqual(phone.result()['told_end'], 'unlocked')
+            self.assertIn('how the sign-in ended was refused: ' + code, self.logs)
+
+    def test_not_available_three_times_then_ok_is_accepted(self):
         phone = self.signed_in_here()
-        self.answers(phone, [{'result': 'not_yours'}])
-        phone.end('failed')
-        self.assertEqual(len([c for c in self.asker.of('state') if c[2] == 'failed']), 1)
+        slept = self.answers(phone, [{'result': 'not_available'}] * 3 + [{'result': 'ended', 'note': None}])
+        phone.end('unlocked')
+        self.assertEqual(self.ends('unlocked'), 4)
+        self.assertEqual(slept, [tcphone.STATE_EVERY] * 3)
+        self.assertEqual(phone.result(), {'state': 'none', 'told': 'accepted', 'told_end': 'unlocked'})
+
+    def test_not_available_for_the_whole_30_seconds_is_not_accepted(self):
+        for busy in ('not_available', 'none'):           # none: no answer, an HTTP error or 429
+            phone = self.signed_in_here()
+            self.asker.calls.clear()
+            first = self.clock.now
+            slept = self.answers(phone, [{'result': busy}])
+            phone.end('unlocked')
+            self.assertEqual(self.ends('unlocked'), tcphone.END_SECONDS // tcphone.STATE_EVERY + 1, busy)
+            self.assertEqual(self.clock.now - first, tcphone.END_SECONDS)   # asked until 30 s after the first
+            self.assertTrue(all(x == tcphone.STATE_EVERY for x in slept))    # never more often than once a second
+            self.assertEqual(phone.result()['told'], 'not_accepted')
+            self.assertIn('how the sign-in ended was never answered', self.logs)
+        self.assertEqual(tcphone.END_SECONDS, 30)
 
     def test_end_is_never_sent_more_than_end_tries(self):
         phone = self.signed_in_here()
-        slept = self.answers(phone, [{'result': 'none'}])
+        self.answers(phone, [{'result': 'none'}])
+        phone.sleep = lambda seconds: None                # a clock that does not move: the outer cap holds
         phone.end('failed')
-        self.assertEqual(len([c for c in self.asker.of('state') if c[2] == 'failed']), tcphone.END_TRIES)
-        self.assertEqual(len(slept), tcphone.END_TRIES - 1)
+        self.assertEqual(self.ends('failed'), tcphone.END_TRIES)
         self.assertEqual(tcphone.END_TRIES, tcphone.REMEMBER_SECONDS // tcphone.STATE_EVERY)
-        self.assertIn('how the sign-in ended was never answered', self.logs)
+
+    def test_while_the_end_is_told_the_result_says_telling(self):
+        phone = self.signed_in_here()
+        seen = []
+        phone.spawn = lambda call: seen.append(call)      # the telling thread not run yet
+        phone.end('unlocked')
+        self.assertEqual(phone.request('phone-result', {}, False),
+                         {'state': 'none', 'told': 'telling', 'told_end': 'unlocked'})
+        self.assertEqual(len(seen), 1)
 
     def test_the_characters_and_the_browser_in_their_forms(self):
         phone = self.make()

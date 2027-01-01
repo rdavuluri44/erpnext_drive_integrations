@@ -73,7 +73,10 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   locked and shows "Wrong code. Start again on your phone." or "Not signed in. Start again on your phone." (another
   person: Table 6's text). When only the end of that login fails (the invalidation call, or the "who am I" after it
   still answering), tclock.end_signin has tried it a second time; the same person is then unlocked all the same, with
-  one log line: the person is proven and the jar is emptied (contract side, 1 January 2027). The lock never signs in
+  one log line: the person is proven and the jar is emptied (contract side, 1 January 2027). After the unlock the
+  ERP must accept "unlocked": the helper tells it for 30 s while the ERP is busy (tcphone.END_SECONDS); not accepted
+  (a refusal, still busy after 30 s, or no word from the helper within PHONE_TOLD_SECONDS), the desk locks again the
+  ordinary way, with the work behind it open, so the phone's "Not signed in" stays true. The lock never signs in
   to the business system. F, N, the note and the jar are in no address, no page, no file, no command line and no log.
 
   The desk's phone side is thinclient-profile-ctl's (tcphone.Phone, one for this desk, which knows the desk is
@@ -187,6 +190,8 @@ PHONE_ASK_SECONDS = 1       # how often the lock asks whether a start was heard,
 PHONE_OFFERED_SECONDS = 5   # how often the helper's last "offered" answer is read again while locked (a radio
 # that comes back brings the line back)
 PHONE_NOTE_SECONDS = 30     # from the typing to the note at most (contract: "From the typing to the end", 30 s)
+PHONE_TOLD_SECONDS = 40     # after a code unlock: the helper's word that the ERP accepted "unlocked" (it tries for
+                            # tcphone.END_SECONDS, 30 s) is waited for this long at most; no word: locked again
 
 
 def lock_own(workspace):
@@ -1011,6 +1016,11 @@ class Locker:
         self.phone_on = self.phone_field = self.phone_running = self.phone_quiet = False
         self.phone_done = None
         self.phone_asked = self.phone_offered_at = None
+        # after a code unlock (kept over the reset the unlock does): since when the ERP's acceptance of "unlocked" is
+        # awaited, and when the helper was last asked
+        self.phone_told_since = getattr(self, 'phone_told_since', None)
+        self.phone_told_session = getattr(self, 'phone_told_session', '')
+        self.phone_told_asked = None
 
     # ---------- requests ----------
 
@@ -1055,6 +1065,7 @@ class Locker:
                 return False                    # nobody signed in: nothing locks
             s = self.settings()
             self.locked, self.ending = True, None
+            self.phone_told_since = None        # locked again, whatever the reason: nothing more to wait for
             self.user, self.profile = cur['user'].strip(), cur.get('profile') or 'work'
             self.session = str(cur.get('session_id') or '')
             self.name = tclock.first_name(self.names.get(self.user.lower(), ''), self.user)
@@ -1414,6 +1425,34 @@ class Locker:
         elif not seconds and quiet != self.phone_quiet:
             self._show('locked', {'quiet': True} if quiet else None)   # the PC keeps quiet, or no more: the line
 
+    def _phone_told(self):
+        """After a code unlock, once a second: whether the ERP accepted "unlocked" (the helper's phone-result, told
+        and told_end). Accepted: nothing more. Not accepted (a refusal, or not_available or no answer for the helper's
+        tcphone.END_SECONDS), or no word from the helper within PHONE_TOLD_SECONDS: the desk locks again the ordinary
+        way (lock_screen); the work behind it stays open, and the phone's "Not signed in" stays true. True when it
+        locked."""
+        now = self.clock()
+        if self.phone_told_asked is not None and now - self.phone_told_asked < PHONE_ASK_SECONDS:
+            return False
+        self.phone_told_asked = now
+        answer = self.system.phone('phone-result', {})
+        told = answer.get('told') if answer.get('told_end') == 'unlocked' else None
+        if told == 'accepted':
+            self.phone_told_since = None
+            return False
+        if told != 'not_accepted' and now - self.phone_told_since < PHONE_TOLD_SECONDS:
+            return False
+        self.phone_told_since = None
+        try:
+            cur = self.system.current()
+        except CtlError:
+            cur = None
+        if not cur or str(cur.get('session_id') or '') != self.phone_told_session:
+            return False                        # that session is over: nothing to lock again
+        tclock.log('lock: the ERP did not accept the code unlock; locked again')
+        self.lock_screen('the code unlock was not accepted')
+        return True
+
     def _phone_typed(self, characters):
         """The two characters were typed on the lock page: the bar, and the code sign-in in its own thread (it waits
         for the network), whose outcome the round takes."""
@@ -1478,6 +1517,8 @@ class Locker:
         if outcome == 'signed_in' and tclock.same_person(self.user, me, known):
             self._note_account(me, known)
             self._phone_end('unlocked')
+            self.phone_told_since = self.clock()    # the ERP must accept "unlocked" (_phone_told), else locked again
+            self.phone_told_session = self.session
             if ended is not True:
                 tclock.log('lock: the code sign-in could not be ended at the sign-in service (tried twice); '
                            'unlocked all the same, the jar is emptied')
@@ -1574,6 +1615,8 @@ class Locker:
             if self.stuck:
                 return
             s = self.settings()
+            if not self.locked and self.phone_told_since is not None and self._phone_told():
+                return                              # P422: "unlocked" was not accepted: locked again
             if not self.locked:
                 if tclock.locked_pid(self.state) is not None:     # this service ended while the screen was locked
                     tclock.log('lock: the screen was locked when this service started; the session ends')

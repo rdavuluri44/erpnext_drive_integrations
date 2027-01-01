@@ -8033,7 +8033,8 @@ the thin client's whole part. It has three pieces that talk through one interfac
 | `typed` carries the newest start's secret; the answer's `number_hash` says which start matched, and N comes with the note | contract, "Several starts at one PC" | two people near one PC |
 | No key after the 15 seconds; a `typed` on its way is still answered | contract, "The code" | the last moment costs nobody |
 | A desk that waits calls nothing but `offered`; `state` once a second only while a field is open or a sign-in runs | contract | no load on the ERP from idle PCs |
-| How it ended (`state` with `end`) is sent again once a second until the ERP answers, 900 times at most (the ERP forgets the secret after 15 minutes) | contract draft 6, change 7 | "Not signed in" on the phone is then true |
+| How it ended (`state` with `end`) is sent again once a second while the ERP gives no answer (none, an HTTP error, 429) or says `not_available`, until 30 seconds after it was first sent (`tcphone.END_SECONDS`; `END_TRIES` only an outer cap). An ok answer accepts it; another refusal (`not_proven`, `too_late`, ...) stops it at once, not accepted | contract draft 6, changes 7 and 10; the server's review, 1 January 2027 | one busy moment of the ERP must not sign an honest person out |
+| After a code unlock the ERP must accept `unlocked` within those 30 seconds (the lock asks the helper's `phone-result`, `told`, once a second); not accepted, or no word from the helper within 40 seconds (`PHONE_TOLD_SECONDS`), the desk locks again the ordinary way, with the work behind it open. Only the session that was unlocked is locked again | the server's review, 1 January 2027 | the phone's "Not signed in" then stays true |
 | After 3 windows within 5 minutes that closed with nothing typed anywhere, no window opens by itself for 5 minutes; fixed, not a setting. A code typed at another PC does not count | contract draft 6, change 6 (the PC counts); what counts as "nothing typed" is ours | somebody who keeps starting in a busy office |
 | The line "Initiate login on your phone" is plain text, not a button and not focusable, at all times but one: while the PC keeps quiet it is a real button with the same words (Tab and Enter reach it), and a press only ends the quiet (`phone-wake`). The same on the lock | contract draft 6 ("a press on 'Initiate login on your phone' ends the PC's quiet time"); review of 1 January 2027 | nobody thinks the line starts something on the phone |
 | The flow's GET only after both characters | contract, "F is fetched only when the two characters are there" | the GET replaces the running sign-in plan in that browser; Show QR would break |
@@ -8096,7 +8097,7 @@ with two sets of secrets. So there is one `Phone` a desk, and the lock is one mo
 
 | Where | What |
 |---|---|
-| `rootfs/usr/local/lib/thinclient/tcphone.py` | the number in the air (`ad_number`, `hci_reports`, `mgmt_reports`), the host's scan (`scan_commands`, `HostScan`, `Forward`), the one-desk listener (`LocalListener`), the dark screen (`screen_dark`), the ERP's answers (`read_offered`, `read_heard`, `read_typed`, `read_state`), the calls (`Asker`), the desk's side (`Phone`: `window`, `typed`, `result`, `end` and `_tell_end`, `qr`, `quiet`, `wake`, `poll_once`) |
+| `rootfs/usr/local/lib/thinclient/tcphone.py` | the number in the air (`ad_number`, `hci_reports`, `mgmt_reports`), the host's scan (`scan_commands`, `HostScan`, `Forward`), the one-desk listener (`LocalListener`), the dark screen (`screen_dark`), the ERP's answers (`read_offered`, `read_heard`, `read_typed`, `read_state`), the calls (`Asker`), the desk's side (`Phone`: `window`, `typed`, `result`, `end`, `_end_told` and `_tell_end`, `qr`, `quiet`, `wake`, `poll_once`) |
 | `rootfs/usr/local/lib/thinclient/tcproof.py` | `heard_text` (`tc-heard-v1`, six lines) and `typed_text` (`tc-typed-v1`, seven lines), signed with `sign_with_session_key` |
 | `rootfs/usr/local/lib/thinclient/tcbt.py` | `Share.listen`, `_listen_switch`, `_command`; the reset before a desk borrows a listening controller |
 | `rootfs/usr/local/sbin/thinclient-host` | `phone_number`, `phone_send`, `phone_round`; the desk's `{"phone": "listen"}` (`tchost.parse_agent_line`) |
@@ -8107,7 +8108,7 @@ with two sets of secrets. So there is one `Phone` a desk, and the lock is one mo
 | `consent-extension/phone-signin.js` | the card (line, the line's button while quiet, field, bar, Show QR), the `phone-offered` and `phone-window` asks, the flow, "who am I" and `endHere` after an unclear end, `setQuiet` and `wakeUp`, the texts at rest after a reload |
 | `consent-extension/background.js` | `phonePage`, `phoneFromPage`, `phoneWindow`, `phoneAnswer`: the relay to `thinclient-consent-host`, for our sign-in host's flow pages only |
 | `consent-extension/manifest.json` | the two scripts, top frame, at document start; the page's one after `bluetooth-main.js` |
-| `rootfs/usr/local/sbin/thinclient-lock` | `_phone_round`, `_phone_window`, `_phone_wake`, `_phone_qr`, `_phone_typed`, `_phone_run`, `_phone_note`, `_phone_finish`; `System.phone` (`thinclient-profile-ctl`'s socket) and `System.code_unlock` |
+| `rootfs/usr/local/sbin/thinclient-lock` | `_phone_round`, `_phone_window`, `_phone_wake`, `_phone_told`, `_phone_qr`, `_phone_typed`, `_phone_run`, `_phone_note`, `_phone_finish`; `System.phone` (`thinclient-profile-ctl`'s socket) and `System.code_unlock` |
 | `rootfs/usr/local/lib/thinclient/tclock.py` | `PHONE_TEXTS`, `PHONE_ALPHABET`, `page_url`'s phone part, `code_chars`, `typed_in`, `woken_in`; `code_unlock`, `computer_unlock`, `end_signin` (`END_TRIES`), `flow_opener`, `UNLOCK_EXECUTOR`, `END_EXECUTOR`, the headers |
 | `rootfs/usr/share/thinclient/pages/lock.html` | the lock page's line (a button only with `q=1`), field, bar and texts |
 | `tcsettings.py` (`DEFAULTS['phone_signin']`, `LIMITS`, `RETIRED`, `files`), `thinclient.py` (`merged`, `leave_out_defaults`) | the settings and `/etc/thinclient/phone-signin.json` (group `phone_signin`: nothing restarts) |
@@ -8126,7 +8127,7 @@ checked against the ERP's own `phone_signin.py` on 1 January 2027): `offered` ->
 | `phone-offered` {wait} | {sign_in, unlock, listening} or {unknown: true, listening: false}; without `wait` from memory only |
 | `phone-window` | {show, seconds_left, place, quiet}: `place` `out` is the sign-in page's, `locked` the lock's; `quiet`: the PC keeps quiet (never with a field, a sign-in or the QR step) |
 | `phone-typed` {characters, browser} | {result: note, note, number} \| {result: wait} \| {result: a refusal, busy or failed} |
-| `phone-result` | {state: none, waiting, note, ended or failed; note and number with note} |
+| `phone-result` | {state: none, waiting, note, ended or failed; note and number with note; once an end was told: told (telling, accepted or not_accepted) and told_end} |
 | `phone-end` {end} | {}: signed_in, unlocked, other_way or failed |
 | `phone-qr` {on} | {}: the QR step runs (true) or is over; over by itself after 5 minutes or when the kiosk starts again |
 | `phone-wake` | {}: the line was pressed while quiet: the quiet ends |
@@ -8147,8 +8148,9 @@ defaults):
 
 Fixed, not settings: the 15 seconds; the page's wait for `offered` (3 s) and its ask every 5 s; `phone-window` once a
 second; a held passkey question let go only younger than 5 minutes (`HOLD_MOST_MS`); quiet after 3 windows in
-5 minutes, for 5 minutes (`tcphone.QUIET_*`); `end` again once a second, 900 times at most (`tcphone.END_TRIES`); the
-lock's end of its login tried twice (`tclock.END_TRIES`).
+5 minutes, for 5 minutes (`tcphone.QUIET_*`); `end` again once a second for 30 seconds while the ERP is busy (`tcphone.END_SECONDS`); the
+lock's end of its login tried twice (`tclock.END_TRIES`); the lock's wait for the ERP's acceptance of `unlocked`,
+40 seconds at most (`PHONE_TOLD_SECONDS`).
 
 Tests: `tests/test_thinclient_phone_signin.py` (the helper), `tests/test_thinclient_phone_signin_page.py` (the
 page's scripts, in Node with a fake page), `tests/test_thinclient_phone_signin_lock.py` (the lock: `FlowTest`,
