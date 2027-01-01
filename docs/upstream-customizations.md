@@ -4500,9 +4500,12 @@ Only the last one is reported to ONLYOFFICE.
   release those three marks are drawn anew, and what somebody else still holds stays marked.
 - **The change record keeps its bytes.** The server's part is unchanged. Each page does this for itself, so an older page beside a newer one only keeps the old fault.
 - **Tests:** `join_trial.py joining` in the editor (`editor-source-trial.yml`), 30 cases: for each of the four, A is done while B loads, or after; both were there; A goes without saving, before or while B loads; a third
-  person is still at it. A's change must be in B's page before B does anything. Run 53077416361: ours right in all, the untouched image wrong in 8. `join_trial.py count` counts.
+  person is still at it. A's change must be in B's page before B does anything. 26 of them are judged, four (what else frees B) only tell. Run 53077416361: ours right in all 26, the untouched image wrong in 8. `join_trial.py count` counts.
 - **Seen on the way, the same with and without ours:** A's line breaks with a step not yet saved, the server frees the cell after a while, and B types there. When A's line is back, A is told to load the page again; A's text
   was never saved and is lost then. When B left the cell alone, A's step is saved.
+- **Not proven, from reading the source in review:** 1. When a release comes before its change is in the page, the lock waits for the change. No order of messages was found that leads there, and no trial exercises it. 2. A release
+  that reaches B before B is signed in to the file is dropped by the page; if the server read its list of locks just before, B would stay shut out as before. 3. Two others each add a **new** rule or protected range on one
+  sheet: the first one's release takes the mark away while the other is still at it. Only the mark is wrong; the server still holds the lock. ONLYOFFICE does the same at every save.
 - **Upgrade:** **re-apply**; first run `joining` on the untouched new version. **To retire:** when it is right there. **Upstream:** not reported yet; near it: ONLYOFFICE/DocumentServer 3752.
 
 ## Stalwart mail
