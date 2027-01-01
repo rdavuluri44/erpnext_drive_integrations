@@ -7,6 +7,7 @@
     undo_trial.py more                  the notice of a refused undo; redo; point 7 of #4044; one person still has the script as published
     undo_trial.py notes                 comments; what a colleague puts into new rows, columns and cells: they are not taken out any more
     undo_trial.py rule                  do the formulas of coloured rules go along when cells move: in the panel, in the saved file, in the file opened again
+    undo_trial.py onto                  cells cut onto cells that have a coloured rule, on the same sheet and from the other one
     undo_trial.py sign                  a copied formula whose end without $ passes the one with $
     undo_trial.py rulespeed             1,000 coloured rules: how long a row put in, and 2,499 blocks of rows deleted, take. It tells, and is read by a person
     undo_trial.py speed                 2,499 blocks of rows deleted in one step and taken back: how long A, B and the save are at it
@@ -159,6 +160,11 @@ def book(kind='address', table=False, rules=False):
         if kind.startswith('one '):                        # one rule: 'one A2:A100 | A2=A3'
             where, formula = kind[4:].split(' | ')
             b.active.conditional_formatting.add(where, FormulaRule(formula=[formula], fill=PatternFill(bgColor='99CCFF', fill_type='solid')))
+        if kind.startswith('onto '):                       # a rule on Sheet1, and one more: 'onto 1 B2:C3', on Sheet2
+            sheet, where = kind.split()[1:]
+            for s, place, formula in ((0, ONTO, 'LEN($A19)>1'), (int(sheet), where, 'LEN($A2)>0')):
+                if place != '-':
+                    b.worksheets[s].conditional_formatting.add(place, FormulaRule(formula=[formula], fill=PatternFill(bgColor='99CCFF', fill_type='solid')))
         if kind == 'attached':
             b.active.merge_cells('B20:C21')
             b.active['D22'].hyperlink = Hyperlink(ref='D22', location='Sheet2!A1')
@@ -1024,6 +1030,97 @@ PLACED = """()=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet)[0]
     String(r.asc_getValue1()).replace(/^=/,'')])"""
 
 
+ONTO = 'D19:E22'
+
+
+def onto():
+    """Cells are cut and pasted onto E20:E21 of the rule D19:E22 (and F20:F21 beside it). The rule keeps the place, as in Excel LTSC 2021, unless the cells come from another
+    sheet that has a rule itself. A rule that comes along from another sheet looks along with its cells. Asked of both pages, after the undo, and of the saved file opened again."""
+    bad, part = [], 'D19:D22,E19,E22'
+    both_sheets = """(n)=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet,n)[0]||[]).map(r=>[String(r.asc_getLocation()[1]).replace(/[$=]/g,''),String(r.asc_getValue1()).replace(/^=/,'')])"""
+
+    def cells(place):
+        out = set()
+        for one in re.split('[,;]', place):
+            a, b = (one.split(':') * 2)[:2]
+            out |= {chr(c) + str(r) for c in range(ord(a[0]), ord(b[0]) + 1) for r in range(int(a[1:]), int(b[1:]) + 1)}
+        return sorted(out)
+
+    def rules(p, sheet):
+        p.go('A1', sheet)
+        return sorted([cells(place.split('!')[-1]), text] for place, text in p.js(both_sheets, sheet))
+
+    def right(*some):
+        return sorted([cells(place), text] for place, text in some)
+
+    for title, sheet, other, keeps, brought in (
+            ('from the same sheet, without a rule', 0, '-', ONTO, None), ('from the same sheet, with another rule', 0, 'B2:C3', ONTO, 'E20:F21'),
+            ('from the other sheet, without a rule', 1, '-', ONTO, None), ('from the other sheet, with another rule', 1, 'B2:C3', part, 'E20:F21'),
+            ('from the other sheet, which has a rule elsewhere', 1, 'A8:A9', part, None)):
+        for people in (1, 2):
+            name, wrong, both = 'cells cut onto a rule, %s, %d in the file' % (title, people), [], []
+
+            def ask(what, got, want):
+                if got != want:
+                    wrong.append({'at': what, 'got': got, 'right': want})
+            book(kind='onto %d %s' % (sheet, other))
+            try:
+                both += [page(who) for who in 'AB'[:people]]
+                last = both[-1]
+
+                def cut():
+                    last.clip('B2:C3', 'cut', sheet)
+                    last.clip('E20', 'paste', 0)
+                    last.agree()
+                    last.p.wait_for_timeout(4500)
+                after = right((keeps, 'LEN($A19)>1'), *([(brought, 'LEN($A20)>0' if sheet else 'LEN($A2)>0')] if brought else []))
+                last.p.wait_for_timeout(4500)
+                old, grid = [[rules(p, n) for n in (0, 1)] for p in both], [p.js(READ, [28, 6]) for p in both]
+                cut()
+                ask('the rules after the cut', [rules(p, 0) for p in both], [after] * people)
+                ask('the cell has come', [p.js(READ, [28, 6])[0][19][4] for p in both], ['B2'] * people)
+                left = rules(last, 1)
+                last.undo()
+                last.p.wait_for_timeout(4500)
+                ask('the rules, undone', [[rules(p, n) for n in (0, 1)] for p in both], old)
+                ask('the cells, undone', [p.js(READ, [28, 6]) == g for p, g in zip(both, grid)], [True] * people)
+                cut()
+                ask('the rules, cut again', [rules(p, 0) for p in both], [after] * people)
+                ask('no error', [e for p in both for e in p.errors], [])
+                for p in both:
+                    p.close()
+                both = []
+                for _ in range(90):
+                    if FILE['saved']:
+                        break
+                    time.sleep(1)
+                else:
+                    raise RuntimeError('nothing was saved')
+                FILE.update(data=FILE['saved'], version=FILE['version'] + 1, saved=None)
+                both.append(page('A'))
+                both[0].p.wait_for_timeout(4000)
+                ask('the rules, opened again', rules(both[0], 0), after)
+            except Stopped as e:
+                UNKNOWN.append(name)
+                print('NOT KNOWN %s: %s' % (name, e), flush=True)
+                continue
+            except Exception as e:
+                wrong.append({'the trial broke': ('%s: %s' % (type(e).__name__, e))[:900]})
+            finally:
+                if wrong and any(p.said for p in both):
+                    wrong.append({'refused': [p.said for p in both]})
+                for p in both:
+                    p.close()
+            print('%-5s %s' % ('WRONG' if wrong else 'ok', name), flush=True)
+            if sheet and not wrong:
+                print('      told, not judged: the old sheet has %s' % json.dumps(left), flush=True)        # ONLYOFFICE leaves the rule there, Excel doesn't
+            for one in wrong:
+                print('      %s' % json.dumps(one)[:1500], flush=True)
+            if wrong:
+                bad.append(name)
+    return bad
+
+
 def sign():
     """A formula is copied so far that the end without $ passes the one with $ (OFFICE-34). What Excel 2021 writes is right."""
     bad = []
@@ -1791,7 +1888,7 @@ if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
     named = sys.argv[1] in ('cases', 'tables', 'attached', 'more', 'notes')
-    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else sign() if sys.argv[1] == 'sign' else rulespeed() if sys.argv[1] == 'rulespeed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
+    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else sign() if sys.argv[1] == 'sign' else onto() if sys.argv[1] == 'onto' else rulespeed() if sys.argv[1] == 'rulespeed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout

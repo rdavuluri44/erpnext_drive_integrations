@@ -4163,8 +4163,10 @@ on the pinned image 26 November 2026).
   cell of the rule is treated in the same way; that was not looked at in Excel.
 - **Cells cut onto cells that have a rule:** ONLYOFFICE took the place out of the rule at every cut. Now the rule keeps it, as in Excel, also beside a rule that the cells bring along on the same sheet. Cells from another
   sheet still take their place out of it when that sheet has a rule anywhere: Excel does the same. Compared with Excel LTSC 2021 in eleven cases, seven of them in the trial. Copied cells are as before.
-- **Cells with a rule cut to another sheet** (ONLYOFFICE's own, left as it is): the rule goes along, and one whose cells have all gone stays on the old sheet as well. Excel takes it away there. Deleting it at the cut was tried: where
-  the rule looks at the cells that are cut, the undo brought it back with `#REF!`.
+- **Cells with a rule cut to another sheet:** the rule goes along, and looks along with its cells: `E2>2` of E2 says `G29>2` in G29. ONLYOFFICE left the old address in it, so that it looked at the wrong cells of the new sheet. Compared
+  with what Excel LTSC 2021 saves, nine formulas. Where a formula names its own old sheet (`Sheet1!E9>1`), Excel looks at the new sheet afterwards; ours keeps the old name.
+  **Left as ONLYOFFICE has it:** a rule whose cells have all gone stays on the old sheet as well; Excel takes it away there. Deleting it at the cut was tried: where the rule looks at the cells that are cut, the undo brought it
+  back with `#REF!`.
 - **A difference from Excel that stays:** a cell put in below a coloured one is coloured in Excel. In ONLYOFFICE it isn't, before and after this patch.
 - **Also put right on the way:** a copied sheet shared its rules with the first one, so a row put in on one moved the rules of both. Each has its own now.
 - **The change record keeps its bytes;** each person's editor shifts the formula by itself. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
@@ -4183,7 +4185,7 @@ on the pinned image 26 November 2026).
   goes round to the other end and no text can say it. When two people move cells at the same instant, their pages can choose differently until the file is opened again.
   A page that still runs the older script keeps a place of the rule whose cells are deleted until it opens the file again.
   When a part of a rule's cells is pasted over, ONLYOFFICE makes the rule smaller and leaves a relative formula as it was (not changed here).
-- **Tests:** `undo_trial.py rule` in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image. `source/rule_oracle.js` (in the build, without a
+- **Tests:** `undo_trial.py rule`, and `undo_trial.py onto` for cells cut onto a rule, in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image. `source/rule_oracle.js` (in the build, without a
   browser): 20,000 random rules and moves; ONLYOFFICE's own function moves the formula of each cell by itself, and the rule must say what more than half of them say, else what the untouched editor says.
 - **Tests without a browser:** `model_trial/rule-cells.js`: single cells put in or deleted, against what Excel has. `model_trial/rules.js`, as `lists.js` for OFFICE-30: what every cell of every rule looks at before a step and after its undo, on both pages and for one who opens the file late.
 - **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** a text is ready, not posted yet. **To retire:** yes, when a release passes that part by itself.

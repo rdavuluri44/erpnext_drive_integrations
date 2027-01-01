@@ -906,7 +906,7 @@ index 3ce06e7..709276e 100644
  	 * How many of the deleted rows or columns a validation has: with its cells, and with each area that its formulas look at
  	 * @param {?{}} line - null: as if none of them were its own
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index e4d7695..b6ab32f 100644
+index e4d7695..c98b8dd 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -646,6 +646,7 @@
@@ -1177,7 +1177,7 @@ index e4d7695..b6ab32f 100644
 +									let first = _newRule.getBBox();
 +									_newRule.aRuleElements = before.elements;
 +									_newRule.startListening(wsTo);
-+									_newRule.changeFormulaOffset(new AscCommon.CellBase(first.r1 - offset.row - before.r1, first.c1 - offset.col - before.c1), wsTo);
++									_newRule.changeFormulaOffset(new AscCommon.CellBase(first.r1 - before.r1, first.c1 - before.c1), wsTo);
 +								}
  								wsTo.addCFRule(_newRule, true);
  							}

@@ -41,5 +41,16 @@ for (const [what, from, rule, right, theirs = ''] of [['from the same sheet, wit
 	if (!isRight || !isBack) bad++;
 	console.log(isRight ? 'as Excel' : 'OTHER   ', 'cut onto a rule', what + (isTyped ? ', a colleague types' : ''), '->', got, '| undo', isBack ? 'right' : u.length ? 'WRONG' : 'refused');
 }
+// E2:F3 has a rule and is cut to G29 on the other sheet: what the rule says there, as Excel LTSC 2021 saves it
+for (const [text, right] of [['LEN($B2)>2', 'LEN($B29)>2'], ['E2>2', 'G29>2'], ['E8>2', 'G35>2'], ['$B$2>2', '$B$2>2'], ['Sheet2!E9>1', 'Sheet2!G36>1'], ['SUM(E$2:F$3)>1', 'SUM(G$2:H$3)>1'], ['SUM($E$2:$F$3)>1', 'SUM($E$2:$F$3)>1'], ['$E$2>1', '$E$2>1'], ['E$2>1', 'G$2>1']]) {
+	const [A, B] = [0, 1].map(() => { const p = T.make(); p.S.rule(p.S.sheets[0], 'E2:F3', text); p.S.start(); return p; });
+	const say = (p, i) => Object.values(p.S.sheets[i].aConditionalFormattingRules || {}).map(r => r.ranges.map(x => x.getName()).join() + ' ' + r.aRuleElements[0].Text).join(';'), was = [0, 1].map(i => say(B, i)).join('|');
+	A.get(B.act(() => B.S.sheets[0]._moveRange(B.S.at('E2:F3'), B.S.at('G29:H30'), false, B.S.sheets[1])));
+	const got = say(B, 1).replace(/'/g, ''), isRight = got === 'G29:H30 ' + right && say(A, 1) === say(B, 1), u = B.undo();
+	A.get(u);
+	const isBack = u.length && [A, B].every(p => [0, 1].map(i => say(p, i)).join('|') === was);
+	if (!isRight || !isBack) bad++;
+	console.log(isRight ? 'as Excel' : 'OTHER   ', 'a rule cut to the other sheet', text, '->', got, '| undo', isBack ? 'right' : u.length ? 'WRONG' : 'refused');
+}
 console.log(bad ? bad + ' WRONG' : 'all right');
 process.exit(bad ? 1 : 0);

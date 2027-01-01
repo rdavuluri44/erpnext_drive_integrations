@@ -28,6 +28,7 @@ HOST, EDITOR, OUT = 'http://office-collaboration:9000', 'http://localhost:8080',
 FILES, SAVES, OWN, LAST = {}, {}, 'Private - Tester', 1850
 EXCEL = 'Excel refuses a saved file'
 REFUSED = []                                     # what Excel refuses in the workbooks saved so far
+KEPT = []                                        # their names in out/saved
 # Views made by hand: the way to try a stored fault. Our page holds every filter outside one's own view, however many there are (since 30 December 2026), so
 # the cases that work in one of these go past it (`past_our_page`), as a slicer or a macro still does.
 TEAM = ['Team %d' % n for n in range(1, 21)]
@@ -145,7 +146,13 @@ def refused_by_excel(data):
 
 
 def look_at(data):
-    """Every workbook a trial gets back from the server comes by here; `refused_so_far` is asked at the end."""
+    """Every workbook a trial gets back from the server comes by here; `refused_so_far` is asked at the end. The small ones are kept, to be opened in Excel by hand."""
+    if len(data) < 300000:
+        kept = Path('out', 'saved')
+        kept.mkdir(parents=True, exist_ok=True)
+        KEPT.append('%03d.xlsx' % (len(KEPT) + 1))
+        (kept / KEPT[-1]).write_bytes(data)
+        print('      kept as saved/' + KEPT[-1], flush=True)
     try:
         why = refused_by_excel(data)
     except Exception as error:
