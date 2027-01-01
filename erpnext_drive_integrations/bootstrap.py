@@ -18,6 +18,7 @@ def configure():
         frappe.db.set_single_value("Website Settings", "app_logo", "/assets/erpnext_drive_integrations/company-logo-approved-v6.svg")
 
 def boot_session(bootinfo):
+    bootinfo["ai_door"] = int(frappe.db.get_single_value("System Settings", "enable_mcp") or 0)    # public/ai-door.js
     features = frappe.conf.get("cloud_features") or {}
     # These labels describe logical navigation, not installed app registrations.
     for entry in (bootinfo.get("module_sidebars") or {}).values():
