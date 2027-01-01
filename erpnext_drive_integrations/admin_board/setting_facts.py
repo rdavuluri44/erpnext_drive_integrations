@@ -75,6 +75,9 @@ _BY_TOPIC = {
     'network': {'app': '''thinclient_waiting_minutes thinclient_tpm_self_approve thinclient_tpm_renew
         support_help_minutes support_help_answer_seconds support_help_wait_minutes support_help_admin_minutes support_help_keep_days
         thinclient_ticket_proof thinclient_key_days browser_signin_block browser_apple_phone browser_apple_mac screen_copies_blocked
+        computer_sign_in computer_unlock computer_sign_in_wait_seconds computer_sign_in_finish_seconds computer_sign_in_starts
+        computer_sign_in_forgive_minutes computer_sign_in_wrong_pc computer_sign_in_wrong_person computer_sign_in_answer_seconds
+        computer_sign_in_silent_seconds computer_sign_in_signal computer_sign_in_keep_days
         outside_days outside_days_most outside_session_hours outside_idle_minutes outside_report_rows
         phone_key_only signin_person_check areas_by_top_person mailbox_approval mailbox_emergency_hours mailbox_left_days mailbox_opened_message mailbox_hold_days api_key_accounts private_network
         private_network_roles private_network_key_minutes private_network_joins_per_day'''},
@@ -93,6 +96,9 @@ _NOW = {
         late_signature_kinds thinclient_tpm_self_approve thinclient_tpm_renew
         support_help_minutes support_help_answer_seconds support_help_wait_minutes support_help_admin_minutes support_help_keep_days
         thinclient_ticket_proof thinclient_key_days browser_signin_block browser_apple_phone browser_apple_mac screen_copies_blocked
+        computer_sign_in computer_unlock computer_sign_in_wait_seconds computer_sign_in_finish_seconds computer_sign_in_starts
+        computer_sign_in_forgive_minutes computer_sign_in_wrong_pc computer_sign_in_wrong_person computer_sign_in_answer_seconds
+        computer_sign_in_silent_seconds computer_sign_in_signal computer_sign_in_keep_days
         outside_days outside_days_most outside_session_hours outside_idle_minutes outside_report_rows
         phone_key_only signin_person_check areas_by_top_person mailbox_approval mailbox_emergency_hours mailbox_left_days mailbox_opened_message mailbox_hold_days api_key_accounts
         thinclient_waiting_minutes phone_admin_roles face_report_roles private_network_roles

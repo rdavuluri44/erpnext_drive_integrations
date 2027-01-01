@@ -1,0 +1,102 @@
+{
+  "doctype": "DocType",
+  "name": "Computer Sign-in Wrong Code",
+  "module": "Cloud Integrations",
+  "custom": 0,
+  "autoname": "hash",
+  "in_create": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": "pc",
+  "description": "P422: one row for each person whose code was live when a wrong one was typed. After several, the phone is asked first. Looked at and harmless: delete the rows.",
+  "field_order": [
+    "at",
+    "pc",
+    "desk",
+    "person",
+    "pc_forgiven",
+    "person_forgiven",
+    "several",
+    "forgiven_by",
+    "this_try"
+  ],
+  "fields": [
+    {
+      "fieldname": "at",
+      "label": "When",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "search_index": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "pc",
+      "label": "Computer",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "length": 80,
+      "in_standard_filter": 1,
+      "search_index": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "desk",
+      "label": "Desk",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "person",
+      "label": "Person whose code was live",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User",
+      "in_standard_filter": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "pc_forgiven",
+      "label": "Forgiven for the computer",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "person_forgiven",
+      "label": "Forgiven for the person",
+      "fieldtype": "Check",
+      "read_only": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "several",
+      "label": "Several people's codes were live",
+      "fieldtype": "Check",
+      "read_only": 1
+    },
+    {
+      "fieldname": "forgiven_by",
+      "label": "Forgiven by the sign-in of",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "length": 140
+    },
+    {
+      "fieldname": "this_try",
+      "label": "Try",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "length": 20,
+      "hidden": 1,
+      "search_index": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1,
+      "delete": 1
+    }
+  ]
+}

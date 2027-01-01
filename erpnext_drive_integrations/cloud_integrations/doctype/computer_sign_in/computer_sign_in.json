@@ -1,0 +1,129 @@
+{
+  "doctype": "DocType",
+  "name": "Computer Sign-in",
+  "module": "Cloud Integrations",
+  "custom": 0,
+  "autoname": "hash",
+  "in_create": 1,
+  "sort_field": "creation",
+  "sort_order": "DESC",
+  "title_field": "person",
+  "description": "P422: one row for each start of a sign-in with two characters from the phone app; never the characters.",
+  "field_order": [
+    "person",
+    "pc",
+    "desk",
+    "purpose",
+    "started_at",
+    "heard_at",
+    "typed_at",
+    "ended_at",
+    "wrong_tries",
+    "asked",
+    "result",
+    "signed_out_at",
+    "number_hash"
+  ],
+  "fields": [
+    {
+      "fieldname": "person",
+      "label": "Person",
+      "fieldtype": "Link",
+      "read_only": 1,
+      "options": "User",
+      "in_standard_filter": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "pc",
+      "label": "Computer",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "length": 80,
+      "in_standard_filter": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "desk",
+      "label": "Desk",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "purpose",
+      "label": "For",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "length": 20
+    },
+    {
+      "fieldname": "started_at",
+      "label": "Started",
+      "fieldtype": "Datetime",
+      "read_only": 1,
+      "search_index": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "heard_at",
+      "label": "A computer heard the phone",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "typed_at",
+      "label": "Code typed",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "ended_at",
+      "label": "Ended",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "wrong_tries",
+      "label": "Wrong codes",
+      "fieldtype": "Int",
+      "read_only": 1
+    },
+    {
+      "fieldname": "asked",
+      "label": "The phone was asked first",
+      "fieldtype": "Check",
+      "read_only": 1
+    },
+    {
+      "fieldname": "result",
+      "label": "Result",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "length": 40,
+      "in_standard_filter": 1,
+      "in_list_view": 1
+    },
+    {
+      "fieldname": "signed_out_at",
+      "label": "Signed out on the phone",
+      "fieldtype": "Datetime",
+      "read_only": 1
+    },
+    {
+      "fieldname": "number_hash",
+      "label": "Start",
+      "fieldtype": "Data",
+      "read_only": 1,
+      "length": 64,
+      "hidden": 1,
+      "search_index": 1
+    }
+  ],
+  "permissions": [
+    {
+      "role": "System Manager",
+      "read": 1,
+      "report": 1
+    }
+  ]
+}

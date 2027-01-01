@@ -13,6 +13,7 @@
   "field_order": [
     "machine_key",
     "node_name",
+    "pc_name",
     "node_id",
     "person",
     "until",
@@ -48,6 +49,14 @@
       "in_list_view": 1,
       "in_standard_filter": 1,
       "length": 80
+    },
+    {
+      "fieldname": "pc_name",
+      "fieldtype": "Data",
+      "label": "The PC's own name",
+      "read_only": 1,
+      "in_list_view": 1,
+      "length": 64
     },
     {
       "fieldname": "node_id",

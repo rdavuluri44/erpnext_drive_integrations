@@ -207,6 +207,13 @@
       "not_covered": "Not run on any authentik yet. Without it the ERP works as before and renews no Windows client's approval (not_by_passkey)."
     },
     {
+      "name": "Sign-in with two characters from the phone app, at the sign-in service (operator tool, P422)",
+      "paths": ["integrations/authentik/phone-signin/**"],
+      "stacks": [],
+      "live": ["after the ERP's release and after the other sign-in tools, app-keys among them: run phone-signin/phone_signin.py in ak shell with the deployment's private profile (plan, apply with a receipt); login-claim again with computer-signin in login_flows; check answers []; then the owner turns computer_sign_in on"],
+      "not_covered": "Tried on a throwaway sign-in service only. Real phones and computers over Bluetooth: one thin client, one Windows client, a wrong code, Sign out, and a QR sign-in as before."
+    },
+    {
       "name": "Outside readers at the sign-in service (operator tool, P414)",
       "paths": ["integrations/authentik/outside-reader/**"],
       "stacks": [],

@@ -1070,7 +1070,9 @@ class WhereItIsChecked(unittest.TestCase):
         ('custom_hr/api.py', 'person_unblock'),                      # admin_tools.unblock_person, inside the request log
         ('custom_hr/content_guard.py', 'content_change_decide'),     # ownership.signed_owner, inside the request log
         ('custom_hr/mailbox_message.py', 'mailbox_message_decide'),  # ownership.signed_owner, the same way
-        ('custom_hr/mailbox_access.py', 'mailbox_change_decide')}    # ownership.signed, the same way
+        ('custom_hr/mailbox_access.py', 'mailbox_change_decide'),    # ownership.signed, the same way
+        # P422: no decision about anybody else: the person stops their own sign-in on a computer, from their key phone
+        ('private_network/phone_signin.py', 'refuse')}
 
     # Decided on the administrators' page only, without the key phone, each with the owner's word. P374, P397: approving a
     # website (owner, 27 December 2026: "on the page only"). What stands in its place: administrators only, the never list,

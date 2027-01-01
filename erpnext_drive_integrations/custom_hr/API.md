@@ -436,6 +436,7 @@ each key by its type and never falls back to its own default for a value it mere
 | `recheck_tries` | whole number | 1 to 5 | `3` |
 | `recheck_stale_minutes` | whole number | 2 to 30 | `5` |
 | `speed_record` | text, `"yes"` or `"no"` | `"yes"`, `"no"` (P336: whether this person's phone records how fast the app works; absent from an older server: no) | `"yes"` |
+| `computer_sign_in` | text, `"yes"` or `"no"` | `"yes"`, `"no"` (P422: whether this person may sign in on a computer with two characters from the app now; the server says no while its setting or the sign-in service is not ready; see `docs/guides/phone-code-signin.md`) | `"no"` |
 
 ### The download page (P143; no call, two public addresses)
 

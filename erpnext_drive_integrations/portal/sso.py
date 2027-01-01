@@ -372,6 +372,10 @@ def on_session_creation(login_manager):
         return
     if claims.get(ACTING_CLAIM) is True:        # refused in `callback` already (same_person.refuse_acting)
         raise frappe.AuthenticationError("This identity is not approved")
+    if computer_signin(claims):         # P422: made before this person pressed "Sign out" on the phone
+        from erpnext_drive_integrations.private_network import phone_signin
+        if phone_signin.ended_on_the_phone(login_manager.user, auth_time(claims, int(time.time()))):
+            raise frappe.AuthenticationError("Start a new SSO session")
     from . import browser_block
     ended = []
     raw = "" if frappe.flags.get("cloud_reset_local_browser") else frappe.request.cookies.get(BROWSER_COOKIE, "")

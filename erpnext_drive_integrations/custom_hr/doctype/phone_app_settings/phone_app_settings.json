@@ -118,6 +118,18 @@
   "browser_signin_block",
   "browser_apple_phone",
   "browser_apple_mac",
+  "computer_sign_in",
+  "computer_unlock",
+  "computer_sign_in_wait_seconds",
+  "computer_sign_in_finish_seconds",
+  "computer_sign_in_starts",
+  "computer_sign_in_forgive_minutes",
+  "computer_sign_in_wrong_pc",
+  "computer_sign_in_wrong_person",
+  "computer_sign_in_answer_seconds",
+  "computer_sign_in_silent_seconds",
+  "computer_sign_in_signal",
+  "computer_sign_in_keep_days",
   "outside_days",
   "outside_days_most",
   "outside_session_hours",
@@ -1013,6 +1025,104 @@
    "default": "yes",
    "permlevel": 1,
    "description": "Default yes; allowed yes or no. Until the Apple client is out; with their Apple passkey; no: it ends at once. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in",
+   "label": "Sign in on a computer with two characters from the phone app",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "permlevel": 1,
+   "description": "Default no; allowed yes or no. The sign-in service must confirm its rules for it first; no: the QR code as before. The owner."
+  },
+  {
+   "fieldname": "computer_unlock",
+   "label": "The same way unlocks a thin client",
+   "fieldtype": "Select",
+   "options": "yes\nno",
+   "default": "no",
+   "permlevel": 1,
+   "description": "Default no; allowed yes or no. Only while the sign-in with two characters is on; Windows PCs keep Windows' own lock. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_wait_seconds",
+   "label": "Seconds the phone waits for a computer",
+   "fieldtype": "Int",
+   "default": "30",
+   "permlevel": 1,
+   "description": "Default 30; allowed 10 to 45. From the fingerprint until a computer hears the phone. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_finish_seconds",
+   "label": "Seconds from the typed code to the end of the sign-in",
+   "fieldtype": "Int",
+   "default": "30",
+   "permlevel": 1,
+   "description": "Default 30; allowed 10 to 60. Afterwards it counts as not signed in. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_starts",
+   "label": "Starts of a person in 10 minutes",
+   "fieldtype": "Int",
+   "default": "5",
+   "permlevel": 1,
+   "description": "Default 5; allowed 2 to 20. One more is refused until the time is over. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_forgive_minutes",
+   "label": "Minutes in which a sign-in forgives a wrong code",
+   "fieldtype": "Int",
+   "default": "2",
+   "permlevel": 1,
+   "description": "Default 2; allowed 1 to 5. By the same person on the same computer. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_wrong_pc",
+   "label": "Wrong codes on a computer in 30 days until the phone is asked first",
+   "fieldtype": "Int",
+   "default": "4",
+   "permlevel": 1,
+   "description": "Default 4; allowed 2 to 20. Forgiven ones don't count; nobody is stopped. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_wrong_person",
+   "label": "Wrong codes for a person in 30 days until the phone is asked first",
+   "fieldtype": "Int",
+   "default": "2",
+   "permlevel": 1,
+   "description": "Default 2; allowed 1 to 10. Forgiven ones don't count; nobody is stopped. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_answer_seconds",
+   "label": "Seconds to answer that question on the phone",
+   "fieldtype": "Int",
+   "default": "20",
+   "permlevel": 1,
+   "description": "Default 20; allowed 10 to 30. No answer: not signed in. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_silent_seconds",
+   "label": "Seconds without a sign of the phone until a code opens nothing",
+   "fieldtype": "Int",
+   "default": "5",
+   "permlevel": 1,
+   "description": "Default 5; allowed 3 to 10. The app's page was left, or it has no network. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_signal",
+   "label": "Weakest Bluetooth signal a computer takes, in dBm",
+   "fieldtype": "Int",
+   "default": "-75",
+   "permlevel": 1,
+   "description": "Default -75; allowed -90 to -50. Closer to zero: the phone must be nearer. The owner."
+  },
+  {
+   "fieldname": "computer_sign_in_keep_days",
+   "label": "Days the list of these sign-ins is kept",
+   "fieldtype": "Int",
+   "default": "90",
+   "permlevel": 1,
+   "description": "Default 90; allowed 30 to 365. Who, which computer, when, wrong codes, how it ended. The owner."
   },
   {
    "fieldname": "outside_days",

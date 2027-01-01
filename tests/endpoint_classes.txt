@@ -357,6 +357,15 @@ private_network.api.one_time_key
 private_network.api.remove
 private_network.client_renewal.challenge
 private_network.client_renewal.renew
+private_network.phone_signin.answer
+private_network.phone_signin.get
+private_network.phone_signin.heard
+private_network.phone_signin.offered
+private_network.phone_signin.refuse
+private_network.phone_signin.sign_out
+private_network.phone_signin.start
+private_network.phone_signin.state
+private_network.phone_signin.typed
 private_network.tpm.challenge
 private_network.tpm.prove
 private_network.tpm.register_released_start

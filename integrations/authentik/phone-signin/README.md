@@ -1,0 +1,48 @@
+# Sign-in on a computer with two characters from the phone app: the sign-in service's part (P422)
+
+`phone_signin.py` runs inside authentik (`ak shell`). What the whole does and why: [guide](../../../docs/guides/phone-code-signin.md). Today's sign-in is not changed.
+
+| It makes | For |
+|---|---|
+| the flow `computer-proof` | the phone: passkey question, answer, and the proof kept for 90 seconds; signs nobody in |
+| the flow `computer-signin` | the computer's browser: note and number in, signed in |
+| the flow `computer-unlock` | a locked thin client: the same, with a login of one minute that opens nothing and ends no other session of the person |
+| the application `phone-signin-commands` | the business system: strike a proof out, ask whether the guards stand |
+
+**The guards are today's.** All steps and rules of today's sign-in stand in these flows, with the same stages and policies. `apply` keeps one fingerprint of them. If a guard changes or a rule of the phones' keys is
+missing (`app-keys-handle`, `app-keys-signin`, `app-keys-suspended`, `app-keys-session`), this way closes at once, until `apply` ran again. Today's sign-in goes on.
+
+## Profile
+
+Private, in the operations repository. No secret in it.
+
+| Key | What |
+|---|---|
+| `expect_base_url` | the sign-in service's https address; another one is refused |
+| `signin_flow` | today's sign-in flow |
+| `site`, `public_key` | what `phone_signin.site` and `phone_signin.public_key` of the business system say (`bench --site <site> execute erpnext_drive_integrations.private_network.phone_signin.public_key`) |
+| `caller_group` | the group of the business system's service account; the account must be no administrator |
+| `kept_seconds` (90; 60 to 120), `fresh_seconds` (60; 20 to 90) | how long a proof and a note are good |
+| `refusal`, `answer_rules`, `login_rules`, `signin_page_tool` | as in `signin-page/` |
+| `computer_only` | rules that judge the browser, so they don't stand in the phone's flow |
+| `never` | accounts that never use this way |
+| `key_rules` | more rules that must stand there; none of the four can be left out |
+
+Keep the default names of the flows and `name`: the tool of the phones' keys knows them.
+
+## Installing it
+
+1. The sign-in tools first: `app-keys/`, `browser-block/`, `thinclient-only/`, `signin-page/`.
+2. `plan(profile)`, `apply(profile, receipt_path)`.
+3. `login-claim/` again with `computer-signin` in its `login_flows`.
+4. `check(profile)` must be `[]`. Then the owner can turn the switch on in the business system.
+
+**After `apply` of any other sign-in tool, run `apply` here again.** Until then this way is closed; that is meant so.
+
+`rollback(receipt_path)` removes all of it.
+
+## Tests
+
+`test_guards.py` runs on a throwaway authentik with the real tools beside it, never on one in use. With `/app-keys` mounted it takes the real rules of the phones' keys, otherwise stand-ins.
+
+Written with AI assistance (Claude Code).

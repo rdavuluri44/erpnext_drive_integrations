@@ -1046,6 +1046,18 @@ list.
 | `browser_signin_block` (owner) | no | yes or no | P198 (owner, 27 December 2026): yes: **everybody** signs in on a computer only in our Windows client or on a thin client, and on a phone or tablet only with our phone app; also in Drive, mail and chat, through the sign-in service; a pass of at most 24 hours is the only other way (`portal/browser_block.py`, [guide](../../docs/guides/sign-in.md)). The owner must have signed in through a computer of ours first (`no_windows_client`). Not in `settings`. |
 | `browser_apple_phone` (owner) | yes | yes or no | P198 (owner, 27 December 2026): while the switch above is on, members of the Apple group keep the browser on an iPhone or iPad, with their Apple passkey, until the iPhone app is out; no: it ends at once, open sessions too. Not in `settings`. |
 | `browser_apple_mac` (owner) | yes | yes or no | The same on a Mac, until the Apple client is out. Not in `settings`. |
+| `computer_sign_in` (owner) | no | yes or no | P422: Sign in on a computer with two characters from the phone app; the sign-in service must confirm its rules for it first; no: the QR code as before. |
+| `computer_unlock` (owner) | no | yes or no | P422: The same way unlocks a thin client; only while the sign-in with two characters is on; Windows PCs keep Windows' own lock. Not in `settings`. |
+| `computer_sign_in_wait_seconds` (owner) | 30 | 10 to 45 | P422: Seconds the phone waits for a computer; from the fingerprint until a computer hears the phone. Not in `settings`. |
+| `computer_sign_in_finish_seconds` (owner) | 30 | 10 to 60 | P422: Seconds from the typed code to the end of the sign-in; afterwards it counts as not signed in. Not in `settings`. |
+| `computer_sign_in_starts` (owner) | 5 | 2 to 20 | P422: Starts of a person in 10 minutes; one more is refused until the time is over. Not in `settings`. |
+| `computer_sign_in_forgive_minutes` (owner) | 2 | 1 to 5 | P422: Minutes in which a sign-in forgives a wrong code; by the same person on the same computer. Not in `settings`. |
+| `computer_sign_in_wrong_pc` (owner) | 4 | 2 to 20 | P422: Wrong codes on a computer in 30 days until the phone is asked first; forgiven ones don't count; nobody is stopped. Not in `settings`. |
+| `computer_sign_in_wrong_person` (owner) | 2 | 1 to 10 | P422: Wrong codes for a person in 30 days until the phone is asked first; forgiven ones don't count; nobody is stopped. Not in `settings`. |
+| `computer_sign_in_answer_seconds` (owner) | 20 | 10 to 30 | P422: Seconds to answer that question on the phone; no answer: not signed in. Not in `settings`. |
+| `computer_sign_in_silent_seconds` (owner) | 5 | 3 to 10 | P422: Seconds without a sign of the phone until a code opens nothing; the app's page was left, or it has no network. Not in `settings`. |
+| `computer_sign_in_signal` (owner) | -75 | -90 to -50 | P422: Weakest Bluetooth signal a computer takes, in dBm; closer to zero: the phone must be nearer. Not in `settings`. |
+| `computer_sign_in_keep_days` (owner) | 90 | 30 to 365 | P422: Days the list of these sign-ins is kept; who, which computer, when, wrong codes, how it ended. Not in `settings`. |
 | `outside_days` (owner) | 30 | 1 to 90 | Days an outside reader may read, when nothing else is chosen: an auditor or inspector who reads chosen projects; longer than the most needs a new request. Not in `settings`. |
 | `outside_days_most` (owner) | 90 | 1 to 90 | Most days one access for outside readers may last: a request for more is refused; a longer time needs a new yes. Not in `settings`. |
 | `outside_session_hours` (owner) | 8 | 1 to 8 | Hours until an outside reader must sign in again: counted from the sign-in, also while they work. Not in `settings`. |

@@ -14,7 +14,10 @@ scheduler_events = {
     "daily": ["erpnext_drive_integrations.thinclient_sessions.api.purge",
               "erpnext_drive_integrations.thinclient_sessions.guest_box.purge",
               "erpnext_drive_integrations.thinclient_sessions.localsend_api.purge",
-              "erpnext_drive_integrations.thinclient_sessions.web_sites_api.purge"],
+              "erpnext_drive_integrations.thinclient_sessions.web_sites_api.purge",
+              "erpnext_drive_integrations.private_network.phone_signin.clean_up"],
+    # P422: whether the sign-in service still stands behind the sign-in by phone code
+    "cron": {"*/5 * * * *": ["erpnext_drive_integrations.private_network.phone_signin.tick"]},
     "hourly": ["erpnext_drive_integrations.thinclient_sessions.api.close_stale",
                # P374: the websites list again when the settings publisher does not have it yet
                "erpnext_drive_integrations.thinclient_sessions.web_sites_api.publish_if_behind"],

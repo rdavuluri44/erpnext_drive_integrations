@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Signing in on a computer with two characters from the phone app (P422; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** the person taps in the phone app, gives the fingerprint, and the phone shows two small characters. Computers of ours nearby that are signed out open a field for 15 seconds; the person types the
+  characters at one and is signed in. **Why:** a camera and a QR code took too long. The QR code stays for everybody else, and for iPhones until their app is out.
+- **The browser's own check goes away for this way only** ("yes, the browser's check can go away for code sign-ins"). **It replaces,** for this way only, the rule of 25 and 26 November 2026 (P82) that a
+  computer sign-in always goes through the browser's own passkey check. That the phone is near is still proven, by Bluetooth. The QR code keeps both.
+- **A Windows PC keeps Windows' own lock** ("yes, keep Windows' own lock on Windows PCs"): an exception to "what changes in one client changes in the other", for unlocking only. A locked thin client opens with the code.
+- **The phone asks "Sign in on <PC>?" only after several wrong codes** ("yes, ask on the phone only after several wrong codes"): 4 at a computer or 2 for a person in 30 days. Alternative: always; then it is a step more for everybody.
+- **Typing another person's code is serious misconduct,** and stands in an SOP. Alternative: more steps for everybody. The phone always says where it was signed in, with "Sign out".
+- **The phone app does not hold up the release** ("it doesn't hold up our builds. we can build and push"). The switch stays off until then.
+- **The sign-in service stays the judge.** It lets a browser in only with the phone's fresh fingerprint, a number heard by Bluetooth, the business system's signed note for that one browser, and every guard of today's sign-in. Alternative: the
+  business system signs people in by itself; then whoever gets into it could be anybody.
+- **It closes by itself** when a guard changed or the rules of the phones' keys (P173) are missing, and the switch can't be turned on then. Alternative: only a daily check; then it could stand open for a day.
+- **A locked thin client has a flow of its own,** with a login of one minute that opens nothing. Alternative: the same flow; then the rule "one computer sign-in for each person" would end the session behind the lock.
+- **State:** server side built, off by default, not on the test site.
+- **Where:** guide `docs/guides/phone-code-signin.md`; SOP `docs/sop/phone-code-misuse.md`; `erpnext_drive_integrations/private_network/phone_signin.py`; `integrations/authentik/phone-signin/`. AI-assisted by Claude Code.
+
 ### A Desk that hangs: after 6 seconds the client asks (P198; owner, 1 January 2027)
 
 - **Decided (owner, 1 January 2027):** when the Desk does not answer the key above Tab (with Ctrl) for 6 seconds, both clients show a box: "The Desk isn't answering.", "What isn't saved will be lost.", with "Wait" and "Load again".

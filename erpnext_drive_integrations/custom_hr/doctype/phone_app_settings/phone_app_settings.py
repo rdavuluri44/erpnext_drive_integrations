@@ -56,6 +56,11 @@ class PhoneAppSettings(Document):
             check = 'signin_person_check'
             if values[check] != app_settings.effective(app_settings.BY_KEY[check], previous.get(check)):
                 self.flags.person_check = values[check]
+            key = 'computer_sign_in'
+            if values[key] == 'yes' and app_settings.effective(app_settings.BY_KEY[key], previous.get(key)) != 'yes':
+                from erpnext_drive_integrations.private_network import phone_signin
+                if phone_signin.why_not_on():       # P422: its rules at the sign-in service, those of the phones' keys among them
+                    raise app_settings.SettingError('The sign-in service is not ready for it. Nothing was changed.', 'sign_in_service_not_ready')
             if values[BROWSER[0]] == 'yes' and was[BROWSER[0]] != 'yes':
                 from erpnext_drive_integrations.portal import browser_block      # the owner must have a way in themself
                 code = browser_block.why_not_on(frappe.session.user)

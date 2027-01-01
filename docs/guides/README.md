@@ -77,6 +77,7 @@ a page there and a guide disagree, the guide holds.
 | [Thin clients](thin-clients.md) | Diskless office PCs that start from the network into one full-screen browser |
 | [Sharing files with LocalSend on thin clients](thin-client-localsend.md) | Thin clients send and take files with ordinary LocalSend apps on the office and private network (P326) |
 | [The Web app on thin clients](thin-client-web.md) | Government sites in a separate window beside the Desk; files from Drive; downloads saved to Drive (P219) |
+| [Signing in on a computer with two characters from the phone app](phone-code-signin.md) | Fingerprint on the phone, two characters typed at the computer, thin clients and Windows clients (P422: the server side is built, nothing released) |
 | [The "thin client only" group](thin-client-only.md) | Members sign in only on our thin clients, through the sign-in gate (P193) |
 | [Work and Personal on thin clients](thin-client-personal.md) | A sealed personal browser next to Work; the role, site switch, restricted hours and short sessions; the session log of both (P236) |
 | [The Windows client](desktop-client.md) | Our own Windows app with its own private-network node (P198: built in three rounds, nothing released) |

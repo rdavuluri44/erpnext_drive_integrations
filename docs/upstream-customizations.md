@@ -3238,6 +3238,16 @@ every authentik upgrade.**
 - **Workaround to retire:** when authentik can forbid app passwords for people.
 - **Tests:** `tests/test_app_passwords.py`; `test_native.py`, `test_copy.sql` and `test_business_system.py` in the tool's folder.
 
+### AUTHENTIK-32 Sign-in with two characters from the phone app
+
+- **What and why:** a person types two characters at a computer after the fingerprint on the phone (owner, 1 January 2027; P422). `integrations/authentik/phone-signin/phone_signin.py` makes the flows `computer-proof`, `computer-signin` and
+  `computer-unlock` with their stages and policies, and the application `phone-signin-commands`. Live objects, with a receipt and a rollback. Today's sign-in is only read.
+- **Relies on (2026.8.7):** policies changing `pending_user`, `auth_method` and `auth_method_args` in the plan before the login stage; `re_evaluate_policies`; a prompt field's `initial_value_expression` with the request's session; the shared cache
+  (`django.core.cache`, its `add` giving a place once only); a bound rule's target being `policybindingmodel_ptr_id`; `check_access`; a rule that raises an error writing what was typed into an event (so ours catch everything); the same of `signin-page/`, whose reader it uses.
+- **Upgrade:** **re-apply** (the fingerprint), then **re-check:** `test_guards.py` passes with the new version, `check(profile)` is `[]`. Until then this way is closed by itself and the QR code works.
+- **Workaround to retire:** when authentik offers a sign-in approved on another device that keeps our guards.
+- **Tests:** `integrations/authentik/phone-signin/test_guards.py`, `tests/test_phone_code_signin.py`.
+
 ## ownCloud oCIS and ownCloud Web (Drive)
 
 Made against: oCIS 8.2.3, ownCloud Web 12.5.0. Being moved to 9.0 (P126): checked from the source of

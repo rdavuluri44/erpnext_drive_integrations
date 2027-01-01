@@ -6,7 +6,7 @@ on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
     branches: ['p198/**', main]
-    paths: &paths ['integrations/authentik/browser-block/**', 'integrations/authentik/app-passwords/**', 'erpnext_drive_integrations/custom_hr/app_passwords.py', 'tests/test_app_passwords.py', 'integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
+    paths: &paths ['integrations/authentik/browser-block/**', 'integrations/authentik/app-passwords/**', 'erpnext_drive_integrations/custom_hr/app_passwords.py', 'tests/test_app_passwords.py', 'integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/phone-signin/**', 'integrations/authentik/thinclient-only/**', 'integrations/authentik/app-keys/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -147,3 +147,34 @@ jobs:
           . ../steps.sh; native by_hand
           python3 integrations/authentik/app-passwords/test_business_system.py off ../given
           native off
+  phone-code:      # P422, on a sign-in service of its own: the tests above change theirs
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: authentik and PostgreSQL, the images of deployment/stacks/identity.compose.json
+        run: |
+          image() { python3 -c "import json;print(json.load(open('deployment/stacks/identity.compose.json'))['services']['$1']['image'])"; }
+          made_up=$(openssl rand -hex 32)
+          echo "::add-mask::$made_up"
+          keys=(); [ ! -d integrations/authentik/app-keys ] || keys=(-v "$PWD/integrations/authentik/app-keys:/app-keys:ro")
+          docker network create ak
+          docker run -d --name db --network ak -e POSTGRES_USER=ak -e POSTGRES_DB=ak -e POSTGRES_PASSWORD="$made_up" "$(image postgresql)"
+          docker run -d --name server --network ak -p 127.0.0.1:9000:9000 -e SIGNIN_PAGE_THROWAWAY=yes -e AUTHENTIK_POSTGRESQL__HOST=db -e AUTHENTIK_POSTGRESQL__USER=ak -e AUTHENTIK_POSTGRESQL__NAME=ak \
+            -e AUTHENTIK_POSTGRESQL__PASSWORD="$made_up" -e AUTHENTIK_SECRET_KEY="$made_up$made_up" \
+            -e AUTHENTIK_ERROR_REPORTING__ENABLED=false -e AUTHENTIK_DISABLE_UPDATE_CHECK=true -e FULL_RIGHTS_THROWAWAY=yes -e OUTSIDE_READER_THROWAWAY=yes \
+            -v "$PWD/integrations/authentik/outside-reader:/outside-reader:ro" -v "$PWD/integrations/authentik/login-claim:/login-claim:ro" \
+            -v "$PWD/integrations/authentik/signin-page:/signin-page:ro" -v "$PWD/integrations/authentik/configuration.json:/configuration.json:ro" \
+            -v "$PWD/integrations/authentik/browser-block:/browser-block:ro" \
+            -v "$PWD/integrations/authentik/phone-signin:/phone-signin:ro" -v "$PWD/integrations/authentik/thinclient-only:/thinclient-only:ro" "${keys[@]}" \
+            -v "$PWD/integrations/authentik/full-rights:/full-rights:ro" -v "$PWD/integrations/authentik/invite-recovery:/invite-recovery:ro" "$(image server)" server
+      - name: Wait until it runs (the first start makes the database)
+        run: |
+          for _ in $(seq 120); do docker exec server ak healthcheck >/dev/null 2>&1 && exit 0; sleep 5; done
+          docker logs --tail 60 server; exit 1
+      - name: Two characters from the phone app, every guard of today's sign-in, each once without it (P422)
+        run: |
+          docker exec server ak shell -c "exec(open('/phone-signin/test_guards.py').read())" > code.txt 2>&1 || true
+          grep -v '^{' code.txt | cut -c1-900; grep -q '^NATIVE_OK' code.txt

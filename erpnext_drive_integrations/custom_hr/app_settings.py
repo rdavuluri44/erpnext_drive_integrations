@@ -342,6 +342,31 @@ SETTINGS = (
             'with their Apple passkey; no: it ends at once', owner_only=True, phone=False),
     Setting('browser_apple_mac', 'yes', 'yes_no', 'Apple group: browser on a Mac', 'until the Apple client is out; '
             'with their Apple passkey; no: it ends at once', owner_only=True, phone=False),
+    # P422 (owner, 1 January 2027): private_network/phone_signin.py.
+    Setting('computer_sign_in', 'no', 'yes_no', 'Sign in on a computer with two characters from the phone app',
+            'the sign-in service must confirm its rules for it first; no: the QR code as before', owner_only=True),
+    Setting('computer_unlock', 'no', 'yes_no', 'The same way unlocks a thin client',
+            "only while the sign-in with two characters is on; Windows PCs keep Windows' own lock", owner_only=True, phone=False),
+    Setting('computer_sign_in_wait_seconds', 30, 'number', 'Seconds the phone waits for a computer',
+            'from the fingerprint until a computer hears the phone', 10, 45, owner_only=True, phone=False),
+    Setting('computer_sign_in_finish_seconds', 30, 'number', 'Seconds from the typed code to the end of the sign-in',
+            'afterwards it counts as not signed in', 10, 60, owner_only=True, phone=False),
+    Setting('computer_sign_in_starts', 5, 'number', 'Starts of a person in 10 minutes',
+            'one more is refused until the time is over', 2, 20, owner_only=True, phone=False),
+    Setting('computer_sign_in_forgive_minutes', 2, 'number', 'Minutes in which a sign-in forgives a wrong code',
+            'by the same person on the same computer', 1, 5, owner_only=True, phone=False),
+    Setting('computer_sign_in_wrong_pc', 4, 'number', 'Wrong codes on a computer in 30 days until the phone is asked first',
+            "forgiven ones don't count; nobody is stopped", 2, 20, owner_only=True, phone=False),
+    Setting('computer_sign_in_wrong_person', 2, 'number', 'Wrong codes for a person in 30 days until the phone is asked first',
+            "forgiven ones don't count; nobody is stopped", 1, 10, owner_only=True, phone=False),
+    Setting('computer_sign_in_answer_seconds', 20, 'number', 'Seconds to answer that question on the phone',
+            'no answer: not signed in', 10, 30, owner_only=True, phone=False),
+    Setting('computer_sign_in_silent_seconds', 5, 'number', 'Seconds without a sign of the phone until a code opens nothing',
+            "the app's page was left, or it has no network", 3, 10, owner_only=True, phone=False),
+    Setting('computer_sign_in_signal', -75, 'number', 'Weakest Bluetooth signal a computer takes, in dBm',
+            'closer to zero: the phone must be nearer', -90, -50, owner_only=True, phone=False),
+    Setting('computer_sign_in_keep_days', 90, 'number', 'Days the list of these sign-ins is kept',
+            'who, which computer, when, wrong codes, how it ended', 30, 365, owner_only=True, phone=False),
     # P414 (owner, 28 December 2026): outside_access/; people from outside who may only read, for a time.
     Setting('outside_days', 30, 'number', 'Days an outside reader may read, when nothing else is chosen', 'an auditor or inspector who reads chosen projects; longer than the most needs a new request',
             1, 90, owner_only=True, phone=False),
@@ -1118,6 +1143,8 @@ def for_phone(user):
         from erpnext_drive_integrations.private_network import phone
         if not phone.ready():
             settings['private_network'] = 'no'
+    from erpnext_drive_integrations.private_network import phone_signin
+    settings['computer_sign_in'] = phone_signin.for_phone(user)
     settings['speed_record'] = speed_record_for(found, user)
     from erpnext_drive_integrations.custom_hr import presence_rules
     return {'settings': settings, 'settings_version': settings_version(),

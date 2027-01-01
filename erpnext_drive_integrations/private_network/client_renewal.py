@@ -64,10 +64,10 @@ def _no(code):
 
 
 @contextlib.contextmanager
-def _locked(seconds=LOCK_SECONDS):
-    """The approval's lock; answers False when it is not free in time. What is read under it is read anew (the request's
+def _locked(seconds=LOCK_SECONDS, name=LOCK):
+    """The approval's lock (or another by its name); answers False when it is not free in time. What is read under it is read anew (the request's
     transaction would still show how it was before the wait), and what is written is committed before the lock is free."""
-    got = bool(frappe.db.sql('SELECT GET_LOCK(%s, %s)', (LOCK, seconds))[0][0])
+    got = bool(frappe.db.sql('SELECT GET_LOCK(%s, %s)', (name, seconds))[0][0])
     try:
         if got:
             frappe.db.commit()
@@ -80,7 +80,7 @@ def _locked(seconds=LOCK_SECONDS):
         raise
     finally:
         if got:
-            frappe.db.sql('SELECT RELEASE_LOCK(%s)', (LOCK,))
+            frappe.db.sql('SELECT RELEASE_LOCK(%s)', (name,))
 
 
 def _drop(filters, why, detail=None):
@@ -98,7 +98,7 @@ def remember(entry, result):
         _drop({'machine_key': entry['machine_key']}, 'approved again', {'key': kind})
         if entry.get('renew_key'):
             frappe.get_doc({'doctype': RECORD, 'machine_key': entry['machine_key'], 'node_name': result['name'],
-                            'node_id': result['node_id'], 'renew_key': entry['renew_key'], 'key_kind': kind, 'until': result['until'] or None,
+                            'node_id': result['node_id'], 'renew_key': entry['renew_key'], 'key_kind': kind, 'pc_name': str(entry.get('device') or '')[:rules.DEVICE_MAX], 'until': result['until'] or None,
                             'period_days': _period(result['until']),
                             'approved_by': frappe.session.user, 'approved_on': _now()}).insert(ignore_permissions=True)
     except Exception:  # noqa: BLE001 - the approval is done and stands; without the record it is approved again later
