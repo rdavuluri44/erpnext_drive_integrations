@@ -630,6 +630,16 @@ class WebCtlFrozen(unittest.TestCase):
         self.assertEqual(self.boxes, [])
         self.assertFalse(self.ctl.status()['frozen']['waiting'])
 
+    def test_desk_json_follows_the_desks_key_taken(self):
+        import tclook
+        run = str(Path(self.tmp.name) / 'session' / 'run')
+        self.ctl.show()
+        self.assertFalse(tclook.read_desk_taken(run))
+        self.taken()
+        self.assertTrue(tclook.read_desk_taken(run), 'the Browser learns it')
+        self.taken(False)                                           # a new document, the sign-in
+        self.assertFalse(tclook.read_desk_taken(run))
+
     def test_ctrl_shift_backtick_in_the_browser_goes_as_app_previous(self):
         self.ctl.show()
         self.window.focused = True
@@ -908,7 +918,8 @@ const sent = [], on = {keydown: [], keyup: [], keypress: [], blur: [], focus: []
 const window = {addEventListener: (t, f) => { if (on[t]) on[t].push(f); }};
 window.top = window;
 const chrome = {runtime: {id: 'x', lastError: undefined, onMessage: {addListener: () => {}},
-  sendMessage: (m, cb) => { sent.push(m); if (cb) cb(m.cmd === 'desk-words' ? {on: deskWords === 'on'} : undefined); }}};
+  sendMessage: (m, cb) => { sent.push(m); if (cb) cb(m.cmd === 'desk-words' ? Object.assign({on: deskWords !== 'off'},
+    deskWords === 'taken' ? {taken: true} : {}) : undefined); }}};
 vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, Date, document: undefined});
 let stopped = 0;
 const key = (type, o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false,
@@ -930,19 +941,37 @@ class BrowserKeys(unittest.TestCase):
         return base.node(WEB_KEYS_HARNESS, str(RFS / 'usr/share/thinclient/web-extension/keys.js'), desk_words)
 
     def test_ctrl_shift_backtick_goes_to_the_desk_as_app_previous_once_then_ctrl_up_once(self):
-        out = self.keys('on')
+        out = self.keys('taken')
         self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'app-previous'}, {'cmd': 'ctrl-up'}])
         self.assertEqual(out['stopped'], 2, 'kept from the site, the repeat too')
 
-    def test_without_the_desks_keys_it_stays_the_sites(self):
-        out = self.keys('off')
-        self.assertEqual(out['sent'], [])
-        self.assertEqual(out['stopped'], 0)
+    def test_without_key_taken_it_stays_the_sites_never_swallowed(self):
+        for words in ('off', 'words'):         # no keys of 28 December; those keys but no key-taken
+            out = self.keys(words)
+            self.assertEqual(out['sent'], [], words)
+            self.assertEqual(out['stopped'], 0, words)
 
-    def test_the_worker_and_the_strip_carry_the_word(self):
+    def test_the_worker_and_the_strip_carry_the_word_only_while_taken(self):
         ext = RFS / 'usr/share/thinclient/web-extension'
-        self.assertIn("msg.word === 'app-previous'", (ext / 'background.js').read_text(encoding='utf-8'))
+        worker = (ext / 'background.js').read_text(encoding='utf-8')
+        self.assertIn("msg.word === 'app-previous' ? deskTaken", worker)
+        self.assertIn("deskTaken = a.taken === true", worker)
+        self.assertIn('if (Date.now() - lookAt > DESK_FRESH_MS) {', worker, 'read anew when keys.js asks')
         self.assertIn("st.word.word === 'app-previous'", (ext / 'tabs.js').read_text(encoding='utf-8'))
+
+    def test_desk_json_says_taken_and_the_helper_gives_it(self):
+        import tclook
+        host = base.load('tc_webbt_frozen', RFS / 'usr/local/sbin/thinclient-web-bt-host')
+        with tempfile.TemporaryDirectory() as folder:
+            tclook.write_desk(folder, True)
+            self.assertFalse(tclook.read_desk_taken(folder))
+            self.assertNotIn('taken', host.look(folder), 'left out when false')
+            tclook.write_desk(folder, True, taken=True)
+            self.assertTrue(tclook.read_desk_taken(folder))
+            self.assertTrue(tclook.read_desk(folder))
+            self.assertIs(host.look(folder)['taken'], True)
+            tclook.write_desk(folder, False, taken='yes')
+            self.assertFalse(tclook.read_desk_taken(folder))
 
 
 @unittest.skipUnless(shutil.which('node'), 'Node is not installed')

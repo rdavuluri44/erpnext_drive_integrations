@@ -16,7 +16,10 @@ end of the Web window keeps it, because the person is still signed in.
 Desk's page takes the keys of 28 December ({"keys": true}: its hello named "keys-1228"); thinclient-web-ctl writes it
 when the Desk says so and when a Web session is made, and thinclient-web-bt-host gives it with the look ("keys"), so
 the Web extension's keys.js stops those two keys from reaching a site only when the Desk will act on them. Gone
-with the session; false until the Desk says so. Written with AI assistance (Claude).
+with the session; false until the Desk says so.
+1 January 2027 (tcfrozen.py): with it, "taken": true while the Desk's page answers key-taken (thinclient-web-ctl
+writes it at each change), so keys.js takes Ctrl+Shift+` in the Browser only then. Left out when false. Written with
+AI assistance (Claude).
 """
 import json
 import os
@@ -50,9 +53,13 @@ def write(folder, look, owner=None):
     _put(path, {'colour': look['colour'], 'dark': look['dark']}, owner)
 
 
-def write_desk(folder, keys, owner=None):
-    """28 December 2026: thinclient-web-ctl: whether the Desk takes the keys of 28 December, into the runtime folder."""
-    _put(os.path.join(folder, DESK_FILE), {'keys': keys is True}, owner)
+def write_desk(folder, keys, owner=None, taken=False):
+    """28 December 2026: thinclient-web-ctl: whether the Desk takes the keys of 28 December, into the runtime folder;
+    1 January 2027: and whether it answers key-taken ("taken", only when true)."""
+    data = {'keys': keys is True}
+    if taken is True:
+        data['taken'] = True
+    _put(os.path.join(folder, DESK_FILE), data, owner)
 
 
 def _put(path, data, owner):
@@ -84,6 +91,12 @@ def read_desk(folder):
     December."""
     got = _get(folder, DESK_FILE)
     return isinstance(got, dict) and got.get('keys') is True
+
+
+def read_desk_taken(folder):
+    """1 January 2027: thinclient-web-bt-host: True only when desk.json says the Desk answers key-taken."""
+    got = _get(folder, DESK_FILE)
+    return isinstance(got, dict) and got.get('taken') is True
 
 
 def _get(folder, name):

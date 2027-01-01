@@ -701,12 +701,13 @@ class Ctl:
 
     def _write_desk(self):
         """28 December 2026: desk.json in the Web browser's runtime folder (tclook.py): whether the Desk takes the keys
-        of 28 December. No Web session: the next one gets it when it is made."""
+        of 28 December, and (1 January 2027) whether it answers key-taken. No Web session: the next one gets it when it
+        is made."""
         run = os.path.join(self.session, 'run')
         if not os.path.isdir(run):
             return
         try:
-            tclook.write_desk(run, self.desk_words, (self.web_uid, self.web_gid))
+            tclook.write_desk(run, self.desk_words, (self.web_uid, self.web_gid), taken=self.desk_taken)
         except OSError as exc:
             log(f"the Desk's keys for the Web window were not written: {type(exc).__name__}")
 
@@ -1108,6 +1109,8 @@ class Ctl:
         with self.lock:
             was = self.desk_taken
             self.desk_taken, self.desk_support = taken is True, support is True
+            if was != self.desk_taken:
+                self._write_desk()      # the Browser's keys.js: Ctrl+Shift+` only while the Desk answers key-taken
             end = (was and not self.desk_taken) or self.desk_support
             if end:
                 self.wait.drop(forget=not self.desk_taken)

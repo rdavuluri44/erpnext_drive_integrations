@@ -1850,11 +1850,13 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
   it, also on a page that stands still. The Desk gets it as `app-next` / `app-previous` with an `id` (a new one for
   each press and each repeat of a held key) and `front` `desk`. In the Browser, Ctrl+\` goes as before (the Web
   extension's `keys.js`), now with an `id` and `front` `browser`; Ctrl+Shift+\` there too (CONTRACT section 9: the key
-  with and without Shift, in every frame), while the Desk takes the keys of 28 December: `keys.js` asks for the
-  word `app-previous` (the strip title's ninth word, as Alt+Space), and thinclient-web-ctl hides the Web window and
-  hands it to a Desk that answers `key-taken` as `app-previous` with an `id` and `front` `browser` (`switched` does not
-  rise: it rises only for `app-next`). A Desk without `key-taken` gets the key as before: no `id`, no box; Ctrl+Shift+\`
-  in the Browser then does nothing (a Desk with the keys of 28 December) or stays the site's (without them).
+  with and without Shift, in every frame), only while the Desk answers `key-taken`: thinclient-web-ctl writes that
+  into the Web session's `desk.json` (`"taken": true`, tclook.py) at each change (a new Desk page, the sign-in, a
+  reconnect), the Web window's helper gives it with the look, and the Web extension reads it again when `keys.js` asks
+  at a page's load or focus (at most every 5 seconds). `keys.js` then asks for the word `app-previous` (the strip
+  title's ninth word, as Alt+Space), and thinclient-web-ctl hides the Web window and hands it to the Desk as
+  `app-previous` with an `id` and `front` `browser` (`switched` does not rise: it rises only for `app-next`). A Desk
+  without `key-taken` gets the key as before: no `id`, no box, and Ctrl+Shift+\` in the Browser stays the site's.
 - The box comes 6 seconds (`desk_answer_seconds`) after the first `app-next` that has no answer, also after a single
   press. An answer to that press, or to any press or repeat after it, ends the wait or takes the box away (a key held
   down sends many ids, and the extension keeps only the newest 64; CONTRACT section 9, 1 January 2027). Time in which
@@ -1904,8 +1906,10 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
   second, with the name's drawing: the lock, Guest), `keys_sync` (at each focus change, each `tick`, `show` and
   `desk-keys`). The keys stream carries `{"type": "key", "key", "id", "front"}` and `{"type": "desk-reload"}`. `status`
   has `frozen` {taken, waiting, shown}. `DeskKeys.tell_reload` keeps a "Load again" while no helper listens.
-- Web extension: `keys.js` (Ctrl+Shift+\` as the word `app-previous`), `background.js` and `tabs.js` (the ninth title
-  word), `tcwindow.STRIP_TITLE` (`app-previous` there).
+- Web extension: `keys.js` (Ctrl+Shift+\` as the word `app-previous`, only with `taken`), `background.js` (`deskTaken`,
+  `DESK_FRESH_MS` 5000) and `tabs.js` (the ninth title word), `tcwindow.STRIP_TITLE` (`app-previous` there);
+  `tclook.write_desk(..., taken)` and `read_desk_taken`, `thinclient-web-bt-host` (`taken` in the look's answer, only
+  when true), thinclient-web-ctl's `_write_desk` at each change of `desk-keys`.
 - `thinclient-consent-host`: passes `id` and `front` on (checked again), sends `key-taken` and `desk-keys` to
   thinclient-web-ctl at once, in their own queue, and the last `desk-keys` again each time its `keys` connection is
   taken (`keys_from_web`, `joined`); `desk-reload` goes to the extension unchanged.
