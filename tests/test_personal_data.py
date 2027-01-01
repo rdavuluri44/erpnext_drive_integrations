@@ -414,6 +414,16 @@ class TheWayBack(OwnerSite):
         self.assertEqual(len(left), 6)
         self.assertEqual(len(site.effective()['Task']), 1)
 
+    def test_the_role_all_reads_the_leave_ledger(self):
+        site = Rights()
+        for role in ('All', EXEC):
+            site.add('Custom DocPerm', parent='Leave Ledger Entry', role=role, permlevel=0, if_owner=1, read=1, report=1, write=1, create=1, submit=1, delete=1,
+                     **{'cancel': 1, 'amend': 1, 'import': 1})
+        with mock.patch.multiple(fake, get_all=site.get_all, clear_cache=lambda **k: None, create=True), mock.patch.object(fake.db, 'set_value', site.set_value):
+            personal_data._reads_only('Leave Ledger Entry', 'All')
+        self.assertEqual(site.effective()['Leave Ledger Entry'],
+                         [('All', 0, ('read', 'report')), (EXEC, 0, ('amend', 'cancel', 'create', 'delete', 'import', 'read', 'report', 'submit', 'write'))])
+
     def test_before_a_migrate_the_pay_level_stands_and_frappe_hrs_own_step_is_noted(self):
         import types
         step, done, steps = personal_data.OUR_OWN_STEP, [], []

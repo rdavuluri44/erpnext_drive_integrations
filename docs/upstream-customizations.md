@@ -648,6 +648,7 @@ versions' source was compared, not that it was tried on a site.
 - **How:** `erpnext_drive_integrations/onboarding/setup.py`.
 - **Upgrade:** **re-check:** compare upstream's standard permissions for Task and
   Project on each ERPNext upgrade and carry over what is new.
+- **Checked against ERPNext 16.64.2** (read, 1 January 2027): the standard rights of Project and Task are the same; nothing to carry over.
 - **Tests:** none.
 - **Checked against 16.69.1 (read, 1 January 2027):** the permissions of Project and Task are ERPNext's: see the ERPNext part. Frappe's way of
   reading Custom DocPerm did not change.
@@ -1219,7 +1220,8 @@ versions' source was compared, not that it was tried on a site.
   GL Entry are read by SQL with the field names of `outside_access/rules.py`; whose project a line has: its own, else that of the record.
 - **Relies on:** `accounts_controller.get_gl_dict` giving a ledger line the project of the record unless the line has its own; so a voucher with anything of another project is left out of the ledger as a whole.
 - **Upgrade:** **re-check** (a renamed field is loud, a new way to hold pay in one of these is silent). Read what is new in these kinds before adding a field.
-- **Tests:** `tests/test_outside_access.py` with `OUTSIDE_APPS` compares every field with the sources (ERPNext 16.62.0).
+- **Checked against ERPNext 16.64.2** (read, 1 January 2027): no new field in the ten kinds holds a person, pay or bank details.
+- **Tests:** `tests/test_outside_access.py` with `OUTSIDE_APPS` compares every field with the sources (ERPNext 16.64.2).
 
 ## ERPNext
 
@@ -1264,6 +1266,7 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   `erpnext_drive_integrations/onboarding/setup.py`.
 - **Upgrade:** **re-check** the anchor fields still exist. **Silent:** fields move to the
   end of the form.
+- **Checked against ERPNext 16.64.2** (read, 1 January 2027): the anchor fields are there.
 
 ### ERPNEXT-2 Supplier, address, contact and bank records rely on naming rules
 
@@ -1271,6 +1274,8 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   the fields `branch_code`, `party_type`, `is_company_account`.
 - **How:** `onboarding/vendor.py`, `onboarding/kyc.py`.
 - **Upgrade:** **re-check** a vendor approval on test. **Loud** at approval time.
+- **Checked against ERPNext 16.64.2** (read, 1 January 2027): the naming and the fields are the same. New: saving a supplier with another main address
+  asks for the right to read that address; who approves a vendor has made it.
 - **Tests:** `tests/onboarding/test_onboarding.py`, `tests/onboarding/test_kyc.py`.
 
 ### ERPNEXT-3 "Request response" button on Purchase Order
@@ -1279,6 +1284,8 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   `contact_email`.
 - **How:** `onboarding/hooks.py`, `onboarding/client/request_response.js`.
 - **Upgrade:** **re-check** the button works.
+- **Checked against ERPNext 16.64.2** (read, 1 January 2027): the three fields are there; some of the form's own calls changed their kind, ours did
+  not.
 
 ### ERPNEXT-4 Team tasks read Employee, Designation, Department and Project (P121)
 
@@ -1291,6 +1298,8 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
 - **Upgrade:** **re-check** that the five Employee fields still exist with these names and that `Active` is still
   the status of a working employee. **Silent** if one is renamed: people fall back to "Team member" and managers
   see only their own tasks.
+- **Checked against ERPNext 16.64.2** (read, 1 January 2027): nothing changed on Employee, Designation and Department. A project with unfinished tasks
+  stays below 100 percent; we do not read that figure.
 - **Tests:** `tests/test_team_tasks.py` (offline, on a stand-in); the levels on the test site with the made-up
   accounts.
 - **The Inbox (P121 step 2):** the turnaround figures read the task's own `creation` and `completed_on`; a task made
@@ -1437,6 +1446,8 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   payroll and the matching of payments write Journal Entries or ledger rows, never one of the six; a job runs as Administrator without a request; `flags.is_consolidated`, which only POS Invoice Merge Log gives;
   `amended_from`; that Frappe takes no `flags` from a request (`RESERVED_KEYWORDS`); `frappe.desk.reportview.build_match_conditions`; Leave Application's `status` Open.
 - **Upgrade:** **re-check:** `tools/new_site/papers.py` ("New site" on GitHub) must pass. Look also for a new job of ERPNext that makes one of the six with an old day for a person.
+- **Checked against ERPNext 16.64.2, Frappe HR 16.62.1, India Compliance 16.14.0** (read, 1 January 2027): no new job makes one of the six papers.
+  India Compliance has new steps at submit and cancel of a purchase invoice: `tools/new_site/purchase_dates.py` cancels one.
 - **Tests:** `tools/new_site/papers.py`, `tests/test_day_closing.py`.
 
 ### ERPNEXT-6 The goods receipt in two steps, and the due date counted from the arrival (P418)
@@ -1452,6 +1463,9 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   `purchase_order_item`, `pr_detail` and `stock_qty` on the lines; `UOM Conversion Factor` with the category `Mass`; that a draft writes no stock.
 - **Made against:** Frappe v16.63.1, ERPNext v16.62.0, India Compliance as pinned.
 - **Upgrade:** **re-check** with `tools/new_site/purchase_dates.py`. **Silent** if ERPNext counts the due date in another method: it would count from the vendor's date again.
+- **Checked against ERPNext 16.64.2, India Compliance 16.14.0** (read, 1 January 2027): the methods are the same. At a save ERPNext now makes the
+  instalments before it sets the bill's day; a bill made from a receipt or an order still shows the sum of its terms until its first save, so our
+  lines in `set_payment_schedule` stay.
 - **Tests:** `tests/test_purchase_dates.py`, `tools/new_site/purchase_dates.py`.
 
 ### ERPNEXT-5 Nobody under 18 on Employee (P421)
@@ -1462,6 +1476,7 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
   Frappe's Data Import rolling back a refused row alone and keeping only its message in Data Import Log.
 - **Made against:** Frappe v16.63.1, ERPNext v16.62.0.
 - **Upgrade:** **re-check** (the "New site" workflow tries the form's call, an import and a direct save).
+- **Checked against ERPNext 16.64.2** (read, 1 January 2027): nothing changed on Employee.
 - **Tests:** `tests/test_nobody_under_18.py`, `tools/new_site/ages.py`.
 
 ## HRMS (Frappe HR)
@@ -1473,6 +1488,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **What:** placed after `attendance_device_id`, `allow_geolocation_tracking`, `shift`.
 - **How:** `custom_hr/setup.py`, on every migrate.
 - **Upgrade:** **re-check** the anchors.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): the three anchors are there.
 - **Tests:** `tests/test_custom_hr.py`.
 
 ### HRMS-2 One attendance path: HRMS check-in switched off
@@ -1483,6 +1499,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **How:** `custom_hr/setup.py`, `custom_hr/guards.py`, `custom_hr/hooks.py`.
 - **Upgrade:** **re-check:** **silent** if HRMS renames the field (the setting is then
   skipped) or adds a check-in route that does not create `Employee Checkin`.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): the field is there, and no new way to check in.
 - **Tests:** `tests/test_custom_hr.py`.
 
 ### HRMS-3 Attendance guards and our own attendance
@@ -1547,6 +1564,9 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   applied. **Loud** if HRMS changes how leave creates attendance or what an Attendance insert or submit checks.
   **Silent** if HRMS renames the tool's function or its arguments, or writes `half_day_status` another way: search HRMS
   for `half_day_status` and try both ways as an HR person who marked the worker that day (refused) and as another one (saved).
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): `check_leave_record`, `cancel_attendance`, `on_cancel` of the Attendance Request and
+  the Employee Attendance Tool are the same. New: an Attendance Request and the list of unmarked days span at most 366 days, and a half day needs its
+  date.
 - **Tests:** `tests/test_custom_hr.py`, `tests/test_custom_hr_exception.py`, `custom_hr/integration_tests.py`
   (live site).
 
@@ -1557,6 +1577,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   same script as Purchase Order. The button shows only when a response rule for
   Job Offer is enabled.
 - **Upgrade:** **re-check** the button on a Job Offer.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): the form of the Job Offer is the same.
 - **Tests:** `tests/test_hook_asset_paths.py` (every script a hook names must exist);
   `tests/test_js_call_methods.py` (every browser call uses an HTTP method its function accepts).
 - **Fixed in P93:** the hook pointed at `client/request_response.js`, which does not
@@ -1574,6 +1595,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   `no-store`; the script now only removes a retired launcher.
 - **How:** `custom_hr/web.py`, `public/custom_hr/launcher.js`.
 - **Upgrade:** none; a candidate for removal.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): the pages under `/hrms` are served as before.
 
 ### HRMS-6 Personal and pay records: the person and the HR Head, no administrator
 
@@ -1599,6 +1621,8 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   personal details (`pay_privacy.save_details`: while it runs, `OwnRecord.get_permlevel_access` adds the personal level for reading one's own record, never the
   pay level). A value that page would leave out is refused in words. Relies on `save_details` asking `doc.get_permlevel_access("read")`, `can_manage_employee` and
   `get_user_employee`. **Silent** if it asks another way: the corrected value is missing; `pay_levels.own_page` stops there.
+  Rights `setup` gives at every migrate besides: leave ledger entries come from leave papers, HR User and HR Manager may write them as in Frappe HR, the role All
+  reads them; the HR Head reads the mails about personal records; the owner's role links an employee to an account. Installing Frappe HR again needs a migrate after it.
   Since P403 also India Payroll (`TAX_PAPERS`, its rows of System Manager become Owner Records and the HR Head gets read, report, export and print; five fields on Employee), the roles of
   payment_integration_utils and razorpayx_integration (`PAYING`), and Frappe's `Access Log.page` on level 2 (`frappe.utils.print_format.report_to_pdf` keeps the whole report there). "New site"
   asks a real site with all our apps for every record type with such a field that an administrator reads, and stops at one nobody has looked at (`tools/new_site/records.py`, `REVIEWED`).
@@ -1707,6 +1731,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **Upgrade:** **re-check** on test: the anchor `description`, a leave application with work from home approved by the
   leave approver and refused for HR, an Attendance Request "Work From Home" for a supervisor. **Loud** if HRMS adds a
   way to approve a leave without a submit, or renames the approver fields.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): the anchor and the fields of the Leave Application are the same.
 - **Tests:** `tests/test_work_from_home.py`.
 
 ### HRMS-8 Leave from the phone on the Leave Application (P145, P237)
@@ -1726,6 +1751,8 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **Upgrade:** **re-check** on test: apply, withdraw an open request, read the list, and a person who cannot see
   another's request, as an employee with no approver or HR role. **Loud** if `discard` no longer sets `Cancelled`
   (the call answers `leave_refused`), or HRMS renames those fields.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): the calls and fields we use are the same. The calendar shows leaves of a department
+  only as HR Settings says.
 - **Tests:** `tests/test_custom_hr_leave.py`.
 
 ### HRMS-11 The approver's role on the two request doctypes (P291; #391, 17 December 2026)
@@ -1757,6 +1784,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   first `add_permission`, which Frappe then uses alone) and carry over any HRMS change. **Loud** if HRMS adds a permission check to its submit or cancel side effects (a role holder's
   approve or cancel is then refused). Our list condition and permission check limit the role whatever Frappe's User
   Permissions do; **silent** if Frappe stops calling `permission_query_conditions` or `has_permission` for them.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): the rights on both types and their cancelling are the same.
 - **Tests:** `tests/test_custom_hr_approver_role.py`, the P291 tests in `tests/test_custom_hr_hr_requests.py`.
 
 ### HRMS-10 HR's requests for other people from the phone (P283; Q6 on #383, 15 December 2026)
@@ -1797,6 +1825,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   work as before; a rejected request stays (discarded) with its Comment; a Shift Request's approval
   still makes and submits its Shift Assignment. **Loud** if Frappe drops `discard`, or HRMS adds a status workflow to these doctypes, renames those
   fields or `allow_multiple_shift_assignments`, or approves one without a submit.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): the fields and the saving are the same; the two new limits of HRMS-3 hold for HR too.
 - **Tests:** `tests/test_custom_hr_hr_requests.py`.
 
 ### HRMS-9 One mobile and one mail per person, and the maker of a leave never approves it (#383, 15 December 2026)
@@ -1872,6 +1901,8 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   HRMS starts keeping a cancelled allocation's ledger entries (they would be counted: safe side) or writes a
   Compensatory Leave Request's days outside its submit (they would be refused).
   **Loud** if HRMS renames those fields or approves a leave without saving its status.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): a month's earned leave is no longer rounded before it is given, so our two comparisons
+  allow for the tail of a sum (`hr_writes.TAIL`). `retry_failed_allocations`, the schedule's fields and the ledger's are the same.
 - **Tests:** `tests/test_custom_hr_hr_writes.py`.
 
 ### HRMS-12 The company's holidays open Personal on the thin clients (P236)
@@ -1882,6 +1913,7 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   `Holiday List.to_date`. Before the first assignment its list counts, as in HRMS's `holiday_list.py`.
 - **Made against:** ERPNext v16.62.0, HRMS v16.60.2.
 - **Upgrade:** **re-check** these names. A renamed field is one line an hour in the Error Log, and holidays count as ordinary days.
+- **Checked against ERPNext 16.64.2, Frappe HR 16.62.1** (read, 1 January 2027): the names are the same.
 - **Tests:** `tests/test_thinclient_sessions.py` (`CompanyHolidays`, with stand-ins).
 
 ### HRMS-13 Approval routes on Leave Application, Expense Claim and Shift Request (P118)
@@ -1904,6 +1936,8 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
 - **Relies on, for that:** the names `validate_total_advance_amount(precision)`, `round_floats_in`, `set_base_fields_amount`.
 - **Made against:** Frappe v16.63.1, HRMS v16.60.2. Switching off calls HRMS's `share_doc_with_approver` again.
 - **Upgrade:** **re-check** (the "New site" workflow tries every step on a real site). **Quiet** if HRMS renames its two notices: the approver is told twice.
+- **Checked against Frappe HR 16.62.1** (read, 1 January 2027): the two notices and `share_doc_with_approver` are the same. New: a claim without an
+  approver is refused when HR Settings says one is needed; the self-service account type no longer submits, cancels or amends a Shift Request.
 - **Tests:** `tests/test_approval_routes.py`, `tools/new_site/routes.py`.
 
 ### HRMS-14 The daily attendance closing on Attendance (P416)
@@ -1919,6 +1953,8 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   Frappe's change history of our Field Site (Version `data`: `added`, `removed`, `row_changed`), which tells who was on the member list that day.
 - **Made against:** Frappe v16.63.1, ERPNext v16.62.0, HRMS v16.60.2.
 - **Upgrade:** **re-check** (the "New site" workflow tries every step on a real site). **Quiet** if the holiday lookup changes: days off would be listed, or missing people not; and if the form of the change history changes, or it is deleted early: somebody taken off a list that day.
+- **Checked against ERPNext 16.64.2, Frappe HR 16.62.1** (read, 1 January 2027): `get_holiday_list_for_employee` and HRMS's rules for Attendance are
+  the same.
 - **Tests:** `tests/test_attendance_closing.py`, `tools/new_site/closing.py`.
 
 ## India Compliance
@@ -1934,6 +1970,8 @@ Made against: v16.11.1 (`6898239`). **Upgrade to v16.11.3 (`fe3a98e`, P188, with
 - **Upgrade:** **re-check.** **Silent:** a change shows only "GST lookup is not
   available". The live lookup has never been accepted (no API secret,
   `docs/retained.md`).
+- **Checked against India Compliance 16.14.0** (read, 1 January 2027): the function, its arguments and the keys of its answer are the same.
+  It asks the service at a new address; answers stored before the upgrade are not found again, so the first lookup of each number asks anew.
 - **Tests:** `tests/onboarding/test_onboarding.py` (faked).
 
 ### INDIA-COMPLIANCE-2 India Compliance fields on Supplier and Address
@@ -1942,6 +1980,7 @@ Made against: v16.11.1 (`6898239`). **Upgrade to v16.11.3 (`fe3a98e`, P188, with
   anchored after Supplier `pan`.
 - **How:** `onboarding/kyc.py`, `onboarding/setup.py`.
 - **Upgrade:** **re-check.**
+- **Checked against India Compliance 16.14.0** (read, 1 January 2027): the fields are there.
 
 ## Chat (Synapse and the Matrix Authentication Service)
 
@@ -2595,11 +2634,13 @@ Made against: v3.50.3 (`d733108`).
   browser also checks `window.top`, because a single-page app's service worker can fetch
   navigations without `Sec-Fetch-Dest` (`docs/decisions.md` "Portal deep links").
 - **Upgrade:** **re-check.**
+- **Checked against Insights 3.52.2** (read, 1 January 2027): the page is served as before.
 
 ### INSIGHTS-3 `sqlglot` pinned to Insights' version
 
 - **What:** `sqlglot==30.22.0` for Insights 3.50.3 (BUILD-3).
 - **Upgrade:** **re-check** on every Insights upgrade.
+- **Checked against Insights 3.52.2** (read, 1 January 2027): it still pins 30.22.0.
 
 ### INSIGHTS-4 The upgrade tour does not open by itself
 
@@ -2609,6 +2650,7 @@ Made against: v3.50.3 (`d733108`).
   `frontend/src2/upgrade/upgrade.ts` answer no. The sidebar card still opens the tour while items are left.
 - **Upgrade:** **re-check, enforced:** the build stops if the function changed. Retire it if upstream stops opening
   the tour by itself.
+- **Checked against Insights 3.52.2** (read, 1 January 2027): `opensByItself` is the same and the patch fits.
 - **Tests:** `tests/test_insights_patch.py`.
 - **Upstream:** not reported.
 

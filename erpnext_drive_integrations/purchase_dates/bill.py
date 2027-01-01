@@ -116,8 +116,8 @@ class CountsFromArrival:
     def set_payment_schedule(self):
         with self._arrival_as_bill_date(not cint(self.get('due_date_agreed'))):
             super().set_payment_schedule()
-        # ERPNext sets the bill's day to its last instalment before it makes the instalments. Until the next save a bill that came without them would
-        # be due on the sum of its terms: 10 and 30 days make 40.
+        # A bill made from a receipt or an order, before its first save: ERPNext (16.64.2) makes the instalments and does not set the bill's day to the
+        # last of them, so the form would show the sum of the terms: 10 and 30 days make 40. At a save ERPNext does both in the right order.
         if _counts(self) and not cint(self.get('due_date_agreed')):
             self.set_due_date()
 

@@ -111,6 +111,8 @@ def tried(check, in_the_site, browser):
     check('an employee sees the own bank account', answer.status_code == 200 and NOW['bank_ac_no'] in answer.text, (answer.status_code, answer.text[-300:]))
     stored = in_the_site(BEGIN + f'd = frappe.db.get_value("Employee", {made["worker"]!r}, {list(NOW)!r}); out([str(d[0]).split(".")[0], *d[1:]])')
     check('and they are stored as before', stored == list(NOW.values()), stored)
+    answer = worker.rest('POST', 'Leave Ledger Entry', employee=made['worker'], leaves=1, from_date='2026-12-01', to_date='2026-12-31')
+    check('an employee writes nothing into the leave ledger', answer.status_code == 403, (answer.status_code, answer.text[-300:]))
     own_page(check, in_the_site, hr, manager, worker, made)
     promotion(check, head, (('an HR Exec', hr), ('the manager', manager), ('a colleague', browser(OTHER, password))), made['worker'])
     left = in_the_site(BEGIN + known + f'MADE = {made!r}\n' + END)
@@ -141,15 +143,12 @@ def promotion(check, head, others, person):
                              title='Employee Promotion', filters=mine, fields=columns),
             'history': get('/api/resource/Version', fields=json.dumps(['name', 'data']), filters=json.dumps([['docname', '=', name]])),
             'letter': letter('Promotion Letter'),
-            'letter with the pay': letter('Promotion Letter with Salary Break Up')}
+            'letter with the pay': letter('Promotion Letter with Salary Break-up')}
 
     shown = lambda answer: [each for each in (*PROMOTED, NOW['ctc']) if each in answer.text.replace(',', '')]
     seen = ways(head)
-    for way in ('form', 'record', 'list', 'report view'):
-        check(f'a promotion, the HR Head, {way}: there', bool(shown(seen[way])), (seen[way].status_code, seen[way].text[-300:]))
-    for way in ('letter', 'letter with the pay'):
-        check(f'a promotion, the HR Head, {way}: opens', seen[way].status_code == 200, (seen[way].status_code, seen[way].text[-500:]))
-    print('    the HR Head sees the promotion by:', ', '.join(way for way, answer in seen.items() if shown(answer)))
+    for way, answer in seen.items():      # or an empty answer would pass for the others too
+        check(f'a promotion, the HR Head, {way}: the figures are there', bool(shown(answer)), (answer.status_code, answer.text[-500:]))
     for who, b in others:
         for way, answer in ways(b).items():
             check(f'a promotion, {who}, {way}: no figure of it', not shown(answer), (answer.status_code, shown(answer)))
@@ -215,6 +214,7 @@ def put_rights(check, in_the_site):
 frappe.db.delete("Patch Log", {{"patch": ["like", "{STEP}%"]}}); frappe.db.commit()
 seen = {SEEN}
 frappe.db.sql("delete from pay_level_seen")
+frappe.db.set_value("Custom DocPerm", {{"parent": "Leave Ledger Entry", "role": "All"}}, dict.fromkeys(("write", "create", "submit"), 1))
 out([seen, {NOTED}, holders()])''')
     check('the watch on the pay level sees a right that is put there', {role for role, _ in seen} == {'HR User', 'Employee'}, seen)
     check('before the migrate: the rights are there and the step is not noted', not noted and {'HR User', 'Employee'} <= set(held), (noted, held))
@@ -223,5 +223,7 @@ out([seen, {NOTED}, holders()])''')
 def after_migrate(when, check, in_the_site, said):
     as_it_stands(when, check, in_the_site)
     check(f"{when}: Frappe HR's own step did not run", f'Executing {STEP}' not in said, said[-300:])
+    ledger = in_the_site(BEGIN + 'out(frappe.get_all("Custom DocPerm", filters={"parent": "Leave Ledger Entry", "role": "All"}, fields=["read", "write", "create", "submit"]))')
+    check(f'{when}: the role All reads the leave ledger', ledger and all([r['read'], r['write'], r['create'], r['submit']] == [1, 0, 0, 0] for r in ledger), ledger)
     seen = in_the_site(BEGIN + f'out({SEEN})')
     check(f'{when}: at no moment of it did anybody else get a right on the pay level', not seen, seen)
