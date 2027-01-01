@@ -2255,7 +2255,10 @@ updates?", then "go, include it into this delta".
 Refusals of `update-restart` (HTTP 409 on the service's socket, shown on the notice): `no-update` (no update is
 waiting), `busy` (something is being written), `signed-in` (someone is signed in and the page has no Desk sign-out).
 Asked, but no answer in time (`tcweb.Unanswered`): `not-answered`, "No answer yet. The PC may still restart." (it
-may: the service can still take it; 1 January 2027, our own words, on the text review list).
+may: the service can still take it; 1 January 2027, our own words, on the text review list). The notice shows only
+these fixed lines (`UPDATE_TEXTS` in `thinclient-consent-host`, the same list in `update-notice.js`), never a
+service's own words; anything else, a service that is not running too: "The restart could not be started. Try again
+in a minute." (`failed`).
 Log lines of `thinclient-profile-ctl`: "restart asked for on the update notice: now | after-sign-out", "restarting
 for the update (Restart now on the notice)". Tests: `tests/test_thinclient_update_notice.py`.
 `THINCLIENT_UPDATE_REMIND_SECONDS` (in the service's environment) replaces the hours by seconds for a virtual PC's

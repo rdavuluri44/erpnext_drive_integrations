@@ -16559,6 +16559,10 @@ check themselves in keep their existing workflows.
   round fails, transfers go on), the update notice's restart answers `not-answered`, "No answer yet. The PC may still
   restart." (our own words). A kiosk refused a new start twice is reported with the new code `kiosk_not_started`
   (the ERP's `events.json` gets it too) and the PC restarts: the old session is gone, the screen would stay empty.
+- **Seventh reading, 1 January 2027:** the update notice shows only fixed lines by code (`UPDATE_TEXTS`, the same
+  list in `update-notice.js`), never a service's own words: a profile service that is not running no longer puts
+  "the Browser is not running on this thin client" on the screen, but "The restart could not be started. Try again in
+  a minute."
 - **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
   what the person would have to do. A report not yet sent goes after the restart from the queue, once.
 - **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",
