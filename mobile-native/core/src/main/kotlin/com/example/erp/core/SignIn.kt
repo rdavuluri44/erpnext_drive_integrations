@@ -557,6 +557,8 @@ object SignIn {
         "bf3c7d35401e",
         // 1 Jan 2027 (additive): 79986fef5eff, three calls of Frappe HR's promotion form and `save_details` of its profile page (P260); no call of the app changed.
         "79986fef5eff",
+        // 1 Jan 2027 (additive): 4bddd07f33ff, `computer_sign_in` in the start answer's settings (P422); no call of the app changed.
+        "4bddd07f33ff",
     )
 
     private val encoder = Base64.getUrlEncoder().withoutPadding()
