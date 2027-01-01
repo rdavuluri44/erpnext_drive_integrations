@@ -4,6 +4,28 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The four dates of a purchase, and the goods receipt in two steps (P418; owner, 30 December 2026)
+
+- **Decided (owner, 30 December 2026):** the arrival is the official transaction date. The payment is due counted from it, unless the bill or its terms say something else. The acceptance and the entry count for
+  nothing with the vendor or for the due date; they are measured per receipt and per person, so that they get shorter. Entered at the gate the same day, usable after the check, rejected
+  kept apart. Built on 1 January 2027.
+- **The first step is ERPNext's draft receipt.** A draft is no stock, so nothing can be issued from it, and ERPNext's Quality Inspection and rejected warehouse are made for it.
+  Alternative: submit at the gate into a waiting warehouse and move the goods afterwards; the value would be in the books from the arrival, but every way of issuing stock would need a
+  guard of ours, and the rejected part would count as bought.
+- **What it costs:** material waiting over a month end isn't in the stock value, and a period closed meanwhile has to be opened for it.
+- **The arrival is ERPNext's own day of the receipt** (`posting_date`), with another label. Alternative: a field of our own; then two days could differ.
+- **`bill_date` is never changed:** GST, tax and vendor statements use it. Only the sums of the due date run with the arrival.
+- **Agreed otherwise:** a tick on the bill, or "document date" on the payment terms. Alternative: any typed date stands; then nobody could tell an agreement from a leftover.
+- **The gate entry stands** after the first save, because the due date hangs on it. A named role corrects it with a reason, kept on the receipt.
+- **A bill made from the order covers the oldest loads not billed yet,** by quantity. Alternative: the last load of the order; then a later load would move an earlier bill.
+- **A paper ends under the rule it was begun under,** so nobody is stuck on the day of the update and no agreed due date moves.
+- **The gate pass is asked except where a warehouse has none; the weight only for what is bought by weight.**
+- **A bill that books goods into stock by itself is refused,** or it would go round the gate. Material Receipt, Stock Reconciliation and Subcontracting Receipt stay.
+- **Open, for the owner:** one bill for several deliveries (built: the last arrival); a bill without a receipt (as before: the vendor's date); who may enter, accept, correct and see the figures of
+  each person (settings; nobody named: ERPNext's rights for the first two, closed for the others).
+- **State:** built, not on the test site yet.
+- **Where:** guide `docs/guides/purchase-dates.md`; code `purchase_dates/`; register ERPNEXT-6; tests `tests/test_purchase_dates.py`, `tools/new_site/purchase_dates.py`. AI-assisted by Claude Code.
+
 ### A mail with a program is not accepted (P17; owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.
