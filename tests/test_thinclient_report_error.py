@@ -211,6 +211,13 @@ class Secrets(unittest.TestCase):
                 self.assertNotIn(secret, cleaned, text)
             self.assertIn('[removed]', cleaned, text)
 
+    def test_the_name_of_a_wifi_network_in_a_path(self):
+        for name in ('Jane-Phone', 'Home_Net-5G', '=4a616e652773206950686f6e65'):   # as iwd writes names (=hex)
+            text = tcreport.scrub(f"FileNotFoundError: [Errno 2] No such file: '/var/lib/iwd/{name}.psk.new'")
+            self.assertNotIn(name, text)
+            self.assertIn("/var/lib/iwd/[removed].psk.new'", text)
+        self.assertEqual(tcreport.scrub('/var/lib/iwd/ read again'), '/var/lib/iwd/ read again')
+
     def test_ordinary_lines_stay_as_they_are(self):
         for text in ('thinclient-kiosk.service: Main process exited, code=exited, status=0/SUCCESS',
                      'Started thinclient-wifi.service - Wi-Fi.', 'report a1b2c3 waits: page_hung, part desk',
@@ -766,6 +773,13 @@ class FaultsService(unittest.TestCase):
         self.svc.faults.quiet = False
         self.assertEqual(self.press(desk(kind='x')), [{'taken': True}, {'state': 'failed'}])
         self.assertEqual(self.svc.reports.waiting, 0)
+
+    def test_the_administrators_ssh_lines_do_not_go(self):
+        with mock.patch.object(self.script, 'SUPPORT_REPORT', str(SBIN / 'thinclient-support-report')):
+            units = self.script.journal_units()
+        self.assertNotIn('thinclient-ssh', units)
+        self.assertIn('thinclient-wifi', units)
+        self.assertEqual(units[-1], 'thinclient-faults')
 
     def test_the_socket_takes_a_report_with_its_labels(self):
         text = (SBIN / 'thinclient-faults').read_text(encoding='utf-8')

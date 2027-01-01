@@ -159,15 +159,18 @@ def work():
     return {k: got.get(k) for k in ('ticket', 'device', 'user', 'session_id')}
 
 
+REPORT_LEFT_OUT = ('thinclient-ssh',)     # P107: an administrator's SSH logins name the account typed; not a person's fault
+
+
 def journal_units():
     """P107: the units whose lines go with a report: the support report's list (the thin client's own services, never
-    iwd's, which name the networks it sees), and this service."""
+    iwd's, which name the networks it sees) less REPORT_LEFT_OUT, and this service."""
     try:
         loader = importlib.machinery.SourceFileLoader('thinclient_support_report', SUPPORT_REPORT)
         spec = importlib.util.spec_from_loader('thinclient_support_report', loader)
         module = importlib.util.module_from_spec(spec)
         loader.exec_module(module)
-        units = list(module.UNITS)
+        units = [u for u in module.UNITS if u not in REPORT_LEFT_OUT]
     except Exception:   # noqa: BLE001 without the list: this service's own lines only
         units = []
     return units + ['thinclient-faults']

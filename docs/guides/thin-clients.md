@@ -7377,13 +7377,24 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   anything else or no answer: after 1, 5 and 15 minutes, then every hour. A sent report is deleted at once. "Sent" is
   never said before the ERP's `ok`.
 - **The log.** This start's last 3000 journal lines of the thin client's own services (the support report's list, so
-  never iwd's, which name the networks it sees) and of this service, and one line for each automatic fault report that
+  never iwd's, which name the networks it sees; less `thinclient-ssh`, whose lines name the account an administrator
+  typed, `REPORT_LEFT_OUT`) and of this service, and one line for each automatic fault report that
   waits. Each line keeps its time (UTC) and place: `YYYY-MM-DD HH:MM:SS place: text`, one line each, the newest last,
   at most 256 KB (the older lines are cut). First our own scrub, always: named passwords, passphrases (Wi-Fi too),
   tokens, tickets, keys, signatures and cookies (their value), Bearer and Basic credentials, private key blocks, signed
-  web tokens, the private network's keys, runs of 40 or more hex digits, and runs of 40 or more letters and digits that
-  mix capitals, small letters and digits. Then the grey rule's `log`, with the names this PC knows (below), and every
+  web tokens, the private network's keys, runs of 40 or more hex digits, runs of 40 or more letters and digits that
+  mix capitals, small letters and digits, and the network's name in the path of an iwd network file (its file is
+  named after the network, and a phone's hotspot is often named after its owner; an error text can carry the path). Then the grey rule's `log`, with the names this PC knows (below), and every
   one of those names still in a line is grey.
+- **No names from our own programs** (the server side asked, 1 January 2027; read across every collected unit on
+  1 January 2027). None of the collected services writes a sign-in name, a full or first name or a phone number: the
+  programs that hold them (the lock, the session control, the Web window's control and the file sharing)
+  run in units that are not collected, and the lock browser's output is discarded. Left: a Wi-Fi network's name in
+  an error text's path (now removed by the scrub, above), an administrator's typed SSH login (the unit is left out),
+  and a USB device's maker and product name in the USB block's lines (the maker's text, not the owner's; kept). Not
+  checked: what the kiosk's Chromium writes on its own (no logging switch is set, but its default warnings reach the
+  kiosk unit's journal), sway's default output, and the Desk's own pages. The grey rule's `log` and our names pass
+  run over all of it all the same.
 - **The names, and the error sentence greyed again** (the server side, 1 January 2027; contract versions 4, 6 and 7).
   The names this PC knows are the signed-in person's sign-in name and the part before its `@` (from the Work ticket),
   the person's full name as the Desk last showed it (the `tc-name` message the lock screen gets too; the consent helper

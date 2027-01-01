@@ -221,6 +221,9 @@ _SECRETS = (
     (re.compile(r'\btskey-[A-Za-z0-9-]+'), '[removed]'),
     (re.compile(r'\b(?:nodekey|privkey|mkey|discokey|nlpriv):[0-9a-f]+'), '[removed]'),
     (re.compile(r'\b[0-9a-fA-F]{40,}\b'), '[removed]'),                  # a key or a digest in hex
+    # a Wi-Fi network's file in iwd's folder is named after the network (a phone's hotspot is often its owner's
+    # name): a path to one, as an error text can carry it, keeps only its folder and kind
+    (re.compile(r"(/var/lib/iwd/)[^/\s'\"]+?(\.(?:psk|open|8021x)(?:\.new)?)"), r'\1[removed]\2'),
     # a run of 40 or more letters, digits and + / _ - with capitals, small letters and digits in it: a key or a token
     # in base64 (a path, all small letters, stays)
     (re.compile(r'[A-Za-z0-9+/_-]{40,}={0,2}'),
@@ -233,7 +236,8 @@ def scrub(text):
     """Passwords, keys, tokens, tickets and Wi-Fi passphrases out of one text, always, before any grey rule: a named
     value after `=` or `:`, a Bearer or Basic credential, a private key block, a signed web token, a private network
     key, a run of 40 or more hex digits, and a run of 40 or more letters, digits and + / _ - that mixes capitals,
-    small letters and digits (what a key or a token looks like; a long path stays)."""
+    small letters and digits (what a key or a token looks like; a long path stays); and the network's name in the
+    path of an iwd network file."""
     for form, into in _SECRETS:
         text = form.sub(into, text)
     return text
