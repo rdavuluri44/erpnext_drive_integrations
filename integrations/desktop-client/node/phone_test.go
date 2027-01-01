@@ -1,0 +1,548 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"example.com/erp/wc-node/nearby"
+)
+
+// phoneERP stands in for the business system's module, as the contract has it; phones and times are made up.
+type phoneERP struct {
+	t       *testing.T
+	p       *phoneSignin
+	key     string
+	lines   []phoneLine // what the app was told
+	asked   []string    // the calls, in their order, without `state` of a window that waits
+	offered string      // its whole answer; "" is none
+	codes   map[string]string
+	states  map[string]string // by secret: another answer than "waiting"
+	ends    map[string]string
+	wait    bool
+	lost    int // so many answers do not come
+	lit     bool
+	air     func(nearby.Number, int)
+	deaf    string // Windows does not listen, and says why
+	listens int
+}
+
+const phoneF, phoneNote = "0123456789abcdef0123456789abcdef", "the.note"
+
+func number(b byte) nearby.Number { return nearby.Number(bytes.Repeat([]byte{b}, 8)) }
+func hashOf(b byte) string        { return (&phoneStart{n: number(b)}).hash() }
+func secretOf(hash string) string { return hash[32:] + hash[:32] }
+
+func (e *phoneERP) post(url string, body []byte) (int, []byte, error) {
+	call := strings.TrimPrefix(url, testOrigin+phoneMethod)
+	var q map[string]string
+	if json.Unmarshal(body, &q) != nil {
+		e.t.Errorf("%s %s", url, body)
+	}
+	note := call
+	if call == "state" {
+		if q["end"] != "" {
+			e.ends[q["secret"]] = q["end"]
+		}
+		if len(q) != 1 && (len(q) != 2 || q["end"] == "") {
+			e.t.Errorf("state: %s", body)
+		}
+	} else {
+		lines := []string{"wc-heard-v1", testOrigin, testMachine, hostname(), q["number_hash"], "out"}
+		if call == "typed" {
+			lines = []string{"wc-typed-v1", testOrigin, testMachine, hostname(), q["secret"], q["characters"], q["browser"]}
+			note += " " + q["characters"]
+		} else if q["place"] != "out" {
+			e.t.Error("place", q["place"])
+		}
+		if len(q) != len(lines) || q["machine_key"] != testMachine || q["name"] != hostname() || !verified(e.key, strings.Join(lines, "\n"), q["signature"]) {
+			e.t.Errorf("%s: signed otherwise, %s", call, body)
+		}
+	}
+	if call != "state" {
+		e.asked = append(e.asked, note)
+	}
+	if e.lost > 0 {
+		e.lost--
+		return 0, nil, errors.New("no connection to 100.64.0.1")
+	}
+	say := func(s string, a ...any) (int, []byte, error) {
+		return 200, []byte(`{"message":` + fmt.Sprintf(s, a...) + `}`), nil
+	}
+	switch call {
+	case "heard":
+		if _, live := e.codes[q["number_hash"]]; live {
+			return say(`{"ok":true,"show":true,"secret":%q,"seconds_left":15}`, secretOf(q["number_hash"]))
+		}
+		return say(`{"ok":true,"show":false}`)
+	case "typed":
+		for hash, code := range e.codes {
+			if code == q["characters"] && e.wait {
+				return say(`{"ok":true,"wait":true,"number_hash":%q}`, hash)
+			} else if code == q["characters"] {
+				return say(`{"ok":true,"note":%q,"number_hash":%q}`, phoneNote, hash)
+			}
+		}
+		return say(`{"ok":false,"code":"wrong_code"}`)
+	case "state":
+		if s := e.states[q["secret"]]; s != "" {
+			return say("%s", s)
+		}
+		return say(`{"ok":true,"state":"waiting"}`)
+	}
+	e.t.Error("asked", url)
+	return 404, nil, nil
+}
+
+// phoneTest runs a sign-in page in front of somebody, with the way on, in a time of its own.
+func phoneTest(t *testing.T, test func(e *phoneERP)) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer synctest.Wait()
+		defer cancel()
+		r := newRenewal(t, t.TempDir(), noChip{})
+		r.Now = &signingKey{Seed: bytes.Repeat([]byte{7}, 32)}
+		e := &phoneERP{t: t, key: r.Now.public(), lit: true, codes: map[string]string{hashOf(1): "K7", hashOf(2): "4P"}, states: map[string]string{}, ends: map[string]string{},
+			offered: `{"message":{"ok":true,"sign_in":true,"unlock":false,"minimum_signal":-70}}`}
+		e.p = newPhoneSignin(ctx, viewCalls{r, e.post}, func(url string) (int, []byte, error) {
+			if url != testOrigin+phoneMethod+"offered" {
+				t.Error(url)
+			}
+			e.asked = append(e.asked, "offered")
+			if e.offered == "" {
+				return 0, nil, errors.New("down")
+			}
+			return 200, []byte(e.offered), nil
+		}, func(m any) { e.lines = append(e.lines, m.(phoneLine)) }, func() bool { return e.lit })
+		e.p.listen = func(ctx context.Context, heard func(nearby.Number, int)) (string, error) {
+			e.listens++
+			if e.deaf != "" {
+				return e.deaf, nil
+			}
+			e.air = heard
+			<-ctx.Done()
+			e.air = nil
+			return "ended", nil
+		}
+		go e.p.run()
+		e.say(func() { e.p.where("held") })
+		test(e)
+	})
+}
+
+func (e *phoneERP) say(f func()) { e.p.hand(f); synctest.Wait() }
+
+// hears: a phone is near for so long.
+func (e *phoneERP) hears(b byte, dBm int, for_ time.Duration) {
+	for end := time.Now().Add(for_); ; time.Sleep(200 * time.Millisecond) {
+		if e.air != nil {
+			e.air(number(b), dBm)
+		}
+		synctest.Wait()
+		if !time.Now().Before(end) {
+			return
+		}
+	}
+}
+
+func (e *phoneERP) passes(d time.Duration) { time.Sleep(d); synctest.Wait() }
+
+func (e *phoneERP) last() phoneLine {
+	if len(e.lines) == 0 {
+		return phoneLine{}
+	}
+	return e.lines[len(e.lines)-1]
+}
+
+func (e *phoneERP) count(what string) (n int) {
+	for _, a := range e.asked {
+		if strings.HasPrefix(a, what) {
+			n++
+		}
+	}
+	return n
+}
+
+func (e *phoneERP) opens() string {
+	e.t.Helper()
+	l := e.last()
+	if l.T != "phone_window" || l.ID == "" || l.Seconds < 1 || l.Seconds > 15 {
+		e.t.Fatalf("no window: %+v, asked %v", e.lines, e.asked)
+	}
+	return l.ID
+}
+
+func TestPhoneSignsIn(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		if l := e.last(); l.T != "phone_way" || !*l.On || !*l.Known {
+			t.Fatalf("the way: %+v", l)
+		}
+		e.hears(1, -60, 2*time.Second)
+		id := e.opens()
+		if e.count("heard") != 1 {
+			t.Error("one number, asked about", e.count("heard"))
+		}
+		e.say(func() { e.p.typed(id, "k7", phoneF) })
+		if l := e.last(); l.T != "phone_note" || l.Note != phoneNote || l.Number != "0101010101010101" || l.ID != id {
+			t.Fatalf("no note: %+v", l)
+		}
+		e.say(func() { e.p.ended(id, "signed_in") })
+		if e.ends[secretOf(hashOf(1))] != "signed_in" || e.p.window != nil {
+			t.Error("the end was not told", e.ends)
+		}
+	})
+}
+
+// Every other way it can go: what the app is told last, and how it ended for the ERP.
+func TestPhoneOtherEnds(t *testing.T) {
+	s1 := secretOf(hashOf(1))
+	for name, c := range map[string]struct {
+		do        func(e *phoneERP, id string)
+		said, why string
+		end       string
+	}{
+		"wrong characters":             {func(e *phoneERP, id string) { e.say(func() { e.p.typed(id, "99", phoneF) }) }, "phone_refused", "wrong_code", "failed"},
+		"a character that no code has": {func(e *phoneERP, id string) { e.say(func() { e.p.typed(id, "O0", phoneF) }) }, "phone_refused", "wrong_code", "failed"},
+		"no browser's number":          {func(e *phoneERP, id string) { e.say(func() { e.p.typed(id, "K7", "") }) }, "phone_refused", "failed", "failed"},
+		"the time is over":             {func(e *phoneERP, id string) { e.passes(15 * time.Second) }, "phone_closed", "", ""},
+		"typed on another PC":          {func(e *phoneERP, id string) { e.states[s1] = `{"ok":true,"state":"typed"}`; e.passes(2 * time.Second) }, "phone_closed", "", ""},
+		"stopped on the phone":         {func(e *phoneERP, id string) { e.states[s1] = `{"ok":true,"state":"ended"}`; e.passes(2 * time.Second) }, "phone_closed", "", ""},
+		"the person takes the QR":      {func(e *phoneERP, id string) { e.say(func() { e.p.where("page") }) }, "phone_window", "", "other_way"},
+		"no answer to the characters": {func(e *phoneERP, id string) {
+			e.lost = 99
+			e.say(func() { e.p.typed(id, "K7", phoneF) })
+			e.passes(4 * time.Second)
+			e.lost = 0
+			e.passes(4 * time.Second)
+		}, "phone_refused", "failed", "failed"},
+		"the app never says how it went": {func(e *phoneERP, id string) {
+			e.say(func() { e.p.typed(id, "K7", phoneF) })
+			e.passes(31 * time.Second)
+		}, "phone_refused", "failed", "failed"},
+		"the phone says no": {func(e *phoneERP, id string) {
+			e.wait = true
+			e.say(func() { e.p.typed(id, "K7", phoneF) })
+			e.states[s1] = `{"ok":true,"state":"ended"}`
+			e.passes(2 * time.Second)
+		}, "phone_refused", "failed", "failed"},
+		"the phone never answers": {func(e *phoneERP, id string) {
+			e.wait = true
+			e.say(func() { e.p.typed(id, "K7", phoneF) })
+			e.passes(31 * time.Second)
+		}, "phone_refused", "failed", "failed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			phoneTest(t, func(e *phoneERP) {
+				e.hears(1, -60, 0)
+				id := e.opens()
+				c.do(e, id)
+				if l := e.last(); l.T != c.said || l.Why != c.why {
+					t.Errorf("told %+v", l)
+				}
+				if e.p.window != nil || e.ends[s1] != c.end {
+					t.Errorf("the window %v, the end %q", e.p.window, e.ends[s1])
+				}
+				for _, l := range e.lines {
+					if l.Note != "" && name != "the app never says how it went" {
+						t.Error("a note went out")
+					}
+				}
+				// The same page goes on: another start is heard.
+				e.say(func() { e.p.where("held") })
+				e.hears(2, -60, time.Second)
+				if e.opens() == id {
+					t.Error("no new window")
+				}
+			})
+		})
+	}
+}
+
+// The ERP answers: what cannot be read, or names no number of ours, is never a note.
+func TestPhoneStrangeAnswers(t *testing.T) {
+	for _, answer := range []string{``, `<html>`, `{}`, `{"message":null}`, `{"message":{"ok":true}}`, `{"message":{"ok":true,"note":"x"}}`, `{"message":{"ok":true,"wait":true}}`,
+		`{"message":{"ok":true,"note":"x","number_hash":"` + hashOf(9) + `"}}`, `{"message":{"ok":true,"note":"` + strings.Repeat("x", 1001) + `","number_hash":"` + hashOf(1) + `"}}`,
+		`{"message":{"ok":false,"note":"x","number_hash":"` + hashOf(1) + `"}}`, `{"message":{"ok":"yes","note":"x","number_hash":"` + hashOf(1) + `"}}`} {
+		phoneTest(t, func(e *phoneERP) {
+			e.hears(1, -60, 0)
+			id, real := e.opens(), e.p.calls.post
+			e.say(func() {
+				e.p.calls.post = func(url string, body []byte) (int, []byte, error) {
+					if strings.HasSuffix(url, "typed") {
+						return 200, []byte(answer), nil
+					}
+					return real(url, body)
+				}
+				e.p.typed(id, "K7", phoneF)
+			})
+			e.passes(5 * time.Second)
+			if l := e.last(); l.T != "phone_refused" || l.Why != "failed" {
+				t.Errorf("%.60s: told %+v", answer, l)
+			}
+		})
+	}
+}
+
+func TestPhoneNoteComesLater(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.wait = true
+		e.hears(1, -60, 0)
+		e.hears(2, -60, 0)
+		id := e.opens()
+		e.say(func() { e.p.typed(id, "K7", phoneF) }) // the older of the two
+		e.passes(3 * time.Second)
+		if l := e.last(); l.T != "phone_window" {
+			t.Fatalf("told %+v", l)
+		}
+		e.states[secretOf(hashOf(2))] = `{"ok":true,"state":"typed","note":"another's"}`
+		e.states[secretOf(hashOf(1))] = `{"ok":true,"state":"typed","note":"` + phoneNote + `"}`
+		e.passes(2 * time.Second)
+		if l := e.last(); l.T != "phone_note" || l.Number != "0101010101010101" || l.Note != phoneNote {
+			t.Errorf("told %+v", l)
+		}
+		n := len(e.lines)
+		e.passes(3 * time.Second)
+		if len(e.lines) != n {
+			t.Errorf("the note came twice: %+v", e.lines[n:])
+		}
+	})
+}
+
+func TestPhoneTwoPeople(t *testing.T) {
+	for code, want := range map[string]string{"K7": "0101010101010101", "4P": "0202020202020202"} {
+		phoneTest(t, func(e *phoneERP) {
+			e.hears(1, -60, 0)
+			id := e.opens()
+			e.hears(2, -60, 0)
+			if e.opens() != id {
+				t.Error("a second window")
+			}
+			e.say(func() { e.p.typed(id, code, phoneF) })
+			if l := e.last(); l.Number != want {
+				t.Errorf("%s: the number of %q", code, l.Number)
+			}
+			e.say(func() { e.p.ended(id, "signed_in") })
+			other := secretOf(hashOf(1))
+			if code == "K7" {
+				other = secretOf(hashOf(2))
+			}
+			if len(e.ends) != 1 || e.ends[other] != "" {
+				t.Error("the other one's start was ended too", e.ends)
+			}
+		})
+	}
+}
+
+func TestPhoneLostAnswerIsAskedAgain(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.lost = 2
+		e.hears(1, -60, 3*time.Second)
+		id := e.opens()
+		e.lost = 1
+		e.say(func() { e.p.typed(id, "K7", phoneF) })
+		e.passes(2 * time.Second)
+		if l := e.last(); l.T != "phone_note" || e.count("heard") != 3 || e.count("typed K7") != 2 {
+			t.Errorf("told %+v, asked %v", l, e.asked)
+		}
+	})
+}
+
+// Only a phone near enough, only while the page waits for one, only with the way on.
+func TestPhoneNotHeard(t *testing.T) {
+	for name, do := range map[string]func(e *phoneERP){
+		"too far":           func(e *phoneERP) { e.hears(1, -71, time.Second) },
+		"no strength known": func(e *phoneERP) { e.hears(1, 127, time.Second) },
+		"another page":      func(e *phoneERP) { e.say(func() { e.p.where("page") }); e.hears(1, -60, time.Second) },
+		"signed in":         func(e *phoneERP) { e.say(func() { e.p.where("") }); e.hears(1, -60, time.Second) },
+		"not a live start":  func(e *phoneERP) { e.hears(3, -60, time.Second) },
+	} {
+		phoneTest(t, func(e *phoneERP) {
+			do(e)
+			if l := e.last(); l.T != "phone_way" || (name != "not a live start" && e.count("heard") != 0) {
+				t.Errorf("%s: told %+v, asked %v", name, l, e.asked)
+			}
+		})
+	}
+}
+
+func TestPhoneWayOff(t *testing.T) {
+	no, off := false, `{"message":{"ok":true,"sign_in":false,"unlock":true,"minimum_signal":-70}}`
+	for answer, known := range map[string]bool{off: true, "": no, "<html>": no, `{"message":{"ok":true,"sign_in":true}}`: no, `{"message":{"ok":false,"sign_in":true,"minimum_signal":-70}}`: no,
+		`{"message":{"sign_in":true,"minimum_signal":-70}}`: no, `{"message":{"ok":true,"sign_in":"yes","minimum_signal":-70}}`: no, `{"exc_type":"DoesNotExistError"}`: no} {
+		synctest.Test(t, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer synctest.Wait()
+			defer cancel()
+			var lines []phoneLine
+			p := newPhoneSignin(ctx, viewCalls{r: &renewal{origin: testOrigin}, post: func(string, []byte) (int, []byte, error) { t.Error("the ERP was asked"); return 0, nil, nil }},
+				func(string) (int, []byte, error) { return 200, []byte(answer), nil }, func(m any) { lines = append(lines, m.(phoneLine)) }, func() bool { return true })
+			p.listen = func(context.Context, func(nearby.Number, int)) (string, error) { t.Error("it listens"); return "", nil }
+			go p.run()
+			p.hand(func() { p.where("held") })
+			time.Sleep(time.Hour)
+			synctest.Wait()
+			if len(lines) == 0 {
+				t.Fatal("the page waits for an answer")
+			}
+			for _, l := range lines {
+				if l.T != "phone_way" || *l.On || *l.Known != known {
+					t.Errorf("%.40s: told %+v", answer, l)
+				}
+			}
+		})
+	}
+}
+
+// The answer is kept for a quarter of an hour, and asked for every ten minutes while the page stands.
+func TestPhoneWayIsKept(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.passes(25 * time.Minute)
+		if n := e.count("offered"); n != 3 {
+			t.Error("asked", n, "times in 25 minutes")
+		}
+		e.say(func() { e.p.where("") })
+		n := e.count("offered")
+		e.passes(2 * time.Hour)
+		if e.count("offered") != n {
+			t.Error("asked while somebody is signed in")
+		}
+		e.offered = ""
+		e.say(func() { e.p.where("held") })
+		if l := e.last(); *l.On || *l.Known {
+			t.Errorf("an old answer still counts: %+v", l)
+		}
+	})
+	phoneTest(t, func(e *phoneERP) {
+		e.offered = ""
+		e.passes(14 * time.Minute)
+		if l := e.last(); !*l.On {
+			t.Error("one lost answer switched it off")
+		}
+		e.passes(2 * time.Minute)
+		if l := e.last(); *l.On || *l.Known || e.air != nil {
+			t.Error("still on after a quarter of an hour without an answer")
+		}
+	})
+}
+
+func TestPhoneDarkScreen(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.lit = false
+		e.hears(1, -60, 5*time.Second)
+		if e.count("heard") != 0 {
+			t.Fatal("a dark PC asked")
+		}
+		e.lit = true // somebody touches the mouse, the phone is still there
+		e.passes(time.Second)
+		e.opens()
+	})
+	phoneTest(t, func(e *phoneERP) {
+		e.lit = false
+		e.hears(1, -60, time.Second)
+		e.passes(4 * time.Second)
+		e.lit = true // too late: it was heard four seconds ago
+		e.passes(5 * time.Second)
+		if e.count("heard") != 0 {
+			t.Error("asked about a phone that has gone")
+		}
+	})
+}
+
+func TestPhoneStaysQuiet(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		for b := byte(10); b < 20; b++ {
+			e.codes[hashOf(b)] = "K7"
+		}
+		for b := byte(10); b < 13; b++ {
+			e.hears(b, -60, time.Second)
+			e.opens()
+			e.passes(16 * time.Second)
+		}
+		e.hears(13, -60, time.Second)
+		if n := e.count("heard"); n != 3 {
+			t.Fatal("asked", n, "times")
+		}
+		e.say(func() { e.p.press() }) // a press ends it at once, for the phone that is still there
+		e.passes(time.Second)
+		e.opens()
+		e.passes(16 * time.Second)
+	})
+	phoneTest(t, func(e *phoneERP) { // by itself after five minutes
+		for b := byte(10); b < 13; b++ {
+			e.codes[hashOf(b)] = "K7"
+			e.hears(b, -60, time.Second)
+			e.passes(16 * time.Second)
+		}
+		e.passes(5 * time.Minute)
+		e.hears(1, -60, time.Second)
+		e.opens()
+	})
+}
+
+func TestPhoneFloodOfNumbers(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		for b := byte(20); b < 220; b++ {
+			e.hears(b, -60, 0)
+		}
+		e.passes(3 * time.Second)
+		if n := e.count("heard"); n != asksMost {
+			t.Error("asked", n, "times")
+		}
+		if len(e.p.heard) > numbersMost {
+			t.Error("keeps", len(e.p.heard))
+		}
+	})
+}
+
+func TestPhoneNoRadio(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.say(func() { e.p.where("") })
+		e.deaf = "no_radio"
+		e.say(func() { e.p.where("held") })
+		e.passes(25 * time.Second)
+		if l := e.last(); l.T != "phone_deaf" || l.Why != "no_radio" || e.listens != 4 {
+			t.Errorf("told %+v, listened %d times", l, e.listens)
+		}
+		e.deaf = "" // switched on
+		e.passes(10 * time.Second)
+		e.hears(1, -60, 0)
+		e.opens()
+	})
+}
+
+// Nothing secret in what is not meant to hold it: the lines to the app hold the number once, beside the note.
+func TestPhoneSecretsStayOut(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.hears(1, -60, 0)
+		id := e.opens()
+		e.say(func() { e.p.typed(id, "99", phoneF) })
+		e.hears(2, -60, time.Second)
+		id = e.opens()
+		e.say(func() { e.p.typed(id, "4P", phoneF) })
+		e.say(func() { e.p.ended(id, "signed_in") })
+		for _, l := range e.lines {
+			said, _ := json.Marshal(l)
+			for what, secret := range map[string]string{"a secret": secretOf(hashOf(1)), "the other secret": secretOf(hashOf(2)), "the characters": `"4P"`, "a hash": hashOf(1),
+				"the number": hex.EncodeToString(bytes.Repeat([]byte{1}, 8))} {
+				if strings.Contains(string(said), secret) {
+					t.Errorf("%s in %s", what, l.T)
+				}
+			}
+			if (l.Number != "" || l.Note != "") != (l.T == "phone_note") {
+				t.Errorf("%s holds the number or the note", l.T)
+			}
+		}
+		if said := fmt.Sprintf("%v %+v %x", e.p.heard, *e.p, number(1)); strings.Contains(said, "0101010101") || strings.Contains(said, "[1 1 1") {
+			t.Error("printed, the number can be read")
+		}
+	})
+}
+
+func TestScreenLit(t *testing.T) { t.Log("the screen is on:", screenLit()()) }

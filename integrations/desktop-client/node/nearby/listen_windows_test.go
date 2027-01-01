@@ -47,9 +47,9 @@ func TestReadsAnAdvertisementOfWindows(t *testing.T) {
 		section, err := activate(advertisements+"BluetoothLEAdvertisementDataSection", &iSection)
 		must(err)
 		defer section.free()
-		must(section.call(7, kind))                          // put_DataType
+		must(section.call(7, kind))                            // put_DataType
 		must(section.call(9, uintptr(unsafe.Pointer(buffer)))) // put_Data
-		must(all.call(13, uintptr(unsafe.Pointer(section)))) // Append
+		must(all.call(13, uintptr(unsafe.Pointer(section))))   // Append
 	}
 	number := []byte{9, 8, 7, 6, 5, 4, 3, 2}
 	add(0x01, []byte{6})
