@@ -1,6 +1,9 @@
 // The last records of a table are deleted and the step is taken back while two people edit: the rows are in the table again, with its filter, total row, rules, lists, names and
 // formulas, on both pages and for one who opens the file late. Refused once the table has another size than my step has left it with (P61, OFFICE-24). node table-end.js TREE
 const T = require('./pages.js')(process.argv[2]), nothing = () => {};
+// with patch 45 a step that reaches a rule with a formula is refused once somebody has moved cells on its sheet, so those cases run without the rule too
+const HAS45 = require('fs').readFileSync(process.argv[2] + '/cell/model/UndoTrace.js', 'utf8').includes('prototype.AreRulesSure'), SURE = 'a rule with a formula';
+const bare = p => p.bare = true;
 const MORE = {
 	'': nothing,
 	'total row': p => p.total = true,
@@ -18,7 +21,8 @@ const page = more => {
 	const p = T.make(), {A, X, wb} = p.S, s = p.S.sheets[0], put = (a, v) => s.getRange2(a).setValue(v);
 	p.last = 8;
 	more(p);
-	s.autoFilters.handlers = s.handlers = wb.handlers = {trigger: nothing};
+	// as the editor does it: a table that gets another area tells the formulas
+	s.autoFilters.handlers = s.handlers = wb.handlers = {trigger: (name, t) => name === 'changeRefTablePart' && wb.dependencyFormulas.changeTableRef(t)};
 	for (let r = 1; r <= 16; r++) put('A' + r, 'r' + r);
 	put('B3', 'Num');
 	put('C3', 'Kind');
@@ -29,6 +33,7 @@ const page = more => {
 		put('B' + (p.last + 1), '=SUBTOTAL(109,Table1[Num])');
 		t.TotalsRowCount = 1;
 		t.Ref = new A.Range(1, 2, 2, p.last);
+		wb.dependencyFormulas.changeTableRef(t);
 	}
 	if (p.below) {
 		put('B' + p.below, 'Other');
@@ -48,7 +53,7 @@ const page = more => {
 	put('E2', p.plain ? '=COUNTA(C4:C8)' : '=SUM(Table1[Num])');
 	p.S.sheets[1].getRange2('A1').setValue('=COUNTA(Sheet1!$C$4:$C$' + p.last + ')');
 	wb.dependencyFormulas.addDefName('N', 'Sheet1!$B$4:$B$' + p.last, null, false);
-	p.S.rule(s, 'B4:B' + p.last, 'B4>5');
+	if (!p.bare) p.S.rule(s, 'B4:B' + p.last, 'B4>5');
 	T.val(p.S, s, ['C4:C' + p.last], '"k4,k5"');
 	p.S.start();
 	return p;
@@ -86,7 +91,7 @@ const say = (name, got, bad) => {
 	console.log(bad.length ? 'WRONG' : 'right', name + ':', bad.length ? bad.join('\n        ') : got);
 };
 // his: [his step, the same on a sheet where I have done nothing] or nothing
-const round = (name, more, mine, his, want = 'back', isCells = false, isHisBack = false) => {
+const round = (name, more, mine, his, want = 'back', isCells = false, isHisBack = false, why = '') => {
 	const [A, B, late, only] = [1, 2, 3, 4].map(() => page(more)), bad = [], sent = [], pass = (s, to) => { sent.push(...s); to.get(s); };
 	name = (isCells ? 'cells: ' : '') + name;
 	try {
@@ -104,6 +109,7 @@ const round = (name, more, mine, his, want = 'back', isCells = false, isHisBack 
 		if (see(A) !== see(B)) bad.push('the pages differ: ' + see(A) + '\n        ' + see(B));
 		if (see(late) !== see(B)) bad.push('opened late: ' + see(late) + '\n        ' + see(B));
 		if (want !== 'either' && want !== got) bad.push(got + ', right is ' + want + ' ' + (B.log.slice(-1)[0] || ''));
+		if (why && !(B.log.slice(-1)[0] || '').includes(why)) bad.push('refused for another reason: ' + (B.log.slice(-1)[0] || ''));
 		if (see(B) !== right) bad.push('stands: ' + see(B) + '\n        right:  ' + right);
 		say(name, got, bad);
 	} catch (e) { say(name, 'threw', [String(e.stack).slice(0, 500)]); }
@@ -142,7 +148,9 @@ for (const isCells of [false, true]) {
 			['he turns the total row on', table((f, p) => f.changeFormatTableInfo('Table1', p.S.A.c_oAscChangeTableStyleInfo.rowTotal, true)), nothing, 'refused'],
 		]) {
 			if (isCells && /far below/.test(what)) continue;		// it would part his row
-			round(name + ', ' + what, nothing, mine, [now, alone], want, isCells);
+			const isMoved = HAS45 && /above the table|far below/.test(what);
+			round(name + ', ' + what, nothing, mine, [now, alone], isMoved ? 'refused' : want, isCells, false, isMoved ? SURE : '');
+			if (isMoved) round(name + ', ' + what + ', no coloured rule', bare, mine, [now, alone], want, isCells);
 			// the sum stands in the row that he takes out: nothing tells that it is the same one
 			if (!/longer|shorter|name|total/.test(what)) round(name + ', ' + what + ', and takes it back', nothing, mine, [now], /above the table out/.test(what) ? 'refused' : 'either', isCells, true);
 		}
