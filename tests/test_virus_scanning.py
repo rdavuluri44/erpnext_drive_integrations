@@ -124,9 +124,15 @@ NO_ERP = {'CLOUD_ERP': 'http://127.0.0.1:9', 'CLOUD_FILE_RULE_STATE': ''}
 class DocumentsScript(Fixture):
     """Paperless runs integrations/dms/virus_scan.py before it reads a document."""
 
+    def setUp(self):
+        super().setUp()
+        checker = mock.patch.object(virus_scan, 'FILE_CHECK', FILE_CHECK)
+        checker.start()
+        self.addCleanup(checker.stop)
+
     def run_script(self, path, port=None):
         env = {'DOCUMENT_WORKING_PATH': str(path)}
-        with mock.patch.object(virus_scan, 'SCANNER_HOST', '127.0.0.1'), mock.patch.object(virus_scan, 'FILE_CHECK', FILE_CHECK), \
+        with mock.patch.object(virus_scan, 'SCANNER_HOST', '127.0.0.1'), \
                 mock.patch.dict('os.environ', NO_ERP), \
                 mock.patch.object(virus_scan, 'SCANNER_PORT', port or self.clamd.port):
             with mock.patch('sys.stdout', new=__import__('io').StringIO()) as stdout, \
@@ -164,9 +170,8 @@ class DocumentsScript(Fixture):
                 found, text = self.run_script(self.file(b'a document'))
             self.assertEqual(found, code, script)
             self.assertIn(words, text)
-        with mock.patch.object(virus_scan, 'FILE_CHECK', FILE_CHECK):
-            self.assertEqual(self.run_script(self.file(b'-----BEGIN PGP MESSAGE-----'))[0], virus_scan.REFUSED)
-            self.assertEqual(self.run_script(self.file(b'%PDF-1.4'))[0], 0)
+        self.assertEqual(self.run_script(self.file(b'-----BEGIN PGP MESSAGE-----'))[0], virus_scan.REFUSED)
+        self.assertEqual(self.run_script(self.file(b'%PDF-1.4'))[0], 0)
 
     def test_no_document(self):
         self.assertEqual(virus_scan.main({}), virus_scan.UNAVAILABLE)
