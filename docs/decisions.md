@@ -16541,3 +16541,27 @@ check themselves in keep their existing workflows.
   and `tcsettings.py` (`stuck_restart_seconds`), `tcfaults.py` (`STUCK_CODE`, `Faults.stuck`),
   `rootfs/usr/local/sbin/thinclient-faults` (`Service.stuck`); tests `tests/test_thinclient_lock.py`,
   `tests/test_thinclient_faults.py`. AI-assisted by Claude Code.
+
+### Thin clients: a still picture with the logo and "Locked. One moment." while the lock page starts (1 January 2027)
+
+- **Decided:** the owner, 1 January 2027: "a", to "Should the screens show the logo with "Locked. One moment." while
+  the lock page starts". **Replaces** plain grey on every covered monitor from the lock until the lock page's browser
+  comes (about 19 seconds on a slow virtual PC, up to the 90 of `WINDOW_WAIT`).
+- **What:** `thinclient-lock` starts `tclock-wait` as the kiosk user right after the lock command, only at a lock (not
+  at the session's idle end). One surface on sway's background layer on every monitor: the logo of `logo.js` (as the
+  start page and the lock page; ours without it) and "Locked. One moment.", laid out and coloured as the lock page,
+  still. It is ended once the lock window is there, when the session ends, at the unlock, and by itself once the lock
+  state file is gone.
+- **Why this way:** the background layer lies under every window, so the picture can cover or show nothing of the
+  session and the lock window covers it by itself; no new package (the image has no SVG renderer and no swaybg): the
+  text with `tcmark`'s TrueType reader and fill, the logo by a small SVG and PNG reader of our own. **Alternatives:**
+  swaybg with a picture made at build time (set aside: a new package and a build step for the signed logo, which
+  changes without a build); the overlay layer (set aside: it would lie over the lock window too and need timing to
+  take it away).
+- **Not covered:** a logo with text, images, gradients, masks or filters is left out (the line shows alone); a PNG
+  logo over a million pixels is left out (the picture must come within seconds).
+- **Where:** guide `docs/guides/thin-clients.md` (section 25: the table, "While the lock page starts", the code table);
+  code `integrations/thinclient/rootfs/usr/local/lib/thinclient/tclock-wait`,
+  `rootfs/usr/local/sbin/thinclient-lock` (`System.start_picture`, `stop_picture`, `Locker._picture_on`,
+  `_picture_off`), `rootfs/usr/local/lib/thinclient/tclock.py` (`TEXTS['waiting']`), `customize.sh`; tests
+  `tests/test_thinclient_lock.py` (`StillPictureTest` and the Locker's). AI-assisted by Claude Code.

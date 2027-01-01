@@ -69,6 +69,9 @@ TEXTS = {
     # texts"); never "Locked.  is signed in.".
     'locked_no_name': 'Locked.',
     'other_no_name': 'Only the person who is signed in can unlock this screen. To use this PC now, restart it.',
+    # The still picture on every covered monitor while the lock page starts (owner, 1 January 2027: "a", to "Should the
+    # screens show the logo with "Locked. One moment." while the lock page starts"; tclock-wait draws it).
+    'waiting': 'Locked. One moment.',
 }
 # Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): the phone-app unlock is
 # built switched off (lock.phone_unlock). Table 9's texts are NOT agreed: they are shown only with the switch on, and

@@ -121,6 +121,9 @@ STUCK_REPORT_SECONDS = 10   # the longest wait for thinclient-faults to say the 
 RESTART_FORCE_SECONDS = 180     # the restart asked and this service still running this long after: a forced restart
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
 END_PROGRAM = '/usr/local/lib/thinclient/tcpersonal-end'    # Personal's red End, as sway's loop starts it
+# The still picture (the logo and "Locked. One moment.") on every covered monitor until the lock window is there (owner,
+# 1 January 2027: "a"); drawn on sway's background layer by its own program, as the kiosk user.
+PICTURE_PROGRAM = '/usr/local/lib/thinclient/tclock-wait'
 END_GONE_SECONDS = 1.0  # at the lock: the longest wait for End to be gone after it was killed
 
 
@@ -504,6 +507,34 @@ class System:
         os.close(to_us)
         return proc, tclock.Cdp(from_us, from_chrome)
 
+    def start_picture(self):
+        """The still picture while the lock page starts (tclock-wait), as the kiosk user on sway's Wayland socket;
+        its Popen. OSError when it cannot start (then the monitors stay plain grey, as before)."""
+        runtime = f'/run/user/{self.kiosk.pw_uid}'
+        display = tcwindow.wayland_display(runtime)
+        if not display:
+            raise OSError('sway\'s Wayland socket is not there')
+        command = ['/usr/bin/python3', PICTURE_PROGRAM]
+        if os.path.exists(CHOOM):
+            command = [CHOOM, '-n', '0', '--', *command]
+        env = {'XDG_RUNTIME_DIR': runtime, 'WAYLAND_DISPLAY': display, 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
+        return subprocess.Popen(command, env=env, cwd='/', user=self.kiosk.pw_uid, group=self.kiosk.pw_gid,
+                                start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+
+    def stop_picture(self, proc):
+        """The still picture away (its surfaces go with its connection to sway)."""
+        try:
+            proc.terminate()
+            proc.wait(2)
+        except subprocess.TimeoutExpired:
+            try:
+                proc.kill()
+                proc.wait(2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
+        except OSError:
+            pass
+
     def stop_browser(self, proc, cdp):
         if cdp is not None and not cdp.closed:
             cdp.send('Browser.close')
@@ -551,6 +582,7 @@ class Locker:
         self.reset()
 
     def reset(self):
+        self._picture_off()
         self.locked = False
         self.proc = self.cdp = None
         self.user = self.name = self.profile = self.session = ''
@@ -619,9 +651,11 @@ class Locker:
             self.session = str(cur.get('session_id') or '')
             self.name = tclock.first_name(self.names.get(self.user.lower(), ''), self.user)
             tclock.write_state(0, self.state)
-            # The Desk out of sight and every key binding off at once, before the lock window is there.
+            # The Desk out of sight and every key binding off at once, before the lock window is there; then the still
+            # picture on the covered monitors until it is.
             self._lock_monitors()
             self._cover_start()
+            self._picture_on()
             self._find_signin()
             try:
                 self.url = tclock.page_url('locked', self.name, self.signin, tclock.phone_digits(s))
@@ -709,6 +743,21 @@ class Locker:
                 tclock.log('lock: still not covered, switched off until the unlock: ' + ', '.join(late))
             self.cover_done = self.clock()
 
+    def _picture_on(self):
+        """The still picture on every covered monitor while the lock page starts (the lock only, never the session's
+        idle end)."""
+        try:
+            self.picture = self.system.start_picture()
+        except OSError as exc:
+            tclock.log(f'lock: the picture while the lock page starts could not start ({type(exc).__name__})')
+            self.picture = None
+
+    def _picture_off(self):
+        """The still picture away: the lock window is there (it takes its place), or the lock ends either way."""
+        picture, self.picture = getattr(self, 'picture', None), None
+        if picture is not None:
+            self.system.stop_picture(picture)
+
     def _cover_start(self):
         with self.cover_lock:
             self.covering = True
@@ -745,6 +794,7 @@ class Locker:
             return
         self.ending, self.end_done = self.clock(), None
         tclock.log(f'lock: the session ends: {why}')
+        self._picture_off()                                 # plain grey while the session ends
         self.system.stop_browser(self.proc, self.cdp)       # the cover stays on meanwhile
         self.proc = self.cdp = None
         reason = 'idle' if why == 'idle' else 'unknown'
@@ -776,6 +826,7 @@ class Locker:
 
     def _unlock(self):
         tclock.log('lock: the signed-in person passed; unlocking')
+        self._picture_off()
         self.system.stop_browser(self.proc, self.cdp)
         self.proc = self.cdp = None
         self.unlock_cmd = unlock_sway(self.profile, self._cover_stop())
@@ -987,6 +1038,8 @@ class Locker:
                 if now - self.missing > WINDOW_GONE:
                     self._end('the lock window is gone')
             return
+        if self.seen is None:
+            self._picture_off()             # the lock window is there: it takes the picture's place
         self.seen, self.missing = self.seen or now, None
         main = mine[0]
         commands = []

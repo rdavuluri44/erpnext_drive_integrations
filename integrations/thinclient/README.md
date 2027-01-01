@@ -1150,11 +1150,24 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   job; at most `KIOSK_STOP_SECONDS` in all); then the kiosk starts again. A kiosk still there after
   `KIOSK_STOP_SECONDS` is killed (`systemctl kill --signal=SIGKILL`; when that fails, its old main process) and waited
   for again, at most `KIOSK_KILL_SECONDS`; one that does not end even then, or a systemd that does not answer, keeps
-  the cover on for good and the lock does nothing more (logged once), so the screens stay covered until the PC is
-  switched off or restarted.
+  the cover on, and its end is still read every `KIOSK_POLL_SECONDS` for `lock.stuck_restart_seconds` (300): one that
+  ends meanwhile ends the session as usual. After that the lock does nothing more but report it and restart the PC
+  (owner, 1 January 2027: "yes, restart it by itself and report why"; before, the screens stayed covered until somebody
+  switched the PC off): `System.report_stuck` says `stuck` to `thinclient-faults` (root only), which queues one
+  `screen_frozen`, part `screen`, with the code `kiosk_not_ended`, writes and syncs the queue on TC_DATA and answers
+  `1` (`0` when it is not kept; at most `STUCK_REPORT_SECONDS`, 10, are waited for); then `System.restart_pc`
+  (`systemctl --no-block reboot`, `systemctl reboot --force` when this service still runs `RESTART_FORCE_SECONDS`,
+  180, later, or at once when the restart is refused). The cover stays on until the restart.
   The unit has `OOMScoreAdjust=-900`; the lock browser is started through `choom -n 0`. Known limit: in the second
   between the service ending and systemd starting it again, a monitor switched on again is not covered. So does `thinclient-profile-ctl` saying the session is no longer open; when it does
   not answer, the screen stays locked.
+- **While the lock page starts** (owner, 1 January 2027: "a"): right after the lock command `thinclient-lock` starts
+  `lib/thinclient/tclock-wait` as the kiosk user (`System.start_picture`, through `choom -n 0`), a still picture on
+  every monitor on sway's background layer (under every window; no keyboard, no input): the logo of `logo.js` (ours
+  without it) and "Locked. One moment." (`tclock.TEXTS['waiting']`), laid out and coloured as the lock page. It is
+  ended (`stop_picture`) once the lock window is there, when the session ends, at the unlock, and it ends by itself once
+  `/run/thinclient/locked` is gone. Not at the session's idle end. Drawn with the standard library only (`tcmark`'s
+  TrueType reader and fill; a small SVG and PNG reader); a logo it cannot draw is left out and the line shows alone.
 - **Desks:** each desk VM has its own kiosk, sway and `thinclient-lock`: each desk locks on its own.
 - **Phone-app unlock (Decision 2):** `lock.phone_unlock` (off). With it on, the lock page shows a pending line with two
   digits and nothing answers it yet; no server part exists.

@@ -11,14 +11,17 @@ faked. Written with AI assistance (Claude).
 """
 import importlib.machinery
 import importlib.util
+import ast
 import json
 import os
+import struct
 import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.parse
+import zlib
 from pathlib import Path
 from unittest import mock
 
@@ -32,6 +35,7 @@ sys.dont_write_bytecode = True
 os.environ['THINCLIENT_LIB'] = str(LIB)
 import thinclient as tc  # noqa: E402
 import tclock  # noqa: E402
+import tcmark  # noqa: E402
 import tcsettings  # noqa: E402
 import tcwindow  # noqa: E402
 
@@ -50,6 +54,8 @@ def load(name, path):
 
 lockd = load('thinclient_lock', RFS / 'usr/local/sbin/thinclient-lock')
 consent = load('thinclient_consent_host', RFS / 'usr/local/sbin/thinclient-consent-host')
+picture = load('tclock_wait', LIB / 'tclock-wait')
+PAGES = RFS / 'usr/share/thinclient/pages'
 
 
 class TextsTest(unittest.TestCase):
@@ -488,6 +494,20 @@ class FakeSystem:
     def restart_pc(self):
         self.restarts += 1
         self.order = tuple(self.order) + ('restart',)
+
+    pictures_on = pictures_off = 0  # the still picture while the lock page starts (tclock-wait)
+    picture_fails = False
+    picture_after = None            # how many sway commands had gone when it started
+
+    def start_picture(self):
+        if self.picture_fails:
+            raise OSError('sway\'s Wayland socket is not there')
+        self.pictures_on += 1
+        self.picture_after = len(self.sway_cmds)
+        return ('picture', self.pictures_on)
+
+    def stop_picture(self, proc):
+        self.pictures_off += 1
 
     end_gone = True                 # what end_away answers
     ends_away = 0
@@ -1137,6 +1157,47 @@ class LockerTest(unittest.TestCase):
         self.round_only()
         self.assertEqual(self.system.ended, ['unknown'])
 
+    def test_the_still_picture_shows_from_the_lock_until_the_lock_window_is_there(self):
+        # owner, 1 January 2027: "a": the logo and "Locked. One moment." while the lock page starts
+        self.locker.set_name('asha@example.org', 'Asha Rao')
+        self.assertEqual(self.locker.now(), {'locked': True})
+        self.assertEqual((self.system.pictures_on, self.system.pictures_off), (1, 0))
+        self.assertGreaterEqual(self.system.picture_after, 1, 'after the lock command: the Desk is out of sight first')
+        self.locker.tick()
+        self.assertEqual(self.system.pictures_off, 0, 'no lock window yet')
+        self.now[0] += lockd.RESTART_SECONDS + 1
+        self.locker.tick()
+        self.assertEqual(len(self.system.started_urls), 2)
+        self.assertEqual((self.system.pictures_on, self.system.pictures_off), (1, 0), 'kept while its browser restarts')
+        self.system.cdp.page('T1', self.system.started_urls[0], created=True)
+        self.system.views_ = [{'id': 9, 'pid': 4242, 'focused': False, 'fullscreen': False}]
+        self.locker.tick()
+        self.assertEqual((self.system.pictures_on, self.system.pictures_off), (1, 1), 'the lock window takes its place')
+        self.locker.tick()
+        self.assertEqual((self.system.pictures_on, self.system.pictures_off), (1, 1))
+
+    def test_the_still_picture_goes_when_the_session_ends_and_never_comes_at_the_idle_end(self):
+        self.assertEqual(self.locker.now(), {'locked': True})
+        self.now[0] += lockd.WINDOW_WAIT + 1
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['unknown'])
+        self.assertEqual((self.system.pictures_on, self.system.pictures_off), (1, 1), 'plain grey while it ends')
+        other = FakeSystem()
+        other.idle = 60 * 60 + 60
+        locker = lockd.Locker(other, clock=lambda: self.now[0], settings=lambda: dict(tclock.DEFAULTS),
+                              state=self.state + '-2')
+        locker.tick()
+        self.assertEqual(other.ended, ['idle'])
+        self.assertEqual(other.pictures_on, 0, 'the session\'s idle end is no lock')
+
+    def test_a_picture_that_cannot_start_leaves_the_lock_as_it_was(self):
+        self.system.picture_fails = True
+        said = []
+        with mock.patch.object(tclock, 'log', said.append):
+            self.assertEqual(self.locker.now(), {'locked': True})
+        self.assertEqual(len(self.system.started_urls), 1)
+        self.assertIn('lock: the picture while the lock page starts could not start (OSError)', said)
+
     def test_the_lock_browser_starts_once_more_when_its_page_does_not_come(self):
         self.locker.set_name('asha@example.org', 'Asha Rao')
         self.assertEqual(self.locker.now(), {'locked': True})
@@ -1783,6 +1844,236 @@ class SwayConfigTest(unittest.TestCase):
         self.assertIn('ExecStart=/usr/local/sbin/thinclient-lock serve', unit)
         self.assertIn('Restart=always', unit)
 
+
+
+class StillPictureTest(unittest.TestCase):
+    """The still picture on every covered monitor while the lock page starts (owner, 1 January 2027: "a"): our logo
+    and "Locked. One moment.", drawn by tclock-wait on sway's background layer, the lock page's look."""
+
+    def test_the_text(self):
+        self.assertEqual(tclock.TEXTS['waiting'], 'Locked. One moment.')
+        self.assertEqual(picture.TEXT, tclock.TEXTS['waiting'])
+
+    def test_laid_out_and_coloured_as_the_lock_page(self):
+        page = PAGE.read_text(encoding='utf-8')
+        for piece in ('background:#fff;color:#1f2328;font:20px/1.4', 'gap:28px',
+                      '.logo{width:min(30vw,38vh);height:min(18vw,22vh);background:center/contain no-repeat}'):
+            self.assertIn(piece, page)
+        self.assertEqual((picture.BACKGROUND, picture.INK), ((255, 255, 255), (0x1f, 0x23, 0x28)))
+        spot = picture.layout(1920, 1080, 1)
+        x, y, w, h = spot['logo']
+        self.assertAlmostEqual(w, min(0.30 * 1920, 0.38 * 1080))
+        self.assertAlmostEqual(h, min(0.18 * 1920, 0.22 * 1080))
+        self.assertAlmostEqual(x, (1920 - w) / 2)
+        self.assertAlmostEqual(y + h + 28 + 28 + y, 1080, msg='one column in the middle')
+        self.assertEqual((spot['centre'], spot['font']), (960, 20))
+        self.assertLess(y + h + 28, spot['baseline'])
+        self.assertLess(spot['baseline'], y + h + 56)
+        two = picture.layout(3840, 2160, 2)
+        self.assertEqual([round(v, 6) for v in two['logo']], [round(2 * v, 6) for v in spot['logo']])
+        self.assertEqual(two['font'], 40)
+
+    def test_the_logo_is_the_one_the_start_page_shows(self):
+        self.assertTrue((PAGES / 'logo.js').read_text(encoding='utf-8').startswith('window.TC_LOGO = '))
+        self.assertEqual(picture.logo_path(str(PAGES)), str(PAGES / 'default-logo.svg'))
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'default-logo.svg').write_text('<svg/>', encoding='utf-8')
+            self.assertEqual(picture.logo_path(tmp), os.path.join(tmp, 'default-logo.svg'), 'no logo.js')
+            Path(tmp, 'builtin-logo.png').write_bytes(b'x')
+            for named, want in (('builtin-logo.png', 'builtin-logo.png'), ('missing.svg', 'default-logo.svg'),
+                                ('../etc/passwd', 'default-logo.svg'), ('', 'default-logo.svg')):
+                Path(tmp, 'logo.js').write_text('window.TC_LOGO = ' + json.dumps(named) + ';\n', encoding='utf-8')
+                self.assertEqual(picture.logo_path(tmp), os.path.join(tmp, want), named)
+
+    def test_our_logo_is_read(self):
+        box, shapes = picture.read_svg((PAGES / 'default-logo.svg').read_bytes())
+        self.assertEqual(box, (0.0, 0.0, 572.0, 504.0))
+        navy = [sh for sh in shapes if sh[0] == (0x1f, 0x3a, 0x5f)]
+        orange = [sh for sh in shapes if sh[0] == (0xe8, 0x73, 0x1a)]
+        self.assertEqual(len(navy) + len(orange), len(shapes))
+        self.assertEqual(len(navy), 2)
+        self.assertGreaterEqual(len(orange), 6)
+        self.assertTrue(all(not sh[3] and sh[4] == 0 for sh in navy))
+        self.assertTrue(all(sh[3] and sh[4] > 0 for sh in orange), 'even-odd, with its stroke of its own colour')
+        for sh in shapes:
+            for poly in sh[2]:
+                for px, py in poly:
+                    self.assertTrue(-1 <= px <= 573 and -1 <= py <= 505, (px, py))
+
+    def test_what_it_does_not_draw_is_left_out_never_drawn_wrong(self):
+        head = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+        for body in (b'<text>Hi</text>', b'<image href="x.png"/>', b'<path d="M0 0h5v5z" fill="url(#g)"/>',
+                     b'<path d="M0 0h5v5z" filter="url(#f)"/>', b'<path d="M0 0h5v5z" fill="#000" stroke="#fff"/>',
+                     b'<use href="#a"/>', b'<path d="M0 0h5v5z" fill="currentColor"/>'):
+            with self.assertRaises(picture.Unsupported, msg=body):
+                picture.read_svg(head + body + b'</svg>')
+        for data in (b'<!DOCTYPE svg [<!ENTITY a "b">]><svg/>', b'not xml', b'<html/>',
+                     b'<svg xmlns="http://www.w3.org/2000/svg"/>'):
+            with self.assertRaises(picture.Unsupported, msg=data):
+                picture.read_svg(data)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, 'logo.svg')
+            path.write_bytes(head + b'<text>Hi</text></svg>')
+            with mock.patch.object(picture, 'log'):
+                self.assertIsNone(picture.load_logo(str(path)))
+            self.assertIsNone(picture.load_logo(os.path.join(tmp, 'none.svg')))
+        # an editor's own elements are no drawing
+        _box, shapes = picture.read_svg(head + b'<x:view xmlns:x="urn:editor"/><rect width="4" height="2"/></svg>')
+        self.assertEqual(len(shapes), 1)
+
+    def test_paths_shapes_colours_and_transforms(self):
+        self.assertEqual(picture.path_polys('M0 0h10v10H0z'), [[(0.0, 0.0), (10.0, 0.0), (10.0, 10.0), (0.0, 10.0)]])
+        self.assertEqual(picture.path_polys('m1 1 4 0 0 4z'), [[(1.0, 1.0), (5.0, 1.0), (5.0, 5.0)]])
+        (arc,) = picture.path_polys('M0 5a5 5 0 0110 0z')          # the two flags written together: 0 and 1
+        self.assertEqual(arc[-1], (10.0, 5.0))
+        self.assertAlmostEqual(min(py for _, py in arc), 0.0, delta=0.05)     # over the top: sweep 1
+        (curve,) = picture.path_polys('M0 0C0 10 10 10 10 0S20 -10 20 0Z')
+        self.assertEqual(curve[-1], (20.0, 0.0))
+        with self.assertRaises(picture.Unsupported):
+            picture.path_polys('M0 0z 5 5')
+        with self.assertRaises(picture.Unsupported):
+            picture.path_polys('M0 0 L5')
+        m = picture.transform('translate(10 20) scale(2)')
+        self.assertEqual(picture._apply(m, [(1, 1)]), [(12.0, 22.0)])
+        (turned,) = picture._apply(picture.transform('rotate(90)'), [(1, 0)])
+        self.assertAlmostEqual(turned[0], 0.0)
+        self.assertAlmostEqual(turned[1], 1.0)
+        with self.assertRaises(picture.Unsupported):
+            picture.transform('perspective(3)')
+        self.assertEqual(picture.colour('#abc'), (0xaa, 0xbb, 0xcc))
+        self.assertEqual(picture.colour('#1F3A5F'), (0x1f, 0x3a, 0x5f))
+        self.assertEqual(picture.colour('rgb(100%, 0%, 50%)'), (255, 0, 128))
+        self.assertIsNone(picture.colour('none'))
+        _box, shapes = picture.read_svg(b'<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10">'
+                                        b'<g transform="translate(5 0)" style="fill:#ff0000"><circle cx="2" cy="2" r="1"/>'
+                                        b'<rect width="4" height="4" rx="1"/><polygon points="0,0 1,0 1,1"/></g>'
+                                        b'<ellipse cx="1" cy="1" rx="1" ry="2" fill="blue" opacity="0.5"/></svg>')
+        self.assertEqual([sh[0] for sh in shapes], [(255, 0, 0)] * 3 + [(0, 0, 255)])
+        self.assertEqual(shapes[-1][1], 0.5)
+        self.assertTrue(all(px >= 4 for px, _ in shapes[0][2][0]), 'the group\'s translate')
+
+    @staticmethod
+    def png(width, height, kind, depth, raw, palette=None, interlace=0):
+        def chunk(name, body):
+            return struct.pack('>I', len(body)) + name + body + struct.pack('>I', zlib.crc32(name + body))
+        data = b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, depth, kind, 0, 0,
+                                                                   interlace))
+        if palette:
+            data += chunk(b'PLTE', b''.join(bytes(p) for p in palette))
+        return data + chunk(b'IDAT', zlib.compress(raw)) + chunk(b'IEND', b'')
+
+    def test_a_png_logo(self):
+        row = bytes((255, 0, 0, 255, 0, 255, 0, 128))
+        raw = b'\x00' + row + b'\x02' + bytes(8)                 # the second row: "up", the same again
+        width, height, rows = picture.read_png(self.png(2, 2, 6, 8, raw))
+        self.assertEqual((width, height, rows), (2, 2, [row, row]))
+        _w, _h, rows = picture.read_png(self.png(8, 1, 3, 1, b'\x00' + bytes((0b10100000,)),
+                                                 palette=[(0, 0, 0), (255, 255, 255)]))
+        self.assertEqual([rows[0][4 * i] for i in range(8)], [255, 0, 255, 0, 0, 0, 0, 0])
+        for data in (self.png(2, 2, 6, 8, raw, interlace=1), self.png(2, 2, 6, 16, raw), b'GIF89a',
+                     self.png(1001, 1000, 6, 8, b'')):
+            with self.assertRaises(picture.Unsupported):
+                picture.read_png(data)
+
+    def test_the_picture_is_the_logo_and_the_line_on_white(self):
+        logo = picture.load_logo(str(PAGES / 'default-logo.svg'))
+        self.assertEqual(logo[0], 'svg')
+        try:
+            font = tcmark.Font.load(picture.FONTS)
+        except tcmark.FontError:
+            font = None                         # a test machine without DejaVu: the logo part only
+        width, height = 320, 240
+        data = picture.picture(width, height, 1, logo, font)
+        self.assertEqual(len(data), width * height * 4)
+
+        def px(x, y):
+            i = (y * width + x) * 4
+            return tuple(data[i:i + 4])
+        self.assertTrue(all(data[i] == 255 for i in range(3, len(data), 4)), 'opaque')
+        for corner in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
+            self.assertEqual(px(*corner), (255, 255, 255, 255))
+        spot = picture.layout(width, height, 1)
+        x, y, w, h = spot['logo']
+        inside = {px(a, b) for a in range(int(x), int(x + w)) for b in range(int(y), int(y + h))}
+        self.assertIn((0x5f, 0x3a, 0x1f, 255), inside, 'navy (BGRA)')
+        self.assertIn((0x1a, 0x73, 0xe8, 255), inside, 'orange (BGRA)')
+        for b in range(0, int(y) - 1):
+            self.assertEqual({px(a, b) for a in range(width)}, {(255, 255, 255, 255)}, 'nothing above the logo')
+        if font is not None:
+            line = {px(a, b) for a in range(width) for b in range(int(spot['baseline']) - 12, int(spot['baseline']))}
+            self.assertIn((0x28, 0x23, 0x1f, 255), line, 'the line in the lock page\'s ink')
+
+    def test_one_surface_on_every_monitor_on_the_background_layer_without_keys_or_input(self):
+        class Sock:
+            def __init__(self):
+                self.sent = []
+
+            def sendall(self, data):
+                self.sent.append(data)
+
+        def sent(sock):
+            out = []
+            for data in sock.sent:
+                obj, word = struct.unpack_from('=II', data)
+                out.append((obj, word & 0xffff, data[8:]))
+            return out
+
+        def announce(screens, name, interface, version):
+            return screens.event(screens.registry, 0, struct.pack('=I', name) + picture._string(interface) +
+                                 struct.pack('=I', version))
+        sock = Sock()
+        screens = picture.Screens(sock)
+        screens.start()
+        for n, (interface, version) in enumerate((('wl_compositor', 4), ('wl_shm', 1), ('zwlr_layer_shell_v1', 4),
+                                                  ('wl_output', 3)), 1):
+            announce(screens, n, interface, version)
+        self.assertEqual(screens.event(screens.pending_sync, 0, struct.pack('=I', 0)), 'synced')
+        self.assertTrue(screens.ready())
+        (first,) = screens.outputs
+        layers = [struct.unpack_from('=IIII', m[2]) for m in sent(sock) if m[0] == screens.shell and m[1] == 0]
+        self.assertEqual(len(layers), 1)
+        ((layer, surface, output, level),) = layers
+        self.assertEqual((output, level), (first, picture.BACKGROUND_LAYER))
+        self.assertEqual(picture.BACKGROUND_LAYER, 0)
+        asks = sent(sock)
+        self.assertIn((layer, 1, struct.pack('=I', 15)), asks, 'anchored to every edge: the whole monitor')
+        self.assertIn((layer, 4, struct.pack('=I', 0)), asks, 'never the keyboard')
+        self.assertTrue([m for m in asks if m[0] == surface and m[1] == 5], 'an empty input region')
+        announce(screens, 9, 'wl_output', 3)                  # a monitor that comes meanwhile gets one too
+        self.assertEqual(len([m for m in sent(sock) if m[0] == screens.shell and m[1] == 0]), 2)
+        self.assertEqual(screens.event(layer, 0, struct.pack('=III', 7, 1920, 1080)), ('draw', first))
+        self.assertIn((layer, 6, struct.pack('=I', 7)), sent(sock))
+        self.assertEqual(screens.outputs[first]['size'], (1920, 1080))
+        screens.event(layer, 1, b'')                          # the monitor went
+        self.assertIn((surface, 0, b''), sent(sock))
+        self.assertNotIn(first, screens.outputs)
+
+    def test_it_goes_by_itself_when_the_screen_is_not_locked(self):
+        with mock.patch.object(picture.tcmark, 'screen_locked', return_value=False):
+            self.assertEqual(picture.main(), 0)
+
+    def test_no_new_package_and_started_as_the_kiosk_user(self):
+        tree = ast.parse((LIB / 'tclock-wait').read_text(encoding='utf-8'))
+        names = {a.name.split('.')[0] for node in ast.walk(tree) if isinstance(node, ast.Import) for a in node.names}
+        names |= {node.module.split('.')[0] for node in ast.walk(tree) if isinstance(node, ast.ImportFrom)}
+        self.assertLessEqual(names, {'math', 'mmap', 'os', 're', 'select', 'socket', 'struct', 'sys', 'time', 'zlib',
+                                     'xml', 'tclock', 'tcmark', 'tcwayland'})
+        self.assertIn('chmod 755 "$root/usr/local/sbin/thinclient-lock" "$root/usr/local/lib/thinclient/tclock-wait"',
+                      (MODULE / 'customize.sh').read_text(encoding='utf-8'))
+        self.assertEqual(lockd.PICTURE_PROGRAM, '/usr/local/lib/thinclient/tclock-wait')
+        system = object.__new__(lockd.System)
+        system.kiosk = mock.Mock(pw_uid=1001, pw_gid=1001)
+        with mock.patch.object(lockd.tcwindow, 'wayland_display', return_value='/run/user/1001/wayland-1'), \
+                mock.patch.object(lockd.os.path, 'exists', return_value=False), \
+                mock.patch.object(lockd.subprocess, 'Popen') as popen:
+            system.start_picture()
+        args, kw = popen.call_args
+        self.assertEqual(args[0], ['/usr/bin/python3', lockd.PICTURE_PROGRAM])
+        self.assertEqual((kw['user'], kw['group']), (1001, 1001))
+        self.assertEqual(kw['env']['WAYLAND_DISPLAY'], '/run/user/1001/wayland-1')
+        with mock.patch.object(lockd.tcwindow, 'wayland_display', return_value=None):
+            with self.assertRaises(OSError):
+                system.start_picture()
 
 if __name__ == '__main__':
     unittest.main()

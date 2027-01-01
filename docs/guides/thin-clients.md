@@ -5816,6 +5816,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 
 | Situation | Text shown | What the person can do |
 |---|---|---|
+| Lock chosen, the lock page still starting (about 19 seconds on a slow PC; 1 January 2027) | every monitor: the organization's logo and "Locked. One moment.", a still picture on the lock page's white | wait |
 | Signed in, Lock in the menu, or 15 min without input | the organization's logo, "Locked. <first name> is signed in." and "Unlock" | press Unlock |
 | Unlock pressed | the sign-in service's passkey prompt, as at sign-in | use the phone or key |
 | The same person's passkey | back exactly where they were | work |
@@ -5898,6 +5899,19 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   22 December 2026; before, Ctrl+W closed the lock browser and ended the session). A page cannot cancel these keys and
   Chromium has no policy for them. If the lock browser still ends, the session ends (as a restart would), never an
   unlock. Not checked on a real PC: that sway matches the Shift forms with `--to-code`.
+- **While the lock page starts** (owner, 1 January 2027: "a", to "Should the screens show the logo with "Locked. One
+  moment." while the lock page starts"; before, the covered monitors were plain grey for the 19 seconds or so a slow PC
+  takes): right after the lock command, `thinclient-lock` starts `tclock-wait` as the kiosk user. It puts a still
+  picture on every monitor, one that comes meanwhile too: the logo the start page and the lock page show (`logo.js`;
+  ours without it), fitted as the lock page fits it, and "Locked. One moment." under it, on the lock page's white. No
+  animation. It lies on sway's background layer, under every window, with no keyboard and no input, so it can cover or
+  show nothing of the session: it stands where the lock's empty workspaces were grey. It is ended as soon as the lock
+  window is there (the lock page takes its place on its monitor; the others are grey again, as before), when the
+  session ends, at the unlock, and by itself once the screen is no longer locked. Not at the session's idle end (no
+  lock). Drawn without a new package: the text with `tcmark`'s TrueType reader and fill (DejaVu Sans), the logo by a
+  small SVG reader (paths, rectangles, circles, ellipses, polygons, groups, transforms, plain colours, a stroke of the
+  fill's colour) or a PNG reader; a logo with anything else (text, images, gradients, masks, filters) is left out and
+  the line shows alone. If it cannot start, the monitors stay grey, as before, and the lock goes on.
 - **The first name** is the first word of the full name the Desk shows on its user button (handed over by the kiosk's
   extension, for the Desk's own address only), else the part of the e-mail address before "@".
 - **The session's end after an hour** replaces "the session never ends by idle on the thin client" (before this
@@ -5914,6 +5928,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 | `rootfs/usr/local/sbin/thinclient-lock`, `thinclient-lock.service` | The root service: `now` (lock at once; Win+L until 25 December 2026; the log says who asked: "lock: locked (Lock in the person's menu)" for the kiosk user, "(asked by root on the thin client)" for root, since 29 December 2026), `name`, `status` on `/run/thinclient/lock.sock` (kiosk user and root); the idle lock and the session's end; the lock window, its control pipe and the unlock check; the watchdog |
 | `rootfs/usr/local/lib/thinclient/tclock.py` | The texts (`TEXTS`, `TEXT_PENDING_OWNER`), `same_person`, `account`, `signin_url`, `whoami`, `due`, the lock state for `tcwindow` (`locked_pid`, `while_locked`), `Cdp` |
 | `rootfs/usr/share/thinclient/pages/lock.html` | The lock page: logo, text, Unlock |
+| `rootfs/usr/local/lib/thinclient/tclock-wait` | The still picture while the lock page starts (1 January 2027): `layout`, `logo_path`, `read_svg`, `read_png`, `picture`, `Screens` (one background-layer surface per monitor); started and ended by `thinclient-lock` (`System.start_picture`, `stop_picture`, `Locker._picture_on`, `_picture_off`); text `tclock.TEXTS['waiting']` |
 | `rootfs/usr/share/thinclient/sway/config` | The mode `thinclient-lock` (Win+L and the closing keys bound to `nop`). Win+L's `exec /usr/local/sbin/thinclient-lock now` in the default mode is gone since 25 December 2026 (P198, section 18.12.6) |
 | `rootfs/usr/local/lib/thinclient/tcwindow.py` | `Sway.locked`, `is_lock_window`; `command` filtered while locked |
 | `consent-extension/content.js`, `background.js`, `sbin/thinclient-consent-host` | `tc-name`: the Desk's full name and user to the lock |
