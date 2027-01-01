@@ -93,6 +93,7 @@ These run on the servers or in the office and have only their guide:
 | `backup` | [backups and recovery](../guides/operations-backups-and-recovery.md) |
 | `monitoring` | [monitoring and alerts](../guides/operations-monitoring-and-alerts.md); the watch over the phone alerts belongs to [`mobile-push`](modules/mobile-push.md) |
 | `admin-board` | [the Admin board](../guides/admin-board.md) and the admin console `/admin-console`, which only reads: what waits, all admin jobs, settings, people and their history (`admin_board/console.py`, `admin_board/console_settings.py`, `admin_board/console_history.py`) |
+| `authentik-app-keys` | [signing in](../guides/sign-in.md) and its [README](../../integrations/authentik/app-keys/README.md): the rules for the phones' keys at the sign-in service |
 | `scanner` | [virus scanning](../guides/virus-scanning.md) |
 | `dms`, `document-worker` | [documents](../guides/documents-dms.md) |
 | `onlyoffice-editor` | [office editor](../guides/office-editor.md) |

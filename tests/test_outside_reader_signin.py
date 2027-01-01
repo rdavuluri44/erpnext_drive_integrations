@@ -307,7 +307,7 @@ class TheKey(Authentik):
         for stage in self.t.Use.filter(name='ordinary-passkey'):        # also with an old key without a kind, which authentik's list does not see
             stage.webauthn_allowed_device_types.add(self.t.Kind.get(aaguid=HELLO))
         self.assertEqual(self.walk('ordinary', 'staff', mine), (None, 'refused'), 'and its own check too')
-        self.assertIsNone(self.walk('ordinary', 'staff', self.t.Device_.create(user=self.staff, aaguid=GOOGLE))[1], 'an ordinary sign-in goes on as before')
+        self.assertIsNone(self.walk('ordinary', 'staff', self.t.Device_.create(user=self.staff, aaguid=APPLE))[1], 'an ordinary sign-in goes on as before')
 
     def test_nobody_else_can_go_on_in_the_own_flow(self):
         self.ready()
@@ -344,7 +344,8 @@ class TheKey(Authentik):
         hello = {p['aaguid'] for p in LISTS['outside_readers'] if p['name'] == 'Windows Hello'}
         self.assertEqual(hello, {HELLO, '9ddd1817-af5a-4672-a2b9-3e3dd95000a9', '6028b017-b1d4-4c02-b4b3-afcdafc96bb2'})
         self.assertFalse(hello & everybody)
-        self.assertEqual(outside - hello, everybody - {GOOGLE, 'd548826e-79b4-db40-a3d8-11116f7e8349'}, 'a Mac\'s own; no program that carries the key to a phone')
+        self.assertEqual(outside - hello, {p['aaguid'] for p in LISTS['providers'] if p['kind'] == 'apple-group'} | {'adce0002-35bc-c60a-648b-0b25f1f05503'},
+                         'a Mac\'s own (Apple Passwords, Chrome on Mac); no program that carries the key to a phone, and not our app\'s key')
         self.assertEqual(set(tool.ALLOWED_AAGUIDS), outside)
 
 
@@ -871,7 +872,7 @@ class TheTool(Authentik):
             policy.expression = kept
         self.t.Policy.get(name='outside-reader-lead').expression = 'raise ValueError()'
         self.assertEqual(self.walk('ordinary', MEENA, key), (None, 'refused'))
-        self.assertIsNone(self.walk('ordinary', 'staff', self.t.Device_.create(user=self.staff, aaguid=GOOGLE))[1], 'and stops nobody of the staff')
+        self.assertIsNone(self.walk('ordinary', 'staff', self.t.Device_.create(user=self.staff, aaguid=APPLE))[1], 'and stops nobody of the staff')
 
     def test_the_profile_in_the_readme_is_a_good_one(self):
         text = (FOLDER / 'README.md').read_text(encoding='utf-8')
