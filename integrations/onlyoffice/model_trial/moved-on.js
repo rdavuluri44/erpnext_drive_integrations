@@ -18,8 +18,8 @@ const page = isMerged => {
 	return p;
 };
 let wrong = 0;
-// mine: my steps, his: what the colleague does after them (more than one: each a step of its own; 'undo': he takes his last one back), isMine: refused, but not because of him, right: how many of my steps go back, and what stands then (without the last one: as before)
-const round = (name, mine, his, right, after, isMerged, isMine) => {
+// mine: my steps, his: what the colleague does after them (more than one: each a step of its own; 'undo': he takes his last one back), right: how many of my steps go back, and what stands then (without the last one: as before)
+const round = (name, mine, his, right, after, isMerged) => {
 	const [A, B] = [page(isMerged), page(isMerged)], bad = [];
 	mine.forEach(does => A.get(B.act(() => does(B))));
 	[].concat(his || []).forEach(does => B.get('undo' === does ? A.undo() : A.act(() => does(A))));
@@ -37,7 +37,7 @@ const round = (name, mine, his, right, after, isMerged, isMine) => {
 	if (see(A) !== see(B)) bad.push('the pages differ');
 	if (back !== right) bad.push(back + ' of ' + mine.length + ' taken back, right is ' + right);
 	if (after && see(B) !== after) bad.push('stands: ' + see(B));
-	if (right < mine.length && !(said.length && said.every(x => x === !isMine))) bad.push('the notice does not name a colleague: ' + JSON.stringify(said));
+	if (right < mine.length && !(said.length && said.every(x => x === true))) bad.push('the notice does not name a colleague: ' + JSON.stringify(said));
 	if (bad.length) wrong++;
 	console.log(bad.length ? 'WRONG' : 'right', name + (isMerged ? ' (merged)' : '') + ':', bad.length ? bad.join('; ') : right === mine.length ? 'taken back' : 'refused');
 };
@@ -68,15 +68,11 @@ for (const isMerged of [false, true]) {
 	say('moved on, then cut back one row too low', [there], [on, cut('H20:I21', 'E11:F12')], 0);
 	say('moved on, a word in it, then cut back', [there], [on, type('H20', 'x'), back], 1);
 	const copy = p => p.S.sheets[0]._moveRange(box(p, 'B2:C3'), box(p, 'E10:F11'), true, p.S.sheets[0]);
-	if (!isMerged) {
-		say('I copied them, he cuts the copy on', [copy], on, 0);
-		say('I copied them, he cuts the copy to another sheet', [copy], cut('E10:F11', 'H20:I21', 0, 1), 0);
-		say('I copied them, he cuts the copy on and takes it back', [copy], [on, 'undo'], 1, first);
-		say('I copied them, he cuts what I copied from', [copy], cut('B2:C3', 'H20:I21'), 1);
-		say('I copied them, a row in above', [copy], lines(true, true, 0, 1), 1);
-	} else {
-		round('I copied merged cells', [copy], null, 0, '', true, true);		// the merge comes along without a record of its own
-	}
+	say('I copied them, he cuts the copy on', [copy], on, 0);
+	say('I copied them, he cuts the copy to another sheet', [copy], cut('E10:F11', 'H20:I21', 0, 1), 0);
+	say('I copied them, he cuts the copy on and takes it back', [copy], [on, 'undo'], 1, first);
+	say('I copied them, he cuts what I copied from', [copy], cut('B2:C3', 'H20:I21'), 1);
+	say('I copied them, a row in above', [copy], lines(true, true, 0, 1), 1);
 	say('I moved them twice', [there, cut('E10:F11', 'E14:F15')], null, 2, first);
 	say('a row in above', [there], lines(true, true, 0, 1), 1);
 	say('a column in before', [there], lines(false, true, 0, 1), 1);

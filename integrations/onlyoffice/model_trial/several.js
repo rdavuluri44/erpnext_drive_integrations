@@ -74,8 +74,8 @@ const apply = (all, o, isAfter) => {
 	const goes = b => b[0] >= box[0] && b[2] <= box[2] && b[1] >= box[1] && b[3] <= box[3], leaves = [];
 	const end = [box[0] + dr, box[1] + dc, box[2] + dr, box[3] + dc], stays = there.items.filter(x => isRef(x) && !(there === w && x.boxes.some(goes)));      // what looks at the place loses what is pasted over, also on the other sheet
 	stays.forEach(x => { x.boxes = x.boxes.map(b => left(b, end)).filter(Boolean); });
-	// a rule gives up the cells that are pasted over, as it does in the untouched editor; what is left of it is kept in up to four parts
-	there.items.filter(x => x.kind === 'rule').forEach(x => { x.boxes = x.boxes.flatMap(b => there === w && goes(b) ? [b] : without(b, end)); });
+	// patch 45: cells cut on the same sheet take nothing out of a rule; cells from another sheet that has rules do, as in Excel. What is left of it is kept in up to four parts
+	if (there !== w && w.items.some(x => x.kind === 'rule')) there.items.filter(x => x.kind === 'rule').forEach(x => { x.boxes = x.boxes.flatMap(b => there === w && goes(b) ? [b] : without(b, end)); });
 	// a note and merged cells there are gone, and a link that lies under it altogether; one that sticks out stays whole. Merged cells that stick out the window refuses
 	there.items = there.items.filter(x => x.kind === 'rule' ? x.boxes.length : isRef(x) || there === w && x.boxes.some(goes) || !hits(end, x) || x.kind === 'link' && without(x.boxes[0], end).length > 0);
 	for (const x of w.items) {
@@ -165,7 +165,8 @@ const all2 = p => [0, 1].map(n => {
 	Object.values(s.aConditionalFormattingRules || {}).forEach(v => items.push((p.rules.includes(v.id) ? v.id : 'copy') + ' ' + cellsOf(v.ranges.map(box))));
 	s.mergeManager.get(every).all.forEach(e => items.push('merged ' + name(box(e.bbox))));
 	s.hyperlinkManager.get(every).all.forEach(e => items.push('link ' + name(box(e.bbox)) + ' ' + e.data.Hyperlink.split('/').pop()));
-	// a note that lost the place of its window is still shown, but ONLYOFFICE leaves it out when it writes the file (cell/model/Serialize.js, WriteComments)
+	// a note that lost the place of its window is still shown. WriteComments (cell/model/Serialize.js) leaves out a note without one; in the editor itself the note was in the
+	// server's saved file in all six cases of `undo_trial.py noteplace`, with the untouched script too (run 53094051388). Only here, in the model, is it counted apart
 	s.aComments.forEach(v => items.push('note ' + v.sText + ' ' + L(v.nCol) + (v.nRow + 1) + (v.coords && v.coords.isValid() ? '' : ' without its place')));
 	const plain = (t, own) => /#REF!/.test(t) ? '#REF!' : (/!/.test(t) ? '' : 'Sheet' + (own + 1) + '!') + t.replace(/[$']/g, '').replace(/^(.*!)?([A-Z]+\d+):\2$/, '$1$2');
 	p.names.filter(x => x.sheet === n).forEach(x => items.push('name ' + x.id + ' ' + plain(p.S.wb.dependencyFormulas.getDefNameByName(x.id, null).ref, n)));
@@ -250,6 +251,13 @@ const round = (title, items, plan, undos, isAgain) => {
 			if (list.some(o => o.kind === 'cut' && me.S.sheets[o.sheet]._prepareMoveRange(...fromTo(me, o), me.S.sheets[o.toSheet]) === -2)) return void count['left out: a step that the window refuses']++;
 			const s = me.act(() => list.forEach(o => { const m = mean(now, o); run(me, m); apply(now, m); ops.push(m); }));
 			sent.push(...s);
+			const mine = log.filter(x => x.mine && !x.isUndone && !x.isGivenUp);
+			if (!step.mine && mine.length && does.length % 2) {          // I press undo while the step is on its way to me: refused, and nothing may stay behind
+				const before = seen(B);
+				does.push('undo without a lock');
+				if (!B.denied()) mine.pop().isGivenUp = true;
+				if (seen(B) !== before) throw new Error('an undo without its locks has changed the page');
+			}
 			you.get(s);
 			log.push({mine: step.mine, ops});
 			does.push((step.mine ? 'I: ' : 'colleague: ') + ops.map(o => [o.sheet ? 'sheet 2' : '', o.kind, o.kind === 'in' || o.kind === 'out' ? (o.isRow ? 'rows ' + (o.at + 1) : 'columns ' + L(o.at)) + ' ' + o.names.length : name(o.box), o.by ? 'by ' + o.by : ''].filter(Boolean).join(' ')).join(', '));
@@ -301,7 +309,7 @@ const round = (title, items, plan, undos, isAgain) => {
 			if (!step.isBack) doStep(step);
 			else if (log.some(x => !x.mine && !x.isUndone) && takeBack(A, B) === 'WRONG') return;
 		}
-		open = log.filter(x => x.mine);
+		open = log.filter(x => x.mine && !x.isGivenUp);
 		for (let i = 0; i < undos && open.length; i++) if (takeBack() === 'WRONG') return;
 		if (isAgain && plan.some(x => x.mine)) {
 			const first = plan.find(x => x.mine);
@@ -419,11 +427,12 @@ for (const one of String(seed).split(',')) for (let k = 0; k < +rounds; k++) {
 		}
 		const x = pick(w.items.filter(isArea)), b = x && x.boxes[0], isWhole = y => y.boxes.every(o => b[0] <= o[0] && o[2] <= b[2] && b[1] <= o[1] && o[3] <= b[3]);
 		if (!b || x.boxes.length > 1 || w.items.some(y => y !== x && hits(b, y) && (isArea(y) || !isWhole(y)))) return null;
-		// to cells below everything else, here or on the other sheet; nothing stands there. Not to the sheet of a sum that looks at these cells from there:
+		// to cells below everything else, here or on the other sheet; on the other sheet nothing stands there. Not to the sheet of a sum that looks at these cells from there:
 		// the editor leaves the old sheet's name in it (its own fault, before any undo)
 		const toSheet = rnd(2) || w.items.some(y => y.kind === 'sum' && y.host === 1 - sheet && y.boxes.some(o => hits(b, {boxes: [o]}))) ? sheet : 1 - sheet, by = [28 - b[0], rnd(3)], end = [b[0] + by[0], b[1] + by[1], b[2] + by[0], b[3] + by[1]], there = now[toSheet];
 		if (toSheet === sheet && !by[0] && !by[1]) return null;      // onto its own place: the editor does nothing, so there is no step to take back
 		if (toSheet !== sheet) for (let r = end[0]; r <= end[2]; r++) for (let c = end[1]; c <= end[3]; c++) if (there.vals[there.rows[r] + ' ' + there.cols[c]] !== undefined) return null;
+		// what is pasted over on the same sheet: see apply()
 		return toSheet !== sheet && there.items.some(y => hits(end, y)) ? null : [{sheet, toSheet, kind: 'cut', box: b, by}];
 	};
 	const plan = [], mine = 1 + rnd(3);

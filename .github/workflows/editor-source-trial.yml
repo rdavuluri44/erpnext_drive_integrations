@@ -32,7 +32,7 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet'
+          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet joining arrays undo-rule undo-onto undo-sign undo-noteplace rule-speed'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault versions start'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           counted = [(way, part) for part in ('loads1', 'loads2', 'loads3', 'late1', 'late2', 'join', 'broken1', 'broken2', 'broken3') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
@@ -86,17 +86,23 @@ jobs:
           cp -r integrations/onlyoffice/editor "$RUNNER_TEMP/kit"
           python3 integrations/onlyoffice/source/build_cell.py pack "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kit" "${PATCHES[@]}"
           cat "$RUNNER_TEMP/kit/build.json"
+      - name: A coloured rule says what most of its cells say, 20,000 random moves
+        run: |
+          [ ! -e integrations/onlyoffice/source/45-rules-follow.patch ] || node integrations/onlyoffice/source/rule_oracle.js "$RUNNER_TEMP/sdkjs" 20000 28 3
       - name: The files kept for the sites are what source and patches give
+        id: kept
         run: |
           [ -e integrations/onlyoffice/editor/build.json ] || { echo "none kept in this revision"; exit 0; }
-          python3 integrations/onlyoffice/source/build_cell.py proves "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" integrations/onlyoffice/editor integrations/onlyoffice/source/*.patch
+          python3 integrations/onlyoffice/source/build_cell.py proves "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" integrations/onlyoffice/editor integrations/onlyoffice/source/*.patch && exit 0
+          case "$GITHUB_REF" in refs/heads/main|refs/heads/p198/v4) exit 1;; esac      # what goes to a site stops here
+          echo 'wrong=yes' >> "$GITHUB_OUTPUT"      # a branch whose patches are newer than the packed files: its trials run with its own build, and this job is red at its end
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: cell-built
           path: ${{ runner.temp }}/kit
           retention-days: 5
       # Without a browser, on the source with our patches: fixed cases, and other random rounds in each run. After the upload, so that the trials go on when it is red.
-      - name: The undo in the editor's model, with drop-down lists and what it asks for while a colleague types
+      - name: The undo in the editor's model, with drop-down lists, coloured rules and what it asks for while a colleague types
         run: |
           D=integrations/onlyoffice/model_trial
           git -C "$RUNNER_TEMP/sdkjs" worktree add -q "$RUNNER_TEMP/plain" HEAD
@@ -112,18 +118,29 @@ jobs:
           node $D/frames.js "$RUNNER_TEMP/sdkjs"
           node $D/moved-on.js "$RUNNER_TEMP/sdkjs"
           node $D/cut-alone.js "$RUNNER_TEMP/sdkjs"
+          node $D/copied.js "$RUNNER_TEMP/sdkjs"
+          node $D/table-end.js "$RUNNER_TEMP/sdkjs"
           node $D/arrays.js "$RUNNER_TEMP/sdkjs"
           node $D/formulas.js "$RUNNER_TEMP/sdkjs" 25 "$GITHUB_RUN_NUMBER"
           node $D/cutsheet.js "$RUNNER_TEMP/sdkjs"
+          node $D/array-rows.js "$RUNNER_TEMP/sdkjs"
+          node $D/table-sum.js "$RUNNER_TEMP/sdkjs"
           node $D/blocks.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/between.js "$RUNNER_TEMP/sdkjs"
           node $D/several.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER,43,45,603,611"
           node $D/lists.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/lists-since.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER"
+          node $D/rules.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
+          node $D/rule-cells.js "$RUNNER_TEMP/sdkjs"
+          git -C "$RUNNER_TEMP/sdkjs" worktree add -q "$RUNNER_TEMP/untouched" HEAD; node $D/r1c1.js "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/untouched"
+      - name: The kept files must be packed anew before this goes to a site
+        if: ${{ !cancelled() && steps.kept.outputs.wrong }}
+        run: echo 'the kept files are NOT what source and patches give; the trials of this run used its own build'; exit 1
 
   # The swap in the real image, without a browser: stopped at any moment, started again, and an image that is not ours to change.
   swap:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -178,13 +195,14 @@ jobs:
             lists) $FAULTS start "$WAY"; $PY $IN/stress_trial.py play "$(cat $IN/failed_lists_trial.json)" ;;      # each once made the editor go wrong
             near|follow-speed) $FAULTS start "$WAY-bare"; $PY $IN/follow_trial.py "${PART#follow-}" "$WAY" ;;             # they tell, and are read by a person
             undo-speed) $FAULTS start "$WAY-bare"; if [ "$WAY" = image ]; then $PY $IN/undo_trial.py speed || echo 'KNOWN in the untouched image: OFFICE-24'; else $PY $IN/undo_trial.py speed; fi ;;
+            rule-speed) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py rulespeed ;;      # it tells, and is read by a person
             undo[0-9]) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py random "${PART#undo}" 15 ;;
             lock-count) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py count ;;             # it tells, and is read by a person
             lock-fault) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py fault ;;
             fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
             versions) command -v nginx > /dev/null || { sudo apt-get update -qq; sudo apt-get install -y -qq nginx-light; sudo systemctl stop nginx; }      # with the real Drive and Chrome itself
               $FAULTS start "$WAY"; $PY $IN/versions_trial.py ;;
-            join) $FAULTS start "$WAY-bare"; $PY $IN/join_trial.py count ;;      # a colleague works while the file opens
+            join) $FAULTS start "$WAY-bare"; $PY $IN/join_trial.py count ;;      # how often a colleague's work shuts out somebody who opens the file; it tells, and is read by a person
             late[0-9]) $FAULTS start "$WAY"; right=0      # how often a second person's first filter is refused, because ONLYOFFICE holds the list of views; it tells, and is read by a person
               for n in $(seq 15); do $PY $IN/page_trial.py 'the list of people comes late' > late.txt && right=$((right + 1)) || true
                 grep -vE '^NOT RUN' late.txt | cut -c1-2000; done; echo "COUNT $WAY: $right of 15 right" ;;

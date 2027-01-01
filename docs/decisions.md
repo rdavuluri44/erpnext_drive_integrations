@@ -239,6 +239,15 @@ discussion that led to a decision is not repeated here.
   larger build; Drive's page already shows and restores versions).
 - **Where:** `docs/guides/office-editor.md`, register OFFICE-31. Drive's script is now served as `workspace-20261231-erp.js`, so that no browser keeps the old one.
 
+### Opening a file while a colleague works in it shuts nobody out (1 January 2027, P61)
+
+- **Repair:** who opens a spreadsheet while a colleague is at a cell, a coloured rule, a protected range or the list of views can work there as soon as the colleague is done. Before, that place
+  stayed shut until somebody's next change was saved.
+- **What doesn't change:** nobody gets in before the colleague's change is in their page, and what a third person still holds stays held.
+- **Way not taken:** our page asking the server again after opening. It would repair our page only, and not the cause; this one can be offered to ONLYOFFICE.
+- **State:** built, tried in the real editor on GitHub with made-up files; not in the first packed version, and not on a site.
+- **Where:** `integrations/onlyoffice/source/52-joining-frees-locks.patch`; register OFFICE-44; guide `docs/guides/office-editor.md`.
+
 ### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** one comprehensive patch for each ONLYOFFICE release, kept up to date until the next one, planned on the latest release, and "always try to find a
@@ -411,6 +420,23 @@ discussion that led to a decision is not repeated here.
   and one of 1.12.38. Not on the test site.
 - **Where:** `deployment/stacks/chat.compose.json`, `tools/prepare_runtime.py`, `integrations/chat/` (`configure.py`, `web-module/index.js`, `web-module-base.json`, `call-test/two_people.py`, `tabs-test/trial.py`);
   register CHAT-2, 7, 8, 9, 11, 12, 18 and 19; [calls in chat](sop/chat-calls.md).
+
+### A coloured rule's formula goes along when cells move (31 December 2026, P61)
+
+- **Decided (owner, 31 December 2026):** every fault we find goes into the one patch until ONLYOFFICE's next release. This one was found while trying the undo.
+- **What:** the text of a rule's formula moves with its cells, for every kind of rule that holds one, also on a sheet that is not open. When its cell is deleted, it says `#REF!`, as a validation does.
+- **Why at the cause:** the text is what the window shows and the file keeps. **Alternative, not taken:** write the text anew only when saving; the window would still show the old cell, and the server saves without a browser.
+- **One rule stays one:** where cells move under a part of it, its formula is right for all cells but the few at the edge. **Alternative, not taken now:** cut the rule in two there, as Excel does; much more to change and to try.
+- **Only by a majority:** a relative formula is written for what more than half of the rule's cells look at; without a majority it does what the untouched editor does. **Alternative, not taken:** leave the text unchanged there; right for fewer cells in the random test.
+- **Undo with others in the file is strict here:** a step that reaches a rule with a formula goes back only when nobody has moved cells since on that rule's sheets. **Alternative, tried and dropped:** counting back exactly what the text
+  would be; it went wrong without a word in three cases of random trials, and a refused undo is safe while a wrong one isn't.
+- **Not repaired:** files already saved with a wrong rule; nothing in them says which cell was meant.
+- **Cells cut onto or with a rule (1 January 2027):** as Excel LTSC 2021. A rule keeps the cells that others are cut onto, unless they come from another sheet that has a rule; a rule cut to another sheet looks along with its
+  cells. What stays different from Excel is in the register, OFFICE-28.
+- **R1C1 (1 January 2027):** ONLYOFFICE's faults with the R1C1 style stay for now; ours only isn't worse there than the untouched editor. **Alternative, tried and taken out again:** keep every text in the A1 style, in a dozen places. Two reviews each found
+  more places, and hardly anybody uses this setting; it would have held up the other repairs. Whether it becomes a patch of its own is open.
+- **On a site:** with the rest of the script: no file open, every tab loaded anew. **Way back:** the script of before.
+- **Where:** `integrations/onlyoffice/source/45-rules-follow.patch`, `undo_trial.py rule`; guide `docs/guides/office-editor.md`; register OFFICE-28.
 
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
 

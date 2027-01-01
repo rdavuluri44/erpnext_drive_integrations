@@ -1087,6 +1087,98 @@
           "result": "posted"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-array-under-a-filter",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4072",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "An array formula with rows that a filter hides is cut when the visible rows are deleted, cleared, merged or filled, and two people then see different numbers (our correction OFFICE-42)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-42"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T01:18:23Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169 with one and two people; Excel 2021 refuses it"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-opening-locks",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4073",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "Who opens a spreadsheet while somebody else edits a cell, a coloured rule, a protected range or the list of views stays locked out of it, although it is free (our correction OFFICE-44)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-44"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T03:52:06Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169 only"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-cut-rules",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4074",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "Cells cut onto a part of a coloured rule are taken out of it; a rule cut to another sheet keeps its old formula there, and stays on the old sheet too (our correction OFFICE-28; the rule that stays on the old sheet isn't corrected)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-28"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T04:47:33Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169 with one and two people; compared with Excel LTSC 2021"
+        }
+      ]
+    },
+    {
+      "id": "onlyoffice-list-table-column",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4075",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "A drop-down list whose source is a table column (=Data[Town]) is taken and saved as typed, and Excel can't open the workbook (not corrected by us)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-28"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T05:33:34Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169; Excel LTSC 2021 refuses the file that the editor saved"
+        }
+      ]
     }
   ]
 }
