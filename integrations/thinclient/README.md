@@ -1166,7 +1166,11 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   `OSError`, so every caller that catches either keeps its behaviour. A kiosk start that systemd refuses is logged and
   asked once more after `KIOSK_START_AGAIN_SECONDS` (2); refused twice, `end_session` says no (`end_failure`
   `not_started`): the report (`stuck` with `why` `not_started`, code `kiosk_not_started`), the last look (which starts
-  it once more) and the restart. No answer in time (`tcweb.Unanswered`) is "not known", never "nobody": the Desk's
+  it once more) and the restart. While the PC goes down (`System.going_down`: `systemctl is-system-running` says
+  stopping) nothing is started or restarted: a refused kiosk start is not asked again, and `restart_pc` asks no restart
+  but, after `RESTART_FORCE_SECONDS`, forces the power off (`poweroff --force`, then `--force --force`), as a restart
+  only when systemd runs one (a `reboot.target` job): a Switch off never becomes a restart. No answer in time
+  (`tcweb.Unanswered`) is "not known", never "nobody": the Desk's
   `/session/status` answers 503 (asked again), LocalSend's round fails and keeps what it had, the update notice's
   restart says "No answer yet. The PC may still restart." (`not-answered`). Each step of the end (the picture, the
   lock browser, the

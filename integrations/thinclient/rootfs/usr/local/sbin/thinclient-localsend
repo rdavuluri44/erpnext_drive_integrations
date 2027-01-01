@@ -112,9 +112,7 @@ def work_ticket(client):
     """P311: the open Work session's {session_id, ticket, user, device} from thinclient-profile-ctl, or {}."""
     try:
         answer, _ = client.call('work-ticket')
-    except tcweb.Unanswered:
-        raise                   # not known: the round fails, the reports keep what they had
-    except tcweb.CtlError:
+    except tcweb.CtlError:      # a timeout too: no ticket (update still runs, so nothing is kept of the person before)
         return {}
     return answer if isinstance(answer, dict) and answer.get('ticket') else {}
 

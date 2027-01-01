@@ -996,8 +996,7 @@ class Reports(unittest.TestCase):
         down = service.tcweb.CtlError('not-running', 'not running', 503)
         with self.assertRaises(service.tcweb.Unanswered):
             service.signed_in_user(Client(hang))
-        with self.assertRaises(service.tcweb.Unanswered):
-            service.work_ticket(Client(hang))
+        self.assertEqual(service.work_ticket(Client(hang)), {}, 'no ticket: never the person before')
         self.assertEqual(service.signed_in_user(Client(down)), '')
         self.assertEqual(service.work_ticket(Client(down)), {})
 

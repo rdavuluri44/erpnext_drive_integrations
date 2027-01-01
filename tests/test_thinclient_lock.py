@@ -1858,6 +1858,8 @@ class LockerTest(unittest.TestCase):
             calls = []
 
             def run(command, **kw):
+                if command[:2] == ['systemctl', 'is-system-running']:
+                    return mock.Mock(returncode=0, stdout='running\n')
                 calls.append(tuple(command))
                 return mock.Mock(returncode=code)
             with mock.patch.object(lockd.subprocess, 'run', run), \
@@ -1865,6 +1867,75 @@ class LockerTest(unittest.TestCase):
                     mock.patch.object(lockd.tclock, 'log'):
                 system.restart_pc()
             self.assertEqual(calls, want, code)
+
+    def going_down_run(self, states, jobs, code=0):
+        """A systemctl that says `states` in turn to is-system-running (the last one stays), `jobs` to list-jobs and
+        `code` to everything else; (run, calls)."""
+        calls, states = [], list(states)
+
+        def run(command, **kw):
+            if command[:2] == ['systemctl', 'is-system-running']:
+                return mock.Mock(returncode=0, stdout=(states.pop(0) if len(states) > 1 else states[0]) + '\n')
+            if command[:2] == ['systemctl', 'list-jobs']:
+                return mock.Mock(returncode=0, stdout=jobs)
+            calls.append(tuple(command))
+            return mock.Mock(returncode=code)
+        return run, calls
+
+    def test_a_switch_off_never_becomes_a_restart(self):
+        # second reading, 1 January 2027: while the PC goes down, no restart is asked; a kiosk that holds a Switch off
+        # up gets the power forced off after the wait, never a reboot
+        system = object.__new__(lockd.System)
+        power_off = [('sleep', 180), ('systemctl', 'poweroff', '--force'), ('sleep', 60),
+                     ('systemctl', 'poweroff', '--force', '--force')]
+        for jobs, want in (('7 poweroff.target start running\n12 thinclient-kiosk.service stop running\n', power_off),
+                           ('', power_off),                                              # not known: power off
+                           ('7 reboot.target start running\n', [('sleep', 180), ('systemctl', 'reboot', '--force'),
+                                                                ('sleep', 60),
+                                                                ('systemctl', 'reboot', '--force', '--force')])):
+            run, calls = self.going_down_run(['stopping'], jobs)
+            with mock.patch.object(lockd.subprocess, 'run', run), \
+                    mock.patch.object(lockd.time, 'sleep', lambda s: calls.append(('sleep', s))), \
+                    mock.patch.object(lockd.tclock, 'log') as said:
+                system.restart_pc()
+            self.assertEqual(calls, want, jobs)
+            self.assertNotIn(('systemctl', '--no-block', 'reboot'), calls, 'no restart is asked')
+        self.assertIn(mock.call('lock: the PC has not restarted 60 s after the forced step; at once'),
+                      said.call_args_list)
+        # our restart refused because a Switch off came meanwhile: the power is forced off
+        run, calls = self.going_down_run(['running', 'stopping'], '7 poweroff.target start running\n', code=1)
+        with mock.patch.object(lockd.subprocess, 'run', run), \
+                mock.patch.object(lockd.time, 'sleep', lambda s: calls.append(('sleep', s))), \
+                mock.patch.object(lockd.tclock, 'log'):
+            system.restart_pc()
+        self.assertEqual(calls, [('systemctl', '--no-block', 'reboot'), ('systemctl', 'poweroff', '--force'),
+                                 ('systemctl', 'poweroff', '--force', '--force')])
+        # our own restart under way (a reboot.target job): forced as a restart
+        run, calls = self.going_down_run(['running', 'stopping'], '9 reboot.target start running\n')
+        with mock.patch.object(lockd.subprocess, 'run', run), \
+                mock.patch.object(lockd.time, 'sleep', lambda s: calls.append(('sleep', s))), \
+                mock.patch.object(lockd.tclock, 'log'):
+            system.restart_pc()
+        self.assertEqual(calls[:3], [('systemctl', '--no-block', 'reboot'), ('sleep', 180),
+                                     ('systemctl', 'reboot', '--force')])
+
+    def test_no_second_kiosk_start_while_the_pc_goes_down(self):
+        system = object.__new__(lockd.System)
+        run, calls = self.going_down_run(['stopping'], '7 poweroff.target start running\n', code=1)
+        logged = []
+        with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'), \
+                mock.patch.object(lockd.tclock, 'log', logged.append):
+            self.assertTrue(system.start_kiosk(), 'nothing more: no report, no restart')
+        self.assertEqual(calls, [self.START])
+        self.assertEqual(logged, ['lock: the kiosk did not start (exit 1); the PC is going down, nothing more'])
+        run, calls = self.going_down_run(['running'], '', code=1)
+        with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'), \
+                mock.patch.object(lockd.tclock, 'log'):
+            self.assertFalse(system.start_kiosk())
+        self.assertEqual(calls, [self.START, self.START])
+        system.going_down = lambda: None
+        with mock.patch.object(lockd.subprocess, 'run', side_effect=OSError('no systemctl')):
+            self.assertIsNone(lockd.System.going_down(system))
 
     @unittest.skipIf(os.name == 'nt', 'a Unix socket')
     def test_the_report_asks_thinclient_faults_and_reads_its_one_byte(self):

@@ -16563,6 +16563,11 @@ check themselves in keep their existing workflows.
   list in `update-notice.js`), never a service's own words: a profile service that is not running no longer puts
   "the Browser is not running on this thin client" on the screen, but "The restart could not be started. Try again in
   a minute."
+- **Eighth reading, 1 January 2027:** a Switch off never becomes a restart. While the PC goes down
+  (`systemctl is-system-running`: stopping) the kiosk is not started a second time and no restart is asked; a kiosk
+  that holds the switch-off up gets the power forced off after the wait (`poweroff --force`, then `--force --force`),
+  a forced restart only when systemd runs a restart (a `reboot.target` job). LocalSend's work ticket is `{}` again on a
+  timeout (only the signed-in person's lookup lets it go up), so a transfer is never recorded under the person before.
 - **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
   what the person would have to do. A report not yet sent goes after the restart from the queue, once.
 - **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",
