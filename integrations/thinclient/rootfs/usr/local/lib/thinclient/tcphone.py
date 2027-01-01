@@ -76,8 +76,8 @@ phone_signin.minimum_signal. With our own switch off nothing is asked at all.
 The page part's interface (thinclient-profile-ctl's requests; the consent helper carries them for our extension, the
 lock calls them itself). Every answer is an object:
   phone-offered {wait}          -> {sign_in, unlock, listening} from the kept answer, or {unknown: true, listening}.
-                                   With wait: true and nothing kept, the ERP is asked now, OFFERED_WAIT seconds at
-                                   most. listening: true only while listening really runs for this desk (above); false:
+                                   With wait: true and nothing kept, the ERP is asked now; with wait and the way on,
+                                   listening is waited for too; OFFERED_WAIT seconds at most in all. listening: true only while listening really runs for this desk (above); false:
                                    the page shows today's sign-in, with no line. Without wait the answer comes from
                                    memory and asks nobody, so the page asks it again every few seconds to follow the
                                    radio (our listener starts within a second or two once the way is on).
@@ -144,6 +144,8 @@ REMEMBER_SECONDS = 900              # once per number: R is remembered this long
 OFFERED_EVERY = 600                 # `offered` again every 10 minutes while the sign-in page or the lock stands
 OFFERED_FRESH = 900                 # a kept answer older than 15 minutes counts as none
 OFFERED_WAIT = 3                    # the page's passkey step waits this long at most for a first answer
+LISTEN_WAIT_STEP = 0.1              # with wait: listening is looked at this often ...
+ANSWER_MARGIN = 0.3                 # ... until this long before OFFERED_WAIT ends (the answer's way back to the page)
 ASK_SECONDS = 5                     # one signed question waits at most this long, in all
 STATE_EVERY = 1                     # `state` once a second
 SIGNIN_SECONDS = 60                 # a sign-in whose page never says how it ended: "failed" after this (the ERP's
@@ -895,7 +897,10 @@ class Phone:
             return self.offer
 
     def offered_answer(self, wait=False):
-        """phone-offered: {sign_in, unlock}, or {unknown: true}."""
+        """phone-offered: {sign_in, unlock}, or {unknown: true}. With wait, within OFFERED_WAIT in all: the ERP is
+        asked when nothing is kept, then, when the way is on and this desk takes numbers, listening is waited for
+        (our listener or the host starts a second or a few after the way is on)."""
+        started = self.clock()
         ours = self.ours()
         if not ours['sign_in']:
             return {'sign_in': False, 'unlock': False, 'listening': False}
@@ -906,8 +911,20 @@ class Phone:
         if offer is None:
             return {'unknown': True, 'listening': False}
         sign_in = offer['sign_in']
+        if wait and sign_in:
+            self._wait_listening(started)
         return {'sign_in': sign_in, 'unlock': sign_in and ours['unlock'] and offer['unlock'],
                 'listening': sign_in and self.listening()}
+
+    def _wait_listening(self, started):
+        """Until listening runs, or OFFERED_WAIT less ANSWER_MARGIN after `started`; at once when this desk takes no
+        numbers now (nobody listens for it then)."""
+        if not self.wants_numbers():
+            return
+        for _ in range(int(OFFERED_WAIT / LISTEN_WAIT_STEP) + 1):
+            if self.listening() or self.clock() - started >= OFFERED_WAIT - ANSWER_MARGIN:
+                return
+            self.sleep(LISTEN_WAIT_STEP)
 
     def way(self):
         """None when this way is off now; else {'unlock', 'minimum'}."""

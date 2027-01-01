@@ -1291,7 +1291,8 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   scans (`{"phone": {"listening"}}` on every change and after each ask, `thinclient-desk` -> `phone-host`, kept 30 s).
   No adapter, the adapter gone or switched off, or a host that cannot scan: false, and the page shows today's sign-in
   with no line; when the radio comes back, so does the line. While one desk has borrowed the radio for a QR, the others
-  are false for that time.
+  are false for that time. With `wait` (the page's first ask, the lock's) and the way on, the answer also waits for
+  listening to start, within the same 3 s (until 0.3 s before they end, `tcphone.ANSWER_MARGIN`).
 - **Each number once, in memory only:** R = SHA-256(N) is remembered 15 minutes; N is kept only while its start is
   live. N is never logged, written to disk or sent to a server (only R goes to the ERP). Below the minimum signal a
   number is not taken at all.

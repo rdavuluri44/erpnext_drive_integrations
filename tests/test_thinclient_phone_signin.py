@@ -372,6 +372,31 @@ class DeskSide(unittest.TestCase):
         radio['on'] = False
         self.assertIs(phone.offered_answer()['listening'], False)    # it went: the line goes
 
+    def test_with_wait_the_answer_waits_for_listening_within_the_three_seconds(self):
+        phone = self.make()
+        radio = {'on': False}
+        phone.listeners.append(lambda: radio['on'])
+        began = self.clock.now
+
+        def sleep(seconds):
+            self.clock.now += seconds
+            if self.clock.now - began >= 1.5:               # our listener comes up 1.5 s after the way is on
+                radio['on'] = True
+        phone.sleep = sleep
+        self.assertIs(phone.offered_answer(wait=True)['listening'], True)
+        self.assertLess(self.clock.now - began, 2)
+        radio['on'] = False                                  # no radio at all: it gives up in time
+        phone.sleep = lambda seconds: setattr(self.clock, 'now', self.clock.now + seconds)
+        began = self.clock.now
+        self.assertIs(phone.offered_answer(wait=True)['listening'], False)
+        self.assertLessEqual(self.clock.now - began,
+                             tcphone.OFFERED_WAIT - tcphone.ANSWER_MARGIN + tcphone.LISTEN_WAIT_STEP + 1e-6)
+        began = self.clock.now
+        phone.offered_answer()                               # without wait: from memory, no waiting
+        self.world['place'] = None
+        phone.offered_answer(wait=True)                      # someone signed in: nobody listens for it, no waiting
+        self.assertEqual(self.clock.now, began)
+
     def test_listening_through_the_host(self):
         phone = self.make()
         self.assertIs(phone.offered_answer()['listening'], False)
