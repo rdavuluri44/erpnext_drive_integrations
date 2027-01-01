@@ -1064,6 +1064,42 @@ class Unlocking(Case):
             return False
         self.guard('Redis is away', attack, ("            raise No('not_available') from None\n", '            pass\n'))
 
+    def test_the_apps_start_answer_while_redis_is_away(self):
+        def attack(s):
+            self.assertEqual(s.m.for_phone(RAVI), 'yes')
+            s.redis = False
+            try:
+                return s.m.for_phone(RAVI) != 'no'
+            except s.m.No:
+                return True
+        self.guard('the start answer fails', attack, ("    except No:          # Redis is away: the rest of that answer goes on\n        return 'no'", '    except ZeroDivisionError:\n        pass'))
+
+    def test_redis_goes_away_while_a_stop_is_saved(self):
+        """The phone is told to ask again; the repeat still ends the sign-in that its note allowed."""
+        def attack(s):
+            r, secret, characters = s.ready()
+            s.type(s.one, secret, characters)
+            save, names, broke = s.m._save, s.m._live_names, []
+
+            def away():
+                broke.append(1)
+                raise s.m.No('not_available')
+
+            def breaks(start):
+                s.m._live_names = names if broke else away
+                try:
+                    save(start)
+                finally:
+                    s.m._live_names = names
+            s.m._save = breaks
+            self.assertEqual(s.phone(RAVI, 'refuse', r), {'ok': False, 'code': 'not_available'})
+            self.assertTrue(s.phone(RAVI, 'refuse', r)['ok'])
+            self.assertEqual(len(broke), 1)
+            return r not in s.struck
+        line = "    live = [r for r in _live_names() if r != start['r']]          # first: this look can fail, and then nothing is written and a repeat does all of it\n"
+        write = "    frappe.cache.set_value(CACHE + 'start:' + start['r'], start, expires_in_sec=KEPT_SECONDS)\n"
+        self.guard('a stop that is half saved', attack, (line + write, write + line))
+
     def test_a_missed_good_end_is_booked_under_the_lock(self):
         def attack(s):
             _, secret, characters = s.ready()

@@ -62,7 +62,7 @@ def both():
         FlowStageBinding.objects.filter(pk=step.pk).update(order=step.order * 10)
     for name in ('page-eligible', 'page-gate'):
         policy = ExpressionPolicy.objects.get(name=name)
-        ExpressionPolicy.objects.filter(pk=policy.pk).update(expression=policy.expression.replace(f'"{GOOGLE}"', f'"{GOOGLE}", "{APP_KEY}"').replace(f"'{GOOGLE}'", f"'{GOOGLE}', '{APP_KEY}'"))
+        ExpressionPolicy.objects.filter(pk=policy.pk).update(expression=policy.expression.replace(f'"{APPLE}"', f'"{APPLE}", "{APP_KEY}"').replace(f"'{APPLE}'", f"'{APPLE}', '{APP_KEY}'"))
     PolicyBinding.objects.filter(policy__name='page-handle').delete()
     callers = Group.objects.create(name='callers')
     erp = User.objects.create(username='erp-calls', name='erp-calls', type='service_account')

@@ -328,8 +328,8 @@ def _load(number_hash):
 
 
 def _save(start):
+    live = [r for r in _live_names() if r != start['r']]          # first: this look can fail, and then nothing is written and a repeat does all of it
     frappe.cache.set_value(CACHE + 'start:' + start['r'], start, expires_in_sec=KEPT_SECONDS)
-    live = [r for r in _live_names() if r != start['r']]
     if start['state'] != 'ended':
         live.append(start['r'])
     frappe.cache.set_value(CACHE + 'live', live, expires_in_sec=KEPT_SECONDS)
@@ -424,7 +424,10 @@ def _allowed(user):
 
 def for_phone(user):
     """`computer_sign_in` in the app's start answer."""
-    return 'yes' if ready() and _allowed(user) else 'no'
+    try:
+        return 'yes' if ready() and _allowed(user) else 'no'
+    except No:          # Redis is away: the rest of that answer goes on
+        return 'no'
 
 
 def _number(number_hash):

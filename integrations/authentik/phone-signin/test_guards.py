@@ -200,7 +200,7 @@ def guards():
     # Today's own gates know the approved kinds of keys by number: ours among them, as on a site where our app's keys are allowed.
     for name in ('page-eligible', 'page-gate'):
         policy = ExpressionPolicy.objects.get(name=name)
-        text = policy.expression.replace(f'"{GOOGLE}"', f'"{GOOGLE}", "{APP_KEY}"').replace(f"'{GOOGLE}'", f"'{GOOGLE}', '{APP_KEY}'")
+        text = policy.expression.replace(f'"{APPLE}"', f'"{APPLE}", "{APP_KEY}"').replace(f"'{APPLE}'", f"'{APPLE}', '{APP_KEY}'")
         assert text != policy.expression, name
         ExpressionPolicy.objects.filter(pk=policy.pk).update(expression=text)
     PolicyBinding.objects.filter(policy__name='page-handle').delete()            # the real one of app-keys/ comes in its place

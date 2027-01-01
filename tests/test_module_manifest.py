@@ -116,7 +116,7 @@ CROSSED = {
         'custom_hr/send_token.py custom_hr/doctype/phone_app_settings/phone_app_settings.py'),
     ('custom-hr', 'private-network-devices'): (
         "the phone's call to join is offered here; a phone that is signed out leaves the private network too",
-        'custom_hr/api.py custom_hr/app_settings.py custom_hr/send_token.py'),
+        'custom_hr/api.py custom_hr/app_settings.py custom_hr/send_token.py custom_hr/doctype/phone_app_settings/phone_app_settings.py'),
     ('test-refresh', 'file-links'): ("the endings refused in chat are carried once into the table of files nobody can send, whose page and limits are file-links' own", 'operations/patches/file_rule.py'),
     ('erp-addon-shell', 'custom-hr'): (f'{SHELL}; {FILL}', 'bootstrap.py hooks.py settings_fill.py'),
     ('erp-addon-shell', 'admin-record'): (SHELL, 'hooks.py'),
@@ -180,15 +180,19 @@ CROSSED = {
         'portal/outside_signin.py portal/sso.py'),
     ('portal-sso', 'phone-app-server'): ("the calls about outside readers go to the sign-in service through the sign-up's client", 'portal/outside_signin.py'),
     ('portal-sso', 'private-network-devices'): (
-        "the browser block lets in a computer that is approved for the private network", 'portal/browser_block.py'),
+        "the browser block lets in a computer that is approved for the private network; a sign-in with the phone's code that the person ended on the phone is refused",
+        'portal/browser_block.py portal/sso.py'),
     ('portal-sso', 'team-tasks'): ("the numbers on the Desk's top bar are the Inbox's and the tasks'", 'portal/desk.py'),
     ('portal-sso', 'test-refresh'): ("the Desk page shows the refresh button of the test site", 'www/place_holder.py'),
     ('portal-sso', 'thinclient-sessions'): (DESK_PAGE, 'www/place_holder.py'),
     ('private-network-devices', 'admin-alerts'): (ALERT, 'private_network/api.py private_network/tpm.py private_network/waiting.py'),
     ('private-network-devices', 'custom-hr'): (
         "a change needs the key phone and the day's check-in; its limits are phone app settings",
-        'private_network/api.py private_network/phone.py '
+        'private_network/api.py private_network/phone.py private_network/phone_signin.py '
         'private_network/thinclient_keys.py private_network/tpm.py private_network/waiting.py www/thinclient_approvals.py'),
+    ('private-network-devices', 'outside-access'): (
+        "a person from outside does not sign in with the phone's code", 'private_network/phone_signin.py'),
+    ('private-network-devices', 'support-help'): ("the signature of an approved computer is checked with the key that module reads", 'private_network/phone_signin.py'),
     ('team-tasks', 'notifications'): (
         "the notice of a cancelled day is known by its word and its record in the notices' rules: the worker may not open "
         "that record, so this one notice is kept for them",

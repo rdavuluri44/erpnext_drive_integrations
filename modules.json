@@ -1200,6 +1200,7 @@
         "tests/test_thinclient_approval.py",
         "tests/test_windows_client_waiting.py",
         "tests/test_windows_client_renewal.py",
+        "tests/test_phone_code_signin.py",
         "tests/test_thinclient_tpm_proof.py",
         "tests/test_thinclient_tpm_erp.py",
         "tests/test_thinclient_tpm_makers.py"
@@ -1214,6 +1215,7 @@
         "tests/test_thinclient_approval.py",
         "tests/test_windows_client_waiting.py",
         "tests/test_windows_client_renewal.py",
+        "tests/test_phone_code_signin.py",
         "tests/test_thinclient_tpm_proof.py",
         "tests/test_thinclient_tpm_erp.py",
         "tests/test_thinclient_tpm_makers.py"
