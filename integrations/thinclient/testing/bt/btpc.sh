@@ -38,10 +38,12 @@
 #                                    BT_CLOSED_WAIT (seconds, default 4)
 #   btpc.sh restartpairing LABEL     BlueZ started again WHILE pairing is on (1 January 2027): Pairable turned on over
 #   btpc.sh killpairing LABEL        D-Bus, BlueZ restarted at once (killpairing: killed with SIGKILL, as a crash, then
-#                                    started), 8 s for it to come up; then one CHECK line on the image's pairing-off
-#                                    step (thinclient-bluetooth-pairable): PASS when it reads "inactive" (it ran and
-#                                    ended, so the next start runs it again) and wrote its lines since. check restart
-#                                    reads Pairable after
+#                                    started); then it waits while the image's pairing-off step
+#                                    (thinclient-bluetooth-pairable) is not done (still "activating", or no line of it
+#                                    since: it may look for an adapter for 10 s), at most BT_STEP_WAIT s (default 15),
+#                                    and prints one CHECK line: PASS when the step reads "inactive" (it ran and ended,
+#                                    so the next start runs it again) and wrote its lines since. check restart reads
+#                                    Pairable after
 #   btpc.sh pairtimeout LABEL        the pairing window closes by itself (1 January 2027): Pairable turned on over D-Bus
 #                                    (busctl set-property), then read every 0.2 s; one CHECK line, PASS when it reads
 #                                    false within BT_PAIR_WAIT seconds (default 3: BlueZ's 1-second timer fires within
@@ -297,10 +299,16 @@ restartpairing|killpairing)
   else
     echo "BlueZ restarted at once"; systemctl restart bluetooth
   fi
-  sleep 8
-  st=$(systemctl is-active thinclient-bluetooth-pairable)
-  said=$(journalctl -q --no-pager -o cat --since "$since" -u thinclient-bluetooth-pairable 2>/dev/null \
-         | grep -E '^(hci[0-9]+: |no Bluetooth adapter)' | tr '\n' ';')
+  t0=$(date +%s%N) ms=0
+  while :; do
+    sleep 0.5; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+    st=$(systemctl is-active thinclient-bluetooth-pairable)
+    said=$(journalctl -q --no-pager -o cat --since "$since" -u thinclient-bluetooth-pairable 2>/dev/null \
+           | grep -E '^(hci[0-9]+: |no Bluetooth adapter)' | tr '\n' ';')
+    [ "$st" != activating ] && [ -n "$said" ] && break
+    [ "$ms" -ge $(( ${BT_STEP_WAIT:-15} * 1000 )) ] && break
+  done
+  echo "waited $ms ms for the pairing-off step (limit ${BT_STEP_WAIT:-15} s)"
   [ "$st" = inactive ] && [ -n "$said" ] && v=PASS || v=FAIL
   echo "CHECK $1 $label: bluetooth.service $(systemctl is-active bluetooth); pairing-off step $st (inactive expected);" \
        "its lines since: ${said:-none}: $v"
@@ -378,5 +386,5 @@ conftry)
   echo "the image's settings file back: $(grep -c '^Pairable' /etc/bluetooth/main.conf) Pairable lines"
   bash "$0" pairable | head -2
   ;;
-*) sed -n 2,63p "$0" ;;
+*) sed -n 2,65p "$0" ;;
 esac
