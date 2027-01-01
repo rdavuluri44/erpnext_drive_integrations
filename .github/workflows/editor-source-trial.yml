@@ -90,9 +90,12 @@ jobs:
         run: |
           [ ! -e integrations/onlyoffice/source/45-rules-follow.patch ] || node integrations/onlyoffice/source/rule_oracle.js "$RUNNER_TEMP/sdkjs" 20000 28 3
       - name: The files kept for the sites are what source and patches give
+        id: kept
         run: |
           [ -e integrations/onlyoffice/editor/build.json ] || { echo "none kept in this revision"; exit 0; }
-          python3 integrations/onlyoffice/source/build_cell.py proves "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" integrations/onlyoffice/editor integrations/onlyoffice/source/*.patch
+          python3 integrations/onlyoffice/source/build_cell.py proves "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" integrations/onlyoffice/editor integrations/onlyoffice/source/*.patch && exit 0
+          case "$GITHUB_REF" in refs/heads/main|refs/heads/p198/v4) exit 1;; esac      # what goes to a site stops here
+          echo 'wrong=yes' >> "$GITHUB_OUTPUT"      # a branch whose patches are newer than the packed files: its trials run with its own build, and this job is red at its end
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: cell-built
@@ -126,10 +129,14 @@ jobs:
           node $D/lists-since.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER"
           node $D/rules.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/rule-cells.js "$RUNNER_TEMP/sdkjs"
+      - name: The kept files must be packed anew before this goes to a site
+        if: ${{ !cancelled() && steps.kept.outputs.wrong }}
+        run: echo 'the kept files are NOT what source and patches give; the trials of this run used its own build'; exit 1
 
   # The swap in the real image, without a browser: stopped at any moment, started again, and an image that is not ours to change.
   swap:
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
