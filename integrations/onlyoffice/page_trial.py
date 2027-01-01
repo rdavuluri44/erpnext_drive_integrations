@@ -615,7 +615,7 @@ def password(browser, name):
     v.js('()=>{const tab=document.querySelector("[data-tab=protect]"); if(tab) tab.click()}', wait=2)
     said['on the tab'] = v.js('()=>[...document.querySelectorAll("#toolbar section.panel.active button, [data-tab=protect].panel button")].filter(e=>e.getBoundingClientRect().width).map(e=>e.innerText.trim()).filter(Boolean)')
     v.picture(name)
-    button = v.frame.locator('#slot-btn-encrypt button, [id*=encrypt] button').first
+    button = v.frame.locator('#toolbar section.panel.active button:visible', has_text='Encrypt').first
     said['the button is there'] = bool(button.count())
     if button.count():
         button.click()
@@ -672,7 +672,7 @@ CASES = {
 # line: ONLYOFFICE's own behaviour, the same with its untouched page and script (30 Dec 2026). Two cases are WRONG there: something typed a second before a
 # cut of 5 seconds or a restart is kept, but the sheet is locked afterwards, with a message.
 BESIDE = {
-    'password': (password, lambda s: True),
+    'password': (password, lambda s: s['the button is there'] and s['saved'] > 0),
     'the file opened again in the tab': (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
                                          and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0 and not s['thrown']),
     'line cut for 5 seconds, nothing unsaved': line_lost(5, typed=False),

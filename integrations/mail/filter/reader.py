@@ -174,14 +174,15 @@ def sent(raw, question, out):
 
 def lines(raw, question, out):
     """The recipient's lines in the place of the app's block: {refused} or {links, quoted, inside, headers, body: its length or None}."""
+    cannot = {'refused': f'cannot-change {file_rule.UNCHECKED_TEXT}' if mime.names_a_file(raw) else 'cannot-change'}
     blocks = {kind: tuple(text.replace('\r\n', '\n') for text in block) for kind, block in question['blocks'].items()}
     try:
         found = mime.parts(raw)
         if mime.whole(found) or mime.sealed_text(raw):
-            return {'refused': 'cannot-change'}
+            return cannot
         texts = [(part, mime.text(raw, part).replace('\r\n', '\n')) for part in mime.texts(found)]
     except mime.Odd:
-        return {'refused': 'cannot-change'}
+        return cannot
     if any(find for find, _ in blocks.values()) and not texts:
         return {'refused': 'block-missing'}
     changed, last = [], []

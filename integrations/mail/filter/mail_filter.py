@@ -57,6 +57,7 @@ import urllib.request
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import file_rule  # noqa: E402
+import mime_parts  # noqa: E402
 
 PORT = 7360
 API = '/api/method/erpnext_drive_integrations.file_links.'
@@ -396,7 +397,7 @@ class Filter:
         # `unknown`: it was looked at with the table that ships, and no switch had been told yet.
         if user and word != 'unknown' and self.needed(mail, user):
             if word != 'busy' and (word != 'slow' or self.tried(mail)):
-                cannot = f'cannot-change {file_rule.UNCHECKED_TEXT}' if has_files(mail) else 'cannot-change'
+                cannot = f'cannot-change {file_rule.UNCHECKED_TEXT}' if shows_files(mail) else 'cannot-change'
                 return self.refuse(self.no_files(mail, user) or cannot if word == 'large' and not mail.header(REFERENCE) else cannot, f'cannot-change {word}')
             self.count('later')
             say('later', word)
@@ -659,6 +660,14 @@ class Filter:
 def has_files(mail):
     """Whether this mail has, or may have, an attached file."""
     return bool(mail.missing or mail.size > SMALL or FILES.search(piece(mail, 0, mail.size)))
+
+
+def shows_files(mail):
+    """Whether the sender is told about a file. Of a mail that was too large to hold only its own headers are known."""
+    if mail.missing:
+        kind = (mail.header('content-type') or ['text/plain'])[0].lower()
+        return not kind.startswith(('text/', 'multipart/alternative'))
+    return mime_parts.names_a_file(piece(mail, 0, min(mail.size, mime_parts.NEAR)))
 
 
 def piece(mail, at, size):

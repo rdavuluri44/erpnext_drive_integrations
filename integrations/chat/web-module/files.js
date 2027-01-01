@@ -25,9 +25,9 @@ const ICONS = {
     slides: 'M3 5h18v11H3zM12 16v4M8 20h8', drawing: 'M4 20L20 4v16zM12 16h4v-4z', archive: 'M3 4h18v4H3zM4 8h16v12H4zM10 12h4',
     sound: 'M9 18V6l10-2v12M4 18a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0M14 16a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0', video: 'M3 6h12v12H3zM15 10l6-3v10l-6-3z',
 };
-// Refusals whose sentence the person is shown. Not among them until their words are agreed: infected, not_scanned; Element's own
-// "failed to upload" window is shown for those.
-const AGREED = ['file_too_large', 'type_refused', 'file_locked', 'file_macros', 'file_empty', 'name_invalid'];
+// Refusals whose sentence the person is shown. Not among them until its words are agreed: infected; Element's own
+// "failed to upload" window is shown for it.
+const AGREED = ['file_too_large', 'type_refused', 'file_locked', 'file_macros', 'not_scanned', 'file_empty', 'name_invalid'];
 const LATER = 'The file cannot be fetched now. Try again in a few minutes.';
 const SILENT = 130000;                  // the Desk gives up after 120 seconds without a word of the business system
 const TRIES = [2000, 5000, 15000];      // Drive looks at a new file for a moment before it hands it out
