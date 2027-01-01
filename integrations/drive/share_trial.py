@@ -98,8 +98,16 @@ class Page:
         page.add_script_tag(content=SCRIPT)
 
     def share(self, name, before=lambda: None):
-        self.page.fill('#files-share-invite-input', name)
-        self.page.locator('.vs__dropdown-option', has_text=name).first.click(timeout=20000)
+        for turn in range(5):       # a name typed before the page is through with loading finds nobody: type it again
+            self.page.fill('#files-share-invite-input', '')
+            self.page.fill('#files-share-invite-input', name)
+            try:
+                self.page.locator('.vs__dropdown-option', has_text=name).first.click(timeout=6000)
+                break
+            except Exception:
+                if turn == 4:
+                    raise
+        tell('  ok  the name is chosen')
         before()
         self.page.click('#new-collaborators-form-create-button')
 
