@@ -1,0 +1,117 @@
+{
+ "doctype": "DocType",
+ "name": "Unfinished Paper",
+ "module": "Day Closing",
+ "engine": "InnoDB",
+ "creation": "2027-01-01 12:00:00.000000",
+ "modified": "2027-01-01 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "autoname": "hash",
+ "in_create": 1,
+ "track_changes": 0,
+ "title_field": "paper",
+ "description": "A paper of a past day that is not finished. The server writes it; it settles by itself when the paper is finished or deleted.",
+ "permissions": [
+  {
+   "role": "Desk User",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "kind",
+  "paper",
+  "paper_date",
+  "state",
+  "department",
+  "company",
+  "listed_at",
+  "due_at",
+  "told_at",
+  "settled_at"
+ ],
+ "fields": [
+  {
+   "fieldname": "kind",
+   "fieldtype": "Link",
+   "label": "Type",
+   "options": "DocType",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "paper",
+   "fieldtype": "Dynamic Link",
+   "label": "Paper",
+   "options": "kind",
+   "reqd": 1,
+   "in_list_view": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "paper_date",
+   "fieldtype": "Date",
+   "label": "Date",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "state",
+   "fieldtype": "Select",
+   "label": "State",
+   "options": "Open\nWaiting\nSettled",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Department",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "read_only": 1
+  },
+  {
+   "fieldname": "listed_at",
+   "fieldtype": "Datetime",
+   "label": "Listed",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "due_at",
+   "fieldtype": "Datetime",
+   "label": "Settle by",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "told_at",
+   "fieldtype": "Datetime",
+   "label": "Told again",
+   "read_only": 1
+  },
+  {
+   "fieldname": "settled_at",
+   "fieldtype": "Datetime",
+   "label": "Settled",
+   "read_only": 1
+  }
+ ]
+}

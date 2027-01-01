@@ -7,6 +7,7 @@ DOCTYPE = 'Field Missing Attendance'
 CLOSING = 'Field Day Closing'
 SWITCH, HOURS, FROM_HOUR, HEAD_HOUR, ON_PHONE = ('attendance_closing', 'attendance_closing_hours', 'attendance_closing_from_hour',
                                                  'attendance_closing_head_hour', 'attendance_closing_on_phone')
+HR_UNTIL, UNTIL_PAYROLL, UNTIL_LIMIT = 'attendance_closing_hr_until', 'payroll', 'limit'
 
 MISSING, WAITING, SETTLED, LATE = 'missing', 'waiting', 'settled', 'late'
 STATES = (MISSING, WAITING, SETTLED, LATE)
@@ -15,8 +16,8 @@ STATUSES = (PRESENT, HALF_DAY, ABSENT, ON_LEAVE)
 BY_HR, BY_MARK, BY_LEAVE, BY_OTHER = 'hr', 'mark', 'leave', 'other'
 VERIFICATION, APPROVAL, HR_CONFIRMATION, FACE_CHECK, LEAVE = ('verification', 'approval', 'hr_confirmation', 'face_check',
                                                               'leave')
-LOOK_ONLY, OWN, NOBODY_ELSE, PAID, NOT_ACTIVE, COMPUTER_ONLY = ('look_only', 'own_record', 'nobody_else', 'payroll_done',
-                                                                'not_active', 'computer_only')
+LOOK_ONLY, OWN, NOBODY_ELSE, PAID, NOT_ACTIVE, COMPUTER_ONLY, TOO_OLD = ('look_only', 'own_record', 'nobody_else', 'payroll_done',
+                                                                         'not_active', 'computer_only', 'too_old_to_enter')
 REASON_MIN, REASON_MAX = 5, 500
 LIMIT, LIMIT_MOST = 50, 100
 SETTLED_DAYS = 31    # `settled` without a day: this many days back; closed days are looked at again as long
@@ -72,12 +73,18 @@ def days_to_close(now, first, closed, shifts, hours, from_hour):
     return out
 
 
-def head_told_from(day, made_at, hour):
-    """When the HR Heads are told of what is still open: that hour of the day after `day`. A list made only then or
+def next_working(day, off=()):
+    """The next day that is no day off (`off`: the company's days off around then). Nothing but days off: the day after."""
+    first = day + timedelta(days=1)
+    return next((each for each in (first + timedelta(days=n) for n in range(8)) if each not in off), first)
+
+
+def head_told_from(day, made_at, hour, off=()):
+    """When the HR Heads are told of what is still open: that hour of the next day after `day` that is no day off (P417). A list made only then or
     later (a night shift that ends late, a server that was down) waits for the same hour of the day after it was made.
     One made shortly before that hour does not wait: the time HR has then is short (the owner's rule: closed by noon)."""
-    at = datetime.combine(day + timedelta(days=1), time(hour))
-    return at if made_at < at else datetime.combine(made_at.date() + timedelta(days=1), time(hour))
+    at = datetime.combine(next_working(day, off), time(hour))
+    return at if made_at < at else datetime.combine(next_working(made_at.date(), off), time(hour))
 
 
 # ---------- whose site ----------
@@ -183,10 +190,11 @@ def judge(attendance=None, by_hr=None, leave=None, waits=None, day_off=False, en
     return day(MISSING)
 
 
-def why_not(now, hr, allowed_here, employed, own, paid):
+def why_not(now, hr, allowed_here, employed, own, paid, too_old=False):
     """Why this person may not enter the day here, or None. `hr`: HR of this site and nobody who approves;
     `allowed_here`: on the computer, or the phone while the owner's setting allows it; `own`: OWN or NOBODY_ELSE
-    when another HR person enters it (`another_hr`), else None. HR's own entry may be put right until payroll."""
+    when another HR person enters it (`another_hr`), else None. HR's own entry may be put right until payroll; `too_old`: the setting ends it
+    earlier, at the limit for late papers."""
     if not hr:
         return LOOK_ONLY
     if now['state'] == WAITING:
@@ -199,6 +207,8 @@ def why_not(now, hr, allowed_here, employed, own, paid):
         return NOT_ACTIVE
     if paid:
         return PAID
+    if too_old:
+        return TOO_OLD
     return None if allowed_here else COMPUTER_ONLY
 
 

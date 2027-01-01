@@ -15,7 +15,7 @@ approved leave makes that day (owner, 22 December 2026). Each says by whom, why 
 Refusal codes: `not_allowed`, `day_invalid`, `state_unknown`, `paging_invalid`, `version_needed`, `changed`,
 `computer_only`, `waits_for_decision`, `already_settled`, `own_record`, `not_active`, `payroll_done`, `status_unknown`,
 `leave_type_needed`, `leave_type_not_used`, `reason_needed`, `reason_too_long`, `attendance_exists`, `nothing_to_do`,
-`you_are_their_approver`, `refused`."""
+`you_are_their_approver`, `too_old_to_enter`, `refused`."""
 import datetime
 import json
 
@@ -58,6 +58,18 @@ def _labels(sites):
 def _day_text(day):
     from frappe.utils import formatdate
     return formatdate(day, 'dd-MMM-yy')
+
+
+def _days_off(company, *days):
+    """The company's days off around these days, for the HR Heads' hour (P417)."""
+    from erpnext_drive_integrations.day_closing import service as papers
+    return frozenset().union(*(papers.days_off(company, getdate(day)) for day in days))
+
+
+def _too_old(day):
+    """Whether HR enters this day no more, where the setting ends it at the limit for late papers. Payroll ends it by itself."""
+    from erpnext_drive_integrations.custom_hr import late_save
+    return setting(rules.HR_UNTIL) == rules.UNTIL_LIMIT and (getdate() - getdate(day)).days > int(setting(late_save.SETTING))
 
 
 # ---------- who may do what ----------
@@ -317,7 +329,7 @@ def _finish(rows, user, hr_at):
             row['employee'] in mine or kept.get('supervisor') == user
             or (marked and attendance_exception._own_mark(row['employee'], day, user))), places) if ask else None
         why = rules.why_not(now, hr, allowed, _employed(records.get(row['employee']), day), own,
-                            ask and hr_writes.payroll_done(row['employee'], day))
+                            ask and hr_writes.payroll_done(row['employee'], day), ask and _too_old(day))
         entry = entries.get(kept.get('late_entry')) or {}
         if row['late_mark']:
             row['late_mark'].update(status=entry.get('attendance_status'), captured_at=_text(entry.get('captured_at')),
@@ -461,6 +473,8 @@ def _refuse(why):
         service.stop('Nobody else in HR can enter this. Name another HR person.', 'nobody_else', frappe.PermissionError)
     if why == rules.NOT_ACTIVE:
         service.stop('This person did not work here that day.', 'not_active')
+    if why == rules.TOO_OLD:
+        service.stop('This day is too long ago to be entered here.', 'too_old_to_enter')
     if why == rules.PAID:
         from erpnext_drive_integrations.custom_hr import hr_writes
         hr_writes.stop(hr_writes.PAYROLL_DONE)
@@ -874,9 +888,10 @@ def _close(site, day, now, people):
     """One site's day: the closing itself, once (`closing_key`), and a row for each person who is missing or waits;
     answers the new rows."""
     names, missing, waiting = _add_rows(people, day, now)
+    off = _days_off(frappe.db.get_value(SITE, site, 'company') if site else None, day, now)
     closing = frappe.get_doc(dict(doctype=CLOSING, closing_key=f'{site or "-"}|{day}', site=site, attendance_date=day,
                                   closed_at=now, missing=missing, waiting=waiting,
-                                  head_due_at=rules.head_told_from(day, now, int(setting(rules.HEAD_HOUR)))))
+                                  head_due_at=rules.head_told_from(day, now, int(setting(rules.HEAD_HOUR)), off)))
     closing.flags.field_service = True
     closing.insert(ignore_permissions=True)
     return names
@@ -920,8 +935,9 @@ def _add_later(day, now, known):
     for site, missing in people.items():
         names = _add_rows(missing, day, now, unpaid=True)[0]
         if names:
+            off = _days_off(frappe.db.get_value(SITE, site, 'company') if site else None, day, now)
             frappe.db.set_value(CLOSING, closed[site], {
-                'head_told_at': None, 'head_due_at': rules.head_told_from(day, now, int(setting(rules.HEAD_HOUR)))},
+                'head_told_at': None, 'head_due_at': rules.head_told_from(day, now, int(setting(rules.HEAD_HOUR)), off)},
                 update_modified=False)
             _tell_list(site, day, names, known['sites'].get(site))
 
@@ -985,5 +1001,6 @@ def _tell_heads(now):
                                                 'late_head_told_at': ['is', 'not set']},
                               fields=['name', 'site', 'attendance_date', 'late_at'], limit=0):
         at = get_datetime(row['late_at'])
-        if rules.head_told_from(at.date(), at, hour) <= now:
+        off = _days_off(frappe.db.get_value(SITE, row['site'], 'company') if row['site'] else None, at)
+        if rules.head_told_from(at.date(), at, hour, off) <= now:
             _quietly(lambda: unseen(row))  # noqa: B023
