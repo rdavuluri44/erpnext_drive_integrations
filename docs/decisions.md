@@ -7177,8 +7177,9 @@ own phone; the server decides the match as below.)*
 
 - **Owner (3 December 2026):** relying on people to clear filters or to make views correctly is a "deal breaker";
   "go" for correcting the fault itself.
-- **What:** one statement of ONLYOFFICE's built spreadsheet script is corrected when the editor starts
-  (`integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), register OFFICE-8). Automatic private views stay. Replaces, once
+- **What** (replaced on 31 December 2026: the same correction is now a patch to ONLYOFFICE's source, `integrations/onlyoffice/source/20-filters-kept.patch`, register
+  OFFICE-25): one statement of ONLYOFFICE's built spreadsheet script is corrected when the editor starts
+  (`integrations/onlyoffice/patch_sdkjs.py`, register OFFICE-8). Automatic private views stay. Replaces, once
   released, the practice of clearing filters before upload (entry below).
 - **Measured on the test host:** with the correction, uploaded date filters (table and sheet; by year, month, day,
   hour, minute, second), automatic and hand-made views, date filtering in the shared and in a private view, reopening,
@@ -17657,8 +17658,8 @@ check themselves in keep their existing workflows.
   no longer matches, which a correction applied at a later start (OFFICE-8 too) otherwise missed.
 - **Alternatives:** change en-IN's short date (breaks editing of years, above); a deployment setting for the format
   (ONLYOFFICE has none: the date given to typed text comes from its code).
-- **Where:** `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), register OFFICE-11, guide `docs/guides/office-editor.md`, tests
-  `tests/test_onlyoffice_built_script.py`. AI-assisted by Claude Code.
+- **Where:** `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), register OFFICE-11, guide `docs/guides/office-editor.md`; tried in the
+  real editor by `integrations/onlyoffice/rules_trial.py`. AI-assisted by Claude Code.
 
 ### Desks: desk 2 from 16 GB, swap, a faster start, the PC's own touchpad, desk 2 plugged in later (P281, owner, 21 December 2026)
 

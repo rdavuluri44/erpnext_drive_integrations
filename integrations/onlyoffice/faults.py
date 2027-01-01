@@ -78,6 +78,7 @@ LINE = re.compile(r'^(ok   |WRONG) (.+)$')
 SERVER = "the server's log has a changesError"
 EXCEL = 'Excel refuses a saved file'          # every workbook a trial gets back is looked at (filter_trial.look_at), whatever the part is about
 UNTIDY = 'a saved file is not as it should be'      # Excel opens it
+BLIND = 'the untouched editor we pin does not show this fault any more: the trial has gone blind, or is no longer about it'
 WORSE = ('ok', 'refused', 'broke', 'WRONG')     # refused: the editor said that it cannot, and nothing has changed
 
 
@@ -227,6 +228,13 @@ def verdict(founds, side, entry):
     return ('there', wrong) if wrong else ('not known', open_) if open_ else ('gone', [])
 
 
+def blind(founds):
+    """Faults that the untouched editor we pin no longer shows, though every trial of them ran to its end. That image has them: a trial that says otherwise
+    sees nothing any more, and its green with our build proves nothing. Another image may have them mended."""
+    ours = [f for f in founds if f['side'] == 'image' and f.get('image') == pinned()]
+    return [entry for entry in FAULTS if verdict(ours, 'image', entry)[0] == 'gone'] if ours else []
+
+
 def judged(found):
     """One side's answers: what the untouched image is known for, by register entry, and what nobody may pass over. With our build that is every wrong
     or missing case; on the untouched image every one that no entry names. A case that is refused as a whole, with nothing changed, is right."""
@@ -250,6 +258,7 @@ def judged(found):
             bad.append(f'{trial}: the trial did not come to its end')
         elif len(one['cases']) != CASES.get((script, part)):
             bad.append(f'{trial}: {len(one["cases"])} cases, not {CASES.get((script, part))}')
+    bad += [f'{entry}: {BLIND}' for entry in blind([found])]
     return known, bad
 
 
@@ -306,6 +315,7 @@ def table(founds, only=(), start=None):
         lines.append(f'| {START[0]} | {START[1]} | {version} | known, not tried here | {opens or "not tried"} | yes |')
         if opens not in (None, 'gone'):
             bad.append(f'- {START[0]}: {opens} (the part start of the round)')
+    bad += [f'- {entry}: {BLIND}' for entry in blind(founds) if not only or entry in only]
     others = unnamed(founds)
     trials = {side: {trial for f in founds if f['side'] == side for trial in f['said']} for side in ('image', 'ours')}
     refused = [f'- {trial}: {case}' for f in founds if f['side'] == 'ours' for trial, one in f['said'].items() for case, x in one['cases'].items() if x == 'refused']

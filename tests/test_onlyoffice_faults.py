@@ -83,6 +83,22 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(judged('ours', 'lock_trial.py sources', end='wrong: ' + faults.SERVER)[1], ['lock_trial.py sources: ' + faults.SERVER])
         self.assertEqual(len(faults.judged({'side': 'image', 'said': {'lock_trial.py sources': {'cases': {'a': 'ok'}, 'end': 'all right'}}})[1]), 1)
 
+    def test_a_trial_that_has_gone_blind_is_noticed(self):
+        """The image we pin has every fault of the table. When its answers are all right, the trial no longer sees the fault, and a right answer with ours says nothing."""
+        def image(trial, change=(), name=None, end='all right'):
+            cases = {f'case {n}': 'ok' for n in range(faults.CASES[tuple(trial.split(' '))] - len(change))}
+            return {'side': 'image', 'image': name or faults.pinned(), 'version': 'x', 'said': {trial: {'cases': {**cases, **dict(change)}, 'end': end}}}
+        for trial, entry in (('table_trial.py heading', 'OFFICE-20'), ('table_trial.py rename', 'OFFICE-21')):
+            self.assertEqual(faults.judged(image(trial)), ({}, [f'{entry}: {faults.BLIND}']))
+            self.assertEqual(faults.judged(image(trial, {'a': 'WRONG'}, end='wrong: a'))[1], [])
+            self.assertEqual(faults.judged(image(trial, name='a newer release')), ({}, []))               # there it can be mended
+            self.assertNotIn(f'{entry}: {faults.BLIND}', faults.judged(image(trial, end=None))[1])        # cut off: that is said instead
+            self.assertIn(f'- {entry}: {faults.BLIND}', self.in_table([*self.all_right(), image(trial)])[1])
+            self.assertEqual(self.in_table([*self.all_right(), image(trial)])[0], 1)
+            self.assertEqual(self.in_table([*self.all_right(), image(trial, {'a': 'WRONG'}, end='wrong: a')])[0], 0)
+        self.assertEqual(faults.judged(image('follow_trial.py left')), ({}, []))                          # one of two parts of its entry: only both together say it
+        self.assertEqual(faults.judged({**image('table_trial.py heading'), 'side': 'ours'}), ({}, []))
+
     def in_table(self, founds):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(faults, 'Path', lambda *a: Path(folder, *a)), mock.patch('builtins.print') as said:
             code = faults.table(founds)
