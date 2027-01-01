@@ -16,7 +16,7 @@ on 28 December 2026 ("A it is"), and took two lines off every page of the sign-i
 - **The old flow is not changed.** It stays the way with a name.
 - **The new flow** (`cloud-signin`) asks for a passkey with nobody known; authentik finds the person by the key. Behind it stand all steps of the old
   flow, with the same stages and policies, also what follows the login. What the old flow asks about the person at its passkey step stands before the login,
-  as a refusal; a rule that reads the key's answer (`answer_rules`) stays on the passkey step. A step of the old flow between the name and the passkey that only leads aside comes right behind the passkey, before every refusal. `check` compares both flows and names every difference; `guards` lists them side by side.
+  as a refusal; a rule that reads the key's answer (`answer_rules`) stays on the passkey step. `check` compares both flows and names every difference; `guards` lists them side by side.
 - **Who gets the new page:** only a browser that shows itself as one (`Sec-Fetch-Site`). The phone app, an old browser and anything unknown get the
   old flow by one redirect, also when the rule breaks.
 - **A login still held in the browser:** opening the page ends nothing, whatever its address says. When nobody is signed in at the business system (`anybody=1`), or with
