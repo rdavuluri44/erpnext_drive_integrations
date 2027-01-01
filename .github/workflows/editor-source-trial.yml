@@ -105,6 +105,9 @@ jobs:
       - name: The undo in the editor's model, with drop-down lists, coloured rules and what it asks for while a colleague types
         run: |
           D=integrations/onlyoffice/model_trial
+          git -C "$RUNNER_TEMP/sdkjs" worktree add -q "$RUNNER_TEMP/plain" HEAD
+          node $D/dates.js "$RUNNER_TEMP/plain" untouched      # the check must see the fault where it still is
+          node $D/dates.js "$RUNNER_TEMP/sdkjs"
           node $D/throws.js "$RUNNER_TEMP/sdkjs"
           node $D/locks.js "$RUNNER_TEMP/sdkjs"
           node $D/drawings.js "$RUNNER_TEMP/sdkjs"

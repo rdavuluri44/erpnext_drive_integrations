@@ -1144,7 +1144,7 @@ index 1109cb4..280fc8a 100644
  	};
  	Workbook.prototype._forwardTransformationFormula = function(wbSnapshot, formulas, changes, res, opt_until) {
 +		if (AscCommonExcel.g_R1C1Mode) {
-+			// Changed by Unformat, 2027-01-01: what an undo sends is in the A1 style, also while the page that undoes shows R1C1: the others could not read it
++			// Changed by Unformat, 2027-01-01: what an undo sends, and what is counted anew when two people's changes cross, is in the A1 style, also on a page that shows R1C1: the others could not read it
 +			let t = this;
 +			return AscCommonExcel.executeInR1C1Mode(false, function () {
 +				t._forwardTransformationFormula(wbSnapshot, formulas, changes, res, opt_until);
