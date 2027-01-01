@@ -1550,6 +1550,74 @@ class LockerTest(unittest.TestCase):
                 for pid in (61, 62, 63, 64, 65, 0):
                     self.assertIsNone(system.session_scope(pid), pid)
 
+    def ended_system(self, profile_error=None, states=(('active', 41), ('inactive', 0))):
+        """A System for end_session and late_end, its profile call failing with `profile_error`; (system, calls)."""
+        calls, states = [], list(states)
+
+        class Profile:
+            def call(self, verb, args=None):
+                calls.append(('profile', verb))
+                if profile_error is not None:
+                    raise profile_error
+                return {}, None
+
+        def run(command, **kw):
+            calls.append(tuple(command))
+            return mock.Mock(returncode=0)
+        system = object.__new__(lockd.System)
+        system.profile = Profile()
+        system.kiosk_state = lambda: states.pop(0) if len(states) > 1 else states[0]
+        system.kiosk_left = lambda old_pid, whole=True: False
+        system.session_scope = lambda pid: None
+        system.boot_ticks = lambda: 200
+        return system, calls, run
+
+    def test_a_profile_service_that_does_not_answer_does_not_keep_the_kiosk_running(self):
+        for error in (TimeoutError('timed out'), ConnectionResetError('broken'), lockd.CtlError('failed', 'x', 502)):
+            system, calls, run = self.ended_system(profile_error=error)
+            system.stuck_pid, system.old_start, system.old_scope = 41, 5000, '/earlier'     # a first end's values
+            with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'), \
+                    mock.patch.object(lockd.tclock, 'log'):
+                ended = system.end_session('idle', before_restart=lambda: calls.append('cover off'))
+            self.assertTrue(ended, error)
+            self.assertIn(('systemctl', 'stop', lockd.KIOSK_UNIT), calls, 'stopped all the same')
+            self.assertEqual(calls[-2:], ['cover off', self.START])
+            self.assertEqual((system.stuck_pid, system.old_scope), (41, None), 'this end\'s own values')
+
+    def test_a_failure_before_the_old_kiosk_is_read_leaves_no_earlier_values_for_the_last_look(self):
+        system, calls, run = self.ended_system(profile_error=ValueError('an answer that cannot be read'),
+                                               states=(('active', 77),))
+        system.stuck_pid, system.old_start, system.old_scope = 41, 5000, '/earlier'     # 41 is long gone
+        with self.assertRaises(ValueError):
+            system.end_session('idle', before_restart=lambda: calls.append('cover off'))
+        self.assertEqual((system.stuck_pid, system.old_start, system.old_scope), (0, None, None))
+        system.kiosk_sways = lambda: [77]                   # the session's own sway, from before this end
+        system.process_start = lambda pid: 150
+        with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'):
+            self.assertFalse(system.late_end(lambda: calls.append('cover off')))
+        self.assertNotIn('cover off', calls, 'the cover stays')
+        self.assertNotIn(self.START, calls)
+
+    def test_with_the_old_main_process_not_known_only_a_kiosk_of_new_sways_has_ended(self):
+        system, _calls, _run = self.ended_system(states=(('active', 90),))
+        system.end_began = 200
+        starts = {80: 300, 81: 310, 82: 150}
+        system.process_start = starts.get
+        for sways, want in (([80, 81], True), ([80, 82], False), ([], False), ([0], False), ([83], False)):
+            system.kiosk_sways = lambda sways=sways: sways
+            with mock.patch.object(lockd.time, 'sleep'):
+                self.assertEqual(system._kiosk_ended(0, lockd.time.monotonic(), 0), want, sways)
+        system.kiosk_sways = lambda: [80]
+        system.end_began = None
+        self.assertFalse(system.only_new_sways(), 'when this end began not known')
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'uptime').write_text('12.50 3.00\n', encoding='ascii')
+            with mock.patch.object(lockd, 'PROC', tmp), mock.patch.object(lockd.os, 'sysconf', lambda name: 100,
+                                                                           create=True):
+                self.assertEqual(lockd.System.boot_ticks(), 1250)
+            with mock.patch.object(lockd, 'PROC', os.path.join(tmp, 'none')):
+                self.assertIsNone(lockd.System.boot_ticks())
+
     def test_what_the_ended_session_left_is_killed_before_the_cover_goes(self):
         scope = '/user.slice/user-1001.slice/session-4.scope'
         with tempfile.TemporaryDirectory() as tmp:

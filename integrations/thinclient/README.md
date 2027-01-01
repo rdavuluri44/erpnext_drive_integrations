@@ -1156,7 +1156,11 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   ended session left in its logind scope (`/user.slice/user-<kiosk uid>.slice/session-<id>.scope`, read from the old
   main process before the stop; any other cgroup is left alone) is killed (`cgroup.kill`) and waited for, at most
   `SCOPE_KILL_SECONDS` (5): a hung browser of the ended session never lives on beside the next person. What is still
-  there then is logged by name and the end goes on (no restart for it). The kiosk unit keeps systemd's
+  there then is logged by name and the end goes on (no restart for it). When the old main process was not known, a
+  running kiosk has ended only when every sway of the kiosk user started after this end began (`only_new_sways`:
+  their start times against `/proc/uptime`). Each end forgets the last end's process, start time and scope first, and
+  a profile service that does not answer (`CtlError`, or `OSError` such as its 60 s time limit) never keeps the kiosk
+  from being stopped. The kiosk unit keeps systemd's
   default stop timeouts, so systemd can mark it `failed` with processes still around after its final SIGKILL (about
   360 s in all; second reading, 1 January 2027): that is not an end. Not known counts as not ended. A kiosk still
   there after

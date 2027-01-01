@@ -16543,6 +16543,11 @@ check themselves in keep their existing workflows.
   for up to 5 seconds, so a hung browser of the ended session, with its sign-in in memory, never lives on beside the
   next person; what is left is logged by name, never a restart for it. **Alternative:** wait for the scope to empty
   before the cover goes off (set aside: one process left there would restart the PC at every session's end).
+- **Fourth reading, 1 January 2027:** each end forgets the last end's process, start time and scope before anything
+  else, so a failure before the new ones are read never lets the last look take the cover off; a profile service that
+  does not answer (a timeout or broken connection, `OSError`) no longer stops the end before the kiosk is stopped. With
+  the old main process not known, a running kiosk counts as ended only when every sway of the kiosk user started after
+  this end began, so a healthy new kiosk is not taken for a stuck one.
 - **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
   what the person would have to do. A report not yet sent goes after the restart from the queue, once.
 - **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",

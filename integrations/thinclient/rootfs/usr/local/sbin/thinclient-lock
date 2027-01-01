@@ -303,9 +303,13 @@ class System:
             time.sleep(0.05)
 
     def end_session(self, reason, before_restart=None, stuck_seconds=None):
+        # Nothing of an earlier end is kept: a failure before the new values are read must not leave the last look
+        # (late_end) at a process long gone. When this end began, so a sway started after it is told apart.
+        self.stuck_pid, self.old_start, self.old_scope = 0, None, None
+        self.end_began = self.boot_ticks()
         try:
             self.profile.call('end', {'reason': reason})
-        except CtlError:
+        except (CtlError, OSError):     # not answering (a timeout, a broken connection): the kiosk is stopped anyway
             pass
         # The kiosk stopped first and waited for, with the cover still on: until its sway has ended, a monitor that comes
         # back could show the Desk or Personal. Then the cover off, then the kiosk again. If this service ends in
@@ -348,13 +352,16 @@ class System:
     def _kiosk_ended(self, old_pid, since, seconds):
         """Whether the kiosk ended within `seconds` of `since`: inactive or failed with no process of it left in its
         cgroup, or a new main process with the old one gone. Not known (systemd does not answer, the cgroup cannot be
-        read) counts as not ended. When its main process was not known before the stop (old_pid 0), only inactive or
-        failed counts: any process seen then may be the old one."""
+        read) counts as not ended. When its main process was not known before the stop (old_pid 0): inactive or failed
+        with no sway of the kiosk user left, or a running kiosk whose every sway started after this end began
+        (only_new_sways)."""
         while True:
             state, pid = self.kiosk_state()
             if state in ('inactive', 'failed') and not self.kiosk_left(old_pid):
                 return True
             if old_pid and pid and pid != old_pid and not self.kiosk_left(old_pid, whole=False):
+                return True
+            if not old_pid and state in ('active', 'activating', 'reloading') and self.only_new_sways():
                 return True
             if time.monotonic() - since >= seconds:
                 return False
@@ -443,6 +450,31 @@ class System:
             if self.running(int(name)):
                 found.append(int(name))
         return found
+
+    def only_new_sways(self):
+        """With the old main process not known: the kiosk user has at least one sway, and every one started after this
+        end began (end_began): a new kiosk, nothing of the old. Not known counts as no."""
+        began = getattr(self, 'end_began', None)
+        if began is None:
+            return False
+        sways = self.kiosk_sways()
+        if not sways or 0 in sways:
+            return False
+        for pid in sways:
+            started = self.process_start(pid)
+            if started is None or started <= began:
+                return False
+        return True
+
+    @staticmethod
+    def boot_ticks():
+        """Now, in the clock ticks since boot that /proc/<pid>/stat gives a start time in; None when not known."""
+        try:
+            with open(os.path.join(PROC, 'uptime'), encoding='ascii') as handle:
+                seconds = float(handle.read().split()[0])
+            return int(seconds * os.sysconf('SC_CLK_TCK'))
+        except (OSError, IndexError, ValueError, AttributeError):
+            return None
 
     @staticmethod
     def process_start(pid):
