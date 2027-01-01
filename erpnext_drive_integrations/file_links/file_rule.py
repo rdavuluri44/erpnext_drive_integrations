@@ -45,9 +45,13 @@ _PDF_LOCK = re.compile(rb'/Encrypt\s{0,20}(?:\d{1,10}\s{1,20}\d{1,5}\s{1,20}R|<<
 _AES = b'\x24\x06\xf1\x07\x01'         # how a 7z names the way it is locked
 _MACRO_FOLDERS = {'macros', 'vba', '_vba_project', '_vba_project_cur'}
 _DECK_MACROS = re.compile(rb'\x02\x00\x00\x04\x0c\x00\x00\x00.{4}(?!\x00{4}).{4}', re.S)      # VBAInfoAtom, fHasMacros
-_BROKEN = (*programs._BROKEN, StopIteration, IndexError, KeyError, MemoryError)
+_BROKEN = (*programs._BROKEN, StopIteration, IndexError, KeyError)
 
 Found = namedtuple('Found', 'kind detail')
+
+
+class Unchecked(Exception):
+    """This file could not be checked: `memory` ran out, or its list has too many `marks`. It never counts as allowed."""
 
 
 def text(kind):
@@ -275,7 +279,7 @@ def _names_of_seven(data, room):
     while at >= 0:
         marks += 1
         if marks > MARKS_MAX:
-            room.unseen = True
+            room.short = 'marks'
             return
         try:
             read = _Bytes(data)
@@ -307,7 +311,7 @@ def _seven(source, refused, room):
         if data[:1] != b'\x17':
             break
         data = _packed_list(source, data)
-    return _named(_names_of_seven(data, room), refused) if data[:1] == b'\1' else None
+    return _named(_names_of_seven(data, room), refused) if data[:1] == b'\1' and PROGRAM in refused else None
 
 
 def _named(names, refused):
@@ -421,6 +425,9 @@ def _zip(source, refused, room, depth):
         if room.bytes > 0:
             try:
                 found = _entry(one, entry, name, refused, room, depth)
+            except MemoryError:
+                room.short = 'memory'
+                continue
             except _BROKEN:
                 continue
             if found:
@@ -473,9 +480,23 @@ def _inside(source, names, refused, room, depth=1):
 
 def look(source, names, refused=DEFAULT, room=None, more=()):
     """`Found(kind, detail)` for the first thing in this open file that the table refuses, or None. `names`: every name the file goes by;
-    `more`: endings an administrator added to the programs. `room.unseen` says afterwards whether a limit was reached."""
+    `more`: endings an administrator added to the programs. `room.unseen` says afterwards whether a limit was reached.
+    `Unchecked` when nothing was found and a part of it could not be checked."""
     names, room = [str(name) for name in names], room or programs.Room()
     again = programs.Room(room.names, room.bytes, room.one)         # the second look unfolds the same zips once more
+    room.short = ''
+    try:
+        found = _look(source, names, refused, room, again, more)
+    except MemoryError:
+        found, room.short = None, 'memory'
+    finally:
+        room.unseen |= again.unseen
+    if not found and (short := room.short or again.short):
+        raise Unchecked(short)
+    return found
+
+
+def _look(source, names, refused, room, again, more):
     if PROGRAM in refused:
         if kind := programs.program(source, names, room):
             return Found(PROGRAM, kind)
@@ -492,5 +513,3 @@ def look(source, names, refused=DEFAULT, room=None, more=()):
         return _inside(source, names, refused, again)
     except _BROKEN:
         return None
-    finally:
-        room.unseen |= again.unseen

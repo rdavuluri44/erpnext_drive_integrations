@@ -650,7 +650,7 @@ function older(d,w){const size=1<<u16(d,30);if(size!==512&&size!==4096)return'';
 /* LZMA and LZMA2, only for the list of a 7z that is packed itself, as 7-Zip writes it. LZMA2 is LZMA in pieces, some of them not packed. */
 function unpack(src,first,length,pieces){const out=new Uint8Array(length),fresh=n=>new Uint16Array(n).fill(1024),lens=()=>({c:fresh(2),low:fresh(128),mid:fresh(128),high:fresh(256)});
  let lc,lp,pb,at=0,end=src.length,code,range,n=0,zero=0,state,rep,lit,match,isRep,g0,g1,g2,long,slots,spec,align,L,R;
- const ways=v=>{if(!(v<225))throw 0;lc=v%9;lp=(v/9|0)%5;pb=v/45|0;};
+ const ways=v=>{if(!(v<225)||v%9+(v/9|0)%5>4)throw 0;lc=v%9;lp=(v/9|0)%5;pb=v/45|0;};
  const clear=()=>{state=0;rep=[0,0,0,0];lit=fresh(0x300<<(lc+lp));match=fresh(192);isRep=fresh(12);g0=fresh(12);g1=fresh(12);g2=fresh(12);long=fresh(192);slots=fresh(256);spec=fresh(128);align=fresh(16);L=lens();R=lens();};
  const start=()=>{code=((src[at+1]<<24)|(src[at+2]<<16)|(src[at+3]<<8)|src[at+4])>>>0;range=0xffffffff;at+=5;};
  const more=()=>{if(range<0x1000000){if(at>=end+4)throw 0;range=(range<<8)>>>0;code=((code<<8)|(at<end?src[at]:0))>>>0;at++;}};

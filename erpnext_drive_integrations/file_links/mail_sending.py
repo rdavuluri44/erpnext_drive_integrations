@@ -23,7 +23,7 @@ from frappe.utils import get_datetime, now_datetime
 
 from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.drive_store import drive
-from erpnext_drive_integrations.file_links import (drive_files, drive_history as history, erp_files, file_requests, incoming,
+from erpnext_drive_integrations.file_links import (drive_files, drive_history as history, erp_files, file_requests, file_rule, incoming,
                                                    inside_rules, kept_files, kinds, mail_links, mail_queued, mail_rules,
                                                    mail_sending_rules as mails, request_rules as asks, rule_table, rules, sent_files, service,
                                                    times, who_opens)
@@ -231,8 +231,11 @@ def finish(file=None, sha256=None):
             if said == incoming.NOT_SCANNED:
                 _refuse('not_ready')
             kinds.remember_file(found[0], path)
-            with open(path, 'rb') as stream:
-                no = rule_table.look('mail', stream, doc.file_name, sending=True)
+            try:
+                with open(path, 'rb') as stream:
+                    no = rule_table.look('mail', stream, doc.file_name, sending=True)
+            except file_rule.Unchecked:
+                _refuse('not_ready')
             if no:
                 kept_files.remove(path)
                 doc.state = mails.GONE

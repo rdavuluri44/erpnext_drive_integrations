@@ -20,6 +20,7 @@ discussion that led to a decision is not repeated here.
   alike, so PDFs could not be let in alone.
 - **Mails of our own people follow the same table, also to outsiders.**
 - **Locked files are `file_locked`, programs stay `type_refused`,** so that an app that knows only the old code still works.
+- **When the check has no room,** chat and documents refuse the file, and a mail of ours waits. Alternative: let it go on and count it.
 - **Excel's built-in password counts as a lock,** because the scanner cannot read such a file either.
 - **State:** built, not on the test site yet; tried with our own tests, not on a real mail server.
 - **Where:** guide `docs/guides/virus-scanning.md`, section 4; `erpnext_drive_integrations/file_links/file_rule.py`, `rule_table.py`; `integrations/mail/filter/`; patch `operations/patches/file_rule.py`;

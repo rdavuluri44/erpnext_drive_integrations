@@ -41,18 +41,14 @@ mail as before. A picture that stands in the text stays there.
 Everything about one mail ends within 100 seconds, and a place is waited for at most 20 of them. Sent mails, arriving mails
 with files and the other arriving mails have places of their own.
 
-- An arriving mail that is too much, cannot be read, or meets a mistake of ours arrives whole and is counted.
-- An arriving mail whose files do not fit into the 100 seconds waits at the sender's server; at the third try it arrives whole.
-- A sent mail with files as links never leaves without them, and a sent mail that a switched-on rule must look at never leaves
-  unseen: it gets `later` when we are busy, and is refused when it cannot be read or was too slow three times. Every other
-  sent mail leaves.
+**Files are checked before a mail leaves or arrives.** A mail of ours with files waits (`later`) while there is no room for the check.
+Files of an arriving mail that could not be checked are not kept in Drive. When mails could not be checked, the administrators get the
+alert "Some mails were not checked."; it closes after a day without another one. No sender, name or content stands in it. What to do then:
+[SOP](../sop/mail-files-waiting.md).
 
-`mail_files.py status` shows the counts since the filter's last start: `left_unread`, `left_slow`, `left_busy`, `left_error`, `left_late`,
-`left_limit` and so on are mails that passed without their files being taken. `refused_program` counts the mails refused for a program, and
+`mail_files.py status` shows the counts since the filter's last start. `refused_program` counts the mails refused for a program, and
 `refused_program_exe` and the like by its kind; `content` means that the first bytes said so. The log has a line `refused program exe`.
-The filter tells the ERP these counts every 30 seconds. `left_partly` counts mails in which a zip reached one of our limits (how many names, how much unpacked, how deep), so that
-something in it was not looked at. When `left_unread`, `left_slow`, `left_busy`, `left_error`, `left_large` or `left_partly` rises, the administrators get the alert "Some mails were not
-checked."; it closes after a day without another one. No sender, name or content stands in it.
+The filter tells the ERP these counts every 30 seconds.
 
 **With every switch off** the mail server asks the filter nothing. If the hand-over was begun already, the filter tells the mail
 server to show it no mail; only a short greeting is exchanged.

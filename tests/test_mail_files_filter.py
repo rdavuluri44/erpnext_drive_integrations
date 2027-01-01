@@ -27,6 +27,7 @@ import time
 import unittest
 import urllib.error
 import zipfile
+import zlib
 from email.message import EmailMessage
 from pathlib import Path
 from unittest import mock
@@ -747,6 +748,9 @@ class Heavy(Case):
         self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later')
         self.erp.switches['refuse_files_inside'] = False
         self.filter.beat()
+        self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later', 'the table asks for the look')
+        self.erp.rule = {'refused': []}
+        self.filter.beat()
         self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass', 'no rule asks about it')
         self.assertEqual(self.ask(raw(mail(X_Cloud_Files='ref-1')), user=OURS, to=[OTHER])[0], '451 4.3.0 later')
         with mock.patch.object(mail_filter, 'READER', '/nothing'):
@@ -757,7 +761,7 @@ class Heavy(Case):
         self.assertEqual((said, after), ('pass', file), 'our own header leaves with no mail')
 
     def test_a_mistake_of_ours_is_met_once_not_for_ever(self):
-        self.erp.switches['refuse_files_inside'] = False
+        self.erp.switches['refuse_files_inside'], self.erp.rule = False, {'refused': []}
         self.filter.beat()
         file = raw(mail([('plan.pdf', PDF, 'application/pdf')]))
         with mock.patch.object(mail_filter.Filter, 'read', side_effect=ValueError('plan.pdf')):
@@ -778,7 +782,35 @@ class Heavy(Case):
             self.assertEqual(self.filter.counts['left_busy'], 1, 'a mail without files has a place')
             self.filter.room.free['sent'] = 0
             self.assertEqual(self.ask(file, user=OURS, to=['c@outside.example'])[0], '451 4.3.0 later')
-            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass')
+            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later', 'the table asks for the look')
+            self.assertEqual(self.ask(raw(mail()), user=OURS, to=[OTHER])[0], 'pass', 'a mail without a file')
+            self.filter.settings = None
+            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later', 'the table that ships asks too')
+            self.erp.rule = {'refused': []}
+            self.filter.beat()
+            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass', 'nothing is refused, so nothing has to be looked at')
+            self.erp.rule = {}
+            self.filter.beat()
+            self.filter.room.free['sent'] = 1
+            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass', 'with a place it is looked at and leaves')
+
+    def test_a_file_that_could_not_be_checked_is_not_taken_as_allowed(self):
+        """Nothing else asks for a look: only the table does."""
+        self.erp.switches = dict.fromkeys(mail_filter.SWITCHES, False)
+        self.filter.beat()
+        plain, real = raw(mail([('plan.pdf', PDF, 'application/pdf')])), mail_filter.ask_reader
+        for answer in ({'short': True}, {'unchecked': 'memory'}):
+            with mock.patch.object(mail_filter, 'ask_reader', lambda *given, answer=answer: answer if 'short' in answer else {**real(*given), **answer}):
+                self.assertEqual(self.ask(plain, user=OURS, to=[OTHER])[0], '451 4.3.0 later', answer)
+        data = b'\1' + b'\x11\0' * 200001
+        marks = b"7z\xbc\xaf'\x1c\0\4" + struct.pack('<IQQI', 0, 0, len(data), zlib.crc32(data)) + data
+        crowded = raw(mail([('a.7z', marks, 'application/x-7z-compressed')]))
+        self.assertEqual(self.ask(crowded, user=OURS, to=[OTHER])[0], '554 5.7.1 cannot-change')
+        both = raw(mail([('a.7z', marks, 'application/x-7z-compressed'), ('a.exe', b'MZ', 'application/x-y')]))
+        self.assertEqual(self.ask(both, user=OURS, to=[OTHER])[0], '554 5.7.1 program-file Programs are not allowed.', 'the next file is looked at all the same')
+        self.assertNotIn('left_partly', self.filter.counts)
+        self.assertEqual((self.ask(crowded)[0], self.filter.counts['left_partly']), ('pass', 1))
+        self.assertEqual(self.ask(plain, user=OURS, to=[OTHER])[0], 'pass')
 
     def test_the_memory_for_waiting_mails_has_an_end(self):
         file = raw(mail([('big.pdf', PDF * 50, 'application/pdf')]))

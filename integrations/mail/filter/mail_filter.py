@@ -393,7 +393,8 @@ class Filter:
         except Exception as error:  # noqa: BLE001 - a mistake of ours; the mail would meet it again at every try
             say('a mail could not be handled', type(error).__name__)
             word = 'error'
-        if user and self.needed(mail, user):
+        # `unknown`: it was looked at with the table that ships, and no switch had been told yet.
+        if user and word != 'unknown' and self.needed(mail, user):
             if word != 'busy' and (word != 'slow' or self.tried(mail)):
                 return self.refuse(self.no_files(mail, user) or 'cannot-change' if word == 'large' and not mail.header(REFERENCE) else 'cannot-change')
             self.count('later')
@@ -419,7 +420,7 @@ class Filter:
         """Which mails with a file our people sent: only a fingerprint of each Message-ID, in memory, for the delivery reports about them.
         A mail without a file needs no such mark: nothing it brings back could be a program of ours."""
         ident = message_id(mail)
-        if ident and (mail.missing or mail.size > SMALL or FILES.search(piece(mail, 0, mail.size))):
+        if ident and has_files(mail):
             with self.lock:
                 self.left[hashlib.sha256(ident.encode('utf-8', 'replace')).digest()[:8]] = True
                 while len(self.left) > LEFT_MAX:
@@ -449,9 +450,12 @@ class Filter:
         seconds = (READ_SECONDS_SENT if sort == 'sent' else READ_SECONDS) + READ_SECONDS_MB * mail.size / MB
         self.room.take(sort, memory, min(ends, time.monotonic() + PLACE_SECONDS), gone)
         try:
-            return ask_reader(mail.file.fileno(), question, limit, min(seconds, ends - time.monotonic()), gone)
+            found = ask_reader(mail.file.fileno(), question, limit, min(seconds, ends - time.monotonic()), gone)
         finally:
             self.room.leave(sort, memory)
+        if found.get('short'):
+            raise Left('busy')
+        return found
 
     def arrived(self, mail, ends, gone):
         """Nothing in the mail itself is changed here: the script does that, after the archive has its copy."""
@@ -462,7 +466,7 @@ class Filter:
         if mail.missing:
             raise Left(mail.missing)
         take, rule = known and self.on('take_files'), self.rule()
-        files = (take or bool(rule['refused'])) and (mail.size > SMALL or bool(FILES.search(piece(mail, 0, mail.size))))
+        files = (take or bool(rule['refused'])) and has_files(mail)
         found = self.read(mail, 'files' if files else 'light', {'work': 'arrived', 'files': files, 'take': take, 'rule': rule, 'report': not mail.sender},
                           ends, gone)
         taken = found.get('files') or []
@@ -548,8 +552,9 @@ class Filter:
         return short(user) in {short(login) for login in self.settings['may_attach']}
 
     def needed(self, mail, user):
-        """Whether this sent mail may leave only after a look into it."""
-        return bool(mail.header(REFERENCE) or self.no_files(mail, user)) or (self.on('check_inside_links') and self.outside(mail))
+        """Whether this sent mail may leave only after a look into it: a rule asks for it, or it has files and the table refuses some."""
+        return bool(mail.header(REFERENCE) or self.no_files(mail, user) or (self.rule()['refused'] and has_files(mail))
+                    or (self.on('check_inside_links') and self.outside(mail)))
 
     @staticmethod
     def own_headers(mail):
@@ -575,8 +580,7 @@ class Filter:
         question = {'sender': user, 'from': mail.sender, 'recipients': mail.recipients, 'message_id': message_id(mail)}
         self.inside_mail(mail, dict(question, reference=reference[0] if reference else None), outside)
         no_files = self.no_files(mail, user)
-        files = bool(mail.missing) or mail.size > SMALL or bool(FILES.search(piece(mail, 0, mail.size)))
-        found = self.read(mail, 'sent', {'work': 'sent', 'attached': bool(no_files), 'reply': reply(mail), 'rule': self.rule() if files else None}, ends, gone)
+        found = self.read(mail, 'sent', {'work': 'sent', 'attached': bool(no_files), 'reply': reply(mail), 'rule': self.rule() if has_files(mail) else None}, ends, gone)
         self.allowed(found)
         self.check_attached(found['attached'], question, mail.header(FULL_COPY), no_files)
         if reference:
@@ -600,6 +604,8 @@ class Filter:
         """Refuses a mail of ours with a file nobody can send."""
         if found['refused']:
             raise NotAllowed(*found['refused'][0]['no'])
+        if found.get('unchecked'):
+            raise Left('busy' if found['unchecked'] == 'memory' else 'unread')
         if found.get('partly'):
             self.count('left_partly')
             say('not looked at to the end')
@@ -647,6 +653,11 @@ class Filter:
         except (KeyError, TypeError):
             raise Later('lines form') from None
         return {'work': 'lines', 'blocks': blocks, 'swaps': swaps}
+
+
+def has_files(mail):
+    """Whether this mail has, or may have, an attached file."""
+    return bool(mail.missing or mail.size > SMALL or FILES.search(piece(mail, 0, mail.size)))
 
 
 def piece(mail, at, size):

@@ -79,7 +79,7 @@ def for_servers():
 
 
 def look(place, source, *names, sending=False):
-    """What the table refuses in this open file (`file_rule.Found`), or None. It is read from its beginning and stands there again. `sending`: a
+    """What the table refuses in this open file (`file_rule.Found`), or None. It is read from its beginning and stands there again; `file_rule.Unchecked` when it could not be checked. `sending`: a
     file one of us puts into a mail is a program also when its first bytes only look like one, a script's "#!" or "MZ" (`kinds.PROGRAM`)."""
     values = settings()
     try:
@@ -100,8 +100,12 @@ def refuse(found):
 
 
 def check(place, source, *names, sending=False):
-    """Refuses a file that the table refuses, with the sentence for the person."""
-    found = look(place, source, *names, sending=sending)
+    """Refuses a file that the table refuses, with the sentence for the person; one that could not be checked too."""
+    try:
+        found = look(place, source, *names, sending=sending)
+    except file_rule.Unchecked:
+        from erpnext_drive_integrations.file_links import inside_rules, service
+        service.refuse(inside_rules.MESSAGES['not_scanned'], 'not_scanned')
     if found:
         refuse(found)
 

@@ -227,8 +227,12 @@ def _keep(question, files, paths):
         if row.get('program'):      # a filter from before the table knows programs only and says no kind
             no = file_rule.Found(row.get('refused') if row.get('refused') in file_rule.KINDS else file_rule.PROGRAM, row['program'])
         else:
-            with open(path, 'rb') as stream:
-                no = rule_table.look('mail', stream, name)
+            try:
+                with open(path, 'rb') as stream:
+                    no = rule_table.look('mail', stream, name)
+            except file_rule.Unchecked:
+                left.append(row['number'])      # not kept: it stays in its mail
+                continue
         if no:
             refused.append((no, path, row['size']))
             continue

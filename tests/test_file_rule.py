@@ -44,6 +44,12 @@ def seven(*names):
     return b"7z\xbc\xaf'\x1c\0\4" + struct.pack('<IQQI', 0, 0, len(data), zlib.crc32(data)) + data
 
 
+def crowded_seven():
+    """A made-up 7z with more marks of a list of names than are looked at."""
+    data = b'\1' + b'\x11\0' * (file_rule.MARKS_MAX + 1)
+    return b"7z\xbc\xaf'\x1c\0\4" + struct.pack('<IQQI', 0, 0, len(data), zlib.crc32(data)) + data
+
+
 def rar4(*names, flags=0, main=0):
     out = file_rule.RAR4 + struct.pack('<HBHH', 0, 0x73, main, 13) + bytes(6)
     for name in names:
@@ -149,6 +155,38 @@ class TheRule(unittest.TestCase):
                 room = programs.Room(**more)
                 self.assertIsNone(file_rule.look(io.BytesIO(content), ['a.zip'], refused, room))
                 self.assertTrue(room.unseen, more)
+
+    def test_what_could_not_be_checked_is_never_allowed(self):
+        """Memory that runs out at one file in a zip, or a list with too many marks; what is refused beside it still has its own answer."""
+        real = programs._begins
+
+        def short(source, entry, most):
+            if entry.filename == 'a.pdf':
+                raise MemoryError
+            return real(source, entry, most)
+        with mock.patch.object(programs, '_begins', short):
+            for refused in (file_rule.DEFAULT, {'program'}, {'locked_archive'}, {'macro'}):
+                with self.assertRaises(file_rule.Unchecked) as raised:
+                    file_rule.look(io.BytesIO(zipped('a.pdf', 'b.txt')), ['a.zip'], refused)
+                self.assertEqual(str(raised.exception), 'memory')
+            self.assertEqual(self.kind(zipped('a.pdf', 'b.exe')), 'program')
+            self.assertIsNone(file_rule.look(io.BytesIO(zipped('b.txt')), ['a.zip'], file_rule.DEFAULT))
+        with mock.patch.object(programs, 'program', side_effect=MemoryError), self.assertRaises(file_rule.Unchecked):
+            file_rule.look(io.BytesIO(b'x'), ['a.txt'])
+        room, crowded = programs.Room(), crowded_seven()
+        for _ in range(2):
+            with self.assertRaisesRegex(file_rule.Unchecked, 'marks'):
+                file_rule.look(io.BytesIO(crowded), ['a.7z'], file_rule.DEFAULT, room)
+        self.assertIsNone(file_rule.look(io.BytesIO(b'x'), ['a.txt'], file_rule.DEFAULT, room), 'the next file with the same room')
+        self.assertIsNone(file_rule.look(io.BytesIO(crowded), ['a.7z'], file_rule.LOCKED), 'its names count only where programs are refused')
+
+    def test_the_erp_says_so(self):
+        with mock.patch.object(rule_table, 'settings', lambda: {**rule_table.FIELDS, 'more_programs': ''}), \
+                mock.patch('erpnext_drive_integrations.file_links.service.refuse', side_effect=PermissionError) as refuse:
+            for place in rule_table.PLACES:
+                with self.assertRaises(PermissionError):
+                    rule_table.check(place, io.BytesIO(crowded_seven()), 'a.7z')
+                refuse.assert_called_with('The file could not be checked. Try again later.', 'not_scanned')
 
     def test_every_kind_of_open_file_is_read(self):
         for content in (locked_zip('a.pdf'), office('EncryptedPackage'), LOCKED_PDF, LOCKED_7Z):

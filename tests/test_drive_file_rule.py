@@ -40,6 +40,14 @@ def packed_seven(*names, locked=False, two=False):
     return b"7z\xbc\xaf'\x1c\0\4" + struct.pack('<IQQI', 0, len(data), len(head), zlib.crc32(head)) + data + head
 
 
+def odd_ways(two):
+    """A list packed in a way no program writes: more of the byte before counts than the packing allows."""
+    data = bytearray(packed_seven('x.exe', two=two))
+    place = data.index(b'\x5d', 32) if two else data.rindex(b'\x5d')
+    data[place] = 8 + 9 * 4
+    return bytes(data)
+
+
 def long_list(*more):
     """Names for a list of several pieces of LZMA2: 64 KB packed is the most in one."""
     import hashlib
@@ -71,7 +79,7 @@ CASES = [
     *(('a.7z', packed_seven(*names, two=True, locked=locked)) for names, locked in (
         ([f'plan {n}.pdf' for n in range(60)], False), ([f'plan {n}.pdf' for n in range(60)] + ['x.exe'], False), ([f'plan {n}.pdf' for n in range(60)], True),
         (long_list(), False), (long_list('x.exe'), False))),
-    ('a.7z', packed_seven(*long_list('x.exe')))]
+    ('a.7z', packed_seven(*long_list('x.exe'))), ('a.7z', odd_ways(False)), ('a.7z', odd_ways(True))]
 TABLES, MORE = [None, sorted(file_rule.KINDS), ['program'], [], *([kind] for kind in file_rule.KINDS if kind != 'program')], ['dwg']
 RUN = r'''
 const fs=require('fs'),[,,block,cases]=process.argv,added=[],said=[];let cleared=0;

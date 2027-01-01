@@ -2,6 +2,7 @@
 that ships before that; the ERP gives it only to a caller on the private network; the documents app refuses an upload at once; the document
 worker does not ask about a refused file again and again."""
 import json
+import os
 import re
 import subprocess
 import sys
@@ -96,6 +97,18 @@ class TheProgram(unittest.TestCase):
     def test_wrong_words(self):
         for words in ((), ('mail', 'x'), ('chat',)):
             self.assertEqual(subprocess.run([sys.executable, '-B', CHECK, *words], capture_output=True, timeout=60).returncode, 2)
+
+
+class NotChecked(unittest.TestCase):
+    def test_what_could_not_be_checked_ends_with_an_error(self):
+        """The chat server refuses such an upload, and the documents app does not import it."""
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'a.7z'
+            path.write_bytes(made.crowded_seven())
+            for place in ('chat', 'documents'):
+                done = subprocess.run([sys.executable, '-B', CHECK, place, str(path), 'a.7z'], capture_output=True, text=True, timeout=60,
+                                      env={**os.environ, 'CLOUD_ERP': 'http://127.0.0.1:9', 'CLOUD_FILE_RULE_STATE': ''})
+                self.assertEqual((done.returncode, done.stdout), (1, ''), place)
 
 
 class TheErp(unittest.TestCase):

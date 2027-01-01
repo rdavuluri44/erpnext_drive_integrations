@@ -77,8 +77,12 @@ RETURNED_MAX = 20       # refused files in mails a delivery report brings back: 
 
 def what(source, names, rule, room, sealed=False):
     """[kind, detail] of the first thing in this file that the table refuses, or None. `sealed`: the part is the sealed text of an encrypted mail,
-    as that mail has to have it."""
-    return file_rule.look(source, names, [kind for kind in rule['refused'] if not (sealed and kind == file_rule.OTHER)], room, rule['more']) or None
+    as that mail has to have it. A file that could not be checked is noted in `room`: the next one may still be refused."""
+    try:
+        return file_rule.look(source, names, [kind for kind in rule['refused'] if not (sealed and kind == file_rule.OTHER)], room, rule['more']) or None
+    except file_rule.Unchecked as error:
+        room.unseen, room.unchecked = True, str(error)
+        return None
 
 
 def refused_in(found, out, room, rule):
@@ -98,7 +102,9 @@ def refused_in(found, out, room, rule):
 
 def room_for(raw):
     """A zip in a zip is no larger than the mail as long as it does not unpack to more. The reader may use five times the mail and 48 MB."""
-    return programs.Room(size=(64 << 20) + len(raw), one=(8 << 20) + len(raw) * 4 // 5)
+    room = programs.Room(size=(64 << 20) + len(raw), one=(8 << 20) + len(raw) * 4 // 5)
+    room.unchecked = ''
+    return room
 
 
 def arrived(raw, question, out):
@@ -147,7 +153,7 @@ def _arrived(raw, question, out, room):
 
 
 def sent(raw, question, out):
-    """{links, quoted, inside, attached, refused, partly}: what a mail that leaves has in it. The files are looked at first, one after the other, so
+    """{links, quoted, inside, attached, refused, unchecked, partly}: what a mail that leaves has in it. The files are looked at first, one after the other, so
     that they are not in memory together with what comes after. What cannot be read does not stop a mail of ours; it is counted."""
     rule, room, no = question.get('rule'), room_for(raw), []
     if rule and rule['refused']:
@@ -161,7 +167,7 @@ def sent(raw, question, out):
         texts = [(part.kind, mime.text(raw, part)) for part in mime.texts(mime.parts(raw))]
     except mime.Odd:
         texts = [('text/plain', raw.decode('latin-1'))]
-    return {**told(texts, question.get('reply')), 'refused': no, 'partly': room.unseen, 'attached': [
+    return {**told(texts, question.get('reply')), 'refused': no, 'unchecked': room.unchecked, 'partly': room.unseen, 'attached': [
         {'name': name, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest(), 'inside': inside}
         for name, _, data, inside in (mime.attached(raw) if question['attached'] else [])]}
 
@@ -215,7 +221,11 @@ def main(argv):
     del pieces, piece
     if len(raw) > 1 << 20 and hasattr(os, 'nice'):
         os.nice(10)         # the small mails beside it go first
-    sys.stdout.write(json.dumps(WORK[question['work']](raw, question, Out(file))))
+    try:
+        answer = WORK[question['work']](raw, question, Out(file))
+    except MemoryError:
+        answer = {'short': True}
+    sys.stdout.write(json.dumps(answer))
     sys.stdout.flush()
 
 
