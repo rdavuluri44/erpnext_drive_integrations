@@ -3,7 +3,7 @@
 One guide for the button "Report error" on the Desk, the Windows client, the thin client and, later, the phone app (P107). Written with AI assistance (Claude).
 
 **State, 1 January 2027: in the making.** Built: the grey rule (section 5) and the calls `offer`, `open` and `attach` (sections 0, 1, 3 and 4). `offer` answers `on: false` until it is decided where the cases
-are kept and how their number looks, so no client shows a button yet. Not built: the cases, the administrators' page, the SMS (section 2), re-opening (section 7) and the button itself.
+are kept and how their number looks, so no client shows a button yet. Not built: the cases, the administrators' page, the SMS (section 2), re-opening (section 7) and the button on the Desk. The Windows client's part is written.
 
 ## Workflow
 
@@ -11,6 +11,16 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 2. The person presses. The client takes a picture, covers what is private, adds its cleaned log and sends a case. The person reads "Sent. Case T-1042.", or "Will be sent." without a connection.
 3. The administrators get an alert, read the case with the picture and the log, and solve it.
 4. The person reads "Case T-1042 solved." and can open the same case again.
+
+**What a person reads**
+
+| Where and when | Text |
+|:--|:--|
+| The button, and under it when a picture and a log go along | "Report error"; "Sends a picture with private parts covered, and a log." |
+| Under it, when neither goes (the Desk in a browser, an older client) | "Sends this message and the page's name." |
+| The ERP has it / not yet | "Sent. Case T-1042." / "Will be sent." |
+
+The client's own stop pages have no button: on each of them nobody is signed in, or there is no connection, so nothing could be sent.
 
 ## Logic
 
@@ -31,6 +41,7 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 - `api.py` (the calls), `rules.py` (what a report may hold), `service.py` (who, how many, once or twice), `files.py` (the encrypted picture and log), `cases.py` (the store of the cases: the one
   file that the open decision changes). Proxy: `deployment/config/proxy/cloud-native-clients.yaml`, three routes for the thin client.
 - `integrations/desktop-client/CONTRACT.md`, section 24: the Desk and the Windows client.
+- `integrations/desktop-client/app/src/report.js`: the Windows client's part (picture, cover, keeping, sending); its tests are `app/tests/unit/report.test.js` and `report_error` in `app/tests/e2e/check.py`.
 - Tests: `tests/test_error_reports.py` (the calls with a store in memory). `tests/test_grey_rule.py` with `tests/grey_examples.js`. They run every example in both languages, take each rule out once, and fail when a page of ours is not named.
 
 **A new page** is named in `grey.json` in the same change: under `open` when it shows no pay, bank details, amounts, mail, chat, task notes, codes, keys or documents, else under `private` with the reason.

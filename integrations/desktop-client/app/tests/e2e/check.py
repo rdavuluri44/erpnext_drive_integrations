@@ -244,10 +244,10 @@ def first_start():
 def bridge(wc):
     said = desk("[desktopClient.version, Object.isFrozen(desktopClient), Object.keys(desktopClient).sort().join()]")
     # The answer itself, and how often the Desk loaded: a second question would hide what the first one met.
-    check("the Desk has its bridge", said == ["v0.1.0", True, "call,can,escaped,helper,keepOffline,lock,look,notify,on,putAway,restartForUpdate,rights,signedOut,support,unsaved,version,web"],
+    check("the Desk has its bridge", said == ["v0.1.0", True, "call,can,escaped,helper,keepOffline,lock,look,notify,on,putAway,report,restartForUpdate,rights,signedOut,support,unsaved,version,web"],
           (said, log()[-900:]))
     desk("try { window.desktopClient = 1 } catch (e) {} try { delete window.desktopClient } catch (e) {} 0")
-    check("what the app can do is told, and cannot be changed", desk("[desktopClient.can, Object.isFrozen(desktopClient.can)]") == [["lock", "keys-1225", "web", "support", "over-web", "put-away", "full-rights"], True], desk("desktopClient.can"))
+    check("what the app can do is told, and cannot be changed", desk("[desktopClient.can, Object.isFrozen(desktopClient.can)]") == [["lock", "keys-1225", "web", "support", "over-web", "put-away", "report", "full-rights"], True], desk("desktopClient.can"))
     check("a page cannot replace it", desk("typeof desktopClient") == "object")
     check("the helper's address and token", desk("desktopClient.helper()") == {"base": f"http://127.0.0.1:{node.helper.server_port}", "token": node.token})
     # Whether a phone can be used depends on Bluetooth, which this machine has not: that is checked by hand.
@@ -266,6 +266,40 @@ def bridge(wc):
     for name in ("camera", "microphone"):
         got = desk("navigator.permissions.query({name: '%s'}).then((p) => p.state)" % name)
         check(f"{name}: refused by the engine", got == "denied", got)
+
+
+def report_error(wc):
+    """"Report error": a picture of the Desk with its boxes grey, and for a private page a grey one with the fixed words drawn again. The ERP is a stand-in."""
+    main.run("""(() => { it.reported = []; it.postReportWas = it.postReport;
+      it.postReport = async (call, body) => { it.reported.push([call, body]); return call === 'open' ? { ok: true, case: 'W-1042', state: 'open', joined: false } : { ok: true }; }; })()""")
+    desk("""(() => { const d = document.createElement('div'); d.id = 'seen'; d.style = 'position:fixed;left:100px;top:100px;width:200px;height:100px;background:#f00;z-index:2147483647'; document.body.append(d);
+      window.reports = []; desktopClient.on('report', e => window.reports.push(e)); })()""")
+    time.sleep(1)
+    ask = """desktopClient.report({id: '%s', kind: 'page_not_open', page: '%s', code: 'NO_ANSWER', message: 'The page of %s did not open.', all: %s, names: [],
+      boxes: [[100, 100, 100, 100].map(n => Math.round(n * devicePixelRatio))], message_box: [20, 20, 600, 40], labels: [{text: 'Try again', box: [20, 80, 200, 40]}, {text: 'Somebody', box: [20, 140, 200, 40]}]})"""
+    def sent(number, page, whole):
+        said = desk(ask % (number * 32, page, sites.user, whole))
+        check(f"{page}: the picture is taken", said == {"ok": True}, said)
+        check(f"{page}: the report, its picture and its log go to the ERP", until(lambda: main.run("it.reported.map(r => r[0] + ' ' + (r[1].part || ''))") == ["open ", "attach picture", "attach log"], 20), main.run("it.reported.map(r => r[0])"))
+        check(f"{page}: the Desk hears the case", until(lambda: {"id": number * 32, "state": "sent", "case": "W-1042"} in desk("window.reports"), 5), desk("window.reports"))
+        report = json.loads(main.run("it.reported[0][1].report"))
+        check(f"{page}: no name in the sentence", sites.user not in report["message"] and "did not open." in report["message"], report["message"])
+        log_ = main.run("Buffer.from(it.reported[2][1].data, 'base64').toString('utf8')")
+        check(f"{page}: the log is there, without the person", "start:" in log_ and sites.user not in log_, len(log_))
+        # [blue, green, red] of points, counted in the Desk's own pixels
+        points = main.run("""(() => { const { nativeImage, screen } = require('electron'), i = nativeImage.createFromBuffer(Buffer.from(it.reported[1][1].data, 'base64')), { width } = i.getSize(), b = i.toBitmap(),
+          s = width / it.desk.getBounds().width; return [[150, 150], [250, 150], [8, 400]].map(([x, y]) => { const at = (Math.round(y * s) * width + Math.round(x * s)) * 4; return [b[at], b[at + 1], b[at + 2]]; }); })()""")
+        main.run("it.reported.length = 0")
+        return points
+    near = lambda point, want: all(abs(a - b) < 25 for a, b in zip(point, want))
+    grey, red = [0x9a] * 3, [0, 0, 255]
+    points = sent("a", "desk.not_opened", "false")
+    check("an open page: the box is grey, the rest is the page", near(points[0], grey) and near(points[1], red), points)
+    points = sent("b", "desk.mail", "false")
+    check("a private page is grey, whatever the Desk says", all(near(p, grey) for p in points), points)
+    check("nothing of a sent report stays", until(lambda: main.run("require('node:fs').readdirSync(it.reports.folder)") == ["key"], 5))
+    main.run("(() => { it.postReport = it.postReportWas; })()")
+    desk("document.getElementById('seen').remove()")
 
 
 def strip(wc):
@@ -4202,7 +4236,7 @@ def sign_in_again(wc):
         check(f"sign in again, {seconds} s: the person is in the Desk again", main.run(SETTLED) is True, log()[at:])
 
 
-PARTS = {"window": (bridge, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
+PARTS = {"window": (bridge, report_error, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
          "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "restart": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)

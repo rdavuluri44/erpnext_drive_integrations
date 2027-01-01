@@ -1,5 +1,6 @@
 // The app's rules, without Electron, so that the unit tests run them as they are.
 'use strict';
+const { parse: reportOf } = require('./report.js');
 
 // ---- addresses ------------------------------------------------------------------------------------------------------
 
@@ -534,6 +535,7 @@ function parseDeskCall(name, args) {
   if (name === 'look' && n === 2 && typeof a === 'string' && a.length <= 20 && typeof b === 'boolean') return { what: name, colour: a, dark: b };
   if (name === 'web.answered' && n === 2 && isId(a) && ASK_STATES.includes(b)) return { what: name, id: a, state: b };
   if (name === 'web.mark' && n === 1) { const mark = a === null ? null : markOf(a); return a === null || mark ? { what: name, mark } : null; }
+  if (name === 'report' && n === 2 && isCount(a)) return { what: name, n: a, report: reportOf(b) };      // it always gets an answer
   if (name === 'rights.open' && n === 2 && isCount(a) && isCase(b)) return { what: name, n: a, id: b };
   if (name === 'rights.close' && n === 1 && isCase(a)) return { what: name, id: a };
   if (name === 'rights.time' && n === 2 && isCase(a) && (b === null || (Number.isInteger(b) && b >= 0 && b <= 3600))) return { what: name, id: a, left: b };
