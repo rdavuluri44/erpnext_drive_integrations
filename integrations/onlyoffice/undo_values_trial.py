@@ -70,9 +70,9 @@ def one(seed, way):
         print('   %-10s %s' % (what, x), flush=True)
 
 
-# the smallest cases: the array, its formula, the rows that are deleted
-SMALL = {'above': ('A14:C14', '=A9:C9&"-"', 'A5'), 'two above': ('A14:C14', '=A9:C9&"-"', 'A4:A5'), 'between': ('A14:C14', '=A9:C9&"-"', 'A11'), 'its row': ('A14:C14', '=A9:C9&"-"', 'A9'),
-         'numbers': ('A14:C14', '=A9:A9+{1,2,3}', 'A5'), 'down': ('E14:E16', '=B7:B9&"-"', 'A5'), 'down, in it': ('E14:E16', '=B7:B9&"-"', 'A8'), 'one value': ('A14:C14', '=SUM(A7:A9)', 'A5')}
+# the smallest cases: the array, its formula, the chosen rows; a filter shows the rows 2 to 5 and 10 to 12 only, so the delete takes 5 and 10
+SMALL = {'above and between': ('A14:C14', '=A9:C9&"-"', 'A5:A10'), 'down, above and between': ('E14:E16', '=B7:B9&"-"', 'A5:A10'), 'above only': ('A14:C14', '=A9:C9&"-"', 'A5:A9'),
+         'between only': ('A14:C14', '=A9:C9&"-"', 'A6:A10'), 'one value': ('A14:C14', '=SUM(A7:A9)', 'A5:A10')}
 
 
 def finish(a, version):
@@ -93,7 +93,12 @@ def small(wait, typed):
     for name, (ref, what, _) in zip(names, SMALL.values()):
         s = b.create_sheet(name)
         for r in range(1, 13):
-            s.cell(r, 1, r), s.cell(r, 2, 'b%d' % r), s.cell(r, 3, 'c%d' % r)
+            s.cell(r, 1, r), s.cell(r, 2, 'b%d' % r), s.cell(r, 3, 'c%d' % r), s.cell(r, 4, 'no' if 6 <= r <= 9 else 'yes')
+            s.row_dimensions[r].hidden = 6 <= r <= 9
+        for c, word in enumerate(['No', 'B', 'C', 'Show'], 1):
+            s.cell(1, c, word)
+        s.auto_filter.ref = 'A1:D12'
+        s.auto_filter.add_filter_column(3, ['yes'])
         s[ref.split(':')[0]] = o.ArrayFormula(ref, what)
     b.create_sheet('Far')
     out = io.BytesIO()
@@ -103,7 +108,7 @@ def small(wait, typed):
 
     def see(name):
         seen = a.f.evaluate(o.SEEN, [[name], 20, 8])
-        return {k.split('!')[1]: v for k, v in seen.items() if '!' in k and int(re.sub(r'\D', '', k.split('!')[1])) > 12}
+        return {k.split('!')[1]: v for k, v in seen.items() if '!' in k and int(re.sub(r'\D', '', k.split('!')[1])) > 9}
     for n, (name, (case, (ref, what, rows))) in enumerate(zip(names, SMALL.items())):
         a.f.evaluate('(n)=>{Asc.editor.asc_showWorksheet(n)}', n)
         a.p.wait_for_timeout(300)
@@ -142,5 +147,3 @@ if __name__ == '__main__':
                 print('   FAILED', str(e)[:500], flush=True)
                 for c in t.browser.contexts:
                     c.close()
-        print('ROUND 9601, 6 s between', flush=True)
-        one(9601, 'the sheet alone')
