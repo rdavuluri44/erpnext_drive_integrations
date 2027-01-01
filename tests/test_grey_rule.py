@@ -52,6 +52,12 @@ THIN_SCREENS = {
     'usr/share/thinclient/pages/lock.html': ['thin.lock'], 'usr/share/thinclient/pages/start.html': ['thin.start'],
     'usr/share/thinclient/personal/start.html': ['thin.personal'], 'usr/share/thinclient/consent-extension/offline.html': ['thin.no_connection'],
     'usr/share/thinclient/web-extension/tabs.html': ['thin.web'], 'usr/share/thinclient/web-extension/blocked.html': ['thin.web'], 'usr/share/thinclient/web/tiles.html': ['thin.web'],
+    # the box with the names of the open websites, drawn over a website
+    'usr/share/thinclient/web-extension/tabswitch.js': ['thin.web'],
+    # shows nothing: an empty page the Desk's tab passes through at "Load again". It has no code, so a report would cover it whole.
+    'usr/share/thinclient/consent-extension/loading.html': [],
+    # no page: they only name <html> in their comments, and set the colours of pages named above
+    'usr/local/lib/thinclient/tclook.py': [], 'usr/share/thinclient/consent-extension/desk-look.js': [], 'usr/share/thinclient/web-extension/look.js': [],
 }
 
 
@@ -138,6 +144,17 @@ class Pages(unittest.TestCase):
         self.assertEqual(sorted(gone), [], 'this page is not there any more')
         self.assertEqual(set(pages['open']) & set(pages['private']), set())
         self.assertTrue(all(pages['private'].values()))
+
+    def test_a_file_without_a_page_shows_none(self):
+        # A file named above with no page: its body is empty, or it has no <html> outside its comments.
+        for name in [n for n, pages in THIN_SCREENS.items() if not pages]:
+            text = (THIN / name).read_text(encoding='utf-8')
+            if name.endswith('.html'):
+                self.assertEqual(re.findall(r'<body[^>]*>(.*?)</body>', text, re.S), [''], name)
+                self.assertNotIn('<script', text, name)
+            else:
+                code = re.sub(r'""".*?"""', '', text, flags=re.S) if name.endswith('.py') else re.sub(r'(?m)//.*$', '', text)
+                self.assertIsNone(re.search(r'<!doctype html|<html[ >]', code, re.I), name)
 
     def test_the_thin_clients_monitors_say_nothing_about_a_person(self):
         # thin.monitors is open for this reason only: fixed texts with a desk's number or a number of GB.
