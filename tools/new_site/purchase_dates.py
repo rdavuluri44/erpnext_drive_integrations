@@ -40,6 +40,38 @@ def fine(what, call):
         check(what, False, traceback.format_exc())
 
 
+def anew(doc):
+    """As a form sends it. An object that was refused keeps the number it had, while the counter goes back: the next paper would get the same one."""
+    return frappe.get_doc(doc.as_dict())
+
+
+def over_rest(**values):
+    """Frappe's own function behind POST /api/resource, with the text a program sends; only the web server is left out."""
+    from frappe.api.v1 import create_doc
+    kept, frappe.local.form_dict = frappe.local.form_dict, frappe._dict(data=frappe.as_json(values))
+    try:
+        return frappe.get_doc(values['doctype'], create_doc(values['doctype']).name)
+    finally:
+        frappe.local.form_dict = kept
+
+
+def from_the_form(doc):
+    """Frappe's own function behind the Save button."""
+    from frappe.desk.form.save import savedocs
+    savedocs(frappe.as_json(doc), 'Save')
+    frappe.clear_messages()
+    return frappe.get_doc(doc.doctype, doc.name)
+
+
+def step(name, *values):
+    """A step that breaks off is said, and the next ones are tried all the same."""
+    try:
+        return name(*values)
+    except Exception:   # noqa: BLE001
+        check(f'the step {name.__name__} to its end', False, traceback.format_exc())
+        frappe.set_user('Administrator')
+
+
 def set_up():
     global company, today, yard, good, bad, far, order
     company, today = frappe.get_all('Company', pluck='name')[0], frappe.utils.getdate()
@@ -88,9 +120,9 @@ def two_steps():
     from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_receipt
     doc = make_purchase_receipt(order.name)
     doc.posting_date = ago(20)
-    stopped('no gate pass', 'Enter the gate pass.', doc.insert)
+    stopped('no gate pass', 'Enter the gate pass.', lambda: anew(doc).insert())
     doc.gate_pass_no = 'G-7'
-    stopped('no weight for what is bought by weight', 'Enter the weight.', doc.insert)
+    stopped('no weight for what is bought by weight', 'Enter the weight.', lambda: anew(doc).insert())
     doc.update({'gate_gross_weight': 3100, 'gate_tare_weight': 3000, 'purchase_document_date': ago(24), 'supplier_delivery_note': 'V-1'})
     stopped('straight into stock', 'Save it at the gate first.', lambda: frappe.copy_doc(doc).submit())
     fine('an order becomes an arrival', doc.insert)
@@ -130,6 +162,8 @@ def all_rejected():
 
 def the_bill(doc):
     from erpnext.stock.doctype.purchase_receipt.purchase_receipt import make_purchase_invoice
+    check('ERPNext as it comes bills the rejected part too', make_purchase_invoice(doc.name).items[0].qty == 100)
+    frappe.db.set_single_value('Buying Settings', 'bill_for_rejected_quantity_in_purchase_invoice', 0)
     bill = make_purchase_invoice(doc.name)
     bill.update({'bill_no': 'V-1', 'bill_date': ago(24), 'due_date': ago(24)})
     for row in bill.payment_schedule:
@@ -139,7 +173,7 @@ def the_bill(doc):
     dates = [row.due_date for row in bill.payment_schedule]
     check('due 10 and 30 days after the arrival', dates == [ago(10), ago(-10)] and bill.due_date == ago(-10), (dates, bill.due_date))
     check('the vendor\'s date stays', (bill.bill_date, bill.arrival_date) == (ago(24), ago(20)), (bill.bill_date, bill.arrival_date))
-    check('only the accepted part is billed', bill.items[0].qty == 90, bill.items[0].qty)
+    check('... with that setting off only the accepted part', bill.items[0].qty == 90, bill.items[0].qty)
     fine('the bill is submitted', bill.submit)
     bill.reload()
     check('... and the books have both days', frappe.db.exists('GL Entry', {'voucher_no': bill.name, 'due_date': ago(-10)}) and bill.bill_date == ago(24))
@@ -170,12 +204,39 @@ def other_bills():
     paper = receipt(9, supplier='Gate Paper').insert().submit()
     bill = make_purchase_invoice(paper.name)
     bill.update({'bill_no': 'V-3', 'bill_date': ago(12), 'due_date': None, 'payment_schedule': []})
-    fine('terms that count from the document', bill.insert)
+    fine('terms that count from the document, without instalments', bill.insert)
     check('... do', str(bill.due_date) == str(ago(-18)), bill.due_date)
+    mill = receipt(9, supplier='Gate Mill').insert().submit()
+    bill = make_purchase_invoice(mill.name)
+    bill.update({'bill_no': 'V-9', 'bill_date': ago(12), 'due_date': None, 'payment_schedule': []})
+    fine('two terms from the arrival, without instalments', bill.insert)
+    check('... due with the last one, not with the sum of both', str(bill.due_date) == str(ago(-21)), bill.due_date)
     service = frappe.get_doc({'doctype': 'Purchase Invoice', 'supplier': 'Gate Mill', 'company': company, 'bill_no': 'V-4', 'bill_date': ago(12), 'payment_terms_template': 'Gate 10 and 30',
                               'items': [{'item_code': 'Gate repair', 'qty': 1, 'rate': 100}]})
     fine('a service', service.insert)
     check('... counts from the vendor\'s date as before', str(service.due_date) == str(ago(-18)) and not service.arrival_date, service.due_date)
+    # Every day that is sent in is text, and ERPNext works some of them out as dates.
+    mixed = make(doctype='Payment Terms Template', template_name='Gate mixed', terms=[
+        {'invoice_portion': 50, 'due_date_based_on': 'Day(s) after invoice date', 'credit_days': 10},
+        {'invoice_portion': 50, 'due_date_based_on': 'Day(s) after the end of the invoice month', 'credit_days': 15}]).name
+    sent = fine('a service with two kinds of terms, over REST without instalments', lambda: over_rest(
+        doctype='Purchase Invoice', supplier='Gate Mill', company=company, bill_no='V-10', bill_date=str(ago(12)), payment_terms_template=mixed,
+        items=[{'item_code': 'Gate repair', 'qty': 1, 'rate': 100}]))
+    month_end = frappe.utils.add_days(frappe.utils.get_last_day(ago(12)), 15)
+    check('... is due with the last one', sent and str(sent.due_date) == str(max(ago(2), month_end)), sent and sent.due_date)
+    bill.reload()
+    bill.payment_schedule[1].update({'payment_term': None, 'due_date_based_on': None, 'credit_days': 0, 'due_date': ago(-25)})
+    typed = fine('a bill with one instalment typed by hand, saved in the form', lambda: from_the_form(bill))
+    check('... is due with the typed one', typed and str(typed.due_date) == str(ago(-25)), typed and [(row.due_date, row.due_date_based_on) for row in typed.payment_schedule])
+    bill.reload()
+    bill.payment_schedule[1].due_date = bill.payment_schedule[0].due_date
+    stopped('two instalments on one day, one typed', 'duplicate due dates', lambda: from_the_form(bill))
+    made = fine('the same kind of bill over REST, one instalment typed', lambda: over_rest(**{
+        **{field: value for field, value in frappe.parse_json(make_purchase_invoice(receipt(8, supplier='Gate Mill').insert().submit().name).as_json()).items() if value is not None},
+        'bill_no': 'V-11', 'bill_date': str(ago(12)), 'due_date': None, 'payment_schedule': [
+            {'due_date': str(ago(-2)), 'due_date_based_on': 'Day(s) after invoice date', 'credit_days': 10, 'invoice_portion': 50, 'payment_amount': 250, 'base_payment_amount': 250},
+            {'due_date': str(ago(-25)), 'invoice_portion': 50, 'payment_amount': 250, 'base_payment_amount': 250}]}))
+    check('... is due with the typed one too', made and str(made.due_date) == str(ago(-25)), made and made.due_date)
     straight = {'doctype': 'Purchase Invoice', 'supplier': 'Gate Cash', 'company': company, 'update_stock': 1, 'bill_no': 'V-5', 'bill_date': ago(2),
                 'items': [{'item_code': 'Gate bolt', 'qty': 1, 'rate': 5, 'warehouse': good}]}
     stopped('a bill that books goods into stock', 'Enter the material at the gate first.', lambda: make(**straight))
@@ -251,7 +312,7 @@ def begun_before():
     again.amended_from = doc.name
     fine('... and corrected', lambda: again.insert().submit())
     bill = frappe.get_doc({'doctype': 'Purchase Invoice', 'supplier': 'Gate Cash', 'company': company, 'bill_no': 'V-6', 'bill_date': ago(12),
-                           'items': [{'item_code': 'Gate bolt', 'qty': 1, 'rate': 5, 'warehouse': good, 'purchase_receipt': again.name, 'pr_detail': again.items[0].name}]}).insert()
+                           'items': [{'item_code': 'Gate bolt', 'qty': 1, 'rate': 50, 'warehouse': good, 'purchase_receipt': again.name, 'pr_detail': again.items[0].name}]}).insert()
     frappe.db.set_value('Purchase Invoice', bill.name, {'due_from_arrival': 0, 'due_date': ago(-60)})
     frappe.db.set_value('Payment Schedule', {'parent': bill.name}, 'due_date', ago(-60))
     bill.reload()
@@ -270,6 +331,8 @@ def small_places():
 
 def who_may():
     from frappe.desk.query_report import run
+    # Frappe refuses an account after 60 in an hour, and the trials before made many. Undone with the rest at the end; so are the two made here.
+    frappe.db.set_value('User', {'creation': ['>', ago(1)]}, 'creation', ago(2), update_modified=False)
     for name, roles in (('gate.p@example.com', ['Stock User', 'Stock Manager']), ('other.p@example.com', ['Stock User', 'Stock Manager'])):
         make(doctype='User', email=name, first_name=name.split('.')[0], send_welcome_email=0, roles=[{'role': role} for role in roles])
     make(doctype='Role', role_name='Gate Keeper')
@@ -297,15 +360,11 @@ def who_may():
 def main():
     set_up()
     frappe.db.commit()
-    doc = two_steps()
-    all_rejected()
-    the_bill(doc)
-    other_bills()
-    past_the_gate()
-    from_the_order()
-    begun_before()
-    small_places()
-    who_may()
+    doc = step(two_steps)
+    if doc:
+        step(the_bill, doc)
+    for each in (all_rejected, other_bills, past_the_gate, from_the_order, begun_before, small_places, who_may):
+        step(each)
     print('ALL TRIED', 'failed:', failed)
     frappe.db.rollback()
 
