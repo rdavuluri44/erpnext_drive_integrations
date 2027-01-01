@@ -3,7 +3,7 @@
 One guide for the button "Report error" on the Desk, the Windows client, the thin client and, later, the phone app (P107). Written with AI assistance (Claude).
 
 **State, 1 January 2027: in the making.** Built: the grey rule (section 5) and the calls `offer`, `open` and `attach` (sections 0, 1, 3 and 4). `offer` answers `on: false` until it is decided where the cases
-are kept and how their number looks, so no client shows a button yet. Not built: the cases, the administrators' page, the SMS (section 2), re-opening (section 7) and the button on the Desk. The Windows client's part is written.
+are kept and how their number looks, so no client shows a button yet. Not built: the cases, the administrators' page, the SMS (section 2), re-opening (section 7). The Windows client's part and the Desk's button are written.
 
 ## Workflow
 
@@ -18,7 +18,10 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 |:--|:--|
 | The button, and under it when a picture and a log go along | "Report error"; "Sends a picture with private parts covered, and a log." |
 | Under it, when neither goes (the Desk in a browser, an older client) | "Sends this message and the page's name." |
-| The ERP has it / not yet | "Sent. Case T-1042." / "Will be sent." |
+| The ERP has it / not yet / will never take it | "Sent. Case T-1042." / "Will be sent." / "Not sent. Tell your administrator." |
+| The fixed place for messages, as long as one waits | "1 report not sent yet." |
+
+**Where the button stands now:** in an administrators' tab of the Desk whose page did not open, beside "Try again". The Desk can't tell whether a page of another application (mail, Drive, chat) opened.
 
 The client's own stop pages have no button: on each of them nobody is signed in, or there is no connection, so nothing could be sent.
 
@@ -43,6 +46,7 @@ The client's own stop pages have no button: on each of them nobody is signed in,
   file that the open decision changes). Proxy: `deployment/config/proxy/cloud-native-clients.yaml`, three routes for the thin client.
 - `integrations/desktop-client/CONTRACT.md`, section 24: the Desk and the Windows client.
 - `integrations/desktop-client/app/src/report.js`: the Windows client's part (picture, cover, keeping, sending); its tests are `app/tests/unit/report.test.js` and `report_error` in `app/tests/e2e/check.py`.
+- `erpnext_drive_integrations/www/place_holder.html`, block P107: the Desk's button, what it tells a client, and the sending without one. Its test is `tests/test_desk_report.py`. Every page in such a tab is private, so the Desk always says `all: true`.
 - Tests: `tests/test_error_reports.py` (the calls with a store in memory). `tests/test_grey_rule.py` with `tests/grey_examples.js`. They run every example in both languages, take each rule out once, and fail when a page of ours is not named.
 
 **A new page** is named in `grey.json` in the same change: under `open` when it shows no person's data (also not on a page for administrators), no pay, bank details, amounts, mail, chat, task notes, codes, keys or documents, else under `private` with the reason.

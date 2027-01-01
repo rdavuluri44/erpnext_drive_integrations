@@ -1210,6 +1210,7 @@
       "readme": "erpnext_drive_integrations/error_reports/README.md",
       "paths": [
         "erpnext_drive_integrations/error_reports/**",
+        "tests/test_desk_report.py",
         "tests/test_error_reports.py",
         "tests/test_grey_rule.py",
         "tests/grey_examples.js"
@@ -1220,6 +1221,7 @@
         "fault-logs"
       ],
       "tests": [
+        "tests/test_desk_report.py",
         "tests/test_error_reports.py",
         "tests/test_grey_rule.py"
       ],

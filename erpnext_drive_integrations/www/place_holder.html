@@ -70,7 +70,7 @@
 .ph-ftab-ask{flex:none;display:flex;align-items:center;gap:8px;margin-left:auto;padding:0 8px 3px;white-space:nowrap}.ph-ftab-ask button{padding:2px 10px;border:1px solid var(--ph-accent);border-radius:6px;background:transparent;color:var(--ph-accent)}.ph-ftab-ask button:first-of-type{background:var(--ph-button);border-color:var(--ph-button);color:var(--ph-on)}
 #ph-pick-room{width:min(420px,calc(100vw - 32px))}#ph-pick-room-list{max-height:min(60dvh,480px);overflow:auto}#ph-pick-room-list .ph-row{position:relative;display:block;width:100%;padding:8px 34px 8px 10px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;overflow-wrap:anywhere}#ph-pick-room-list .ph-row:hover{background:var(--ph-hover)}#ph-pick-room-list .ph-row small{display:block;color:var(--ph-muted)}#ph-pick-room-list .ph-row:disabled{opacity:.5}
 #ph-pick-room-list .ph-row[aria-pressed=true]::after{content:"";position:absolute;right:14px;top:50%;width:6px;height:11px;margin-top:-8px;border:solid var(--ph-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
-.ph-tab-fail{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;background:var(--ph-card);color:var(--ph-fg);text-align:center}.ph-tab-fail[hidden]{display:none}.ph-tab-fail p{margin:0}.ph-tab-fail button{padding:8px 16px;border:1px solid var(--ph-accent);border-radius:8px;background:var(--ph-accent);color:#fff}
+.ph-tab-fail{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;background:var(--ph-card);color:var(--ph-fg);text-align:center}.ph-tab-fail[hidden]{display:none}.ph-tab-fail p{margin:0}.ph-tab-fail button.ph-quiet{background:var(--ph-card);color:var(--ph-fg)}.ph-tab-fail button[disabled]{opacity:.5}.ph-report-say{font-size:13px}.ph-tab-fail button{padding:8px 16px;border:1px solid var(--ph-accent);border-radius:8px;background:var(--ph-accent);color:#fff}
 .ph-frame{display:block;border:0;width:100%;height:100%}.ph-active #ph-frames{display:block} /* 31 December 2026: Chat keeps its size while it is hidden, unseen and out of reach. In a frame without one Element holds the browser for too old and does not start, so nobody was told of a message or a call before Chat was opened once. */ body:not(.ph-active) #ph-frames:has(>[name=place-holder-chat]){display:block;visibility:hidden}#ph-frames>.ph-frame[name=place-holder-chat][hidden]{display:block!important;visibility:hidden;interactivity:inert;position:absolute;inset:0} /* P154 (owner, 1 December 2026): while an app signs in, one plain cover with a turning ring, no logo, the same for every app. */ .ph-loading{position:absolute;inset:0;display:grid;place-items:center;background:#fff}.ph-loading[hidden]{display:none}.ph-loading::after{content:"";width:34px;height:34px;border-radius:50%;border:3px solid rgba(128,128,128,.22);border-top-color:var(--ph-accent);animation:ph-spin .8s linear infinite}html[data-theme=dark] .ph-loading{background:var(--ph-bg)}@media (prefers-reduced-motion:reduce){.ph-loading::after{animation-duration:2.4s}}@keyframes ph-spin{to{transform:rotate(360deg)}}
 #ph-homeview{position:fixed;inset:var(--ph-bar) 0 0 0;display:grid;place-items:center;padding:24px;color:var(--ph-accent);font-size:18px;text-align:center}.ph-active #ph-homeview{display:none}
 .ph-test-refresh{position:fixed!important;top:calc(var(--ph-bar) + 4px)!important;left:auto!important;right:8px;z-index:75!important;max-width:min(420px,calc(100vw - 16px))!important;padding:12px;border:1px solid var(--ph-line);border-radius:10px;background:var(--ph-card);box-shadow:0 12px 36px #10264030}
@@ -421,6 +421,8 @@ const problemText=a=>a&&typeof a.problem==='string'&&/^[A-Z]{2,10}-\d{1,9}$/.tes
 /* While a helper sees this window (the block P347, below, fills it): on(), changed() before the page is painted, and covered(), a
    promise that the picture is covered, for what is not painted by this page: the Web window. */
 const helpCover={on:()=>false,changed(){},covered:()=>Promise.resolve()};
+/* "Report error" (the block P107, below, fills it): panel, where a page did not open, and shown(view), called each time it shows. */
+const deskReport={panel:null,shown(){}};
 /* DESK-FOCUS-BEGIN */
 /* Only the person moves the keyboard (P198, 25 December 2026). Three rules, for every application's page:
    1. A page gets the keyboard from the Desk (giveFocus) once it can hand the Desk's keys over: after its "ready", when it has
@@ -929,24 +931,25 @@ const deskKeys={press(){},up(){},listen(w){if(!keyClient||w.__cloudSessionGuard|
  w.addEventListener('keydown',e=>{const k=deskKey(e);if(!k)return;e.preventDefault();e.stopImmediatePropagation();deskKeys.press(k,'page');},true);w.addEventListener('keyup',e=>{if(e.key==='Control')deskKeys.up();},true);}};
 {const app=manifest.get('admin'),list=(app&&Array.isArray(app.tabs)?app.tabs:[]).filter(t=>t&&typeof t.id==='string'&&typeof t.name==='string'&&typeof t.url==='string'&&/^\/(?!\/)[^\s\\]*$/.test(t.url));
 if(!ownWindow&&app&&list.length&&deskTabs){
-const FAIL='This page did not open. Nothing was changed.',AGAIN='Try again',made=new Map(),failed=new Set(),timers=new Map(),badges={alerts:null,waiting:null};let view=list[0].id;
+const FAIL='This page did not open. Nothing was changed.',AGAIN='Try again',made=new Map(),failed=new Set(),why=new Map(),timers=new Map(),badges={alerts:null,waiting:null};let view=list[0].id;
 const stray=frames.get('admin'),asked=stray?String(stray.src):'';if(stray){stray.remove();frames.delete('admin');uncover('admin');}
 const panel=document.createElement('div'),again=document.createElement('button'),say=document.createElement('p');panel.className='ph-tab-fail';panel.hidden=true;panel.setAttribute('role','status');say.textContent=FAIL;again.type='button';again.textContent=AGAIN;panel.append(say,again);container.append(panel);
+deskReport.panel={panel,sentence:say,again,what:()=>({view,page:reportPage(tabOf(view).url),code:why.get(view)||'NO_ANSWER',message:FAIL})};
 again.addEventListener('click',()=>{const f=made.get(view);if(f){tabFrames.delete(f);f.remove();made.delete(view);}failed.delete(view);deskTabs.paint(true);});
 const tabOf=id=>list.find(t=>t.id===id);
 /* Keys in our own page (same address as the Desk, so read here). */
 const keys=w=>deskKeys.listen(w);
-function loaded(id,frame){clearTimeout(timers.get(id));let ok=true;try{const d=frame.contentDocument,nav=frame.contentWindow.performance.getEntriesByType('navigation')[0],code=nav&&nav.responseStatus;if(!d||d.URL==='about:blank'||code===404||code>=500)ok=false;else keys(frame.contentWindow);}catch(_){ok=false;}
+function loaded(id,frame){clearTimeout(timers.get(id));let ok=true;try{const d=frame.contentDocument,nav=frame.contentWindow.performance.getEntriesByType('navigation')[0],code=nav&&nav.responseStatus;why.set(id,code===404?'NOT_THERE':code>=500?'SERVER_ERROR':'NO_ANSWER');if(!d||d.URL==='about:blank'||code===404||code>=500)ok=false;else keys(frame.contentWindow);}catch(_){ok=false;}
  if(ok)failed.delete(id);else failed.add(id);sendLook(frame);links(id,frame);if(id==='alerts')void counts();if(deskTabs.front()==='admin')deskTabs.paint(false);}
 /* A link in one of these pages to another of them (an alert's "Open the list") opens that tab. */
 function links(id,frame){try{frame.contentDocument.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a||a.target||e.defaultPrevented||!plain(e))return;const u=new URL(a.href),t=list.find(x=>x.url===u.pathname);
  if(u.origin===location.origin&&t&&t.id!==id){e.preventDefault();openIn('admin',u.pathname+u.hash);}});}catch(_){}}
 function make(t,hash){const frame=document.createElement('iframe');frame.className='ph-frame';frame.title=t.name;frame.name='place-holder-admin-'+t.id;frame.hidden=true;frame.src=t.url+(hash||'');frame.setAttribute('allow','fullscreen; clipboard-read; clipboard-write');frame.setAttribute('sandbox',SANDBOX_ADMIN);
- frame.addEventListener('load',()=>loaded(t.id,frame));timers.set(t.id,setTimeout(()=>{failed.add(t.id);if(deskTabs.front()==='admin')deskTabs.paint(false);},20000));container.append(frame);made.set(t.id,frame);tabFrames.add(frame);return frame;}
+ frame.addEventListener('load',()=>loaded(t.id,frame));timers.set(t.id,setTimeout(()=>{failed.add(t.id);why.set(t.id,'NO_ANSWER');if(deskTabs.front()==='admin')deskTabs.paint(false);},20000));container.append(frame);made.set(t.id,frame);tabFrames.add(frame);return frame;}
 const choose=id=>{view=id;deskTabs.paint(true);};
 const owner={label:app.name,holds:()=>true,frames:()=>[...made.values()],note:()=>'',
  tabs:()=>list.map(t=>({key:t.id,label:t.name,current:t.id===view,closable:false,badge:t.id==='alerts'?badges.alerts:t.id==='thin-clients'?badges.waiting:null,select:()=>choose(t.id)})),
- present(focus){if(!made.has(view))make(tabOf(view));for(const[id,f]of made)f.hidden=id!==view||failed.has(id);panel.hidden=!failed.has(view);if(focus){if(failed.has(view))again.focus();else giveFocus(made.get(view));}},
+ present(focus){if(!made.has(view))make(tabOf(view));for(const[id,f]of made)f.hidden=id!==view||failed.has(id);panel.hidden=!failed.has(view);if(failed.has(view))deskReport.shown(view);if(focus){if(failed.has(view))again.focus();else giveFocus(made.get(view));}},
  away(){for(const f of made.values())f.hidden=true;panel.hidden=true;},
  /* A link to one of these pages opens its tab, at the place it names. */
  openIn(path){let u;try{u=new URL(path,location.href);}catch(_){return false;}const t=list.find(x=>x.url===u.pathname);if(!t)return false;view=t.id;
@@ -2020,6 +2023,40 @@ const helpName=v=>String(v==null?'':v).replace(/[\u0000-\u001f\u007f\p{Cf}]/gu,'
    relay's own one beside or below it (cloud_support_relay.host). Nothing else. */
 function helpRelay(url,origin){try{const at=new URL(origin),u=new URL(url,origin.replace(/^http/,'ws'));if(u.protocol==='https:')u.protocol='wss:';return u.protocol==='wss:'&&(u.host===at.host||!u.port&&!at.port&&(u.host.endsWith('.'+at.host)||at.host.split('.').length>2&&u.host.endsWith(at.host.slice(at.host.indexOf('.')))))&&/^\/support-relay\/[0-9a-f]{32}\/[0-9]{1,9}-[0-9a-f]{64}-[0-9a-f]{64}$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username?u.href:'';}catch(_){return'';}}
 /* P347-MODEL-END */
+/* "Report error" (P107; CONTRACT.md 24 and docs/guides/report-error.md): only where a person is stopped, a page of ours that did not open. A thin client or a
+   Windows client that can do it takes the picture, covers it, adds its log and sends; without one this page sends the case itself, with neither. */
+/* P107-MODEL-BEGIN */
+/* io: host() {take(call) a promise of true once the picture is taken} or null; open(report) the ERP's answer or null; id(); now(); later(fn, ms); waiting(n) how many
+   are not sent yet. A report has one id for all its tries, so the ERP makes one case of them, whoever sends. */
+function deskReporting(io){const kept=new Map(),TRIES=[1,5,15,60],NEVER=['bad_request','too_big','id_taken'];
+ const TEXT={waiting:()=>'Will be sent.',failed:()=>'Not sent. Tell your administrator.',sent:c=>'Sent. Case '+c+'.'};
+ function state(id,now,number){const r=kept.get(id);if(!r||r.state==='sent'||r.state==='failed'||!Object.hasOwn(TEXT,now))return;if(now==='sent'&&!(typeof number==='string'&&number&&number.length<=32))return;r.state=now;r.text=TEXT[now](number);r.said(r.text);io.waiting([...kept.values()].filter(x=>x.state==='waiting').length);}
+ async function own(r,n){if(r.state==='sent'||r.state==='failed')return;const a=await io.open(Object.assign({v:1,client:'desk',version:'1',ago_s:Math.max(0,Math.min(604800,Math.round((io.now()-r.at)/1000)))},r.call));
+  if(a&&a.ok===true&&typeof a.case==='string'&&a.case){state(r.call.id,'sent',a.case);return;}if(a&&NEVER.includes(a.code)){state(r.call.id,'failed');return;}
+  state(r.call.id,'waiting');const wait=a&&a.code==='too_many'&&Number.isInteger(a.wait_s)&&a.wait_s>0?a.wait_s*1000:TRIES[Math.min(n,TRIES.length-1)]*60000;io.later(()=>void own(r,n+1),wait);}
+ return{state,async press(what,place,said){const call={id:io.id(),kind:'page_not_open',page:what.page,code:what.code,message:what.message},r={call,at:io.now(),state:'',text:'',said};kept.set(call.id,r);
+   const host=io.host();let taken=false;if(host)try{taken=await host.take(Object.assign({},call,place))===true;}catch(_){}
+   if(!taken){await own(r,0);return;}io.later(()=>{if(!r.state)state(call.id,'waiting');},5000);}};}
+/* The code of a page of ours by its address: /thin-clients is www.thin_clients. */
+const reportPage=path=>{const m=/^\/([a-z0-9][a-z0-9_-]{0,50})(?=[?#]|$)/.exec(String(path));return m?'www.'+m[1].replace(/-/g,'_'):'unknown';};
+/* P107-MODEL-END */
+if(!ownWindow&&deskReport.panel){const wc=window.desktopClient,{panel,sentence,again,what}=deskReport.panel,button=document.createElement('button'),under=document.createElement('span');button.type='button';button.className='ph-quiet';button.textContent='Report error';under.className='ph-report-say';under.setAttribute('role','status');button.hidden=under.hidden=true;panel.append(button,under);
+ const taken=new Map(),able=()=>hostCan('report')&&(thinClient||!!wc&&typeof wc.report==='function');let on=null,asked=0,now='';
+ const reporting=deskReporting({host:()=>able()?{take:call=>wc?Promise.race([Promise.resolve(wc.report(call)).then(a=>!!a&&a.ok===true),new Promise(r=>setTimeout(()=>r(false),4000))])
+   :new Promise(r=>{taken.set(call.id,r);setTimeout(()=>{if(taken.delete(call.id))r(false);},2500);window.postMessage(Object.assign({source:'desk',type:'report'},call),location.origin);})}:null,
+  open:report=>deskErp('error_reports.api.open',{report:JSON.stringify(report)}),id:()=>crypto.randomUUID().replace(/-/g,''),now:()=>Date.now(),later:(f,ms)=>setTimeout(f,ms),
+  waiting:n=>n?notices.put({key:'report',plain:true,stay:'act',text:n===1?'1 report not sent yet.':n+' reports not sent yet.',actions:[]}):notices.drop('report')});
+ if(thinClient)addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='report-taken'){const f=taken.get(d.id);taken.delete(d.id);if(f)f(true);}else if(d.type==='report-state')reporting.state(d.id,d.state,d.case);});
+ else try{if(able())wc.on('report',d=>{if(d)reporting.state(d.id,d.state,d.case);});}catch(_){}
+ const shown=async view=>{const key=view+' '+what().code;if(key!==now){now=key;button.disabled=false;}under.textContent=button.disabled?under.textContent:able()?'Sends a picture with private parts covered, and a log.':"Sends this message and the page's name.";button.hidden=under.hidden=on!==true;
+  /* asked anew after a minute: an ERP that did not answer may be back */if(on!==null&&Date.now()-asked<60000)return;asked=Date.now();const a=await deskErp('error_reports.api.offer');on=!!a&&a.ok===true&&a.on===true;if(!panel.hidden)button.hidden=under.hidden=!on;};
+ deskReport.shown=view=>void shown(view);
+ button.addEventListener('click',()=>{const mine=now,at=thinClient?{x:Math.max(0,window.screenX||0),y:Math.max(0,window.screenY||0)}:{x:0,y:0},place=x=>helpBox(x.getBoundingClientRect(),window.devicePixelRatio||1,at,innerWidth,innerHeight);button.disabled=true;
+  let me='';try{me=String(JSON.parse($('ph-tc-data').textContent).user||'');}catch(_){}
+  /* every page that stands in such a tab is private (tests/test_desk_report.py): all grey, and the words drawn again */
+  const labels=[again,button].map(b=>({text:b.textContent,box:place(b)})).filter(l=>l.box);
+  void reporting.press(what(),{all:true,boxes:[],message_box:place(sentence),labels,names:[me,$('ph-user').title].filter(Boolean)},text=>{if(now===mine)under.textContent=text;});});
+ if(!panel.hidden)deskReport.shown(what().view);}
 if(!ownWindow){const helpErp=(name,data)=>deskErp('support_help.api.'+name,data),wc=window.desktopClient;
 /* The two clients' road to the device. A client that cannot do it (an older thin client) offers no "Get help". */
 const tcWait=new Map();let tcHeard=null;
