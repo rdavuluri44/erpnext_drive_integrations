@@ -382,9 +382,9 @@ const toldFrames=new WeakSet();const tellEditors=()=>{if(!keysOn)return;for(cons
 let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;report();tellEditors();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','class']});addEventListener('popstate',()=>report());report();
 })();
 /* Sharing waits (owner, 31 December 2026): Drive's page sends a sharing when the file is ready. Until then it says
-   "Checking the file…"; after 30 seconds it stops and says so. A file is ready when HEAD no longer answers 425. Register DRIVE-12. */
+   "Checking the file… Keep this page open."; after 30 seconds it stops and says so. A file is ready when HEAD no longer answers 425. Register DRIVE-12. */
 (()=>{'use strict';if(window.__ufShareWait)return;window.__ufShareWait=true;
-const LIMIT=30000,EVERY=1000,ANSWER=10000,AGAIN=5000,CHECKING='Checking the file…',LATER='Not shared yet. Try again in a minute.',THEIRS='Failed to add share',MESSAGE='.oc-notification-message-danger',TITLE='.oc-notification-message-title';
+const LIMIT=30000,EVERY=1000,ANSWER=10000,SLOW=1000,AGAIN=5000,CHECKING='Checking the file… Keep this page open.',LATER='Not shared yet. Try again in a minute.',THEIRS='Failed to add share',MESSAGE='.oc-notification-message-danger',TITLE='.oc-notification-message-title';
 const send=window.fetch.bind(window),pause=ms=>new Promise(r=>setTimeout(r,ms)),waiting=new Map(),stopped=new Map();let shown=0,note=null,refused=0,watch=null,timer=0;
 /* The file a call shares, or null: POST …/drives/<space>/items/<file>/invite on this address. */
 function shares(input,init){if(String(init?.method||'GET').toUpperCase()!=='POST'||input instanceof Request)return null;
@@ -394,9 +394,9 @@ function say(on){shown+=on?1:-1;if(shown>0&&!note){note=document.createElement('
   note.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:10000;padding:10px 16px;border-radius:6px;background:var(--oc-color-background-default,#fff);color:var(--oc-color-text-default,#222);box-shadow:0 2px 10px rgba(0,0,0,.3)';document.body.append(note);}
  else if(shown<=0&&note){note.remove();note=null;}}
 /* True once the file is ready, false after 30 seconds. Any other answer, or none within 10 seconds, lets the call go on; but once Drive has said
-   that it checks the file, only an answer ends the wait. */
-async function free(file,headers){const until=Date.now()+LIMIT;let told=false;try{for(;;){let st=0;try{st=(await send(file,{method:'HEAD',headers,cache:'no-store',signal:AbortSignal.timeout(ANSWER)})).status;}catch(_){}
-  if(st!==425&&(st||!told))return true;if(Date.now()>=until)return false;if(!told){told=true;say(true);}await pause(EVERY);}}finally{if(told)say(false);}}
+   that it checks the file, only an answer ends the wait. Our words stand from then on, or when the first answer takes longer than a second. */
+async function free(file,headers){const until=Date.now()+LIMIT;let told=false,on=false;const show=()=>{if(!on){on=true;say(true);}},slow=setTimeout(show,SLOW);try{for(;;){let st=0;try{st=(await send(file,{method:'HEAD',headers,cache:'no-store',signal:AbortSignal.timeout(ANSWER)})).status;}catch(_){}
+  if(st!==425&&(st||!told))return true;if(Date.now()>=until)return false;told=true;show();await pause(EVERY);}}finally{clearTimeout(slow);if(on)say(false);}}
 /* Several people at once: one question for the file, one end for all. The page sends a few at a time; those that follow within 5 seconds of
    the end have the same end, without another 30 seconds. */
 function ready(file,headers){if(Date.now()<(stopped.get(file)??-1))return Promise.resolve(false);

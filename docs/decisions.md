@@ -7,7 +7,7 @@ discussion that led to a decision is not repeated here.
 ### Drive's page sends a sharing when the file is ready (owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the Drive sharing wait into the current build".
-- **What:** Drive checks a file just stored for viruses, which takes a few seconds. Drive's page sends a sharing when the file is ready; until then it says "Checking the file…". After 30 seconds
+- **What:** Drive checks a file just stored for viruses, which takes a few seconds. Drive's page sends a sharing when the file is ready; until then it says "Checking the file… Keep this page open." After 30 seconds
   it stops and says "Not shared yet. Try again in a minute."
 - **How:** our script in Drive's page.
 - **The 30 seconds are fixed in the script,** not a setting: a setting would need its own way into Drive's page.

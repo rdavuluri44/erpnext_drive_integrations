@@ -28,7 +28,7 @@ from links_trial import Drive  # noqa: E402
 
 SCRIPT = pathlib.Path(__file__).with_name('workspace.js').read_text(encoding='utf-8')
 HELD, LONG = 12, 50       # seconds every upload is held
-CHECKING, LATER, SHARED = 'Checking the file\u2026', 'Not shared yet. Try again in a minute.', 'Share was added successfully'
+CHECKING, LATER, SHARED = 'Checking the file\u2026 Keep this page open.', 'Not shared yet. Try again in a minute.', 'Share was added successfully'
 
 
 class NotAsTheGuideSays(Exception):
@@ -158,6 +158,17 @@ def trial(drive, play):
         say('our notice is gone', page.page.locator('#uf-share-wait').count(), 0)
         say('it is shared', (listed(me, home, item), opens(you, item)), ([who], 200))
         page.browser.close()
+
+    tell('--- the page is closed while the file is checked')
+    item = put(me, dav, 'closed.txt')
+    ready(me, dav, 'closed.txt')
+    page = Page(play, maker, item)
+    page.share('Arun', before=lambda: put(me, dav, 'closed.txt'))
+    say('our notice', page.notice(), CHECKING)
+    page.browser.close()
+    ready(me, dav, 'closed.txt')
+    time.sleep(5)
+    say('nobody has it', (listed(me, home, item), opens(you, item)), ([], 404))
 
     tell('--- checked for longer than 30 seconds')
     drive.env['POSTPROCESSING_DELAY'] = f'{LONG}s'

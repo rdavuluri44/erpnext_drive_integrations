@@ -3441,7 +3441,7 @@ re-checked on the test site from main before that release, and again for the fin
 
 ### DRIVE-12 Drive's page sends a sharing when the file is ready (owner, 31 December 2026; made against oCIS 9.0.0-rc.3 and its Web)
 
-- **What:** a block of `workspace.js`. Drive's page sends a sharing with a person or a group when the file is ready; until then it says "Checking the file…", and after 30 seconds "Not shared yet. Try
+- **What:** a block of `workspace.js`. Drive's page sends a sharing with a person or a group when the file is ready; until then it says "Checking the file… Keep this page open.", and after 30 seconds "Not shared yet. Try
   again in a minute."
 - **How:** the page makes its calls with the window's `fetch`; the block stands in front of it. It holds `POST /graph/v1beta1/drives/<space>/items/<file>/invite` while `HEAD /dav/spaces/<file>`
   answers 425 (being checked, DRIVE-10); no answer to the first question within 10 seconds lets it go on. Every other call passes untouched. The text after 30 seconds goes into the title of Drive's own message
