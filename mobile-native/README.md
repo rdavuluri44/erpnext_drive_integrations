@@ -1094,7 +1094,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
   `approve_signed`; #225): the question names the zone, the site, the area, the time and the whole reason, these go as
   they were signed at every resend, and a new name asks for a new fingerprint. Cancel, and removing another site's kept walk or one that cannot be read (P370: never
   replaced by a new start), after a question. One walk at a time on a phone.
-- **Draw a new zone on the map** (P298, b144; `core` `DrawnFence` F1-F23 with `FenceShape`, `app` `DrawFenceScreen.kt`,
+- **Draw a new zone on the map** (P298, b144; `core` `DrawnFence` F1-F26 with `FenceShape`, `app` `DrawFenceScreen.kt`,
   `MapLibreFenceMap.kt`, `SiteMaps.kt`): beside the walk, for the same people (the admin, or an invited person; the
   server decides), offered only when `bootstrap` has `drawn_zones` (the shape limits and the check-in margin). The
   site's own map file (one Sentinel-2 picture per site made by the server's map-maker) comes from
@@ -1110,6 +1110,12 @@ tap leads to a finished screen. This folder currently holds the foundation every
   is away (`MapRoom`); it is back however the page is left. The map then fills the page over a dock: the corners, the area and what is
   wrong or missing, then "Undo", "Add corner" (a corner under the cross in the middle of the map) and "Done"; for a tapped
   corner "Delete corner N", "Move" (to the cross) and "Cancel". Walking instead, clearing and removing the saved map are in the menu.
+  **"Use this building"** (P379; `core` `Building`, `DrawnFence.noUse`) stands over the words of the dock, always in sight,
+  while the drawn map is shown, the file has buildings, no corner is picked and the shape is open. The building at the cross (on it,
+  or at most 10 m from its edge) has a thick edge; one tap makes its outer edge the corners and zooms to it, and from there it is an
+  ordinary drawing: moved, undone in one step, signed and sent the same way. Corners already there are replaced only after a question. An
+  outline is never simplified: too many corners, too small, too large, crossing or damaged is refused in words, and so are no building and
+  two equally near (the cross beside them, less than 1 m apart in distance). On a tilted map the first tap turns it flat. Nothing new is asked of the server.
   "Done" opens the name, the reason and the signature under the closed shape; Back leads to the same corners. From 840 dp, and on a
   phone lying down, the same words and buttons stand at the left (40 %; on such a phone with large text, half). The phone's place is a
   blue dot in a ring as wide as its accuracy, read again about every 2 s after each answer while the page is open and in front (never kept

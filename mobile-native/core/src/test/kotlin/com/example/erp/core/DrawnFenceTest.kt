@@ -9,7 +9,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** One test per row of the path table in DrawnFence.kt (F1-F16); made-up places only. */
+/** One test per row of the path table in DrawnFence.kt (F1-F26); made-up places only. */
 class DrawnFenceTest {
     private val limits = FenceShape.DEFAULT_LIMITS
     private val lat = 12.97
@@ -200,6 +200,14 @@ class DrawnFenceTest {
         assertEquals(DrawnFence.Sent.Done(Zones.ANSWER_UNREADABLE), DrawnFence.afterPropose(Reply.Answer(200, fields = mapOf("ok" to "true"))))
         assertEquals(DrawnFence.Sent.Refused(FenceShape.CROSSES), DrawnFence.afterPropose(Reply.Answer(409, fields = mapOf("ok" to "false", "code" to "boundary_crosses"))))
         assertEquals(DrawnFence.Sent.Refused(Zones.refusal("zone_label_taken")!!), DrawnFence.afterPropose(Reply.Answer(409, fields = mapOf("ok" to "false", "code" to "zone_label_taken"))))
+        // The line about the check on site: only while the zone does not count and that check is asked for; a server that does not say: as before.
+        fun confirm(vararg said: Pair<String, String?>) = (DrawnFence.afterPropose(Reply.Answer(200, fields = mapOf("ok" to "true", "status" to "Approved", *said))) as DrawnFence.Sent.Done).confirm
+        assertTrue(confirm("counts" to "false", "needs_site_confirm" to "true"))
+        assertFalse("it counts", confirm("counts" to "true", "needs_site_confirm" to "false"))
+        assertFalse("waits for approval only", confirm("counts" to "false", "needs_site_confirm" to "false"))
+        assertTrue("not said", confirm())
+        assertTrue("one not said", confirm("counts" to "false"))
+        assertFalse("one not said", confirm("counts" to "true"))
         // A drawn fence's refusals never speak of a walk.
         for (code in listOf("signature_needed", "signature_invalid", "signature_mismatch", "signature_unavailable", "token_cancelled", "token_used", "not_allowed", "point_invalid", "points_invalid", "request_id_mismatch", "request_id_needed", "token_invalid", "token_not_yours", "token_expired")) {
             assertFalse(code, DrawnFence.refusal(code).contains("walk"))
@@ -479,7 +487,24 @@ class DrawnFenceTest {
         val limits = DrawnFence.limits(mapOf("min_area_m2" to 100, "max_area_m2" to 500000, "max_points" to 50, "margin_m" to 40))!!
         assertEquals("Check-ins up to 40 m outside the line still count as inside.", DrawnFence.marginWords(limits))
         assertNull(DrawnFence.marginWords(FenceShape.DEFAULT_LIMITS))
-        assertEquals("Drawn on the map. It counts for attendance only after it is approved and you or the project manager check in inside it once.", DrawnFence.CONFIRM_ON_SITE)
+        assertEquals("Counts after approval and one check-in inside by you or the project manager.", DrawnFence.CONFIRM_ON_SITE)
+    }
+
+    /** The short sentences letter by letter (owner, 28 December 2026, #225, 8145928105); the page's own three are in DrawFenceScreenTest. */
+    @Test
+    fun theShortSentencesAreTheAgreedOnes() {
+        assertEquals("Or put the cross on a building.", DrawnFence.USE_HOW)
+        assertEquals("Can be 10–20 m off. Leave extra room.", DrawnFence.ROUGH)
+        assertEquals("Can be 10–20 m off.", DrawnFence.ROUGH_OFF)
+        assertEquals("Sides cross. Move a corner.", FenceShape.CROSSES)
+        assertEquals("Too small. Draw around the whole place.", FenceShape.TOO_SMALL)
+        assertEquals("Inner yard included.", DrawnFence.USE_YARD)
+        assertEquals("No building here. Move the cross or tap the corners.", DrawnFence.USE_NONE)
+        assertEquals("Two buildings here. Move the cross closer to one.", DrawnFence.USE_SEVERAL)
+        assertEquals("6 corners set. Check them.", DrawnFence.useFollows(6))
+        assertEquals("4 corners set. Check them.", DrawnFence.useFollows(4))
+        assertEquals("Replace your 1 corner?", DrawnFence.useQuestion(1))
+        assertEquals("Replace your 4 corners?", DrawnFence.useQuestion(4))
     }
 
     @Test
@@ -487,5 +512,114 @@ class DrawnFenceTest {
         val walked = listOf(FenceShape.Corner(lat, lon), FenceShape.Corner(lat + 0.001, lon + 0.001), FenceShape.Corner(lat, lon + 0.001), FenceShape.Corner(lat + 0.001, lon))
         assertEquals(FenceShape.CROSSES, FenceShape.problem(walked, limits))
         assertNull(FenceShape.problem(square().corners, limits))
+    }
+
+    // ---- F24-F26: "Use this building" (P379).
+
+    private val metre = Math.toDegrees(1 / 6_371_000.0)
+    private val aside = metre / Math.cos(Math.toRadians(lat))
+
+    /** The place [east] and [north] metres from ([lat], [lon]). */
+    private fun at(east: Double, north: Double) = FenceShape.Corner(lat + north * metre, lon + east * aside)
+
+    /** A building of [wide] by [high] metres, its south-west corner at [east], [north]; closed on its first corner, as in a file. */
+    private fun box(east: Double, north: Double, wide: Double, high: Double) =
+        listOf(at(east, north), at(east + wide, north), at(east + wide, north + high), at(east, north + high), at(east, north))
+
+    private val hall = Building(box(0.0, 0.0, 20.0, 30.0))
+
+    @Test
+    fun f24TheBuildingUnderTheCrossOrAtMostTenMetresAway() {
+        val other = Building(box(100.0, 0.0, 20.0, 30.0))
+        val all = listOf(hall, other)
+        assertEquals(listOf(hall), Building.near(all, at(10.0, 15.0)))
+        assertEquals(listOf(other), Building.near(all, at(119.0, 1.0)))
+        assertEquals("9.9 m from the edge", listOf(hall), Building.near(all, at(-9.9, 15.0)))
+        assertEquals("10.1 m", emptyList<Building>(), Building.near(all, at(-10.1, 15.0)))
+        assertEquals("inside its box, but not near a corner", emptyList<Building>(), Building.near(listOf(Building(listOf(at(0.0, 0.0), at(100.0, 0.0), at(0.0, 100.0), at(0.0, 0.0)))), at(70.0, 70.0)))
+        assertEquals(emptyList<Building>(), Building.near(emptyList(), at(0.0, 0.0)))
+    }
+
+    @Test
+    fun f24TwoEquallyNearOrOneOverTheOther() {
+        val right = Building(box(30.0, 0.0, 20.0, 30.0))
+        val all = listOf(hall, right)
+        assertEquals("5 m to each", all, Building.near(all, at(25.0, 15.0)))
+        assertEquals("4.6 m and 5.4 m", all, Building.near(all, at(24.6, 15.0)))
+        assertEquals("4.4 m and 5.6 m", listOf(hall), Building.near(all, at(24.4, 15.0)))
+        val attached = Building(box(20.0, 0.0, 20.0, 30.0))
+        assertEquals("on one, 0.5 m from the next, wall to wall", listOf(hall), Building.near(listOf(hall, attached), at(19.5, 15.0)))
+        assertEquals("on the next", listOf(attached), Building.near(listOf(hall, attached), at(20.5, 15.0)))
+        val over = Building(box(10.0, 10.0, 20.0, 30.0))
+        assertEquals("one over the other", 2, Building.near(listOf(hall, over), at(15.0, 15.0)).size)
+        val inner = Building(box(5.0, 5.0, 4.0, 4.0))
+        assertEquals("one inside another", 2, Building.near(listOf(hall, inner), at(7.0, 7.0)).size)
+        assertEquals("beside the inner one", listOf(hall), Building.near(listOf(hall, inner), at(15.0, 25.0)))
+    }
+
+    /** An open yard is not the building: near its walls the building is at the cross, in the middle of a wide one it is not. */
+    @Test
+    fun f24AnOpenYard() {
+        val court = Building(box(0.0, 0.0, 100.0, 100.0), listOf(box(20.0, 20.0, 60.0, 60.0)))
+        assertEquals(listOf(court), Building.near(listOf(court), at(10.0, 50.0)))
+        assertEquals("5 m from the inner wall", listOf(court), Building.near(listOf(court), at(25.0, 50.0)))
+        assertEquals("30 m from it", emptyList<Building>(), Building.near(listOf(court), at(50.0, 50.0)))
+        val shed = Building(box(45.0, 45.0, 12.0, 12.0))
+        assertEquals("a building in the yard", listOf(shed), Building.near(listOf(court, shed), at(50.0, 50.0)))
+        assertEquals("the outer edge alone", 4, court.corners.size)
+        assertEquals(10_000.0, FenceShape.areaM2(court.corners), 5.0)
+    }
+
+    @Test
+    fun f25NoneSeveralOrTheSameAlready() {
+        assertEquals(DrawnFence.USE_NONE, DrawnFence.noUse(emptyList(), Drawing(), limits))
+        assertEquals(DrawnFence.USE_SEVERAL, DrawnFence.noUse(listOf(hall, hall), Drawing(), limits))
+        assertNull(DrawnFence.noUse(listOf(hall), Drawing(), limits))
+        val used = Drawing().follow(hall)
+        assertEquals(DrawnFence.USE_ALREADY, DrawnFence.noUse(listOf(hall), used, limits))
+        assertNull("changed since", DrawnFence.noUse(listOf(hall), used.remove(0), limits))
+        assertEquals("the change undone", DrawnFence.USE_ALREADY, DrawnFence.noUse(listOf(hall), used.remove(0).undo(), limits))
+    }
+
+    @Test
+    fun f25SizesAndCornersOutsideTheLimits() {
+        val drawn = limits.copy(maxAreaM2 = 200_000.0)
+        fun of(wide: Double, high: Double) = DrawnFence.noUse(listOf(Building(box(0.0, 0.0, wide, high))), Drawing(), drawn)
+        assertEquals("99 m2", DrawnFence.USE_SMALL, of(9.0, 11.0))
+        assertNull("101 m2", of(10.0, 10.1))
+        assertNull("19.99 hectares", of(400.0, 499.75))
+        assertEquals("20.01 hectares", "This building is larger than 20 hectares, the most that may be drawn on the map. Nothing was changed.", of(400.0, 500.25))
+        fun round(n: Int) = Building(FenceShape.circle(at(0.0, 0.0), 100.0, n).let { it + it.first() })
+        assertEquals(500, round(500).corners.size)
+        assertNull("the closing corner is not one more", DrawnFence.noUse(listOf(round(500)), Drawing(), drawn))
+        assertEquals("This building has more than 500 corners, so it cannot be used. Nothing was changed. Tap the corners yourself.", DrawnFence.noUse(listOf(round(501)), Drawing(), drawn))
+    }
+
+    @Test
+    fun f25ACrossingOrDamagedOutline() {
+        val bowtie = Building(listOf(at(0.0, 0.0), at(50.0, 50.0), at(50.0, 0.0), at(0.0, 50.0), at(0.0, 0.0)))
+        val point = Building(List(5) { at(0.0, 0.0) })
+        val line = Building(listOf(at(0.0, 0.0), at(50.0, 0.0), at(0.0, 0.0), at(50.0, 0.0)))
+        for ((what, one) in listOf("crossing" to bowtie, "one point" to point, "there and back" to line, "empty" to Building(emptyList()))) {
+            assertEquals(what, DrawnFence.USE_DAMAGED, DrawnFence.noUse(listOf(one), Drawing(), limits))
+            Building.near(listOf(one), at(0.0, 0.0))
+        }
+        assertEquals("nothing to be near to", emptyList<Building>(), Building.near(listOf(Building(emptyList())), at(0.0, 0.0)))
+        assertNull("not closed on its first corner", DrawnFence.noUse(listOf(Building(hall.outline.dropLast(1))), Drawing(), limits))
+    }
+
+    @Test
+    fun f26InsteadOfTheCornersAndBackInOneStep() {
+        val before = square()
+        val used = before.follow(hall)
+        assertEquals(hall.corners, used.corners)
+        assertFalse(used.closed)
+        assertSame(before, used.undo())
+        val closed = used.close(limits).first
+        assertSame("nothing once closed", closed, closed.follow(hall))
+        var byHand = Drawing()
+        for (c in hall.outline.dropLast(1)) byHand = byHand.add(c.latitude, c.longitude, limits)
+        fun signed(d: Drawing) = DrawnFence.signed("user", "SITE-A", "id", "Hall", d.close(limits).first.corners, "2026-12-28 10:00:00")
+        assertEquals("signed as one tapped by hand", signed(byHand), signed(used))
     }
 }

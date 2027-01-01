@@ -1,5 +1,6 @@
 package com.example.erp.app
 
+import com.example.erp.core.FenceShape
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -73,6 +74,21 @@ class SiteShapesTest {
         )
         assertEquals(1, blocks(file(details(*odd.toTypedArray(), outline(SQUARE)))).size)
         assertNull(SiteShapes.read(file(details(*odd.toTypedArray()))))
+    }
+
+    /** P379: the same buildings as numbers: the outer edge and the open yards; what is not drawn cannot be used either. */
+    @Test
+    fun theOutlinesAreGivenAsNumbersToo() {
+        val yard = "[[10.0014,20.0014],[10.0016,20.0014],[10.0016,20.0016],[10.0014,20.0014]]"
+        val odd = arrayOf(outline("[]"), outline("null"), outline("[[[10.0,20.0],[10.1,20.0]]]"), outline("[[[10,95],[11,95],[11,96],[10,95]]]"), outline("${SQUARE.dropLast(1)},[[1,2]]]"), "7")
+        val got = SiteShapes.read(file(details(*odd, outline(SQUARE), outline("${SQUARE.dropLast(1)},$yard]"))))!!
+        assertEquals(blocks(file(details(*odd, outline(SQUARE), outline("${SQUARE.dropLast(1)},$yard]")))).size, got.outlines.size)
+        assertEquals(listOf(0, 1), got.outlines.map { it.yards.size })
+        assertEquals(listOf(FenceShape.Corner(20.001, 10.001), FenceShape.Corner(20.001, 10.002), FenceShape.Corner(20.002, 10.002), FenceShape.Corner(20.001, 10.001)), got.outlines[0].outline)
+        // Named twice: only the last ones are drawn, so only they can be used.
+        val twice = SiteShapes.read(file("""{"buildings":{"features":[${outline(SQUARE)},${outline(SQUARE)}]},"buildings":{"features":[${outline(SQUARE)}]}}"""))!!
+        assertEquals(1, twice.outlines.size)
+        assertEquals("no buildings", 0, SiteShapes.read(file("""{"water":{"features":[${outline(SQUARE)}]}}"""))!!.outlines.size)
     }
 
     @Test
