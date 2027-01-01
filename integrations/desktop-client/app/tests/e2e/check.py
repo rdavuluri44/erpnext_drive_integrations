@@ -2901,6 +2901,166 @@ def keys_after_crash(wc):
     desk("desktopClient.web.hide(); 0")
 
 
+ANSWERS = """desktopClient.on('key', (k) => { if (k && k.id && !window.silent) postMessage({source: 'desk', type: 'key-taken', id: k.id}, location.origin); });
+postMessage({source: 'desk', type: 'hello', can: ['key-taken']}, location.origin); 0"""
+
+
+def silent_desk(wc):
+    """Ctrl + the key above Tab while the Desk's page hangs: after 6 seconds our box asks whether to wait or to load the Desk again (CONTRACT.md, section 9)."""
+    top, others = strip(wc), set(win.windows())
+    box = lambda: [h for h in win.windows() if h not in others and win.class_of(h) == "#32770"]
+    front = lambda: win.user32.GetForegroundWindow()
+    seen = lambda: ([(win.class_of(h), win.text_of(h)) for h in box()], win.class_of(front()), log()[-300:])
+    crashes = lambda: main.run("JSON.parse(require('node:fs').readFileSync(it.faults.file, 'utf8')).queue.filter(r => r.kind === 'page_crashed' && r.part === 'desk').length") or 0
+
+    def fresh(knows=True):
+        desk_again()
+        if knows:
+            desk(ANSWERS)
+            check("the client knows that this Desk answers", until(lambda: main.run("it.state.takesKeys") is True, 5))
+        win.click(700, top + 500)
+        time.sleep(0.5)
+
+    def hang(seconds):
+        desk(f"setTimeout(() => {{ const end = Date.now() + {seconds * 1000}; while (Date.now() < end); }}, 100); 0")
+        time.sleep(0.5)
+
+    def asked(name):
+        """One press, and the seconds until the box."""
+        at = time.monotonic()
+        win.press("ctrl+grave")
+        came = until(box, 12)
+        took = time.monotonic() - at
+        print(f"measured: {name}: the box after {took:.1f} seconds", flush=True)
+        check(f"{name}: one press, and the box comes after 6 seconds", came and 5.5 < took < 9, (took, seen()))
+        check(f"{name}: it is in front", until(lambda: box() and front() == box()[0], 5), seen())
+        return bool(came)
+
+    pid, kept = wc.process.pid, crashes()
+    fresh()
+    win.press("ctrl+grave")
+    got = until(lambda: [k["key"] if isinstance(k, dict) else k for k in words()] == ["app-next", "ctrl-up"], 5)
+    check("a Desk that runs gets the key once, with an id, then the release", got, words())
+    check("and has answered: nothing waits", until(lambda: main.run("it.silent.waits") is False, 3))
+    desk("got.length = 0; 0")
+    hang(3)
+    win.press("ctrl+grave")
+    win.press("ctrl+shift+grave")
+    time.sleep(9)
+    check("busy for 3 seconds: no box, and the Desk has all keys in their order", not box() and [k["key"] if isinstance(k, dict) else k for k in words()] == ["app-next", "ctrl-up", "app-previous", "ctrl-up"], (words(), seen()))
+
+    fresh()
+    load = sites.loads.get("desk")
+    hang(25)
+    if asked("busy for 25 seconds"):
+        picture("25-the-desk-is-not-answering")
+        names = win.names(box()[0])
+        check("the agreed words", all(t in str(names) for t in ("The Desk isn't answering.", "What isn't saved will be lost.", "Wait", "Load again")), names)
+        check("one box", len(box()) == 1, seen())
+        check("it goes by itself when the Desk answers", until(lambda: not box(), 25), seen())
+        check("nothing was loaded again", sites.loads.get("desk") == load and desk("1 + 1") == 2)
+        check("our window has the front", until(lambda: front() == wc.window, 5), seen())
+
+    fresh()
+    hang(600)
+    if asked("hangs for good"):
+        time.sleep(1)
+        win.press("enter")
+        check("Wait has the keyboard, and closes it", until(lambda: not box(), 5), seen())
+        time.sleep(8)
+        check("it does not come by itself", not box(), seen())
+        asked("after Wait")
+        win.press("escape")
+        check("Esc is the same as Wait", until(lambda: not box(), 5) and "loads the Desk again" not in log(), seen())
+
+    def loads_again(name):
+        """From the box; the client, and what else is open in it, goes on."""
+        load, at = sites.loads.get("desk"), len(log())
+        button = until(lambda: [f for f in win.named(box()[0], "Load again") if f[0] == "Button"], 10) if box() else None
+        if not check(f"{name}: the button is there", button, seen()):
+            return
+        begins = time.monotonic()
+        win.click(*button[-1][1:])
+        back_ = until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 40)
+        print(f"measured: {name}: the Desk is there again after {time.monotonic() - begins:.1f} seconds", flush=True)
+        check(f"{name}: the Desk is there again", back_, seen())
+        first = sites.loads.get("desk")
+        time.sleep(4)
+        check(f"{name}: loaded once, no box and no question is left", sites.loads.get("desk") == first and not box() and main.run("[it.window.isEnabled(), it.state.asking, it.again]") == [True, False, False], seen())
+        check(f"{name}: the same program, and no crash is told", wc.process.poll() is None and wc.process.pid == pid and crashes() == kept and "ended by itself" not in log()[at:], (crashes(), log()[at:]))
+        win.click(700, top + 500)
+        desk("got.length = 0; 0")
+        win.press("ctrl+grave")
+        check(f"{name}: the keys work", until(lambda: words() == ["app-next", "ctrl-up"], 4), words())
+
+    # What would hold a page up that leaves by itself: unsaved work, a question of the page's own, a request and a file on their way.
+    desk_again()
+    desk(ANSWERS)
+    win.click(300, top + 40)
+    desk("desktopClient.unsaved(['Drive']); addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'x'; }); fetch('/next?who=nobody&load=1'); const up = new FormData(); up.append('f', new Blob([new Uint8Array(3e7)])); fetch('/said', {method: 'POST', body: up}); 0")
+    hang(600)
+    if asked("unsaved work, a request and a file on their way"):
+        loads_again("unsaved work, a request and a file on their way")
+
+    # The keyboard in an application that has a process of its own.
+    fresh()
+    editor = "web-apps/apps/doc"
+    sites.jobs.pop(editor, None)
+    desk(f"const f = document.createElement('iframe'); f.src = 'https://chat.example.com/{editor}'; f.style = 'position:fixed;left:450px;top:200px;width:300px;height:200px'; document.body.append(f); 0")
+    check("an application in a process of its own", until(lambda: editor in sites.jobs and sites.run(editor, "1 + 1", 5) == 2, 30))
+    win.click(550, top + 300)
+    time.sleep(0.5)
+    hang(600)
+    check("that application still runs", sites.run(editor, "document.hasFocus()", 5) is True)
+    if asked("the keyboard in an application"):
+        loads_again("the keyboard in an application")
+
+    # A website in front of the Desk that hangs.
+    fresh()
+    sites.jobs.pop("bank", None)
+    desk(f"desktopClient.web.sites({json.dumps([BANK])}); desktopClient.web.mark(null); desktopClient.web.open('bank'); 0")
+    check("a website is in front", until(lambda: "bank" in sites.jobs and main.run("[it.outside.shown, it.webCovered]") == [True, False], 20))
+    win.click(700, top + 400)
+    hang(600)
+    if asked("a website in front"):
+        loads_again("a website in front")
+        check("the website is still open", main.run("it.outside.state.tabs.length") == 1 and sites.run("bank", "1 + 1", 5) == 2, main.run("it.outside.state"))
+
+    # A page that crashes under the box: as always, after 2 seconds, and the box goes.
+    fresh()
+    load = sites.loads.get("desk")
+    hang(600)
+    if asked("it crashes under the box"):
+        main.run("(() => { it.desk.webContents.forcefullyCrashRenderer() })()")
+        check("the box goes with the page", until(lambda: not box(), 5), seen())
+        check("and the Desk comes back by itself", until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 40), seen())
+
+    # Another box over the Desk: ours waits for it, and begins anew.
+    fresh()
+    desk("window.silent = true; 0")
+    win.press("ctrl+grave")
+    time.sleep(2)
+    desk("setTimeout(() => { window.said = confirm('Really?') }, 100); 0")
+    check("a question of the page is open", until(box, 5), seen())
+    time.sleep(6)
+    check("no second box over it", len(box()) == 1, seen())
+    win.press("enter")
+    time.sleep(3)
+    check("and none at once after it", not box(), seen())
+    check("but 6 seconds after it", until(box, 6), seen())
+    win.press("escape")
+    until(lambda: not box(), 5)
+
+    # An older Desk, which knows nothing of this.
+    fresh(knows=False)
+    hang(12)
+    win.press("ctrl+grave")
+    time.sleep(9)
+    check("an older Desk: never the box", not box(), seen())
+    check("and it gets the word alone", until(lambda: words() == ["app-next", "ctrl-up"], 10), words())
+    desk_again()
+
+
 def no_connection(wc):
     """The page of the last copy goes when the connection is back, whatever happened to it; and a sign-out without a connection reaches the server later."""
     desk_again()
@@ -4203,7 +4363,7 @@ def sign_in_again(wc):
 
 
 PARTS = {"window": (bridge, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
-         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "restart": (), "wait": (), "node": ()}
+         "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, silent_desk, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "restart": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)
 watch = threading.Timer(1500 * len(parts) if len(parts) < 3 else 2400, too_long)

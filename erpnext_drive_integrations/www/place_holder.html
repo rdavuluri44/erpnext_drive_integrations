@@ -1157,14 +1157,19 @@ deskKeys.up=()=>{upAt=Date.now();if(kind)finishSwitch();else if(holdTold)endHold
    The last six only while a popup is open; "cancel" closes it without switching. */
 const IN_POPUP={left:'ArrowLeft',right:'ArrowRight',up:'ArrowUp',down:'ArrowDown',enter:'Enter',cancel:'Escape'};
 deskKeys.host=k=>{const name=typeof k==='string'?k:k&&k.key;if(name==='ctrl-up'){told=true;deskKeys.up();}else if(['app-next','app-previous','tab-next','tab-previous','commands','home'].includes(name))return deskKeys.press(name,'app');else if(typeof name==='string'&&Object.hasOwn(IN_POPUP,name)&&kind){inPopup(IN_POPUP[name],true);if(kind)idle=setTimeout(finishSwitch,5000);}};
-wcCall('on','key',k=>deskKeys.host(k));
+/* A key with an id gets one answer, when it is done or did nothing or failed: without it for 6 seconds the client asks the person
+   whether to load the Desk again (CONTRACT.md, section 9; owner, 1 January 2027). One form for both clients. */
+deskKeys.answer=(id,go)=>{try{go();}finally{if(typeof id==='string'&&/^[A-Za-z0-9-]{1,64}$/.test(id))window.postMessage({source:'desk',type:'key-taken',id},location.origin);}};
+wcCall('on','key',k=>deskKeys.answer(k?.id,()=>deskKeys.host(k)));
+if(window.desktopClient)window.postMessage({source:'desk',type:'hello',can:['key-taken']},location.origin);
 /* The thin client's words ("keys-1228" in its list and in our hello): the same as the Windows client's. "app-next", "commands" and
    "home" were pressed in its Browser. At the first it has hidden the Browser already and has counted the press in /web/status ("switched"), read here
    before or after the word: each "app-next" taken here stands for one count, which then opens nothing. A word whose count has not
    come by a look three seconds later stands for none. */
 let fromBrowser=false,cameAt=0,early=0,waits=[];
 webForSwitch.count=(rose,asked)=>{const n=Math.min(rose,waits.length);waits=waits.slice(n).filter(t=>asked-t<3000);return rose-n;};
-deskKeys.thin=name=>{let counts=name==='app-next'&&!hostCan('over-1228');
+/* front "desk": pressed in the Desk's own window, so its Browser is not in front. */
+deskKeys.thin=(name,front)=>{if(front==='desk'){const took=deskKeys.host(name);if(took&&name==='commands')deskKeys.typedDue?.();return;}let counts=name==='app-next'&&!hostCan('over-1228');
  /* "over-1228": it hides nothing and counts nothing at "app-next", the Browser is still in front */
  if(name==='app-next'&&!counts){if(!webFront())webForSwitch.seen?.();}
  else if(name==='app-next'){if(early&&Date.now()-cameAt<1000){const opened=early<0;early=Math.abs(early)-1;counts=false;if(opened&&kind)return;}fromBrowser=!kind;}
@@ -1300,9 +1305,9 @@ box.addEventListener('pointerdown',e=>{if(e.target===box){const r=box.getBoundin
 wcCall('on','open-link',d=>{if(!openLink(d))sayIt(NO_APP);});
 /* The thin client closed a window whose page is not allowed (its message "blocked", without an address);
    the Desk says so (text agreed 25 December 2026). */
-if(thinClient&&!ownWindow){const hello=()=>window.postMessage({source:'desk',type:'hello',can:['open-link','blocked','upload-off','download-off','uploaded','download','keys-1228','over-1228','tab-keys-1228']},location.origin);
+if(thinClient&&!ownWindow){const hello=()=>window.postMessage({source:'desk',type:'hello',can:['open-link','blocked','upload-off','download-off','uploaded','download','keys-1228','over-1228','tab-keys-1228','key-taken']},location.origin);
  signoutEnds.push(()=>document.dispatchEvent(new CustomEvent('ph:signs-out')));  /* team_tasks/inbox.js clears the last copy */
- addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='hello')hello();else if(d.type==='key'){if(hostCan('keys-1228'))deskKeys.thin?.(d.key);}else if(d.type==='typed'){if(hostCan('keys-1228'))deskKeys.typed?.(d.text);}else if(['blocked','upload-off','download-off','download','uploaded'].includes(d.type)){if(webForSwitch.event)webForSwitch.event(d);else if(d.type==='blocked')sayIt('That page is not allowed on this thin client.');}else if(d.type==='open-link'){
+ addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='hello')hello();else if(d.type==='key'){if(hostCan('keys-1228'))deskKeys.answer?.(d.id,()=>deskKeys.thin(d.key,d.front));}else if(d.type==='typed'){if(hostCan('keys-1228'))deskKeys.typed?.(d.text);}else if(['blocked','upload-off','download-off','download','uploaded'].includes(d.type)){if(webForSwitch.event)webForSwitch.event(d);else if(d.type==='blocked')sayIt('That page is not allowed on this thin client.');}else if(d.type==='open-link'){
   /* answered at once, before anything is opened or waits: without an answer in 2 seconds the thin client loads the Desk again */
   const ok=!!deskLink(d,apps,location.origin)||deskOwn(d,location.origin);window.postMessage({source:'desk',type:'open-link',ok},location.origin);if(ok)openLink(d);else sayIt(NO_APP);}});hello();}
 /* P236 (owner, 13 December 2026): Work and Personal on a thin client, and the session log. The thin client's start

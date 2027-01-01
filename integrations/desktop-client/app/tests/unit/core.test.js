@@ -78,6 +78,9 @@ test('what is typed after Alt+Space', () => {
   for (const k of ['Shift', 'Control', 'Alt', 'CapsLock', 'Meta']) yes(c.KeyHold.passes(k));
   for (const k of ['Enter', 'Tab', 'Escape', ' ', 'a', 'Delete', 'F5']) not(c.KeyHold.passes(k));
   same(c.parseDeskCall('held', ['12', 'box']), { what: 'held', id: '12', state: 'box' });
+  same(c.parseDeskCall('keyTaken', ['k-12']), { what: 'keyTaken', id: 'k-12' });
+  same(c.parseDeskCall('takesKeys', []), { what: 'takesKeys' });
+  for (const a of [[], [''], [1], ['a b'], ['a'.repeat(65)], ['k1', 1]]) assert.equal(c.parseDeskCall('keyTaken', a), null);
   for (const a of [[12, 'box'], ['', 'box'], ['1', 'x'], ['1a', 'box'], ['12345678901', 'box'], ['1']]) assert.equal(c.parseDeskCall('held', a), null);
 });
 

@@ -240,6 +240,28 @@ class InABrowser(shared.Browser):
         self.run_on(page, 5000)
         self.assertEqual(self.at(page), '#drive', 'the release was never seen')
 
+    def test_a_key_with_an_id_is_answered_once_and_does_what_it_does_without(self):
+        page = self.desk(first="if(window.top===window){window.TOLD=[];addEventListener('message',e=>{if(e.source===window&&e.data?.source==='desk')TOLD.push(e.data);});}")
+        self.assertEqual(page.evaluate('TOLD.splice(0)'), [{'source': 'desk', 'type': 'hello', 'can': ['key-taken']}])
+        told = lambda: (page.wait_for_timeout(40), [m['id'] for m in page.evaluate('TOLD.splice(0)') if m['type'] == 'key-taken'])[1]
+        page.evaluate("document.querySelector('[data-status=mail]').click();document.querySelector('[data-app-id=drive]').click()")
+        page.evaluate("ON.key({key:'app-next',id:'k1'});ON.key('ctrl-up')")
+        self.assertEqual((self.at(page), told()), ('#mail', ['k1']))
+        page.evaluate("ON.key({key:'app-next',id:'k2'});ON.key('ctrl-up');ON.key({key:'app-next',id:'k3'});ON.key('ctrl-up')")
+        self.assertEqual((self.at(page), told()), ('#mail', ['k2', 'k3']), 'two quick ones: there and back')
+        page.evaluate("ON.key({key:'app-next',id:'k4'});ON.key({key:'app-next',id:'k5'});ON.key({key:'app-previous',id:'k6'})")
+        self.run_on(page, 300)
+        self.assertEqual(page.locator('#ph-switcher [aria-selected=true]').inner_text(), 'Drive', 'two on, and one back with Shift')
+        self.assertEqual(told(), ['k4', 'k5', 'k6'])
+        page.evaluate("ON.key('ctrl-up')")
+        self.assertEqual(self.at(page), '#drive')
+        page.evaluate("document.body.insertAdjacentHTML('beforeend','<dialog id=asks>x</dialog>');document.getElementById('asks').showModal();ON.key({key:'app-next',id:'k7'});ON.key('ctrl-up');document.getElementById('asks').remove()")
+        self.assertEqual((self.at(page), told()), ('#drive', ['k7']), 'a question is open: nothing happens, and it is answered')
+        page.evaluate("for(const k of['app-next','ctrl-up',{key:'app-next'},'ctrl-up',{key:'app-next',id:7},'ctrl-up',{key:'app-next',id:'a b'},'ctrl-up',{key:'app-next',id:'x'.repeat(65)},'ctrl-up',null])ON.key(k)")
+        self.assertEqual(told(), [], 'without an id there is nothing to answer')
+        page.evaluate("(()=>{deskKeys.host=()=>{throw new Error('x')};try{ON.key({key:'app-next',id:'k8'})}catch(_){}})()")
+        self.assertEqual(told(), ['k8'], 'it failed, and the page does not hang')
+
     def test_a_plain_browser_keeps_its_own_keys(self):
         page = self.desk(client=False)
         got = page.evaluate("""['F5','Tab','Home'].map(key=>{const e=new KeyboardEvent('keydown',{key,ctrlKey:key==='Tab',altKey:key==='Home',bubbles:true,cancelable:true});

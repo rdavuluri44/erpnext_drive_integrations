@@ -520,7 +520,8 @@ const isCount = n => Number.isSafeInteger(n) && n > 0, isCase = s => typeof s ==
 function parseDeskCall(name, args) {
   if (!Array.isArray(args) || sizeOf(args) > CALL_MOST) return null;
   const [a, b] = args, n = args.length;
-  if (n === 0 && ['hello', 'signedOut', 'lock', 'restartForUpdate', 'putAway', 'web.show', 'web.hide', 'support.close', 'rights.show', 'rights.hide'].includes(name)) return { what: name };
+  if (name === 'keyTaken' && n === 1 && typeof a === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(a)) return { what: name, id: a };
+  if (n === 0 && ['hello', 'takesKeys', 'signedOut', 'lock', 'restartForUpdate', 'putAway', 'web.show', 'web.hide', 'support.close', 'rights.show', 'rights.hide'].includes(name)) return { what: name };
   if (name === 'held' && n === 2 && typeof a === 'string' && /^[0-9]{1,10}$/.test(a) && ['box', 'desk', 'page', 'free'].includes(b)) return { what: name, id: a, state: b };
   if (name === 'notify' && n === 2 && noticeText(a) && Number.isInteger(b) && b >= 0 && b <= 1000000) return { what: name, kind: a, count: b };
   if (name === 'call' && n === 1) { const call = a === null ? null : callOf(a); return a === null || call ? { what: name, call } : null; }
