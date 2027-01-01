@@ -381,6 +381,39 @@ window.open=function(url){try{const u=new URL(String(url),location.href),p=u.pat
 const toldFrames=new WeakSet();const tellEditors=()=>{if(!keysOn)return;for(const f of document.querySelectorAll('iframe')){const tell=()=>{try{f.contentWindow?.postMessage({source:'cloud-desk-tabs',keys:true},OFFICE);if(linksOn)f.contentWindow?.postMessage({source:'cloud-desk-tabs',links:true},OFFICE);}catch(_){}};if(!toldFrames.has(f)){toldFrames.add(f);f.addEventListener?.('load',tell);}tell();}};
 let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;report();tellEditors();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','class']});addEventListener('popstate',()=>report());report();
 })();
+/* Sharing waits (owner, 31 December 2026): Drive's page sends a sharing when the file is ready. Until then it says
+   "Checking the file… Keep this page open."; after 30 seconds it stops and says so. A file is ready when HEAD no longer answers 425. Register DRIVE-12. */
+(()=>{'use strict';if(window.__ufShareWait)return;window.__ufShareWait=true;
+const LIMIT=30000,EVERY=1000,ANSWER=10000,SLOW=1000,AGAIN=5000,CHECKING='Checking the file… Keep this page open.',LATER='Not shared yet. Try again in a minute.',THEIRS='Failed to add share',MESSAGE='.oc-notification-message-danger',TITLE='.oc-notification-message-title';
+const send=window.fetch.bind(window),pause=ms=>new Promise(r=>setTimeout(r,ms)),waiting=new Map(),stopped=new Map();let shown=0,note=null,refused=0,watch=null,timer=0;
+/* The file a call shares, or null: POST …/drives/<space>/items/<file>/invite on this address. */
+function shares(input,init){if(String(init?.method||'GET').toUpperCase()!=='POST'||input instanceof Request)return null;
+ try{const url=new URL(String(input),location.href),m=url.origin===location.origin&&/^\/graph\/v1beta1\/drives\/[^/]+\/items\/([^/]+)\/invite$/.exec(url.pathname);
+  return m?'/dav/spaces/'+encodeURIComponent(decodeURIComponent(m[1])):null;}catch(_){return null;}}
+function say(on){shown+=on?1:-1;if(shown>0&&!note){note=document.createElement('div');note.id='uf-share-wait';note.setAttribute('role','status');note.textContent=CHECKING;
+  note.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:10000;padding:10px 16px;border-radius:6px;background:var(--oc-color-background-default,#fff);color:var(--oc-color-text-default,#222);box-shadow:0 2px 10px rgba(0,0,0,.3)';document.body.append(note);}
+ else if(shown<=0&&note){note.remove();note=null;}}
+/* True once the file is ready, false after 30 seconds. Any other answer, or none within 10 seconds, lets the call go on; but once Drive has said
+   that it checks the file, only an answer ends the wait. Our words stand from then on, or when the first answer takes longer than a second. */
+async function free(file,headers){const until=Date.now()+LIMIT;let told=false,on=false;const show=()=>{if(!on){on=true;say(true);}},slow=setTimeout(show,SLOW);try{for(;;){let st=0;try{st=(await send(file,{method:'HEAD',headers,cache:'no-store',signal:AbortSignal.timeout(ANSWER)})).status;}catch(_){}
+  if(st!==425&&(st||!told))return true;if(Date.now()>=until)return false;told=true;show();await pause(EVERY);}}finally{clearTimeout(slow);if(on)say(false);}}
+/* Several people at once: one question for the file, one end for all. The page sends a few at a time; those that follow within 5 seconds of
+   the end have the same end, without another 30 seconds. */
+function ready(file,headers){if(Date.now()<(stopped.get(file)??-1))return Promise.resolve(false);
+ let job=waiting.get(file);if(!job){job=free(file,headers).then(ok=>{if(ok)stopped.delete(file);else stopped.set(file,Date.now()+AGAIN);return ok;}).finally(()=>waiting.delete(file));waiting.set(file,job);}return job;}
+/* Drive's page shows its own message for each sharing that was not sent; it gets our words. Only as many as were held back here, only that
+   message, and none is hidden: whatever else the page has to say stays as it is. */
+function reword(){refused++;clearTimeout(timer);timer=setTimeout(end,60000);if(watch)return;const seen=new Set(document.querySelectorAll(MESSAGE));
+ watch=new MutationObserver(()=>{for(const box of document.querySelectorAll(MESSAGE)){if(seen.has(box))continue;seen.add(box);const title=box.querySelector(TITLE);
+  if(refused>0&&title&&title.textContent.trim().startsWith(THEIRS)){title.textContent=LATER;refused--;}}if(refused<1)end();});
+ watch.observe(document.documentElement,{childList:true,subtree:true});}
+function end(){watch?.disconnect();watch=null;refused=0;clearTimeout(timer);}
+window.fetch=async function(input,init){const file=shares(input,init);if(!file)return send(input,init);
+ const sign=new Headers(init.headers||{}).get('Authorization'),headers={'X-Requested-With':'XMLHttpRequest',...(sign?{Authorization:sign}:{})};
+ if(await ready(file,headers))return send(input,init);
+ reword();
+ return new Response(JSON.stringify({error:{code:'tooEarly',message:LATER}}),{status:425,headers:{'Content-Type':'application/json'}});};
+})();
 /* P61 (owner, 31 December 2026): "Version history" in the editor shows the file's versions in Drive, never in a new window
    (a browser blocked it). The editor has saved by then and says only "versions"; which file it is comes from this page's
    own address. Inside the Desk the Desk shows Drive's link to it in Drive's tab and the file stays open; without the
@@ -570,4 +603,139 @@ const clean=(a,n,len)=>(Array.isArray(a)?a:[]).filter(x=>typeof x==='string'&&x.
 addEventListener('message',e=>{if(e.origin!==DESK||e.source!==window.parent||e.data?.source!=='cloud-desk')return;const d=e.data;
  if(d.type==='localsend'){on=d.on===true;types=clean(d.types,100,100);known.clear();}
  else if(d.type==='ls-file'&&on)void bytes(d);});
+})();
+/* P17 (owner, 1 January 2027): Drive's page looks at the files a person picks or drops before the upload starts, here in the browser.
+   A refused one is not sent, with the sentence for the person; the rest goes on. The table is the ERP's page File Rule, asked
+   through the Desk with the person's own sign-in; without an answer it is the table as it ships. The same rule as
+   file_links/file_rule.py and programs.py: tests/test_drive_file_rule.py puts the same files before both. */
+(()=>{'use strict';if(window.__cloudFileRule)return;
+const PROGRAM='program',MACRO='macro',ARCHIVE='locked_archive',OFFICE='locked_office',OTHER='locked_other',PDF='locked_pdf',SHIPPED=[PROGRAM,ARCHIVE,OFFICE,OTHER];
+const TEXTS={[PROGRAM]:'Programs are not allowed.',[MACRO]:'Files with macros are not allowed.'},LOCKED='Locked files are not allowed. Unlock it and attach it again.',text=kind=>kind?TEXTS[kind]||LOCKED:'';
+const KINDS=new Set('aab apk apks app appimage appinstaller application appref-ms appx appxbundle bash bat chm cmd com command cpl csh deb desktop diagcab dll drv elf exe flatpak flatpakref gadget hlp hta inf ipa jar jnlp js jse ksh lnk mjs msc msi msix msixbundle msp mst ocx php pif pkg pl ps1 ps1xml psd1 psm1 py pyc pyw pyz rb reg rpm run scf scpt scr sct settingcontent-ms sh snap so sys vbe vbs wll workflow ws wsc wsf wsh xapk xll zsh'.split(' '));
+const MACROS='docm dotm xlsm xltm xlam xlsb pptm potm ppsm ppam sldm xla'.split(' ');
+const WORDS=['com','pl','run'],HEAD=4096,ONE=16<<20,ALL=64<<20,OLD=200<<20,LIST=16<<20,DEPTH=3,MOST=20000;
+const latin=b=>{let s='';for(let i=0;i<b.length;i+=8192)s+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return s;};
+const utf8=b=>new TextDecoder().decode(b),utf16=b=>new TextDecoder('utf-16le').decode(b);
+const view=b=>new DataView(b.buffer,b.byteOffset,b.byteLength),u16=(b,i)=>view(b).getUint16(i,true),u32=(b,i)=>view(b).getUint32(i,true),u64=(b,i)=>Number(view(b).getBigUint64(i,true));
+const part=async(f,from,size)=>new Uint8Array(await f.slice(from,from+size).arrayBuffer());
+const has=(b,...starts)=>{const s=latin(b.subarray(0,20));return starts.some(x=>s.startsWith(x));};
+/* [the ending, the letters before it], without the folder and what nobody sees and Windows leaves out */
+function endOf(name){const s=name.slice(-300).split(/[\\/]/).pop().replace(/\s/g,' ').replace(/\p{C}/gu,'').replace(/^[ .<>:"|?*]+|[ .<>:"|?*]+$/g,''),at=s.lastIndexOf('.');
+ return at<0?['',s]:[s.slice(at+1).trim().toLowerCase(),s.slice(0,at).trim()];}
+const plain=n=>{try{return decodeURIComponent(n);}catch(_){return n;}};
+const byName=name=>[name.slice(-300),plain(name.slice(-300))].map(n=>endOf(n)[0]).find(e=>KINDS.has(e))||'';
+const byBytes=h=>has(h,'\x7fELF','\xca\xfe\xba\xbe','\xfe\xed\xfa\xce','\xfe\xed\xfa\xcf','\xce\xfa\xed\xfe','\xcf\xfa\xed\xfe','L\0\0\0\x01\x14\x02\0','dex\n','!<arch>\ndebian','\xed\xab\xee\xdb','xar!')||(has(h,'MZ')&&h.subarray(0,64).includes(0));
+/* "order-firm.com" is no program when it is a PDF or a picture, or is written like an address and does not begin like something that runs */
+function address(name,end,h){if(!WORDS.includes(end)||byBytes(h)||has(h,'#!'))return false;if(has(h,'\0\x05\x16\x07')&&name.split(/[\\/]/).pop().startsWith('._'))return true;
+ const said=endOf(plain(name.slice(-300)))[1].toLowerCase();return has(h,'%PDF-','\x89PNG\r\n','\xff\xd8\xff','GIF8','II*\0','MM\0*')||(has(h,'RIFF')&&latin(h.subarray(8,12))==='WEBP')||[' ','www.','@'].some(x=>said.includes(x));}
+const starter=b=>b.length>=1<<20||[...latin(b).replace(/\0/g,'').replace(/\r/g,'\n').replace(/^[\xef\xbb\xbf\xff\xfe]+/,'').matchAll(/^[ \t]*url[ \t]*=[ \t]*(\S*)/gim)].some(m=>!/^https?:\/\//i.test(m[1]));
+/* An older Office file, the shell around a locked newer one, or a Windows installer */
+function older(d,w){const size=1<<u16(d,30);if(size!==512&&size!==4096)return'';
+ const sector=n=>{const b=d.subarray((n+1)*size,(n+2)*size);if(!b.length)throw 0;return b;},nums=b=>{const o=[];for(let i=0;i+4<=b.length;i+=4)o.push(u32(b,i));return o;};
+ const join=l=>{const o=new Uint8Array(l.reduce((n,b)=>n+b.length,0));let at=0;for(const b of l){o.set(b,at);at+=b.length;}return o;};
+ const fat=nums(d.subarray(76,512));let more=u32(d,68);while(more<0xfffffffa){const b=nums(sector(more));more=b.pop();for(const n of b)fat.push(n);if(fat.length>d.length/size+2*size)throw 0;}
+ const table=new Uint32Array(fat.filter(n=>n<0xfffffffa).length*size/4);let fill=0;for(const n of fat)if(n<0xfffffffa){const b=nums(sector(n));table.set(b,fill);fill+=b.length;}
+ const chain=(n,t)=>{const o=[];while(n<0xfffffffa){if(n>=t.length||o.length>t.length)throw 0;o.push(n);n=t[n];}return o;},whole=(n,t=table)=>join(chain(n,t).map(sector));
+ const list=whole(u32(d,48)),found=new Map();let root=null;
+ if(latin(list.subarray(80,96))==='\x84\x10\x0c\0\0\0\0\0\xc0\0\0\0\0\0\0F'&&w.has(PROGRAM))return PROGRAM;
+ if(!w.has(OFFICE)&&!w.has(MACRO))return'';
+ for(let at=0;at+128<=list.length;at+=128){const kind=list[at+66];if(![1,2,5].includes(kind))continue;const name=utf16(list.subarray(at,at+Math.max(0,Math.min(u16(list,at+64),64)-2))).toLowerCase(),e={kind,start:u32(list,at+116),size:u32(list,at+120)};if(kind===5)root=root||e;else if(!found.has(name)||kind===2)found.set(name,e);}
+ if(w.has(OFFICE)&&found.has('encryptedpackage'))return OFFICE;
+ const stream=name=>{const e=found.get(name);if(!e||e.kind!==2||!e.size)return new Uint8Array();if(e.size>=u32(d,56))return whole(e.start).subarray(0,e.size);
+  const small=whole(root.start),t=nums(whole(u32(d,60)));return join(chain(e.start,t).map(n=>small.subarray(n*64,n*64+64))).subarray(0,e.size);};
+ let macros=['macros','vba','_vba_project','_vba_project_cur'].some(x=>found.has(x));
+ for(const name of['workbook','book']){const s=stream(name);for(let at=0;at+4<=s.length;){const kind=u16(s,at),n=u16(s,at+2);if(kind===0x2f&&w.has(OFFICE))return OFFICE;if(kind===0x85&&[1,6].includes(s[at+9]))macros=true;if(kind===10||!(kind||n))break;at+=4+n;}}
+ if(w.has(OFFICE)){const s=stream('worddocument');if(s.length>=12&&has(s,'\xec\xa5','\xdc\xa5')&&s[11]&1)return OFFICE;if(latin(stream('current user').subarray(12,16))==='\xdf\xc4\xd1\xf3')return OFFICE;}
+ return w.has(MACRO)&&(macros||/\x02\0\0\x04\x0c\0\0\0[^]{4}(?!\0{4})[^]{4}/.test(latin(stream('powerpoint document'))))?MACRO:'';}
+/* LZMA and LZMA2, only for the list of a 7z that is packed itself, as 7-Zip writes it. LZMA2 is LZMA in pieces, some of them not packed. */
+function unpack(src,first,length,pieces){const out=new Uint8Array(length),fresh=n=>new Uint16Array(n).fill(1024),lens=()=>({c:fresh(2),low:fresh(128),mid:fresh(128),high:fresh(256)});
+ let lc,lp,pb,at=0,end=src.length,code,range,n=0,zero=0,state,rep,lit,match,isRep,g0,g1,g2,long,slots,spec,align,L,R;
+ const ways=v=>{if(!(v<225)||v%9+(v/9|0)%5>4)throw 0;lc=v%9;lp=(v/9|0)%5;pb=v/45|0;};
+ const clear=()=>{state=0;rep=[0,0,0,0];lit=fresh(0x300<<(lc+lp));match=fresh(192);isRep=fresh(12);g0=fresh(12);g1=fresh(12);g2=fresh(12);long=fresh(192);slots=fresh(256);spec=fresh(128);align=fresh(16);L=lens();R=lens();};
+ const start=()=>{code=((src[at+1]<<24)|(src[at+2]<<16)|(src[at+3]<<8)|src[at+4])>>>0;range=0xffffffff;at+=5;};
+ const more=()=>{if(range<0x1000000){if(at>=end+4)throw 0;range=(range<<8)>>>0;code=((code<<8)|(at<end?src[at]:0))>>>0;at++;}};
+ const bit=(p,i)=>{const b=(range>>>11)*p[i];let r;if(code<b){range=b;p[i]+=(2048-p[i])>>5;r=0;}else{range-=b;code-=b;p[i]-=p[i]>>5;r=1;}more();return r;};
+ const tree=(p,bits,from=0)=>{let m=1;for(let i=0;i<bits;i++)m=m<<1|bit(p,from+m);return m-(1<<bits);},back=(p,bits,from)=>{let m=1,v=0;for(let i=0;i<bits;i++){const b=bit(p,from+m);m=m<<1|b;v|=b<<i;}return v;};
+ const len=(l,p)=>!bit(l.c,0)?tree(l.low,3,p<<3):!bit(l.c,1)?8+tree(l.mid,3,p<<3):16+tree(l.high,8);
+ const run=stop=>{while(n<stop){const here=n-zero,p=here&((1<<pb)-1);if(!bit(match,state*16+p)){const before=here?out[n-1]:0,base=0x300*(((here&((1<<lp)-1))<<lc)+(before>>(8-lc)));let m=1;
+   if(state>=7){let b=out[n-rep[0]-1];while(m<256){const k=b>>7&1;b<<=1;const r=bit(lit,base+((1+k)<<8)+m);m=m<<1|r;if(k!==r)break;}}while(m<256)m=m<<1|bit(lit,base+m);
+   out[n++]=m;state=state<4?0:state<10?state-3:state-6;continue;}
+  let size;if(bit(isRep,state)){if(!bit(g0,state)){if(!bit(long,state*16+p)){state=state<7?9:11;if(rep[0]>=here)throw 0;out[n]=out[n-rep[0]-1];n++;continue;}}
+   else{let d;if(!bit(g1,state))d=rep[1];else{if(!bit(g2,state))d=rep[2];else{d=rep[3];rep[3]=rep[2];}rep[2]=rep[1];}rep[1]=rep[0];rep[0]=d;}size=len(R,p);state=state<7?8:11;}
+  else{rep=[0,rep[0],rep[1],rep[2]];size=len(L,p);state=state<7?7:10;const slot=tree(slots,6,Math.min(size,3)<<6);let d=slot;
+   if(slot>=4){const bits=(slot>>1)-1;d=(2|slot&1)<<bits;if(slot<14)d+=back(spec,bits,d-slot);else{let v=0;for(let i=0;i<bits-4;i++){range>>>=1;const b=code>=range?1:0;if(b)code-=range;v=v<<1|b;more();}d=(d+v*16+back(align,4,0))>>>0;}}
+   if(d===0xffffffff)return;rep[0]=d;}
+  if(rep[0]>=here)throw 0;for(size+=2;size-->0&&n<stop;n++)out[n]=out[n-rep[0]-1];}};
+ if(!pieces){ways(first);clear();start();run(length);return out.subarray(0,n);}
+ for(let next=0;n<length&&next<src.length&&src[next];){const kind=src[next],low=(src[next+1]<<8|src[next+2])+1;
+  if(kind<128){if(kind>2)throw 0;if(kind===1)zero=n;const b=src.subarray(next+3,next+3+Math.min(low,length-n));out.set(b,n);n+=b.length;next+=3+low;continue;}
+  const how=kind>>5&3,packed=(src[next+3]<<8|src[next+4])+1;at=next+5;if(how===3)zero=n;if(how>1)ways(src[at++]);if(how)clear();else if(!lit)throw 0;end=next=at+packed;start();run(Math.min(length,n+((kind&31)<<16)+low));}
+ return out.subarray(0,n);}
+function reader(b){let at=0;const r={take(n){if(n<0||at+n>b.length)throw 0;at+=n;return b.subarray(at-n,at);},number(){const first=r.take(1)[0];let v=0;for(let i=0;i<8;i++){if(!(first&(0x80>>i)))return v+(first&(0x7f>>i))*2**(8*i);v+=r.take(1)[0]*2**(8*i);}return v;},
+ want(...m){const x=r.take(1)[0];if(!m.includes(x))throw 0;return x;},go(n){at=n;},get at(){return at;}};return r;}
+async function seven(f,w){const h=await part(f,0,32);let size=u64(h,20),list;if(!(size>0&&size<=LIST))return'';list=await part(f,32+u64(h,12),size);
+ for(let i=0;i<3;i++){if(latin(list).includes('\x24\x06\xf1\x07\x01'))return w.has(ARCHIVE)?ARCHIVE:'';if(list[0]!==0x17)break;
+  const r=reader(list);r.want(0x17);r.want(6);const place=r.number(),streams=r.number();r.want(9);size=r.number();if(r.want(0,10)===10){r.want(1);r.take(4);r.want(0);}for(const m of[7,11,1,0,1])r.want(m);
+  const flags=r.take(1)[0],coder=latin(r.take(flags&15)),set=flags&32?r.take(r.number()):[];r.want(12);const length=r.number();if(streams!==1||flags&0xd0||!(length>0&&length<=LIST)||size>LIST)return'';
+  const data=await part(f,32+place,size);if(coder==='\0')list=data;else if(coder==='\x03\x01\x01'&&set.length===5&&set[0]<225)list=unpack(data,set[0],length);else if(coder==='\x21')list=unpack(data,0,length,true);else return'';}
+ if(list[0]!==1||!w.has(PROGRAM))return'';
+ for(let at=list.indexOf(17),seen=0,marks=0;at>=0&&seen<20&&marks++<200000;at=list.indexOf(17,at+1)){try{const r=reader(list);r.go(at+1);const n=r.number(),from=r.at;if(n>=5&&n%2&&list[from]===0&&from+n<=list.length&&!list[from+n-1]&&!list[from+n-2]){seen++;if(named(utf16(list.subarray(from+1,from+n)).split('\0').slice(0,5000)))return PROGRAM;}}catch(_){}}
+ return'';}
+const named=names=>names.some(n=>{const e=byName(n);return e&&!address(n,e,new Uint8Array());});
+async function rar4(f,w){let bad='';for(let at=7,i=0;i<MOST;i++){const h=await part(f,at,7);if(h.length<7)break;const kind=h[2],flags=u16(h,3),size=u16(h,5);if(kind===0x7b||size<7)break;const r=await part(f,at+7,size-7);
+  let more=flags&0x8000||kind===0x74||kind===0x7a?u32(r,0):0;if(kind===0x73&&flags&0x80)return w.has(ARCHIVE)?ARCHIVE:bad;
+  if(kind===0x74){if(flags&4&&w.has(ARCHIVE))return ARCHIVE;const from=flags&0x100?33:25;if(flags&0x100)more+=u32(r,25)*2**32;if(named([utf8(r.subarray(from,from+u16(r,19))).split('\0')[0]])&&w.has(PROGRAM))bad=PROGRAM;}at+=size+more;}return bad;}
+async function rar5(f,w){let bad='';const num=(b,at)=>{let v=0;for(let i=0;i<10;i++){const x=b[at+i];if(x===undefined)throw 0;v+=(x&127)*2**(7*i);if(x<128)return[v,at+i+1];}throw 0;};
+ for(let at=8,i=0;i<MOST;i++){const[size,from]=num(await part(f,at,14),4);if(!(size>0&&size<=2<<20))break;const h=await part(f,at+from,size);if(h.length<size)break;
+  let kind,flags,extra=0,more=0,p,x;[kind,p]=num(h,0);[flags,p]=num(h,p);if(flags&1)[extra,p]=num(h,p);if(flags&2)[more,p]=num(h,p);if(kind===4)return w.has(ARCHIVE)?ARCHIVE:bad;if(kind===5)break;
+  if(kind===2){[x,p]=num(h,p);const how=x;[,p]=num(h,p);[,p]=num(h,p);p+=(how&2?4:0)+(how&4?4:0);[,p]=num(h,p);[,p]=num(h,p);[x,p]=num(h,p);if(w.has(PROGRAM)&&named([utf8(h.subarray(p,p+x))]))bad=PROGRAM;
+   for(let e=Math.max(p,size-extra);e<size;){const[long,next]=num(h,e);if(num(h,next)[0]===1&&w.has(ARCHIVE))return ARCHIVE;if(!long)break;e=next+long;}}
+  at+=from+size+more;}return bad;}
+/* The files in a zip, from its list */
+async function listed(f,room){const from=Math.max(0,f.size-65557),tail=await part(f,from,65557);let at=tail.length-22;while(at>=0&&!(tail[at]===80&&tail[at+1]===75&&tail[at+2]===5&&tail[at+3]===6))at--;if(at<0)return null;
+ let count=u16(tail,at+10),size=u32(tail,at+12),start=u32(tail,at+16),end=from+at;
+ if(count===0xffff||size===0xffffffff||start===0xffffffff){const near=await part(f,end-20,20);if(has(near,'PK\x06\x07')){const big=await part(f,end-76,56);if(has(big,'PK\x06\x06')){count=u64(big,32);size=u64(big,40);start=u64(big,48);end-=76;}}}
+ if(count>Math.min(5000,room.names)||size>4<<20||size>end)return[];const list=await part(f,end-size,size),moved=end-size-start,out=[];
+ for(let p=0;p+46<=list.length&&has(list.subarray(p),'PK\x01\x02');){const n=u16(list,p+28),raw=list.subarray(p+46,p+46+n),flags=u16(list,p+8),name=flags&0x800?utf8(raw):latin(raw);
+  if(!name.endsWith('/'))out.push({name,locked:flags&1,how:u16(list,p+10),size:u32(list,p+20),at:u32(list,p+42)+moved});p+=46+n+u16(list,p+30)+u16(list,p+32);}
+ room.names-=out.length;return out;}
+async function begins(f,e,most){const h=await part(f,e.at,30);if(!has(h,'PK\x03\x04'))return new Uint8Array();const from=e.at+30+u16(h,26)+u16(h,28),packed=f.slice(from,from+e.size);if(e.how===0)return part(packed,0,most);if(e.how!==8)return new Uint8Array();
+ const out=new Uint8Array(most),read=packed.stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();let n=0;
+ try{while(n<most){const{done,value}=await read.read();if(done)break;const b=value.subarray(0,most-n);out.set(b,n);n+=b.length;}}catch(_){}read.cancel().catch(()=>{});return out.slice(0,n);}
+async function zipped(f,room,depth,w){if(depth>DEPTH)return'';const files=await listed(f,room);if(!files)return'';const document=files[0]?.name==='mimetype';
+ if(w.has(PROGRAM))for(const e of files){const kind=byName(e.name);if(kind&&!(document&&(kind==='py'||kind==='js')&&e.name.startsWith('Scripts/'))&&(!WORDS.includes(kind)||e.locked||!address(e.name,kind,await begins(f,e,HEAD))))return PROGRAM;}
+ if(w.has(ARCHIVE)&&files.some(e=>e.locked))return ARCHIVE;
+ for(const e of files){const low=e.name.replace(/\\/g,'/').toLowerCase(),kind=low==='meta-inf/manifest.xml'?OFFICE:low==='[content_types].xml'?MACRO:'';if(w.has(MACRO)&&(low.split('/').pop().startsWith('vbaproject')||low.includes('/macrosheets/')||MACROS.some(x=>low.endsWith('.'+x))))return MACRO;
+  if(e.locked||room.bytes<=0)continue;const list=!!kind;let b=await begins(f,e,list?1<<20:HEAD);if(list&&w.has(kind)&&latin(b).includes(kind===OFFICE?'encryption-data':'macroEnabled'))return kind;
+  if(!list&&b.length===HEAD&&(contains(b)||endOf(e.name)[0]==='url'||(w.has(PDF)&&pdf(b))))b=await begins(f,e,Math.min(ONE,Math.max(HEAD,room.bytes)));room.bytes-=b.length;
+  const found=await inside(new Blob([b]),e.name,room,depth+1,w);if(found)return found;}
+ return'';}
+const contains=h=>has(h,'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1','PK\x03\x04',"7z\xbc\xaf'\x1c",'Rar!\x1a\x07');
+const pdf=h=>latin(h.subarray(0,1024)).includes('%PDF-');
+async function inside(f,name,room,depth,w){try{const h=await part(f,0,HEAD),end=endOf(name)[0];if(w.has(PROGRAM)&&byBytes(h))return PROGRAM;if(w.has(PROGRAM)&&end==='url'&&starter(await part(f,0,1<<20)))return PROGRAM;
+  if(w.has(OTHER)&&(/^[\xef\xbb\xbf \t\r\n]*(-----BEGIN PGP MESSAGE-----|age-encryption\.org\/v1|-----BEGIN AGE ENCRYPTED FILE-----|Salted__)/.test(latin(h))||['gpg','pgp','axx','aes'].includes(end)))return OTHER;
+  if(has(h,'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'))return f.size<=OLD?older(await part(f,0,f.size),w):'';if(has(h,"7z\xbc\xaf'\x1c"))return await seven(f,w);if(has(h,'Rar!\x1a\x07\0'))return await rar4(f,w);if(has(h,'Rar!\x1a\x07\x01\0'))return await rar5(f,w);
+  if(w.has(PDF)&&pdf(h))return f.size<=OLD&&/\/Encrypt\s{0,20}(?:\d{1,10}\s{1,20}\d{1,5}\s{1,20}R|<<)/.test(latin(await part(f,0,f.size)))?PDF:'';
+  return await zipped(f,room,depth,w);}catch(_){return'';}}
+/* What the table refuses in this file, or ''. A program counts first, as in file_rule.py. */
+async function look(f,name,table){const w=new Set(table?.refused||SHIPPED),fresh=()=>({names:20000,bytes:ALL}),end=byName(name),own=endOf(name)[0];
+ try{if(w.has(PROGRAM)){if((end&&!address(name,end,await part(f,0,HEAD)))||(own&&table?.more?.includes(own)))return PROGRAM;if(await inside(f,name,fresh(),1,new Set([PROGRAM])))return PROGRAM;}
+  return w.has(MACRO)&&MACROS.includes(own)?MACRO:await inside(f,name,fresh(),1,w);}catch(_){return'';}}
+/* The table now, asked for each choice of files; the Desk answers within three seconds or it is the one that ships. */
+const DESK='https://erp.example.com';
+const table=()=>window.self===window.top?Promise.resolve(null):new Promise(done=>{const id='file-rule-'+Math.random().toString(36).slice(2),end=x=>{removeEventListener('message',on);clearTimeout(timer);done(x);},words=x=>Array.isArray(x)&&x.every(y=>typeof y==='string'),
+ on=e=>{if(e.origin===DESK&&e.source===window.parent&&e.data?.source==='cloud-desk'&&e.data.type==='file-rule'&&e.data.id===id)end(words(e.data.refused)&&words(e.data.more)?{refused:e.data.refused,more:e.data.more}:null);},timer=setTimeout(()=>end(null),3000);
+ addEventListener('message',on);window.parent.postMessage({source:'cloud-session',type:'file-rule',id},DESK);});
+window.__cloudFileRule={look,text};
+const slow=(job,ms)=>Promise.race([job,new Promise(r=>setTimeout(()=>r(''),ms))]);
+function watch(){const globals=document.getElementById('owncloud')?.__vue_app__?.config?.globalProperties,service=globals?.$uppyService,uppy=service?.uppy;if(!uppy?.addFiles)return false;
+ const add=uppy.addFiles.bind(uppy);
+ uppy.addFiles=async files=>{const list=Array.from(files),now=await table(),said=[];
+  const one=x=>{const f=x instanceof Blob?x:x?.data;return f instanceof Blob?slow(look(f,String(x.name||f.name||''),now).then(text),20000):'';};
+  for(let i=0;i<list.length;i+=4)said.push(...await Promise.all(list.slice(i,i+4).map(one)));const free=list.filter((_,i)=>!said[i]);
+  for(const title of new Set(said.filter(Boolean))){const names=list.filter((_,i)=>said[i]===title).map(x=>String(x.name||x.data?.name||''));
+   if(names.length){const say={title,desc:names.slice(0,5).join(', ')+(names.length>5?' …':'')},store=globals.$pinia?._s?.get('messages');if(store?.showErrorMessage)store.showErrorMessage(say);else alert(title+'\n'+say.desc);}}
+  if(free.length)return add(free);service.clearInputs?.();};
+ return true;}
+if(!watch()){let tries=0;const t=setInterval(()=>{if(watch()||++tries>600)clearInterval(t);},100);}
 })();

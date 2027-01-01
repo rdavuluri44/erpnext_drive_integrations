@@ -1,0 +1,381 @@
+{
+ "doctype": "DocType",
+ "name": "File Rule",
+ "module": "File Links",
+ "engine": "InnoDB",
+ "creation": "2027-01-01 10:00:00.000000",
+ "modified": "2027-01-01 10:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "issingle": 1,
+ "track_changes": 1,
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "description": "Which files nobody can send, attach or keep in Mail, Chat, Drive and Documents. A file with a virus is always refused. Drive follows this table when it is opened from the Desk.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "field_order": [
+  "section_program",
+  "program_mail",
+  "column_program_chat",
+  "program_chat",
+  "column_program_drive",
+  "program_drive",
+  "column_program_documents",
+  "program_documents",
+  "section_macro",
+  "macro_mail",
+  "column_macro_chat",
+  "macro_chat",
+  "column_macro_drive",
+  "macro_drive",
+  "column_macro_documents",
+  "macro_documents",
+  "section_locked_archive",
+  "locked_archive_mail",
+  "column_locked_archive_chat",
+  "locked_archive_chat",
+  "column_locked_archive_drive",
+  "locked_archive_drive",
+  "column_locked_archive_documents",
+  "locked_archive_documents",
+  "section_locked_office",
+  "locked_office_mail",
+  "column_locked_office_chat",
+  "locked_office_chat",
+  "column_locked_office_drive",
+  "locked_office_drive",
+  "column_locked_office_documents",
+  "locked_office_documents",
+  "section_locked_other",
+  "locked_other_mail",
+  "column_locked_other_chat",
+  "locked_other_chat",
+  "column_locked_other_drive",
+  "locked_other_drive",
+  "column_locked_other_documents",
+  "locked_other_documents",
+  "section_locked_pdf",
+  "locked_pdf_mail",
+  "column_locked_pdf_chat",
+  "locked_pdf_chat",
+  "column_locked_pdf_drive",
+  "locked_pdf_drive",
+  "column_locked_pdf_documents",
+  "locked_pdf_documents",
+  "section_more",
+  "more_programs"
+ ],
+ "fields": [
+  {
+   "fieldname": "section_program",
+   "fieldtype": "Section Break",
+   "label": "Programs"
+  },
+  {
+   "fieldname": "program_mail",
+   "fieldtype": "Select",
+   "label": "Mail",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_program_chat",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "program_chat",
+   "fieldtype": "Select",
+   "label": "Chat",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_program_drive",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "program_drive",
+   "fieldtype": "Select",
+   "label": "Drive",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_program_documents",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "program_documents",
+   "fieldtype": "Select",
+   "label": "Documents",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_macro",
+   "fieldtype": "Section Break",
+   "label": "Office files with macros"
+  },
+  {
+   "fieldname": "macro_mail",
+   "fieldtype": "Select",
+   "label": "Mail",
+   "options": "Allowed\nRefused",
+   "default": "Allowed",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_macro_chat",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "macro_chat",
+   "fieldtype": "Select",
+   "label": "Chat",
+   "options": "Allowed\nRefused",
+   "default": "Allowed",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_macro_drive",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "macro_drive",
+   "fieldtype": "Select",
+   "label": "Drive",
+   "options": "Allowed\nRefused",
+   "default": "Allowed",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_macro_documents",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "macro_documents",
+   "fieldtype": "Select",
+   "label": "Documents",
+   "options": "Allowed\nRefused",
+   "default": "Allowed",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_locked_archive",
+   "fieldtype": "Section Break",
+   "label": "Locked zip, 7z and RAR files"
+  },
+  {
+   "fieldname": "locked_archive_mail",
+   "fieldtype": "Select",
+   "label": "Mail",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_archive_chat",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_archive_chat",
+   "fieldtype": "Select",
+   "label": "Chat",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_archive_drive",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_archive_drive",
+   "fieldtype": "Select",
+   "label": "Drive",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_archive_documents",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_archive_documents",
+   "fieldtype": "Select",
+   "label": "Documents",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_locked_office",
+   "fieldtype": "Section Break",
+   "label": "Locked Office files"
+  },
+  {
+   "fieldname": "locked_office_mail",
+   "fieldtype": "Select",
+   "label": "Mail",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_office_chat",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_office_chat",
+   "fieldtype": "Select",
+   "label": "Chat",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_office_drive",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_office_drive",
+   "fieldtype": "Select",
+   "label": "Drive",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_office_documents",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_office_documents",
+   "fieldtype": "Select",
+   "label": "Documents",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_locked_other",
+   "fieldtype": "Section Break",
+   "label": "Other locked files"
+  },
+  {
+   "fieldname": "locked_other_mail",
+   "fieldtype": "Select",
+   "label": "Mail",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_other_chat",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_other_chat",
+   "fieldtype": "Select",
+   "label": "Chat",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_other_drive",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_other_drive",
+   "fieldtype": "Select",
+   "label": "Drive",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_other_documents",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_other_documents",
+   "fieldtype": "Select",
+   "label": "Documents",
+   "options": "Allowed\nRefused",
+   "default": "Refused",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_locked_pdf",
+   "fieldtype": "Section Break",
+   "label": "Locked PDFs"
+  },
+  {
+   "fieldname": "locked_pdf_mail",
+   "fieldtype": "Select",
+   "label": "Mail",
+   "options": "Allowed\nRefused",
+   "default": "Allowed",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_pdf_chat",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_pdf_chat",
+   "fieldtype": "Select",
+   "label": "Chat",
+   "options": "Allowed\nRefused",
+   "default": "Allowed",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_pdf_drive",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_pdf_drive",
+   "fieldtype": "Select",
+   "label": "Drive",
+   "options": "Allowed\nRefused",
+   "default": "Allowed",
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_locked_pdf_documents",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "locked_pdf_documents",
+   "fieldtype": "Select",
+   "label": "Documents",
+   "options": "Allowed\nRefused",
+   "default": "Allowed",
+   "reqd": 1
+  },
+  {
+   "fieldname": "section_more",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "more_programs",
+   "fieldtype": "Small Text",
+   "label": "More endings that count as programs (one a line)"
+  }
+ ]
+}

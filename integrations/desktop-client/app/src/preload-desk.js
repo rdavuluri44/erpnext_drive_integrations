@@ -14,22 +14,23 @@ const listeners = create(null), last = create(null);
 const say = (name, ...args) => { send(name, stringify(args)); };
 const run = (fn, value) => { try { fn(value); } catch (_) {} };
 const later = (fn, value) => { P.resolve().then(() => run(fn, value)); };
-const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'rights', 'download'], waits = (name) => name === 'open' || name === 'open-link';
-let files = [];      // that came before the page listened: every one, not only the last
+const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'rights', 'download', 'report', 'frame'], waits = (name) => name === 'open' || name === 'open-link';
+const kept = {download: [], report: []};      // that came before the page listened: every one, not only the last
 function fire(name, value) { const all = listeners[name] || []; for (const fn of [...all]) run(fn, value); return all.length; }
 function on(name, fn) {
   if (!names.includes(name) || typeof fn !== 'function') return;
   (listeners[name] || (listeners[name] = [])).push(fn);
-  if (name === 'download') { for (const f of files) later(fn, f); files = []; }
+  if (kept[name]) for (const v of kept[name].splice(0)) later(fn, v);
   if (name in last) { later(fn, last[name]); if (waits(name)) delete last[name]; }
 }
 let helper = null, locks = [];
 // Whether the Desk's own part has the keyboard after a key of the switcher or the command box (KeyHold in core.js).
 const field = () => { const a = document.activeElement; return !!a && a.tagName === 'INPUT' && !!a.closest('dialog:modal'); };
-const held = ({n, box, key, text}) => {
+const taken = (id) => { if (id) say('keyTaken', id); };
+const held = ({n, box, key, text, id}) => {
   // Not here (the engine's own print window), or a question or the box itself is open: nothing will open now.
   const free = !document.hasFocus() || (box && key && !!document.querySelector('dialog:modal'));
-  if (key && document.hasFocus()) fire('key', key);
+  if (key) { if (document.hasFocus()) fire('key', id ? freeze({key, id}) : key); else taken(id); }
   if (free) return say('held', n, 'free');
   if (!box) { const a = document.activeElement; return say('held', n, a && a.tagName === 'IFRAME' ? 'page' : 'desk'); }
   const until = performance.now() + 1500;
@@ -47,10 +48,11 @@ const take = (name, value) => {
   if (name === 'helper') { helper = value ? freeze(value) : null; value = undefined; }
   if (name === 'update') last.update = value;
   if (name === 'hold') { held(value); return; }
-  if (name === 'key' && !document.hasFocus() && value !== 'ctrl-up' && value !== 'cancel') return;      // the engine's own print window or picker has the keyboard
+  // The engine's own print window or picker has the keyboard: the Desk does not get it, and the page does not hang.
+  if (name === 'key' && !document.hasFocus() && value !== 'ctrl-up' && value !== 'cancel') return taken(value && value.id);
   if (name === 'locked') { const done = locks.shift(); if (done) done(freeze(value)); return; }
   if (fire(name, value)) return;
-  if (waits(name)) last[name] = value; else if (name === 'download') files.push(value);
+  if (waits(name)) last[name] = value; else if (kept[name]) kept[name].push(value);
 };
 // Calls that the app answers: {ok: true} or {ok: false, code}.
 const asks = new Map();
@@ -99,10 +101,12 @@ const rights = freeze({
   on: (name, fn) => on(name === 'rights' ? name : '', fn),
 });
 const api = {
-  version, on, can: freeze(['lock', 'keys-1225', 'web', 'support', 'over-web', 'put-away', ...(hasRights ? ['full-rights'] : [])]), ...(hasRights ? {rights} : {}),
+  version, on, can: freeze(['lock', 'keys-1225', 'web', 'support', 'over-web', 'put-away', 'report', ...(hasRights ? ['full-rights'] : [])]), ...(hasRights ? {rights} : {}),
+  report: (what) => answered((n) => say('report', n, what)),
   web: freeze({...web, on: (name, fn) => on(name === 'web' ? name : '', fn)}), support,
   helper: () => helper,
   notify: (kind, count) => say('notify', kind, count),
+  call: (what) => { const {name, room, left} = what || {}; say('call', what ? {name: String(name).slice(0, 200), room: room === true, left} : null); },
   unsaved: (list) => say('unsaved', isArray(list) ? list : []),
   keepOffline: (inbox, tasks) => say('keepOffline', inbox || [], tasks || []),
   signedOut: () => say('signedOut'),
@@ -113,6 +117,13 @@ const api = {
   lock: () => new P((done) => { locks.push(done); say('lock'); }),
 };
 defineProperty(window, 'desktopClient', {value: freeze(api), enumerable: true, writable: false, configurable: false});
+// What the Desk's own page says to its client: that it answers a key with an id, and each answer (CONTRACT.md 9). Never a frame: its window is another one.
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window || e.origin !== location.origin || !d || d.source !== 'desk') return;
+  if (d.type === 'hello' && isArray(d.can) && d.can.includes('key-taken')) say('takesKeys');
+  if (d.type === 'key-taken' && typeof d.id === 'string') taken(d.id);
+});
 say('hello');
 return (name, json, bytes) => {
   const value = parse(json);

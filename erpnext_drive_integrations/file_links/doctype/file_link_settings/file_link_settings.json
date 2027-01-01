@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-30 01:00:00.000000",
+ "modified": "2027-01-01 10:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -12,7 +12,7 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "description": "The settings of our own link page (P182): how long a link lasts, how many downloads it allows, the one-time code, the rate limits, the largest file, who may make links, which files are sensitive and the notice on the page. Admin only; limits checked on save; the one-time code's minutes and tries are changed only by the owner; every change is kept in the versions (who, what, when). Also the limits of files for signed-in people (P181): files opened through the business system in an hour, files sent into chat in a day, the largest upload into chat and the file endings chat does not take; and the largest file, the part size and the parts an hour when the phone app fetches a large file in parts. Also the settings of files in mail and on ERP records (P17, P20): the limits of one mail, the largest attached file, the record types kept in Drive, our own mail domains and the legal reasons for a full copy. Also the file requests to senders (P397): how many go out by themselves, the largest upload and how long a request stays open.",
+ "description": "The settings of our own link page (P182): how long a link lasts, how many downloads it allows, the one-time code, the rate limits, the largest file, who may make links, which files are sensitive and the notice on the page. Admin only; limits checked on save; the one-time code's minutes and tries are changed only by the owner; every change is kept in the versions (who, what, when). Also the limits of files for signed-in people (P181): files opened through the business system in an hour, files sent into chat in a day and the largest upload into chat; and the largest file, the part size and the parts an hour when the phone app fetches a large file in parts. Also the settings of files in mail and on ERP records (P17, P20): the limits of one mail, the largest attached file, the record types kept in Drive, our own mail domains and the legal reasons for a full copy. Also the file requests to senders (P397): how many go out by themselves, the largest upload and how long a request stays open.",
  "permissions": [
   {
    "role": "System Manager",
@@ -47,7 +47,6 @@
   "maker_roles",
   "sensitive_words",
   "notice",
-  "chat_refused_types",
   "chat_space_id",
   "mail_erp_section",
   "mail_recipients_max",
@@ -98,7 +97,6 @@
   "mail_refuse_files_inside",
   "mail_may_attach",
   "mail_check_inside_links",
-  "mail_refuse_programs",
   "mail_files_gb_hour",
   "mail_picture_max_kb",
   "inside_mail_section",
@@ -296,12 +294,6 @@
    "label": "The notice above the Download button",
    "default": "We record the date, time, network (IP) address and browser of every opening and every download of this link.",
    "description": "One line of at most 500 characters, shown above the Download button. Empty restores the default."
-  },
-  {
-   "fieldname": "chat_refused_types",
-   "fieldtype": "Small Text",
-   "label": "File endings not accepted in chat (one a line, without the dot)",
-   "default": "apk\nbat\ncmd\ncom\ndll\nexe\nhta\njar\njs\nlnk\nmsi\nps1\nscr\nsh\nvbs"
   },
   {
    "fieldname": "chat_space_id",
@@ -666,14 +658,6 @@
    "fieldname": "mail_check_inside_links",
    "fieldtype": "Int",
    "label": "The mail server refuses a link that opens only for our people in a mail to outsiders (1) or not (0)",
-   "default": "0",
-   "reqd": 1,
-   "description": "0 to 1; default 0."
-  },
-  {
-   "fieldname": "mail_refuse_programs",
-   "fieldtype": "Int",
-   "label": "An arriving mail with a program attached is refused (1) or arrives with it (0)",
    "default": "0",
    "reqd": 1,
    "description": "0 to 1; default 0."

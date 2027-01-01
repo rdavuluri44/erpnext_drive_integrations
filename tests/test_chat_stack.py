@@ -107,8 +107,8 @@ class Configuration(unittest.TestCase):
     def test_no_room_is_ever_encrypted(self):
         import asyncio
         self.assertEqual(self.synapse['modules'], [{'module': 'company_rules.CompanyRules',
-                                                     'config': {'virus_scan': configure.SCANNER}}],
-                         'P273: uploads are scanned unless VIRUS_SCAN is off')
+                                                     'config': {'virus_scan': configure.SCANNER, 'file_rule': True}}],
+                         'P273: uploads are scanned unless VIRUS_SCAN is off; P17: the file rule always')
         self.assertEqual(self.synapse['extra_well_known_client_content'],
                          {'io.element.e2ee': {'default': False, 'force_disable': True}},
                          'chat apps are told not to offer encryption')
@@ -1128,6 +1128,12 @@ class Calls(unittest.TestCase):
         self.assertEqual((tool.federation([404, 404]), tool.federation([200, 200], public)), ([], []))
         for answers, address in (([200, 404], None), ([404, 200], None), ([502, 502], None), ([404, 404], public)):
             self.assertTrue(tool.federation(answers, address))
+        good = {'picture': '', 'scanner': 'clean', 'program': 'program'}
+        self.assertEqual(tool.files([good, good]), [])
+        self.assertTrue(tool.files([]), 'no chat server was asked')
+        for bad in ({'picture': 'error:the program that looks at files is missing'}, {'scanner': 'error:no answer'}, {'program': ''}):
+            self.assertEqual(len(tool.files([good, {**good, **bad}])), 1, bad)
+        compile(tool.LOOK, 'look', 'exec')
 
     def test_company_rooms_stay_closed_whatever_the_setting_says(self):
         """Rooms the business system makes can never take in a person of another server (`m.federate: false`, fixed when a

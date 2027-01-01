@@ -22,7 +22,13 @@ class InABrowser(shared.Browser):
         self.assertEqual((self.notice(page), self.buttons(page)), ('Old.pdf is back from the archive. You can open it until 14 March.', ['Open']))
         page.evaluate("document.querySelector('[data-app-id=drive]').click()")
         self.run_on(page, 1000)
-        next(f for f in page.frames if 'drive.example' in f.url).evaluate("""addEventListener('message',e=>{if(e.data&&e.data.type==='web-files')parent.postMessage({source:'cloud-session',type:'web-files',id:e.data.id,ok:true,
+        for _ in range(100):     # the frame comes when the browser has it, not when our clock says so
+            drive = next((f for f in page.frames if 'drive.example' in f.url), None)
+            if drive:
+                break
+            page.wait_for_timeout(100)
+        self.assertTrue(drive, 'Drive has no frame')
+        drive.evaluate("""addEventListener('message',e=>{if(e.data&&e.data.type==='web-files')parent.postMessage({source:'cloud-session',type:'web-files',id:e.data.id,ok:true,
 items:['f1','f2','f3',''].map((id,i)=>({id,name:'Plan'+i+'.pdf',folder:false,size:2048,space:'s',path:'Plan'+i+'.pdf'}))},'https://erp.example.com');})""")
         page.evaluate("OUTSIDE({type:'tabs',tabs:[1]})")
         self.run_on(page, 2000)

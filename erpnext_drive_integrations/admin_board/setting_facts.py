@@ -33,7 +33,8 @@ _BY_TOPIC = {
         boundary_corner_min_stood drawn_max_area_m2'''},
     'attendance': {'app': '''attendance_unapproved_shown_as hr_attendance_on_phone exception_record_day_on_phone
         late_save_max_days late_signature_kinds send_wake_after_minutes attendance_closing
-        attendance_closing_hours attendance_closing_from_hour attendance_closing_head_hour attendance_closing_on_phone''',
+        attendance_closing_hours attendance_closing_from_hour attendance_closing_head_hour attendance_closing_on_phone
+        attendance_closing_hr_until day_closing closing_next_working_day''',
                    'exceptions': 'reminder_days no_location_review_count'},
     'approvals': {'app': '''leave_apply payslips leave_allocation_second_approver_days phone_request_keep_hours
         decision_resend_hours decision_resend_hours_attendance decision_resend_hours_team_marks
@@ -66,7 +67,8 @@ _BY_TOPIC = {
         test_reports_per_day test_reports_kept_per_phone test_report_store_mb phone_report_screens speed_record
         speed_record_people_off windows_update_alert_days
         update_approval_remind_days problem_remind_minutes
-        fault_keep_days fault_serious_pcs fault_serious_times windows_client_name''',
+        fault_keep_days fault_serious_pcs fault_serious_times unsaved_form_days unsaved_form_person_mb
+        error_reports_per_hour error_reports_per_day error_report_parts_days error_report_store_mb windows_client_name''',
                'crash': 'retention_days max_report_kb reports_per_person_hour rising_per_hour new_kind_alerts_per_hour',
                'notifications': '''day_start day_end notice_mail reminder_hours notice_mail_after_hours
         notice_mail_within_days keep_days'''},
@@ -82,6 +84,7 @@ _BY_TOPIC = {
 # The server reads the setting each time it uses it, and the app keeps no copy that it uses.
 _NOW = {
     'app': '''attendance_closing attendance_closing_hours attendance_closing_from_hour attendance_closing_head_hour attendance_closing_on_phone
+        attendance_closing_hr_until day_closing closing_next_working_day
         exception_record_day_on_phone leave_allocation_second_approver_days hr_link_trusted_users
         send_wake_after_minutes trace_visible_to latest_app_version latest_app_sha256 app_download_per_hour
         check_in_grace_minutes presence_day_start_hour check_in_cue_seconds second_device_idle_minutes
@@ -96,7 +99,8 @@ _NOW = {
         private_network_joins_per_day test_reports_per_hour test_reports_per_day test_reports_kept_per_phone
         test_report_store_mb phone_report_screens computer_change_keep_days hr_link_stamp_since windows_update_alert_days
         update_approval_remind_days problem_remind_minutes
-        fault_keep_days fault_serious_pcs fault_serious_times windows_client_name''',
+        fault_keep_days fault_serious_pcs fault_serious_times unsaved_form_days unsaved_form_person_mb
+        error_reports_per_hour error_reports_per_day error_report_parts_days error_report_store_mb windows_client_name''',
     'face': '''hand_mark_review_percent attestation_list_max_days identify_per_hour capture_per_hour enrol_per_hour
         queue_photo_per_hour request_keep_days recheck_tries report_close_margin''',
     'signup': '''requests_per_address_hour requests_per_install_day requests_per_person_day status_per_install_hour

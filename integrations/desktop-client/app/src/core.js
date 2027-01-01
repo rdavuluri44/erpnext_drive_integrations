@@ -1,5 +1,6 @@
 // The app's rules, without Electron, so that the unit tests run them as they are.
 'use strict';
+const { parse: reportOf } = require('./report.js');
 
 // ---- addresses ------------------------------------------------------------------------------------------------------
 
@@ -434,6 +435,14 @@ const NOTICES = {
 };
 const noticeText = kind => (typeof kind === 'string' && Object.hasOwn(NOTICES, kind) ? NOTICES[kind] : null);
 
+// A call in Chat: the name and the time until its ringing ends come from the Desk, the words are ours. The name is one line of plain text, and is never logged.
+const callOf = a => {
+  if (!a || typeof a !== 'object' || typeof a.name !== 'string' || a.name.length > 200 || typeof a.room !== 'boolean' || !Number.isInteger(a.left) || a.left < 1 || a.left > 600000) return null;
+  const name = [...a.name.replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, 80).join('');
+  return name ? { name, room: a.room, left: a.left } : null;
+};
+const callText = call => (call.room ? 'Call started in ' + call.name + '.' : call.name + ' is calling.');
+
 const CALL_MOST = 512 * 1024;
 const isId = s => typeof s === 'string' && /^[A-Za-z0-9_-]{1,140}$/.test(s);
 const sizeOf = args => { try { return JSON.stringify(args).length; } catch { return Infinity; } };
@@ -506,15 +515,26 @@ class RightsTime {
   asks(now) { if (now - this.#asked < (this.#known && this.#answered ? RightsTime.BEAT : RightsTime.SOON)) return false; this.#asked = now; this.#answered = false; return true; }
 }
 
+// A page inside the Desk's page that did not open, or null. Not one that was stopped (-3) or that we refused ourselves (-20, -22). Never more of the address than its
+// origin; `frame` is the name that the Desk gave the frame, when it has the form of one: several frames have the same origin.
+function frameFailure(address, status, error, name) {
+  let u; try { u = new URL(address); } catch { return null; }
+  if (u.protocol !== 'https:') return null;
+  const code = status >= 500 ? 'SERVER_ERROR' : error < 0 && ![-3, -20, -22].includes(error) ? 'NO_ANSWER' : '';
+  return code ? { origin: u.origin, code, frame: typeof name === 'string' && /^place-holder-[\w-]{1,100}$/.test(name) ? name : '' } : null;
+}
+
 // A call of window.desktopClient -> {what, ...}, or null for anything that is not exactly one of them. A file is not in here: its
 // bytes come beside the call (web.give).
 const isCount = n => Number.isSafeInteger(n) && n > 0, isCase = s => typeof s === 'string' && /^[A-Za-z0-9_-]{1,140}$/.test(s);
 function parseDeskCall(name, args) {
   if (!Array.isArray(args) || sizeOf(args) > CALL_MOST) return null;
   const [a, b] = args, n = args.length;
-  if (n === 0 && ['hello', 'signedOut', 'lock', 'restartForUpdate', 'putAway', 'web.show', 'web.hide', 'support.close', 'rights.show', 'rights.hide'].includes(name)) return { what: name };
+  if (name === 'keyTaken' && n === 1 && typeof a === 'string' && /^[A-Za-z0-9-]{1,64}$/.test(a)) return { what: name, id: a };
+  if (n === 0 && ['hello', 'takesKeys', 'signedOut', 'lock', 'restartForUpdate', 'putAway', 'web.show', 'web.hide', 'support.close', 'rights.show', 'rights.hide'].includes(name)) return { what: name };
   if (name === 'held' && n === 2 && typeof a === 'string' && /^[0-9]{1,10}$/.test(a) && ['box', 'desk', 'page', 'free'].includes(b)) return { what: name, id: a, state: b };
   if (name === 'notify' && n === 2 && noticeText(a) && Number.isInteger(b) && b >= 0 && b <= 1000000) return { what: name, kind: a, count: b };
+  if (name === 'call' && n === 1) { const call = a === null ? null : callOf(a); return a === null || call ? { what: name, call } : null; }
   if (name === 'unsaved' && n === 1 && Array.isArray(a) && a.length <= 50 && a.every(x => typeof x === 'string' && x.length <= 320)) return { what: name, names: a.filter(Boolean).map(x => x.slice(0, 80)) };
   if (name === 'keepOffline' && n === 2) { const inbox = lines(a), tasks = lines(b); return inbox && tasks ? { what: name, inbox, tasks } : null; }
   if (name === 'web.sites' && n === 1 && Array.isArray(a)) return { what: name, sites: a };
@@ -525,6 +545,7 @@ function parseDeskCall(name, args) {
   if (name === 'look' && n === 2 && typeof a === 'string' && a.length <= 20 && typeof b === 'boolean') return { what: name, colour: a, dark: b };
   if (name === 'web.answered' && n === 2 && isId(a) && ASK_STATES.includes(b)) return { what: name, id: a, state: b };
   if (name === 'web.mark' && n === 1) { const mark = a === null ? null : markOf(a); return a === null || mark ? { what: name, mark } : null; }
+  if (name === 'report' && n === 2 && isCount(a)) return { what: name, n: a, report: reportOf(b) };      // it always gets an answer
   if (name === 'rights.open' && n === 2 && isCount(a) && isCase(b)) return { what: name, n: a, id: b };
   if (name === 'rights.close' && n === 1 && isCase(a)) return { what: name, id: a };
   if (name === 'rights.time' && n === 2 && isCase(a) && (b === null || (Number.isInteger(b) && b >= 0 && b <= 3600))) return { what: name, id: a, left: b };
@@ -534,7 +555,7 @@ function parseDeskCall(name, args) {
 }
 
 const PAGE_ACTS = { start: [], approval: [], 'signin-failed': ['sign_in'], 'no-bluetooth': ['bluetooth_settings'], offline: [], 'too-old': ['update_now', 'retry'], 'not-set-up': ['close'], paused: ['close'],
-  'support-ask': [], 'support-bar': ['end_support'], unsaved: ['keep_working', 'close_anyway'], download: ['close'],
+  'support-ask': [], 'support-bar': ['end_support'], unsaved: ['keep_working', 'close_anyway'], silent: ['wait', 'load_again'], download: ['close'],
   web: ['new_tab', 'ask_cancel'], rights: ['end_rights'], mark: ['drawn'], find: ['close'], pick: ['close'] };
 // These name something beside the word: which question, which site, which text, which screen.
 const PAGE_ACTS_OF = { 'support-ask': ['allow', 'decline'], web: ['open_site', 'show_site', 'close_site', 'back', 'forward', 'reload', 'go', 'ask'], find: ['find', 'find_next', 'find_before'], pick: ['pick'] };
@@ -574,6 +595,22 @@ class Notices {
   // True when the count grew and the window is put away.
   tell(kind, count, away) { const before = this.#seen.get(kind) || 0; this.#seen.set(kind, count); return count > before && away; }
   clear() { this.#seen.clear(); }
+}
+
+// The notice of a call: only while the window is put away and the PC is not locked, for Windows may show a notice, and with it the name, on its lock screen.
+// A call that still rings when the PC is unlocked gets its notice then.
+class CallNotice {
+  #call = null; #shown = false;
+  set(call, now) { if (call) this.#shown = false; this.#call = call && { ...call, ends: now + call.left }; }
+  // 'show' or 'take' when something has to be done, else ''
+  look(now, away, locked) {
+    if (this.#call && now >= this.#call.ends) this.#call = null;
+    const wanted = !!this.#call && away && !locked;
+    if (wanted === this.#shown) return '';
+    this.#shown = wanted;
+    return wanted ? 'show' : 'take';
+  }
+  get text() { return this.#call ? callText(this.#call) : ''; }
 }
 
 // The last copy, in memory only. The clock counts milliseconds since Windows started, sleep included.
@@ -786,5 +823,5 @@ class DeskWatch {
 const moveBoxes = (boxes, down) => boxes.map(([x, y, w, h]) => { const top = Math.floor(y + down); return [x, top, w, Math.ceil(y + down + h) - top]; });
 
 module.exports = { hasCommand, isReceived, samePerson, keepsThings, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, isSignOut, isServiceSignOut, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
-  keyOf, deskWord, route, KeyHold, Switching, EscapeTwice, COVERS, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, RIGHTS_START, RightsTime, parseDeskCall, nameText, NameCover, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
-  pageFileType, SupportQuestion, Notices, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, updateWord, UPDATE_TEXTS, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };
+  keyOf, deskWord, route, KeyHold, Switching, EscapeTwice, COVERS, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, RIGHTS_START, RightsTime, parseDeskCall, frameFailure, nameText, NameCover, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
+  pageFileType, SupportQuestion, Notices, CallNotice, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, updateWord, UPDATE_TEXTS, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };

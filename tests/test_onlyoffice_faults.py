@@ -2,6 +2,7 @@
 import ast
 import io
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -19,7 +20,7 @@ import faults  # noqa: E402
 WORDS = 'filtered by words, a view made from it'
 
 
-OTHERS = {f'case {n}': 'ok' for n in range(10)}                                 # `clean` has 11 cases
+OTHERS = {f'case {n}': 'ok' for n in range(faults.CASES[faults.FILTER, 'clean'] - 1)}      # all of `clean` but the one that is asked about
 
 
 class HiddenRowTests(unittest.TestCase):
@@ -52,7 +53,7 @@ class VerdictTests(unittest.TestCase):
     def test_a_case_that_broke_or_was_not_tried_proves_nothing(self):
         self.assertEqual(self.say({**OTHERS, WORDS: 'broke'}, end='wrong: ' + WORDS)[0], 'not known')
         self.assertEqual(self.say({})[0], 'not known')
-        self.assertEqual(self.say({**OTHERS, 'start clean': 'ok'}, 'OFFICE-16')[0], 'not known')          # one of its two cases is missing
+        self.assertEqual(self.say({**OTHERS, 'start clean': 'ok'}, 'OFFICE-16')[0], 'not known')          # two of its three cases are missing
         self.assertEqual(faults.verdict([], 'image', 'OFFICE-20')[0], 'not known')
 
     def all_right(self):
@@ -60,7 +61,7 @@ class VerdictTests(unittest.TestCase):
         said = {}
         for _, trials, cases in faults.FAULTS.values():
             for script, part in trials:
-                said.setdefault((script, part), set()).update(cases)
+                said.setdefault((script, part), set()).update(faults.naming(cases, part))
         for trial, cases in said.items():
             cases.update(f'case {n}' for n in range(faults.CASES[trial] - len(cases)))
         said = {' '.join(trial): {'cases': dict.fromkeys(cases, 'ok'), 'end': 'all right'} for trial, cases in said.items()}
@@ -82,6 +83,37 @@ class VerdictTests(unittest.TestCase):
             self.assertEqual(judged(side, 'lock_trial.py sources', end=None)[1], ['lock_trial.py sources: the trial did not come to its end'])
         self.assertEqual(judged('ours', 'lock_trial.py sources', end='wrong: ' + faults.SERVER)[1], ['lock_trial.py sources: ' + faults.SERVER])
         self.assertEqual(len(faults.judged({'side': 'image', 'said': {'lock_trial.py sources': {'cases': {'a': 'ok'}, 'end': 'all right'}}})[1]), 1)
+
+    def test_an_entry_can_name_other_cases_in_each_part(self):
+        entry, cases = 'OFFICE-15', faults.FAULTS['OFFICE-15'][2]
+        self.assertEqual(sorted(cases), sorted(part for _, part in faults.FAULTS[entry][1]))
+
+        def found(side, answer, *parts):
+            said = {f'filter_trial.py {part}': {'cases': {**dict.fromkeys(cases[part], answer), **{f'case {n}': 'ok' for n in range(faults.CASES[faults.FILTER, part] - len(cases[part]))}},
+                                                'end': 'all right' if answer == 'ok' else 'wrong: x'} for part in parts}
+            return {'side': side, 'version': 'x', 'said': said}
+        known, bad = faults.judged(found('image', 'WRONG', 'clean'))
+        self.assertEqual((known[entry], bad), ([f'clean: {case} (WRONG)' for case in cases['clean']], []))
+        self.assertEqual(faults.judged(found('image', 'broke', 'clean'))[1], [])                         # the editor had stopped, so no filter window came
+        self.assertEqual(len(faults.judged(found('ours', 'broke', 'clean'))[1]), len(cases['clean']))
+        self.assertEqual(faults.verdict([found('ours', 'ok', 'view', 'clean')], 'ours', entry), ('gone', []))
+        self.assertEqual(faults.verdict([found('ours', 'ok', 'view')], 'ours', entry), ('not known', ['clean: not tried']))
+
+    def test_a_trial_that_has_gone_blind_is_noticed(self):
+        """The image we pin has every fault of the table. When its answers are all right, the trial no longer sees the fault, and a right answer with ours says nothing."""
+        def image(trial, change=(), name=None, end='all right'):
+            cases = {f'case {n}': 'ok' for n in range(faults.CASES[tuple(trial.split(' '))] - len(change))}
+            return {'side': 'image', 'image': name or faults.pinned(), 'version': 'x', 'said': {trial: {'cases': {**cases, **dict(change)}, 'end': end}}}
+        for trial, entry in (('table_trial.py heading', 'OFFICE-20'), ('table_trial.py rename', 'OFFICE-21')):
+            self.assertEqual(faults.judged(image(trial)), ({}, [f'{entry}: {faults.BLIND}']))
+            self.assertEqual(faults.judged(image(trial, {'a': 'WRONG'}, end='wrong: a'))[1], [])
+            self.assertEqual(faults.judged(image(trial, name='a newer release')), ({}, []))               # there it can be mended
+            self.assertNotIn(f'{entry}: {faults.BLIND}', faults.judged(image(trial, end=None))[1])        # cut off: that is said instead
+            self.assertIn(f'- {entry}: {faults.BLIND}', self.in_table([*self.all_right(), image(trial)])[1])
+            self.assertEqual(self.in_table([*self.all_right(), image(trial)])[0], 1)
+            self.assertEqual(self.in_table([*self.all_right(), image(trial, {'a': 'WRONG'}, end='wrong: a')])[0], 0)
+        self.assertEqual(faults.judged(image('follow_trial.py left')), ({}, []))                          # one of two parts of its entry: only both together say it
+        self.assertEqual(faults.judged({**image('table_trial.py heading'), 'side': 'ours'}), ({}, []))
 
     def in_table(self, founds):
         with tempfile.TemporaryDirectory() as folder, mock.patch.object(faults, 'Path', lambda *a: Path(folder, *a)), mock.patch('builtins.print') as said:
@@ -278,6 +310,21 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(faults.read(['ok    one\n', '      {"a": 1}\n', 'WRONG two: x\n', '      {}\n', 'WRONG three\n', '      {"the trial broke": "..."}\n', '  WRONG not a case\n']),
                          {'one': 'ok', 'two: x': 'WRONG', 'three': 'broke'})
 
+    @unittest.skipUnless(shutil.which('bash') and sys.platform != 'win32', 'needs bash')
+    def test_packed_files_of_before_stop_a_site_and_not_a_branch(self):
+        """A branch with newer patches than the packed files has its trials all the same, and its build is red at the end (1 January 2027: a run without a single trial)."""
+        workflow = (ROOT / '.github/workflows/editor-source-trial.yml').read_text(encoding='utf-8')
+        body = workflow.split('        id: kept\n        run: |\n')[1].split('      - uses: actions/upload-artifact')[0]
+        self.assertIn('steps.kept.outputs.wrong', workflow.split('lists-since.js')[1].split('  swap:')[0])
+        for ref, proves, code, said in (('refs/heads/p61/x', 1, 0, 'wrong=yes'), ('refs/heads/p198/v4-ed-x', 1, 0, 'wrong=yes'), ('refs/heads/p61/x', 0, 0, ''),
+                                        ('refs/heads/main', 1, 1, ''), ('refs/heads/p198/v4', 1, 1, ''), ('refs/heads/main', 0, 0, '')):
+            with tempfile.TemporaryDirectory() as folder:
+                out = Path(folder, 'out')
+                out.touch()
+                run = subprocess.run(['bash', '-e', '-c', f'python3() {{ return {proves}; }}\n' + body], cwd=ROOT,
+                                     env={**os.environ, 'GITHUB_REF': ref, 'GITHUB_OUTPUT': str(out), 'RUNNER_TEMP': folder}, capture_output=True)
+                self.assertEqual((run.returncode, out.read_text().strip()), (code, said), (ref, proves))
+
     def test_the_worse_of_two_answers_stays(self):
         self.assertEqual(faults.read(['WRONG one\n', '      {}\n', 'ok    one\n']), {'one': 'WRONG'})
         self.assertEqual(faults.read([*self.broke('Timeout'), 'ok    one\n']), {'one': 'broke'})
@@ -296,7 +343,7 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_is_the_trials_own(self):
         for (script, part), number in faults.CASES.items():
             path = ROOT / 'integrations/onlyoffice' / script
-            if script in (faults.UNDO, faults.LOCK, faults.COPY, faults.HIDDEN, faults.CUT) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
+            if script in (faults.UNDO, faults.LOCK, faults.COPY, faults.HIDDEN, faults.CUT, faults.ARRAY, faults.JOIN) or (script, part) == (faults.FOLLOW, 'rows'):        # their cases are made in loops; the trial itself tells the number
                 continue
             tree = ast.parse(path.read_text(encoding='utf-8'))
             named = {n.targets[0].id: n.value for n in tree.body if isinstance(n, ast.Assign) and isinstance(n.targets[0], ast.Name)}
@@ -310,15 +357,17 @@ class VerdictTests(unittest.TestCase):
     def test_the_number_of_cases_made_in_loops(self):
         """No page opens here: each case of undo_trial.py is then said to be not known, once. `more` is asked as faults.py asks it, with the published script at hand."""
         # the checks run without the library that writes workbooks; nothing of it is needed for counting, so a stand-in takes its place, here only
-        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py', 'follow_trial.py', 'copy_trial.py', 'cut_trial.py')]
+        texts = [(ROOT / 'integrations/onlyoffice' / name).read_text(encoding='utf-8') for name in ('lock_trial.py', 'undo_trial.py', 'follow_trial.py', 'copy_trial.py', 'cut_trial.py', 'array_trial.py', 'join_trial.py')]
         library = {'openpyxl', 'openpyxl.worksheet'} | {name for text in texts for name in re.findall(r'^(?:from|import) (openpyxl[\w.]*)', text, re.M)}
         modules = mock.patch.dict(sys.modules, {name: mock.MagicMock() for name in library})
         modules.start()
         self.addCleanup(modules.stop)
-        for name in ('lock_trial', 'undo_trial', 'follow_trial', 'copy_trial', 'cut_trial'):
+        for name in ('lock_trial', 'undo_trial', 'follow_trial', 'copy_trial', 'cut_trial', 'array_trial', 'join_trial'):
             sys.modules.pop(name, None)
+        import array_trial
         import copy_trial
         import cut_trial
+        import join_trial
         import lock_trial
         import undo_trial as u
 
@@ -332,10 +381,15 @@ class VerdictTests(unittest.TestCase):
                 self.assertEqual(len(copy_trial.t.PARTS[part]), number, part)
             elif script == faults.CUT:
                 self.assertEqual(sum(cut_trial.the_cases().values()), number, part)
+            elif script == faults.ARRAY:
+                self.assertEqual(sum(array_trial.the_cases().values()), number, part)
+            elif script == faults.JOIN:
+                self.assertEqual(len(join_trial.CASES), number, part)
             elif script == faults.UNDO:
                 with mock.patch.object(u, 'page', closed), mock.patch.object(u, 'book'), mock.patch.object(u, 'UNKNOWN', []) as unknown, \
                         mock.patch.object(u, 'OLD', str(ROOT)), mock.patch('builtins.print'):
-                    self.assertEqual(u.cases(part), [], part)
+                    own = {'rule': u.rule, 'onto': u.onto, 'sign': u.sign, 'noteplace': u.noteplace}.get(part)        # not among the cases of cases()
+                    self.assertEqual(own() if own else u.cases(part), [], part)
                     self.assertEqual(len(set(unknown)), number, part)
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
@@ -353,7 +407,7 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(json.loads(said), [])
 
     def test_every_named_case_exists_in_its_trial(self):
-        for entry, script, part, cases in ((e, s, p, c) for e, (_, trials, c) in faults.FAULTS.items() for s, p in trials):
+        for entry, script, part, cases in ((e, s, p, faults.naming(c, p)) for e, (_, trials, c) in faults.FAULTS.items() for s, p in trials):
             path = ROOT / 'integrations/onlyoffice' / script
             if path.is_file():                                  # the trials of OFFICE-22 to 24 come with their own patches
                 words = {n.value for n in ast.walk(ast.parse(path.read_text(encoding='utf-8'))) if isinstance(n, ast.Constant)}

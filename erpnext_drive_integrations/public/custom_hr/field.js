@@ -6,7 +6,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $=s=>root.querySelector(s), $$=s=>[...root.querySelectorAll(s)];
 const uuid=()=>crypto.randomUUID();
 let contextAt=Date.now(),alive=true;
-function toast(message,error=false){document.querySelector('.toast')?.remove();const d=document.createElement('div');d.className='toast'+(error?' error':'');d.role='status';d.textContent=message;document.body.append(d);setTimeout(()=>d.remove(),6500);}
+function toast(message,error=false){document.querySelector('.toast')?.remove();const d=document.createElement('div');d.className='toast'+(error?' error':'');d.role='status';d.textContent=message;document.body.append(d);setTimeout(()=>d.remove(),6500);return d;}
 async function api(method,args={},post=false){
  if(!navigator.onLine)throw Error('You are offline. Nothing has been submitted. Reconnect and retry.');
  let url='/api/method/erpnext_drive_integrations.custom_hr.api.'+method;
@@ -14,16 +14,32 @@ async function api(method,args={},post=false){
  if(post){options.method='POST';options.headers['Content-Type']='application/json';options.headers['X-Frappe-CSRF-Token']=document.querySelector('meta[name=csrf-token]').content;options.body=JSON.stringify(args);}
  else url+='?'+new URLSearchParams(Object.fromEntries(Object.entries(args).map(([k,v])=>[k,typeof v==='object'?JSON.stringify(v):v])));
  let response;try{response=await fetch(url,options);}catch(_){throw Error('Connection lost. Nothing is confirmed. Keep this screen open and retry.');}
- let body;try{body=await response.json();}catch(_){throw Error('Please sign in again through ERPNext.');}
+ let body;try{body=await response.json();}catch(_){throw response.status>=500?Object.assign(Error('Could not complete this action.'),{fault:true}):Error('Please sign in again through ERPNext.');}
  if(!response.ok||body.exc){
   let message=body.message||'Could not complete this action.';
   if(body._server_messages){try{message=JSON.parse(JSON.parse(body._server_messages)[0]).message;}catch(_){}}
   const text=new DOMParser().parseFromString(String(message),'text/html').body.textContent;
-  throw Error(text||'Could not complete this action.');
+  throw Object.assign(Error(text||'Could not complete this action.'),{fault:response.status>=500});
  }
- return body.message;
+ FAULT.over();return body.message;
 }
-async function action(fn){if(S.busy)return;S.busy=true;$$('button[data-mutate]').forEach(b=>b.disabled=true);try{await fn();}catch(e){toast(e.message,true);}finally{S.busy=false;$$('button[data-mutate]').forEach(b=>b.disabled=false);}}
+/* P107 (docs/guides/report-error.md): the server itself failed, so the person can't go on: the sentence stays, with the button. Not for a refusal (below 500), not without
+   a connection, and not while the site takes no reports: then the message is the one of before. This page may stand without the Desk, so it sends by itself, without a picture or a log. */
+/* FAULT-MODEL-BEGIN */
+function faultReport(io){let box=null;const NEVER=['bad_request','too_big','id_taken'];
+ async function send(b,report,at){const a=await io.open(Object.assign({},report,{ago_s:Math.max(0,Math.min(604800,Math.round((io.now()-at)/1000)))}));
+  if(a&&a.ok===true&&typeof a.case==='string'&&a.case){b.say('Sent. Case '+a.case+'.');b.waiting=false;return;}if(a&&NEVER.includes(a.code)){b.say('Not sent. Tell your administrator.');b.waiting=false;return;}
+  b.say('Not sent yet. Keep this page open.');io.later(()=>void send(b,report,at),a&&a.code==='too_many'&&a.wait_s>0?a.wait_s*1000:60000);}
+ return{async failed(e){const message=e.message;/* said at once; the ERP's word about reports has 3 seconds, and without it the message stays alone */const told=io.toast(message);if(!e.fault||!await Promise.race([io.offer(),new Promise(r=>io.later(()=>r(false),3000))]))return;told.remove();if(box)box.remove();const b=box=io.box("Didn't work.","Sends this message and the page's name.",()=>{if(b.pressed)return;b.pressed=b.waiting=true;
+   void send(b,{v:1,id:io.id(),client:'desk',version:'1',kind:'other',page:'www.field_team',code:'SERVER_ERROR',message:"Didn't work."},io.now());});},
+  /* the page works again: the sentence goes, but not one that still says what became of a report */
+  over(){if(box&&!box.waiting){box.remove();box=null;}}};}
+/* FAULT-MODEL-END */
+const faultCall=async(name,body)=>{try{const r=await fetch('/api/method/erpnext_drive_integrations.error_reports.api.'+name,Object.assign({credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json'}},body?{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json','X-Frappe-CSRF-Token':document.querySelector('meta[name=csrf-token]').content},body:JSON.stringify(body)}:{})),j=await r.json();return j.message&&typeof j.message==='object'?j.message:j;}catch(_){return null;}};
+const FAULT=faultReport({toast:m=>toast(m,true),now:()=>Date.now(),later:(f,ms)=>setTimeout(f,ms),id:()=>uuid().replace(/-/g,''),offer:async()=>{const a=await faultCall('offer');return !!a&&a.ok===true&&a.on===true;},open:report=>faultCall('open',{report:JSON.stringify(report)}),
+ box(sentence,under,press){const d=document.createElement('div'),p=document.createElement('strong'),b=document.createElement('button'),s=document.createElement('small');d.className='fault';d.setAttribute('role','status');p.textContent=sentence;b.type='button';b.textContent='Report error';b.onclick=()=>{b.disabled=true;press();};s.textContent=under;d.append(p,b,s);document.body.append(d);
+  return{say:t=>{s.textContent=t;},remove:()=>d.remove()};}});
+async function action(fn){if(S.busy)return;S.busy=true;$$('button[data-mutate]').forEach(b=>b.disabled=true);try{await fn();}catch(e){void FAULT.failed(e);}finally{S.busy=false;$$('button[data-mutate]').forEach(b=>b.disabled=false);}}
 function site(){return S.context.sites.find(s=>s.name===S.site);}
 function shift(){return site()?.shifts.find(s=>s.name===S.shift);}
 function shell(title,body,{back=false}={}){
@@ -50,7 +66,7 @@ async function render(){
  $$('[data-select]').forEach(c=>c.onchange=()=>c.checked?S.selected.add(c.dataset.select):S.selected.delete(c.dataset.select));
  $$('[data-worker]').forEach(b=>b.onclick=()=>action(async()=>{const w=S.workers.find(x=>x.employee===b.dataset.worker);if(w.entry){const e=await api('entry',{name:w.entry});if(w.can_edit)captureForm(w,e);else showEntry(e,false);}else if(w.can_capture&&w.state==='Not recorded')captureForm(w);else toast('This worker’s attendance is with their responsible supervisor.');}));
  if($('#move-selected'))$('#move-selected').onclick=()=>{if(!S.selected.size)return toast('Select the workers you want to move.',true);moveForm();};
- }catch(e){toast(e.message,true);}
+ }catch(e){void FAULT.failed(e);}
 }
 function moveForm(){
  const names=S.workers.filter(w=>S.selected.has(w.employee)).map(w=>w.employee_name);
@@ -120,5 +136,5 @@ function siteForm(){const o=S.setup;const supervisor=o.users.filter(u=>u.supervi
 async function refreshContext(){S.context=await api('bootstrap');/* P158: a site a manager sees only as manager is `managed`; this page keeps offering a manager every screen there, as before */S.context.sites.forEach(s=>{if(s.managed){s.supervisor=true;s.approver=true;}});contextAt=Date.now();if(!site()){S.site=S.context.sites[0]?.name;S.shift=site()?.shifts[0]?.name;}}
 window.addEventListener('pagehide',stopCamera);document.addEventListener('visibilitychange',()=>{if(document.hidden)stopCamera();});
 window.addEventListener('offline',()=>toast('Offline. Records cannot be submitted until you reconnect.',true));
-(async()=>{try{await refreshContext();await render();}catch(e){root.innerHTML='<main class="app"><section class="card empty"><h1>Sign-in required</h1><p id="boot-error"></p><a class="button primary" href="/login?redirect-to=%2Ffield-team">Sign in through Authentik</a></section></main>';$('#boot-error').textContent=e.message;}})();
+(async()=>{try{await refreshContext();await render();}catch(e){if(e.fault){root.innerHTML='<main class="app"><section class="card empty"><button id="boot-again" class="primary">Try again</button><p id="boot-error"></p></section></main>';$('#boot-error').textContent=e.message;$('#boot-again').onclick=()=>location.reload();void FAULT.failed(e);return;}root.innerHTML='<main class="app"><section class="card empty"><h1>Sign-in required</h1><p id="boot-error"></p><a class="button primary" href="/login?redirect-to=%2Ffield-team">Sign in through Authentik</a></section></main>';$('#boot-error').textContent=e.message;}})();
 })();

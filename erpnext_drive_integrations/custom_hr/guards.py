@@ -48,6 +48,8 @@ class FieldSiteBase(Document):
             frappe.local.response['code']='self_added'
             frappe.throw(SELF_ADDED,frappe.PermissionError)
         self.flags.pm_change=project_managers_changed(before.members if before else [],self.members)
+        from erpnext_drive_integrations.custom_hr import age_rules
+        age_rules.check_members(before.members if before else [],self.members)   # P421
         seen=set();verifier_of={}
         for member in self.members:
             # P159: a supervisor or engineer has one row per department they mark for.
@@ -155,6 +157,8 @@ def validate_user(doc, method=None):
 
 
 def validate_employee(doc,method=None):
+    from erpnext_drive_integrations.custom_hr import age_rules
+    age_rules.check_record(doc)   # P421: nobody under 18
     # Review of P159 (H1, M1): the department of a worker in a team, and who sets a field worker to Left.
     from erpnext_drive_integrations.custom_hr import teams
     teams.check_employee_change(doc)

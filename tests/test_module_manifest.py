@@ -90,6 +90,8 @@ CROSSED = {
     ('custom-hr', 'desktop-updates'): (
         "an update is approved like a setting changed on a computer, and its signature may carry the mark of the phone's key; the updates build on custom-hr, so declaring it here would make a circle",
         'custom_hr/computer_changes.py custom_hr/presence.py'),
+    ('custom-hr', 'thinclient-sessions'): ("the company's days off are read where the free time of the personal profile reads them, so the noon after a day off is the same in both",
+                                           'custom_hr/attendance_closing.py'),
     ('custom-hr', 'team-tasks'): ("who heads a department before the owner installs the heads is read once with the levels of the team tasks, which build on custom-hr; the owner's setting switches the rule of areas.py", 'custom_hr/doctype/phone_app_settings/phone_app_settings.py custom_hr/installed.py'),
     ('custom-hr', 'mobile-push'): ("a blocked person's phones get no more alerts; the wake message of the send-only token is a phone alert; a head who was chosen or taken off hears of it through the "
                                     "alert that their access changed", 'custom_hr/admin_tools.py custom_hr/installed.py custom_hr/send_token.py'),
@@ -115,10 +117,13 @@ CROSSED = {
     ('custom-hr', 'private-network-devices'): (
         "the phone's call to join is offered here; a phone that is signed out leaves the private network too",
         'custom_hr/api.py custom_hr/app_settings.py custom_hr/send_token.py'),
+    ('test-refresh', 'file-links'): ("the endings refused in chat are carried once into the table of files nobody can send, whose page and limits are file-links' own", 'operations/patches/file_rule.py'),
     ('erp-addon-shell', 'custom-hr'): (f'{SHELL}; {FILL}', 'bootstrap.py hooks.py settings_fill.py'),
     ('erp-addon-shell', 'admin-record'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'desktop-updates'): (SHELL, 'hooks.py'),
+    ('erp-addon-shell', 'error-reports'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'fault-logs'): (SHELL, 'hooks.py'),
+    ('erp-addon-shell', 'form-copy'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'file-archive'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'file-links'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'notifications'): (FILL, 'settings_fill.py'),
@@ -126,6 +131,7 @@ CROSSED = {
     ('erp-addon-shell', 'outside-chat'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'phone-app-server'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
     ('erp-addon-shell', 'portal-sso'): (f'{SHELL}; {FILL}', 'hooks.py settings_fill.py'),
+    ('erp-addon-shell', 'purchase-dates'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'thinclient-sessions'): (FILL, 'settings_fill.py'),
     ('file-links', 'onboarding'): ("a test copy mails a code with the sender of the onboarding forms",
                                    'file_links/service.py file_links/request_mail.py'),

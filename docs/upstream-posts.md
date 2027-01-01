@@ -27,6 +27,8 @@ Account: `rdavuluri44`.
 | 2026-12-16 | [ONLYOFFICE/DocumentServer#4013](https://github.com/ONLYOFFICE/DocumentServer/issues/4013) | Spreadsheet AutoFilter window with the keyboard: Tab reaches the menu, arrows and Enter work there, C clears the column's filter (our plugin does this until upstream has it) | P272 | waiting | 2026-12-31: maintainer, 16 December: feature request 86193 created |
 | 2026-12-16 | [ONLYOFFICE/web-apps#3241](https://github.com/ONLYOFFICE/web-apps/pull/3241) | Draft pull request to web-apps AutoFilterDialog.js implementing the keyboard request (not built from source; the same logic tested as our plugin); the CLA is for the account owner to sign | P272 | waiting | 2026-12-16: opened as a draft from the fork; CLA assistant check pending |
 | 2026-12-29 | [ONLYOFFICE/DocumentServer#4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051) | Filtering in a sheet view crashes the editor when the stored view has no entry for the table (for example after renaming the table); two neighbouring crashes; our correction of sdk-all.js named | P61 | waiting | 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68 |
+| 2026-12-31 | [element-hq/element-web#36447](https://github.com/element-hq/element-web/issues/36447) | Element 1.12.38: the ring of a call missed before the first click starts with the next call, and goes on after that call is over (our module ends it) | P140 | waiting | 2026-12-31: posted; no existing report of this cause found (searched incoming call, ringing, ringtone, ring sound, call toast, decline call, AudioContext); near it: #29349, #20832, #30189. When a release mends it, the module's part that ends such a ring goes (CHAT-8) |
+| 2026-12-31 | [element-hq/element-web#36440](https://github.com/element-hq/element-web/issues/36440#issuecomment-8262262407) | Element 1.12.38: the window of an incoming call lies behind a running call, so Decline cannot be clicked; added to another reporter's issue (our module lifts that window) | P140 | waiting | 2026-12-31: commented; the repair is the open pull request #36441. At the first Element release that holds #36441, aboveTheCall in our module goes (CHAT-8) |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4057](https://github.com/ONLYOFFICE/DocumentServer/issues/4057) | A rule of conditional formatting keeps the old cell in its formula when cells move, also in the saved file (OFFICE-28, not repaired by us yet) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4061](https://github.com/ONLYOFFICE/DocumentServer/issues/4061) | Copying a formula past its fixed row or column puts the $ on the wrong end of an area (OFFICE-34, comes with patch 45; not repaired by us yet) | P61 | waiting | 2026-12-31: posted; the same on 10.0.0.1, 10.0.5.68 and 10.1.0.7; Excel 2021 gives the right formulas |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4063](https://github.com/ONLYOFFICE/DocumentServer/issues/4063) | A formula typed while another user deletes a row keeps its old references for that user, and sometimes in the saved file (no correction of ours) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0 build 169 |
@@ -48,7 +50,11 @@ Account: `rdavuluri44`.
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#4060](https://github.com/ONLYOFFICE/DocumentServer/issues/4060) | OK with everything ticked on a column without a filter leaves an empty columnFilter in a sheet view, and Excel does not open the saved file (our correction OFFICE-27) | P61 | waiting | 2026-12-31: posted; seen on 10.0.0, other versions not tried |
 | 2026-12-31 | [ONLYOFFICE/DocumentServer#3815](https://github.com/ONLYOFFICE/DocumentServer/issues/3815) | By another reporter, not our post, watched only: a text document never loads after "Cannot read properties of undefined (reading 'extend')" in TextareaField.js, one of the files we repair (OFFICE-37) | P61 | waiting | 2026-12-31: open since 27 September 2026; watched from today |
 | 2026-12-31 | [ONLYOFFICE/web-apps#3228](https://github.com/ONLYOFFICE/web-apps/pull/3228) | By another author, not our post, watched only: names the missing parts in five of ONLYOFFICE's files. When a release has it, our copies of those files go (OFFICE-37) | P61 | waiting | 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4072](https://github.com/ONLYOFFICE/DocumentServer/issues/4072) | An array formula with rows that a filter hides is cut when the visible rows are deleted, cleared, merged or filled, and two people then see different numbers (our correction OFFICE-42) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 with one and two people; Excel 2021 refuses it |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4074](https://github.com/ONLYOFFICE/DocumentServer/issues/4074) | Cells cut onto a part of a coloured rule are taken out of it; a rule cut to another sheet keeps its old formula there, and stays on the old sheet too (our correction OFFICE-28; the rule that stays on the old sheet isn't corrected) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 with one and two people; compared with Excel LTSC 2021 |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4071](https://github.com/ONLYOFFICE/DocumentServer/issues/4071) | Cells are cut to another sheet, and formulas, names and charts that look at them keep the old sheet's name and show 0 (our correction OFFICE-40) | P61 | waiting | 2027-01-01: posted |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4075](https://github.com/ONLYOFFICE/DocumentServer/issues/4075) | A drop-down list whose source is a table column (=Data[Town]) is taken and saved as typed, and Excel can't open the workbook (not corrected by us) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169; Excel LTSC 2021 refuses the file that the editor saved |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4073](https://github.com/ONLYOFFICE/DocumentServer/issues/4073) | Who opens a spreadsheet while somebody else edits a cell, a coloured rule, a protected range or the list of views stays locked out of it, although it is free (our correction OFFICE-44) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 only |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4070](https://github.com/ONLYOFFICE/DocumentServer/issues/4070) | A list whose headings are dates or formatted numbers is made a table, and the headings become bare numbers: Jan-26 becomes 46023 (no correction of ours yet) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written |
 
 ## Log
@@ -176,6 +182,18 @@ Next: when a release holds the fix, drop the parts of OFFICE-15 and OFFICE-21 in
 - 2026-12-29: posted; no existing report found (searched nsvFilter, renamed table, createFilter, namedSheetView); #3954 is similar
 - 2026-12-31: no reply yet; we added a comment (issuecomment-8235728278): after a rename the filter window is stuck and the saved view loses its filter; all rename effects are gone in their test build 10.1.0.7, still in 10.0.5.68
 
+### element-hq/element-web#36447: Element 1.12.38: the ring of a call missed before the first click starts with the next call, and goes on after that call is over (our module ends it)
+
+Register: CHAT-8.
+
+- 2026-12-31: posted; no existing report of this cause found (searched incoming call, ringing, ringtone, ring sound, call toast, decline call, AudioContext); near it: #29349, #20832, #30189. When a release mends it, the module's part that ends such a ring goes (CHAT-8)
+
+### element-hq/element-web#36440: Element 1.12.38: the window of an incoming call lies behind a running call, so Decline cannot be clicked; added to another reporter's issue (our module lifts that window)
+
+Register: CHAT-8.
+
+- 2026-12-31: commented; the repair is the open pull request #36441. At the first Element release that holds #36441, aboveTheCall in our module goes (CHAT-8)
+
 ### ONLYOFFICE/DocumentServer#4057: A rule of conditional formatting keeps the old cell in its formula when cells move, also in the saved file (OFFICE-28, not repaired by us yet)
 
 Register: OFFICE-28.
@@ -298,11 +316,35 @@ Register: OFFICE-37.
 
 - 2026-12-31: open since 6 October 2026, not merged; tried on a scratch copy in Node: 30 of 300 random orders still fail, 0 with two more files named
 
+### ONLYOFFICE/DocumentServer#4072: An array formula with rows that a filter hides is cut when the visible rows are deleted, cleared, merged or filled, and two people then see different numbers (our correction OFFICE-42)
+
+Register: OFFICE-42.
+
+- 2027-01-01: posted; seen on 10.0.0 build 169 with one and two people; Excel 2021 refuses it
+
+### ONLYOFFICE/DocumentServer#4074: Cells cut onto a part of a coloured rule are taken out of it; a rule cut to another sheet keeps its old formula there, and stays on the old sheet too (our correction OFFICE-28; the rule that stays on the old sheet isn't corrected)
+
+Register: OFFICE-28.
+
+- 2027-01-01: posted; seen on 10.0.0 build 169 with one and two people; compared with Excel LTSC 2021
+
 ### ONLYOFFICE/DocumentServer#4071: Cells are cut to another sheet, and formulas, names and charts that look at them keep the old sheet's name and show 0 (our correction OFFICE-40)
 
 Register: OFFICE-40.
 
 - 2027-01-01: posted
+
+### ONLYOFFICE/DocumentServer#4075: A drop-down list whose source is a table column (=Data[Town]) is taken and saved as typed, and Excel can't open the workbook (not corrected by us)
+
+Register: OFFICE-28.
+
+- 2027-01-01: posted; seen on 10.0.0 build 169; Excel LTSC 2021 refuses the file that the editor saved
+
+### ONLYOFFICE/DocumentServer#4073: Who opens a spreadsheet while somebody else edits a cell, a coloured rule, a protected range or the list of views stays locked out of it, although it is free (our correction OFFICE-44)
+
+Register: OFFICE-44.
+
+- 2027-01-01: posted; seen on 10.0.0 build 169 only
 
 ### ONLYOFFICE/DocumentServer#4070: A list whose headings are dates or formatted numbers is made a table, and the headings become bare numbers: Jan-26 becomes 46023 (no correction of ours yet)
 

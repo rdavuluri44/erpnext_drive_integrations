@@ -4,6 +4,218 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A Desk that hangs: after 6 seconds the client asks (P198; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** when the Desk does not answer the key above Tab (with Ctrl) for 6 seconds, both clients show a box: "The Desk isn't answering.", "What isn't saved will be lost.", with "Wait" and "Load again".
+- **Why:** the key goes to the Desk, so a Desk that hangs left the person without a way out. **It replaces,** for this case only, the line of 25 December 2026 that the key is only the Desk's.
+- **How:** the key reaches the Desk with a number, and the Desk's own page answers it. The box goes by itself when the Desk answers; nothing loads again by itself. A Desk that never said it answers does not bring the box.
+- **In its first second** the box takes no key, and "Load again" no click, because it can come up while the person types or clicks. "Wait" takes the mouse at once.
+- **On the Windows client it is a small window of our own.** Alternative: Windows' own message box; it cannot hold keys back.
+- **The 6 seconds and the 1 second are constants,** the same on both clients, no setting.
+- **Where:** `integrations/desktop-client/CONTRACT.md` section 9; guide `docs/guides/desktop-client.md`. AI-assisted by Claude Code.
+
+### One table says which files nobody can send, attach or keep (P17; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** programs never; Office files with macros if the scan is clean; locked files refused ("Locked files are not allowed. Unlock it and attach it again."); locked PDFs let in;
+  a virus refused as before; no step for an administrator. The same in Mail, Chat, Drive and Documents. "build the file rule into the current build".
+- **What:** the page File Rule has one box for each kind of file in each of the four places, with these defaults. **It replaces** "archives with a password stay in the mail" (31 December 2026), the list of
+  endings for chat (`chat_refused_types`) and the switch `mail_refuse_programs`.
+- **This part:** mails in both directions, files put into mails, files sent in chat that are kept in Drive, files attached to ERP records that are kept in Drive, files picked or dropped on Drive's own page, mails written in the ERP, uploads to the chat server, and
+  documents before their import.
+- **On Drive's page a file is looked at in the browser, before the upload starts.** Alternative: refuse it after the upload; then the person has already left the file to Drive.
+- **The chat server and the documents app run the same module beside themselves,** one short program for each file. Alternative: a service of its own in the scanner's stack; it would be one more thing to run, and
+  every file would be sent to it once more. A file refused before its import is looked at again by itself when the table changes; a virus only when the file changes.
+- **They get the table over the private network;** it holds kinds and endings only. Alternative: a signed call as the mail filter's; then both apps would need a new secret.
+- **We find the locks ourselves,** in one module for the ERP and the mail server's filter. Alternative: the virus scanner's own switches for encrypted files; they name a locked PDF and a locked Word file
+  alike, so PDFs could not be let in alone.
+- **Mails of our own people follow the same table, also to outsiders.**
+- **Locked files are `file_locked`, programs stay `type_refused`,** so that an app that knows only the old code still works.
+- **When the check has no room,** chat and documents refuse the file, and a mail of ours waits. Alternative: let it go on and count it.
+- **Excel's built-in password counts as a lock,** because the scanner cannot read such a file either.
+- **State:** built, not on the test site yet; tried with our own tests, not on a real mail server.
+- **Where:** guide `docs/guides/virus-scanning.md`, section 4; `erpnext_drive_integrations/file_links/file_rule.py`, `rule_table.py`; `integrations/mail/filter/`; patch `operations/patches/file_rule.py`;
+  tests `tests/test_file_rule.py`. AI-assisted by Claude Code.
+
+### "Report error": one grey rule for every client (P107; owner, 29 and 30 December 2026)
+
+- **Decided (owner):** a person who is stopped gets the button "Report error"; the administrators get a picture and the log. 30 December 2026, "go with the middle way": a sentence stays readable and only
+  a name or an amount in it is grey; the content of private pages and of those that can't be identified is grey; the log keeps its lines without what is quoted from the server; passwords and keys never go.
+- **The rule is one data file** with its examples, read by a small reader in Python and one in JavaScript. Alternative: the rule written twice in code; then the two would drift apart unseen.
+- **Every page of ours is named as open or private,** and a test fails when one is missing. Without a name a page is grey. Alternative: only private pages are listed; then a forgotten page shows what it holds.
+- **Buttons and the error sentence are drawn again as text** on a grey page, buttons only from a fixed list. Alternative: leave their places uncovered; then a wrong place shows a piece of the page.
+- **Named private beyond the decided kinds:** pages with codes, keys, faces, camera pictures, documents, and websites of others.
+- **Mail addresses, telephone numbers and amounts go from the log also when nobody quoted them.** Our programs write no names there, and the client takes out those it knows;
+  one that another program wrote without quotation marks can still stay.
+- **The calls stand behind one small store** (`cases.py`), because it is not decided yet where the cases are kept. Until then `offer` says that nothing can be reported, and no button shows.
+- **The button stands where a person is stopped** (owner, 30 December 2026: "user send errors only when he's prevented"): a page inside the Desk that did not open, a server error in ERPNext and in Field Attendance. Not beside a refusal, without a connection, or beside what reports itself.
+- **In a browser only silence tells that Mail, Chat, Drive or Documents did not open,** and silence is no proof: a bar with a row of its own below the page, which can be closed, after 20 seconds from the end of loading, and only if the ERP answers quickly. Alternative: cover the page; then a slow page that works would be taken away.
+- **A page that works is never covered:** the Windows client names the frame that failed. Alternative: only the site's address; then a broken page of Admin would cover an ERPNext with a form not saved yet.
+- **The Windows client's picture is grey for every page for now,** with the error's sentence and the fixed buttons drawn on it. Alternative: a photo of the pages named as open; the Desk always asks for everything grey, so that code would be a risk without a use.
+- **Five reports of one person wait at most, and a sixth is refused.** Alternative: the oldest goes; then a report is lost and nobody hears of it. What was sent or refused while no Desk was open is told after the next one has loaded.
+- **In a browser a waiting report is in the page's memory only,** and the page says so. Alternative: keep it in the browser; then the next person at the PC could find it.
+- **Frappe's box for a server error is changed, not doubled,** and only while reports are taken. Alternative: a box of our own beside it; then there are two buttons for one fault.
+- **State:** the grey rule, the calls, the Desk's and Field Attendance's button and the Windows client's part are written; the cases and the administrators' page are not, so `offer` says no and no button shows.
+- **Where:** guide `docs/guides/report-error.md`; `erpnext_drive_integrations/error_reports/`; `integrations/desktop-client/CONTRACT.md` section 24; tests `tests/test_grey_rule.py`. AI-assisted by Claude Code.
+
+### The four dates of a purchase, and the goods receipt in two steps (P418; owner, 30 December 2026)
+
+- **Decided (owner, 30 December 2026):** the arrival is the official transaction date. The payment is due counted from it, unless the bill or its terms say something else. The acceptance and the entry count for
+  nothing with the vendor or for the due date; they are measured per receipt and per person, so that they get shorter. Entered at the gate the same day, usable after the check, rejected
+  kept apart. Built on 1 January 2027.
+- **The first step is ERPNext's draft receipt.** A draft is no stock, so nothing can be issued from it, and ERPNext's Quality Inspection and rejected warehouse are made for it.
+  Alternative: submit at the gate into a waiting warehouse and move the goods afterwards; the value would be in the books from the arrival, but every way of issuing stock would need a
+  guard of ours, and the rejected part would count as bought.
+- **What it costs:** material waiting over a month end isn't in the stock value, and a period closed meanwhile has to be opened for it.
+- **The arrival is ERPNext's own day of the receipt** (`posting_date`), with another label. Alternative: a field of our own; then two days could differ.
+- **`bill_date` is never changed:** GST, tax and vendor statements use it. Only the sums of the due date run with the arrival.
+- **Agreed otherwise:** a tick on the bill, or "document date" on the payment terms. Alternative: any typed date stands; then nobody could tell an agreement from a leftover.
+- **The gate entry stands** after the first save, because the due date hangs on it. A named role corrects it with a reason, kept on the receipt.
+- **A bill made from the order covers the oldest loads not billed yet,** by quantity. Alternative: the last load of the order; then a later load would move an earlier bill.
+- **A paper ends under the rule it was begun under,** so nobody is stuck on the day of the update and no agreed due date moves.
+- **The gate pass is asked except where a warehouse has none; the weight only for what is bought by weight.**
+- **A bill that books goods into stock by itself is refused,** or it would go round the gate. Material Receipt, Stock Reconciliation and Subcontracting Receipt stay.
+- **Open, for the owner:** one bill for several deliveries (built: the last arrival); a bill without a receipt (as before: the vendor's date); who may enter, accept, correct and see the figures of
+  each person (settings; nobody named: ERPNext's rights for the first two, closed for the others).
+- **State:** built, not on the test site yet.
+- **Where:** guide `docs/guides/purchase-dates.md`; code `purchase_dates/`; register ERPNEXT-6; tests `tests/test_purchase_dates.py`, `tools/new_site/purchase_dates.py`. AI-assisted by Claude Code.
+
+### The day closing of papers, first version (P417; owner, 30 December 2026 and 1 January 2027)
+
+- **Decided (owner, 30 December 2026):** each department has a list in the morning of what is not finished for yesterday, settled by noon; a late paper is taken for 5 days and shown as late.
+  Built into the current build (owner, 1 January 2027). Production reports are left out.
+- **What is listed:** unfinished leaves, goods receipts, purchase and sales invoices and payments. A receipt is listed as waiting, for its inspection, and nobody is told of it again at noon.
+- **One limit for everything that comes late:** the setting `late_save_max_days`. Alternative: a second setting for papers; then two numbers would say how long "late" is.
+- **The limit is for what a person types.** The system's own work, cancelling, matching payments and a corrected copy that keeps its day and its party pass it. Each is known by what the server looks up or marks, never by a field a request can send. A goods receipt counts at its first entry only.
+- **A cancelled paper, or a corrected copy, of a closed day is marked "Changed late"** and not refused. Alternative: refuse it; then a wrong paper would stay in the books.
+- **Who sees the list is not decided.** It is empty for every type, so nobody sees it and nobody is told; the page says so and the administrators get one alert. Somebody who is let in still sees only papers
+  they may open.
+- **Not decided, each one setting or one place, with a proposal as its default:** HR's own entry (until payroll), how a late bill counts (its posting date: the day it
+  is entered), month end and payroll (Journal Entry has no limit), a leave of a day long ago (no limit), and a paper entered in time but approved after day 5 (refused until its posting date is today).
+- **Noon of the next day stands** (owner, 30 December 2026). A noon that waits for the next working day is a setting, off.
+- **Left out of this version:** production reports; papers nobody started; confirming a day by hand.
+- **Why a list of its own** and not a report: it keeps when a paper was listed and settled, and who was told. Alternative: a saved filter on each paper; it says nothing at noon.
+- **State:** built, not on the test site yet.
+- **Where:** guide `docs/guides/day-closing.md`; SOP `docs/sop/unfinished-papers.md`; `erpnext_drive_integrations/day_closing/`; `custom_hr/closing_rules.py`, `custom_hr/attendance_closing.py`.
+
+### Drive's page sends a sharing when the file is ready (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the Drive sharing wait into the current build".
+- **What:** Drive checks a file just stored for viruses, which takes a few seconds. Drive's page sends a sharing when the file is ready; until then it says "Checking the file… Keep this page open." After 30 seconds
+  it stops and says "Not shared yet. Try again in a minute."
+- **How:** our script in Drive's page.
+- **The 30 seconds are fixed in the script,** not a setting: a setting would need its own way into Drive's page.
+- **State:** built, not on the test site yet.
+- **Where:** `integrations/drive/workspace.js`; guide `docs/guides/files-and-links.md`; register DRIVE-12; tests `tests/test_drive_share_wait.py` and `integrations/drive/share_trial.py`, in the real
+  Drive and its page. AI-assisted by Claude Code.
+
+### Nobody under 18 (owner, 31 December 2026, P421)
+
+- **Decided (owner, 31 December 2026; build ordered on 1 January 2027):** who is under 18 by the
+  date of birth on the employee record is not registered, gets no face and is not approved, in the ERP and for the phone. Without a date of birth the same is refused.
+- **The server alone decides, on the day of the action.** Alternative: the joining date; then somebody who is 17 today could be registered for later.
+- **18 is fixed in the code.** Alternative: a setting with 18 as its lowest value; nobody asked for more than 18.
+- **People already on record: only a list, nothing is switched off,** and their record can still be saved, above all to set them to Left. Their attendance goes on: their worked
+  days are to be paid. Alternative: switch them off; then nobody could settle the case, and the days would be missing.
+- **The HR Head sees the list, an administrator at most the number** (and only while there is no HR Head), by the owner's rule of 27 December 2026 that
+  administrators look after the system and not after people's records. Alternative, as first designed: a call for administrators with the names.
+- **Nothing about a refusal is stored by us,** not even the code in the phone's request list; whether a note may be kept is open. Frappe's Data Import keeps the message of a refused row: it has no name and no date.
+- **A selection with one refused person is refused as a whole, by name.** Alternative: let the others through; the answer of `team_request` has no place for a refused person, and a new field
+  would change what the phone app reads.
+- **`team_request` answers the two codes only to an app that knows them,** because the app repeats it after an unknown code; the decision refuses in any case.
+- **Chosen with the build:** confirming a face that waits and joining a site's member list ask too; a move to another supervisor of the same site and a new phone for somebody who had one don't, so that nobody
+  on record is switched off that way.
+- **Open:** a document that shows only a year; vendors' people and outside readers; job applicants; who is alerted; a page for the list.
+- **State:** built, not on the test site yet.
+- **Where:** guide `docs/guides/field-attendance.md` ("Nobody under 18"); SOP `docs/sop/nobody-under-18.md`; `custom_hr/age_rules.py`, `custom_hr/age_list.py`, asked in `custom_hr/guards.py`, `service.py`, `teams.py`,
+  `face_service.py`, `face_sync.py` and `phone_app/signup.py`; register ERPNEXT-5; tests `tests/test_nobody_under_18.py`, `tests/test_phone_signup.py`, `tools/new_site/ages.py`. AI-assisted by Claude Code.
+
+### A mail with a program is not accepted (P17; owner, 31 December 2026)
+
+*Changed on 1 January 2027: its switch is now a box of the table above, and locked files are refused too.*
+
+- **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.
+- **What:** an arriving mail with a program or script, also inside a zip, is refused at the door; the recipient does not get it. Office files with macros, RAR and 7z archives, archives with a
+  password and encrypted mails stay in the mail. **It replaces** "programs stay in the mail" and the default 0 of `mail_refuse_programs`.
+- **It works by itself,** also while `mail_take_files` is off (its default); then no file leaves its mail. It needs the mail server's filter to be set up. Alternative: only together with taking
+  files; then it would do nothing where that is off.
+- **The mail server's filter finds programs itself,** with the same rules as the ERP (one file in two places, compared by a test) and its last known switch. Alternative: ask the ERP; then every mail with
+  a file, also a PDF, would wait while the ERP does not answer. The ERP's scanner is asked only about a program, so that a virus gets its own answer; without it the program is refused all the same.
+- **Why at the door:** the sender's own server tells the sender. Alternative: a mail from us; with a forged sender it would go to somebody who sent nothing.
+- **A list of its own** (`KINDS` in `programs.py`), a part of the kinds an upload by link refuses. Alternative: that whole list; it has macros, archives, disk images and web pages too, which are to stay.
+- **Chosen with the build:** scripts such as `.py`, `.js` and `.sh` count by their ending, never by a first line `#!`; the names in a locked zip count; a `.url` counts only when it
+  leads to something else than a web page; disk images (`.dmg`, `.iso`) and `.bin` do not count. A signed mail, one with an invitation and one with another mail attached are looked at too.
+  Alternative: leave those out; then any mail with an invitation beside the program would pass.
+- **Every name of a file counts,** because mail programs choose differently between two names. Alternative: the usual one only. `.com`, `.pl` and `.run` are also the end of web
+  addresses: they do not count for a PDF or a picture, and with a space, `www.` or an `@` in the name only when the file begins like a program.
+- **A zip whose list Python does not read is read line by line, with what stands before each file** (1 January 2027), and so is one whose list, end and files say different things. Alternative: skip it, as before; other programs open such a zip.
+- **A too long line counts only in a head.** Alternative: anywhere in the mail; then a mail that quotes one would be refused.
+- **Mails that passed unread are told to the administrators** through the counts the filter already sends to the ERP. Alternative: a new way out of the mail server's machine; it would do the same.
+- **A delivery report about our own mail passes** with what it brings back; ours is what the filter saw leave with a file. Alternative: every report passes, or none; then a program would pass, or
+  a colleague would not learn that their mail did not arrive.
+- **State:** built, not on the test site yet; tried with the filter's own tests, not on a real mail server.
+- **Where:** guide `docs/guides/files-in-mail.md`; SOP `docs/sop/file-links.md`; `erpnext_drive_integrations/file_links/programs.py`, `mail_arrivals.py`; `integrations/mail/filter/`; patch
+  `operations/patches/programs_by_mail.py` (gone since 1 January 2027); tests `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`. AI-assisted by Claude Code.
+
+### A call is seen in every application of the Desk (owner, 31 December 2026, P140)
+
+- **Decided (owner, 31 December 2026):** "build the call notice into the current build".
+- **What people see:**
+
+  | Situation | Shown | The person can |
+  |---|---|---|
+  | Somebody calls, another application is in front | "Ravi is calling." in the Desk's top bar | Join, Decline |
+  | The Windows client is put away | a Windows notification "Ravi is calling." | click it: the window opens with the message |
+  | A call starts in a room | "Call started in Accounts." | Join, or close it |
+  | The call is over or was answered on another device | the message goes | |
+
+- **Join** opens Chat in the call's room with the camera off; the other work stays as it is. One call at a time, the newest one-to-one call first.
+- **Why:** the computer rang, and only a person who had Chat in front could see who called.
+- **Changes what the Desk's page does:** the hidden Chat has a size now, unseen and out of reach of keyboard, mouse and screen reader. Without one it did not start at all until the person opened it, because Element holds the browser for too old. The other applications stay as they were.
+- **A locked Windows PC shows nothing:** Windows can show a notification, and with it the name, on its lock screen. If the call still rings at unlocking, the notification comes then.
+- **Alternatives:** the Desk asks Chat every few seconds (late, and work for nothing); a notification without the name (does not say who calls).
+- **State:** built, not on the test site yet. Not covered: phones; Chat that has not signed in since the sign-in.
+- **Where:** `integrations/chat/web-module/index.js`, `erpnext_drive_integrations/www/place_holder.html` (`DESK-CALL`), `integrations/desktop-client/app/src/core.js` and `app.js`; guides `docs/guides/chat.md`,
+  `docs/guides/desk-portal.md`, `docs/guides/desktop-client.md`; register CHAT-8; tests `tests/test_desk_call_notice.py`, `integrations/chat/call-test/two_people.py`, `integrations/chat/tabs-test/trial.py`,
+  `integrations/desktop-client/app/tests/`. AI-assisted by Claude Code.
+
+### An incoming call is seen on the Chat page (owner, 31 December 2026, P140)
+
+- **Decided (owner, 31 December 2026):** "build the call window repair into the current build"; on the camera: "yes, camera off until the person switches it on".
+- **What people see while the Chat page is shown,** in Element's own window and words:
+
+  | Situation | Shown | The person can |
+  |---|---|---|
+  | A person calls | "Incoming voice call" or "Incoming video call", the caller's name and picture | Join, Decline |
+  | A call starts in a room | "Group call started", the room's name and picture | Join, Decline |
+  | Any video call | the switch "Join with video", off | switch the camera on before Join |
+  | A call comes while the person is in another one | the same window; Join is grey, and "Ongoing call" stands beside it under the mouse | Decline |
+
+- **Not shown:** the technical address under the name, "Expand", the line of who is in the call, every other pop-up of Element, and any sign that one waits.
+- **After Join in this window,** or in the Desk's message (the entry above), the microphone is on and the camera off, unless the person switched it on. This holds for these two alone, not for the call button of a room. With the camera off Element opens the call as it opens voice calls: in its small window over the room.
+- **Why:** the module hid all of Element's pop-ups, the incoming call among them. The computer rang for up to 90 seconds with nothing to press.
+- **Alternatives:** a window of our own (a second one to keep, for what Element has); leaving the camera switch on, as Element does (Join would start the camera at once).
+- **Changes** the decision of 29 November 2026 "Chat: one left pane with a drop-down per space": prompts stay hidden, except the window of a call.
+- **State:** built, not on the test site yet. A call while another application of the Desk is in front: the entry above.
+- **Where:** `integrations/chat/web-module/index.js`; register CHAT-8; guide `docs/guides/chat.md`; tests `tests/test_chat_web_module.py`, `integrations/chat/call-test/two_people.py`,
+  `integrations/chat/tabs-test/trial.py`. AI-assisted by Claude Code.
+
+### A form that was not saved comes back after the next sign-in (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the private copy of unsaved forms into the current build".
+- **What:** while a person changes a form of the business system, the server keeps a private copy. When the sign-in ended before they saved, the Desk asks "Purchase Order not
+  saved. Open it again?" with Open and Delete. The opened form is still unsaved. The copy goes with the save, or after 7 days (setting, 1 to 30).
+- **Why:** the Desk leaves when the sign-in ends, and what was typed was lost. This **replaces** the cost accepted on 29 December 2026 ("Mail signs in inside its own frame").
+- **Only the person opens it:** encrypted, no role has a right on it, and today's rights count again. It is no document: no number, no approval, no report.
+- **Alternatives:** a copy in the browser (computers are shared); Frappe's own drafts, which are documents with a number and visible to others; holding the Desk until the person
+  saves (the session is over, the server takes nothing).
+- **Into a saved document goes only what the person changed;** a form that cannot be shown as it was left does not stay on the screen. **A page that goes deletes nothing**
+  (a shutdown, an update, a closed browser): only the save, Delete, the person's own press on the Desk's question, and the clean-up do.
+- **Cost:** what was typed in the last half minute can be missing; whoever has the server itself can still read a copy; after a reload the browser asked about, the form is
+  offered once more.
+- **State:** built, not on the test site yet.
+- **Where:** guide `docs/guides/desk-portal.md` ("A form that was not saved comes back"); `erpnext_drive_integrations/form_copy/`, `public/form-copy.js`; register FRAPPE-FORMS; tests
+  `tests/test_form_copy.py`, `tools/form_copy_trial/`. AI-assisted by Claude Code.
+
 ### Ten files of the editors' start name the parts they build on (31 December 2026, P61)
 
 - **What:** the patch for this ONLYOFFICE release also carries our copies of ten files of the editors' start page. A file no longer stays grey when the browser gets the scripts in an unlucky order.
@@ -25,7 +237,16 @@ discussion that led to a decision is not repeated here.
   newest version is missing from the list until it ends. Nothing is lost.
 - **Alternatives, not taken:** a window opened with the click and filled later (still a new window, and empty while saving); ONLYOFFICE's own history view inside the editor (a much
   larger build; Drive's page already shows and restores versions).
-- **Where:** `docs/guides/office-editor.md`, register OFFICE-31. Drive's script is now served as `workspace-20261231-versions.js`, so that no browser keeps the old one.
+- **Where:** `docs/guides/office-editor.md`, register OFFICE-31. Drive's script is now served as `workspace-20261231-erp.js`, so that no browser keeps the old one.
+
+### Opening a file while a colleague works in it shuts nobody out (1 January 2027, P61)
+
+- **Repair:** who opens a spreadsheet while a colleague is at a cell, a coloured rule, a protected range or the list of views can work there as soon as the colleague is done. Before, that place
+  stayed shut until somebody's next change was saved.
+- **What doesn't change:** nobody gets in before the colleague's change is in their page, and what a third person still holds stays held.
+- **Way not taken:** our page asking the server again after opening. It would repair our page only, and not the cause; this one can be offered to ONLYOFFICE.
+- **State:** built, tried in the real editor on GitHub with made-up files; not in the first packed version, and not on a site.
+- **Where:** `integrations/onlyoffice/source/52-joining-frees-locks.patch`; register OFFICE-44; guide `docs/guides/office-editor.md`.
 
 ### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)
 
@@ -200,6 +421,23 @@ discussion that led to a decision is not repeated here.
 - **Where:** `deployment/stacks/chat.compose.json`, `tools/prepare_runtime.py`, `integrations/chat/` (`configure.py`, `web-module/index.js`, `web-module-base.json`, `call-test/two_people.py`, `tabs-test/trial.py`);
   register CHAT-2, 7, 8, 9, 11, 12, 18 and 19; [calls in chat](sop/chat-calls.md).
 
+### A coloured rule's formula goes along when cells move (31 December 2026, P61)
+
+- **Decided (owner, 31 December 2026):** every fault we find goes into the one patch until ONLYOFFICE's next release. This one was found while trying the undo.
+- **What:** the text of a rule's formula moves with its cells, for every kind of rule that holds one, also on a sheet that is not open. When its cell is deleted, it says `#REF!`, as a validation does.
+- **Why at the cause:** the text is what the window shows and the file keeps. **Alternative, not taken:** write the text anew only when saving; the window would still show the old cell, and the server saves without a browser.
+- **One rule stays one:** where cells move under a part of it, its formula is right for all cells but the few at the edge. **Alternative, not taken now:** cut the rule in two there, as Excel does; much more to change and to try.
+- **Only by a majority:** a relative formula is written for what more than half of the rule's cells look at; without a majority it does what the untouched editor does. **Alternative, not taken:** leave the text unchanged there; right for fewer cells in the random test.
+- **Undo with others in the file is strict here:** a step that reaches a rule with a formula goes back only when nobody has moved cells since on that rule's sheets. **Alternative, tried and dropped:** counting back exactly what the text
+  would be; it went wrong without a word in three cases of random trials, and a refused undo is safe while a wrong one isn't.
+- **Not repaired:** files already saved with a wrong rule; nothing in them says which cell was meant.
+- **Cells cut onto or with a rule (1 January 2027):** as Excel LTSC 2021. A rule keeps the cells that others are cut onto, unless they come from another sheet that has a rule; a rule cut to another sheet looks along with its
+  cells. What stays different from Excel is in the register, OFFICE-28.
+- **R1C1 (1 January 2027):** ONLYOFFICE's faults with the R1C1 style stay for now; ours only isn't worse there than the untouched editor. **Alternative, tried and taken out again:** keep every text in the A1 style, in a dozen places. Two reviews each found
+  more places, and hardly anybody uses this setting; it would have held up the other repairs. Whether it becomes a patch of its own is open.
+- **On a site:** with the rest of the script: no file open, every tab loaded anew. **Way back:** the script of before.
+- **Where:** `integrations/onlyoffice/source/45-rules-follow.patch`, `undo_trial.py rule`; guide `docs/guides/office-editor.md`; register OFFICE-28.
+
 ### Sorting keeps a table's headings on top, and a renamed table keeps everybody's filters (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** "build the heading repair into the current build" and "build the rename repair together with the heading repair".
@@ -212,7 +450,7 @@ discussion that led to a decision is not repeated here.
 - **Not repaired:** files the first fault has already been at, also one sorted and saved but not opened since. The record is in Drive's version from before the sort.
 - **On a site:** one restart for both, only with no file open, every tab loaded again. **Way back:** the script of before, in the same way.
 - **State:** built; tried in the real editor on GitHub with made-up files, not on the test site.
-- **Where:** `integrations/onlyoffice/patch_sdkjs.py`, `table_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-20 and OFFICE-21.
+- **Where:** `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), `table_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-20 and OFFICE-21.
 
 ### One limit of 5 days for what comes later (owner, 30 December 2026)
 
@@ -290,7 +528,7 @@ discussion that led to a decision is not repeated here.
 - **On a site:** only with no file open; the editor's container made anew, every tab loaded again. Server and browsers read the same script and must have the same one.
   `tools/editor_safety.py open` refuses (exit 2) while a tab has a file open or when it cannot be told; it is a step of the promotion plan.
 - **State:** built; tried in the real editor on GitHub with made-up files, not on the test site.
-- **Where:** `integrations/onlyoffice/patch_sdkjs.py`, `filter_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-15 to OFFICE-19.
+- **Where:** `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), `filter_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-15 to OFFICE-19.
 
 ### A filter in one's own sheet view no longer stops the editor, and an error never passes unseen (owner, 29 December 2026, P61)
 
@@ -306,7 +544,7 @@ discussion that led to a decision is not repeated here.
 - **On a site:** only with no file open; every tab is loaded again, because an open tab keeps the old script and would stop at another person's filter.
 - **Way back:** the editor's two files of before and a container made anew, with no file open and tabs loaded again; files saved in between stay good.
 - **State:** built; tried in the real editor on GitHub with a made-up file, not on the test site.
-- **Where:** guide `docs/guides/office-editor.md`; SOP `docs/sop/file-will-not-open.md`; `integrations/onlyoffice/patch_sdkjs.py`, `editor-wopi.ejs`,
+- **Where:** guide `docs/guides/office-editor.md`; SOP `docs/sop/file-will-not-open.md`; `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), `editor-wopi.ejs`,
   `filter_trial.py`; `tools/editor_safety.py`; register OFFICE-15.
 
 ### A person without mail gets a file through the Telegram bot as our recorded link, never as the file (owner, 29 December 2026, P178, P181)
@@ -457,7 +695,8 @@ discussion that led to a decision is not repeated here.
   other sign-out counts. **Why:** a person whose names differ would get the bar for ever, and on a shared PC the next leftover must be told.
 - **The Desk leaves although nobody clicked** (the session ended by itself or in another window): Mail saves the message being written, then the
   applications are taken out and the window goes, with no "Leave site?" box. **Why:** that box could stand unseen and stop the whole Desk. **Cost:** an
-  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser.
+  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser. (*Replaced* 31 December 2026: the server
+  keeps a private copy, guide `docs/guides/desk-portal.md`, "A form that was not saved comes back".)
 - **No application may take the whole window away,** but for Admin's own pages.
 - **Alternatives:** allow the sign-in service in frames (any page could then show it inside itself); only Mail's own sign-in page, without the bar.
 - **Also:** Ctrl+Shift+U in Chat opens the file window of the paperclip; "Reply all" names nobody twice and never the person who writes; the checks
@@ -551,7 +790,7 @@ discussion that led to a decision is not repeated here.
 - **Alternatives:** a command of our own beside theirs (two that do nearly the same); fitting every such row by itself (files would change
   just by opening them); leaving it.
 - **Way back:** if an update changes ONLYOFFICE's code, the correction stays out by itself, the start log says so, and the editor works as they made it.
-- **Where:** guide `docs/guides/office-editor.md`; `integrations/onlyoffice/patch_sdkjs.py`; register OFFICE-14.
+- **Where:** guide `docs/guides/office-editor.md`; `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`); register OFFICE-14.
 
 ### Nothing is shared with a reader from outside (design, 29 December 2026, P414)
 
@@ -6520,7 +6759,7 @@ wrote from the first boot entry. The rest stands.*
   `mail_links`); refusing attachments on the mail server; other mails the ERP sends (notifications with a print,
   scheduled reports, payslip mails); a field's own file and files attached before a record is first saved; moving
   existing attachments to Drive; incoming mail attachments and ERP documents through Paperless; the locked sent
-  version. The guide lists the ways a full copy can still leave.
+  version.
 - **Open for the owner:** the one-link-for-a-mail rule above; the PDF as a link by default; the company space
   instead of project spaces; that a sensitive file may go in a full copy when the legal rule is met.
 - **Where (SOP, guide):** `docs/guides/files-and-links.md`, `docs/guides/mail.md`,
@@ -7177,7 +7416,8 @@ own phone; the server decides the match as below.)*
 
 - **Owner (3 December 2026):** relying on people to clear filters or to make views correctly is a "deal breaker";
   "go" for correcting the fault itself.
-- **What:** one statement of ONLYOFFICE's built spreadsheet script is corrected when the editor starts
+- **What** (replaced on 31 December 2026: the same correction is now a patch to ONLYOFFICE's source, `integrations/onlyoffice/source/20-filters-kept.patch`, register
+  OFFICE-25): one statement of ONLYOFFICE's built spreadsheet script is corrected when the editor starts
   (`integrations/onlyoffice/patch_sdkjs.py`, register OFFICE-8). Automatic private views stay. Replaces, once
   released, the practice of clearing filters before upload (entry below).
 - **Measured on the test host:** with the correction, uploaded date filters (table and sheet; by year, month, day,
@@ -7189,7 +7429,7 @@ own phone; the server decides the match as below.)*
   screen (a file that never loads is left with the browser's Back); Drive's ⋮, larger, sits between
   the file name and that ✕. All editors.
 
-*Where:* `docs/guides/office-editor.md`, `docs/sop/spreadsheet-upload.md`, `integrations/onlyoffice/patch_sdkjs.py`,
+*Where:* `docs/guides/office-editor.md`, `docs/sop/spreadsheet-upload.md`, `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`),
 `integrations/onlyoffice/editor-wopi.ejs`, `integrations/drive/workspace.js`,
 `deployment/stacks/editor-onlyoffice.compose.json`. AI-assisted by Claude Code.
 
@@ -12195,7 +12435,7 @@ check themselves in keep their existing workflows.
 - **Layout:** a module of Element Web's own plug-in interface, mounted into the unchanged image (no file of
   Element's is replaced, and nothing has to be built): one left pane with the spaces as headings and their rooms in
   drop-downs, "People" for one-to-one chats; Element's space strip, room list (with its search box, filter chips and
-  "+"), space page, settings screen and prompts are hidden; the message box says "Send a message…". Inside the
+  "+"), space page, settings screen and prompts are hidden (since 31 December 2026 the window of an incoming call is shown); the message box says "Send a message…". Inside the
   Desk it follows the Desk's mode and font size, runs Element's own message search for the Desk's search (P53), and
   ends its session on the Desk's sign-out. Register entry CHAT-8.
 - **Clients:** MAS knows exactly two clients, the Desk's chat screen and our phone app; the old-style login other
@@ -17651,14 +17891,14 @@ check themselves in keep their existing workflows.
   dd-mmm-yy would show two-digit years while editing, so retyping a 2045 date would turn it into 1945, and files
   would carry it as Excel's "system short date". A TODAY() cell therefore shows 22-12-2026 unless formatted.
   A cell or column already formatted in a file keeps its format.
-- **How:** `integrations/onlyoffice/patch_sdkjs.py` changes two statements of ONLYOFFICE's built spreadsheet script at
+- **How** (until 31 December 2026; since then patches to ONLYOFFICE's source, register OFFICE-25): `patch_sdkjs.py` changes two statements of ONLYOFFICE's built spreadsheet script at
   the editor's start, only when each is found exactly once; otherwise it logs "NOT applied (register OFFICE-11)" and
   the editor starts unpatched. It now also writes the compressed copy browsers receive (`sdk-all.js.gz`) again when it
   no longer matches, which a correction applied at a later start (OFFICE-8 too) otherwise missed.
 - **Alternatives:** change en-IN's short date (breaks editing of years, above); a deployment setting for the format
   (ONLYOFFICE has none: the date given to typed text comes from its code).
-- **Where:** `integrations/onlyoffice/patch_sdkjs.py`, register OFFICE-11, guide `docs/guides/office-editor.md`, tests
-  `tests/test_onlyoffice_sdk_correction.py`. AI-assisted by Claude Code.
+- **Where:** `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), register OFFICE-11, guide `docs/guides/office-editor.md`; tried in the
+  real editor by `integrations/onlyoffice/rules_trial.py`. AI-assisted by Claude Code.
 
 ### Desks: desk 2 from 16 GB, swap, a faster start, the PC's own touchpad, desk 2 plugged in later (P281, owner, 21 December 2026)
 

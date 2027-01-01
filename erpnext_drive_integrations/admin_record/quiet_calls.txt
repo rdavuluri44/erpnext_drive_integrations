@@ -458,6 +458,7 @@ erpnext_drive_integrations.admin_record.api.report
 erpnext_drive_integrations.cameras.api.authorize_stream
 erpnext_drive_integrations.cameras.api.day
 erpnext_drive_integrations.chat_rooms.desk_tabs.get
+erpnext_drive_integrations.custom_hr.age_list.people
 erpnext_drive_integrations.custom_hr.api.admin_blocked_tablets
 erpnext_drive_integrations.custom_hr.api.admin_face_phones
 erpnext_drive_integrations.custom_hr.api.admin_request_trace
@@ -549,11 +550,13 @@ erpnext_drive_integrations.desktop_updates.api.seen
 erpnext_drive_integrations.drive_store.api.files
 erpnext_drive_integrations.drive_store.api.photo
 erpnext_drive_integrations.drive_store.api.photos
+erpnext_drive_integrations.error_reports.api.offer
 erpnext_drive_integrations.file_archive.api.entries
 erpnext_drive_integrations.file_archive.api.news
 erpnext_drive_integrations.file_archive.api.seen
 erpnext_drive_integrations.file_archive.api.state
 erpnext_drive_integrations.file_links.api.details
+erpnext_drive_integrations.file_links.api.file_rule
 erpnext_drive_integrations.file_links.api.mine
 erpnext_drive_integrations.file_links.api.places
 erpnext_drive_integrations.file_links.api.record
@@ -569,6 +572,11 @@ erpnext_drive_integrations.file_links.mail_files.state
 erpnext_drive_integrations.file_links.own_people.signed_in
 erpnext_drive_integrations.file_links.public.look
 erpnext_drive_integrations.file_links.request_public.open_link
+erpnext_drive_integrations.file_links.rule_table.for_servers
+erpnext_drive_integrations.form_copy.api.drop
+erpnext_drive_integrations.form_copy.api.keep
+erpnext_drive_integrations.form_copy.api.newest
+erpnext_drive_integrations.form_copy.api.show
 erpnext_drive_integrations.notifications.api.approval
 erpnext_drive_integrations.notifications.api.approval_document
 erpnext_drive_integrations.notifications.api.approvals

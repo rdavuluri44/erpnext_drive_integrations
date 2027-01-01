@@ -26,7 +26,8 @@ def apply():
     # a different host just because its business database was restored.
     if frappe.get_meta('User').has_field('api_key'):
         frappe.db.sql('UPDATE `tabUser` SET api_key=NULL')
-    for doctype in ['OAuth Bearer Token','OAuth Authorization Code']:
+    # The private copies of people's unsaved forms too: they belong to nobody here.
+    for doctype in ['OAuth Bearer Token','OAuth Authorization Code','Unsaved Form']:
         if frappe.db.exists('DocType',doctype):frappe.db.delete(doctype)
     frappe.db.sql('DELETE FROM `tabSessions`')
     frappe.db.sql('DELETE FROM `__Auth`')

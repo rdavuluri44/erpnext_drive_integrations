@@ -26,6 +26,7 @@ sys.path.insert(0, str(ROOT / 'integrations/mail/filter'))
 import test_file_requests as requests  # noqa: E402  (as a module, so its tests run once, there)
 
 import mail_filter  # noqa: E402
+from erpnext_drive_integrations.file_links import file_rule, rule_table  # noqa: E402
 from erpnext_drive_integrations.custom_hr import app_start, mail_reach  # noqa: E402
 from erpnext_drive_integrations.file_links import (file_requests, inside_mail, intake, kept_files, mail_archive, mail_arrivals, mail_boxes, mail_calls,  # noqa: E402
                                                    mail_queued, request_rules as asks, rules)
@@ -77,11 +78,7 @@ class Http:
         found = self.call(call, body)
         if self.status != 200:
             raise mail_filter.Later(str(self.status))
-        if found['ok']:
-            return found
-        if found['code'] == 'limit':
-            raise mail_filter.Left('limit')
-        raise (mail_filter.Later if found['retry'] else mail_filter.Refused)(found['code'])
+        return mail_filter.Erp.told(found, call)
 
 
 def _event(request, kind, outcome='ok', by=None, **more):
@@ -158,7 +155,8 @@ class Arrivals(Case):
         fake.conf.pop('cloud_mail_files')
         self.assertFalse(kept_files.openable())
 
-    def test_a_virus_refuses_the_mail_and_a_program_stays_in_it(self):
+    def test_a_virus_refuses_the_mail_and_a_program_stays_in_it_where_the_table_allows_it(self):
+        self.table(program_mail='Allowed')
         (code, said), links = self.arrive((('Plan.pdf', PDF), ('bad.pdf', b'%PDF VIRUS')))
         self.assertEqual((code, said, links, self.kept()), (b'y', b'554 5.7.1 infected\0', [], []))
         (code, _), links = self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))
@@ -224,8 +222,9 @@ class Arrivals(Case):
         self.settings.pop('mail_take_files')
         self.filter.beat()
         self.assertEqual(self.filter.settings['switches'], dict.fromkeys(mail_filter.SWITCHES, False))
+        self.assertEqual(self.filter.settings['refused'], sorted(file_rule.DEFAULT))
         for name, key in mail_arrivals.SWITCHES.items():
-            self.settings[key] = 1
+            self.settings.update({key: 1})
             self.filter.beat()
             self.assertEqual([n for n, on in self.filter.settings['switches'].items() if on], [name])
             self.settings[key] = 0
@@ -246,6 +245,22 @@ class Arrivals(Case):
         with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + 200: now):
             mail_arrivals.watch()
         self.assertEqual([t for t in self.told if t[0] == 'mail-files-filter'][-1], ('mail-files-filter', True), 'also when every switch is off')
+
+    def test_the_administrators_hear_that_mails_passed_unread_until_a_day_without_one(self):
+        def told(seconds=0):
+            with mock.patch.object(mail_arrivals.time, 'time', lambda now=time.time() + seconds: now):
+                mail_arrivals.watch()
+            return [is_open for key, is_open in self.told if key == 'mail-files-unread'][-1]
+        self.assertFalse(told())
+        for counts in (None, [], {'left_whole': 3, 'left_unread': 0}, {'left_slow': 'x'}):
+            self.http.good('mail_arrivals.beat', {'counts': counts}, 5)
+            self.assertFalse(told(), counts)
+        for kind in ('left_unread', 'left_slow', 'left_busy', 'left_error', 'left_large', 'left_partly'):
+            mail_arrivals.frappe.cache.delete_value(mail_arrivals.UNREAD)
+            self.assertFalse(told())
+            self.filter.count(kind)
+            self.assertTrue(self.filter.beat())
+            self.assertEqual((told(), told(23 * 3600), told(25 * 3600)), (True, True, False), kind)
 
     def test_an_error_leaves_no_value_behind(self):
         logged = []
@@ -296,10 +311,77 @@ class Arrivals(Case):
             self.assertFalse(self.filter.beat())
         self.assertEqual((done, self.filter.carried.qsize(), self.filter.settings['switches']['take_files']), (['bad', '0' * 64], 1, True))
 
-    def test_a_program_is_refused_only_with_its_own_switch(self):
-        self.settings['mail_refuse_programs'] = 1
-        (code, said), links = self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))
-        self.assertEqual((code, said, links, self.kept()), (b'y', b'554 5.7.1 program\0', [], []))
+    NO = b"554 5.7.1 Programs can't be sent to us by email.\0"
+
+    def table(self, **values):
+        patch = mock.patch.object(rule_table, 'settings', lambda stored=None: {**rule_table.FIELDS, 'more_programs': '', **values})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.filter.beat()
+
+    def test_a_program_is_refused_with_one_sentence_unless_the_table_allows_it(self):
+        for files in ((('Plan.pdf', PDF), ('tool.exe', b'MZ..')), (('Setup.zip', requests.Files.zipped('Plan.pdf', 'setup.msi')),)):
+            (code, said), links = self.arrive(files)
+            self.assertEqual((code, said, links, self.kept()), (b'y', self.NO, [], []))
+        self.assertEqual((self.filter.counts['refused'], self.filter.counts['refused_program_exe'], self.filter.counts['refused_program_msi']), (2, 1, 1))
+        self.table(program_mail='Allowed')
+        (code, _), links = self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))
+        self.assertEqual((code, len(links)), (b'c', 1), 'the table says so')
+
+    def test_a_locked_file_is_refused_and_the_erp_finds_it_too(self):
+        locked = bytearray(requests.Files.zipped('Plan.pdf'))
+        locked[locked.index(b'PK\1\2') + 8] |= 1
+        said = b'554 5.7.1 Locked files are not allowed. Unlock it and attach it again.\0'
+        self.assertEqual(self.arrive((('Plan.pdf', PDF), ('a.zip', bytes(locked))))[0][1], said)
+        with mock.patch.object(mail_filter.file_rule, 'DEFAULT', frozenset()), mock.patch.object(mail_filter.Filter, 'rule', lambda _: {'refused': [], 'more': []}):
+            self.assertEqual(self.arrive((('a.zip', bytes(locked)),))[0][1], said)
+        self.assertEqual(self.arrive((('a.pdf', b'%PDF-1.7 <</Encrypt 5 0 R>>'),))[0][0], b'c')
+
+    def test_a_file_the_erp_cannot_check_is_scanned_first_and_then_stays_in_its_mail(self):
+        with mock.patch.object(mail_filter.Filter, 'rule', lambda _: {'refused': [], 'more': []}), \
+                mock.patch.object(rule_table, 'look', side_effect=file_rule.Unchecked('marks')):
+            (code, _), links = self.arrive((('a.7z', b'made up'),))
+            self.assertEqual((code, links, self.kept()), (b'c', [], []))
+            self.assertEqual(self.arrive((('a.7z', b'a VIRUS'),))[0][1], b'554 5.7.1 infected\0')
+            with mock.patch.object(requests.scanner, 'silent', True):
+                self.assertEqual(self.arrive((('a.7z', b'made up'),))[0][1], b'451 4.3.0 later\0')
+
+    def test_what_is_no_program_stays_in_the_mail(self):
+        files = (('a.docm', b'x'), ('a.rar', b'Rar!\x1a\x07'), ('page.html', b'<p>'), ('notes.txt', b'#!/bin/sh is how it begins'), ('disk.iso', b'x'))
+        (code, _), links = self.arrive(files)
+        self.assertEqual((code, len(links)), (b'c', 0))
+
+    def test_a_virus_has_its_own_answer_first_and_a_silent_scanner_holds_no_program_back(self):
+        for files in ((('tool.exe', b'MZ..'), ('b.pdf', b'VIRUS')), (('tool.exe', b'a VIRUS'),)):
+            self.assertEqual(self.arrive(files)[0][1], b'554 5.7.1 infected\0')
+        with mock.patch.object(requests.scanner, 'silent', True):
+            self.assertEqual(self.arrive((('tool.exe', b'MZ..'),))[0][1], self.NO)
+            self.assertEqual(self.arrive((('a.pdf', PDF),))[0][1], b'451 4.3.0 later\0', 'a file to keep waits as before')
+            self.settings['mail_take_files'] = 0
+            self.filter.beat()
+            self.assertEqual(self.arrive((('a.pdf', PDF),))[0][0], b'c')
+
+    def test_a_mail_that_stays_whole_is_looked_at_and_nothing_of_it_is_kept(self):
+        def signed(name):
+            return (f'From: {VENDOR}\r\nTo: {RAVI}\r\nMessage-ID: <s@supplier.example>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/signed; boundary=q'
+                    f'\r\n\r\n--q\r\nContent-Type: application/x-y; name={name}\r\n\r\nABC\r\n--q--\r\n').encode()
+        with mock.patch.object(requests, 'raw_mail', lambda **_: signed('tool.bat')):
+            self.assertEqual(self.arrive()[0][1], self.NO)
+        with mock.patch.object(requests, 'raw_mail', lambda **_: signed('plan.pdf')):
+            self.assertEqual((self.arrive()[0][0], self.kept()), (b'c', []))
+
+    def test_it_works_by_itself_and_then_no_file_leaves_its_mail(self):
+        self.settings.update(mail_take_files=0)
+        self.assertTrue(self.filter.beat())
+        self.assertEqual(self.arrive((('Plan.pdf', PDF), ('tool.exe', b'MZ..')))[0][1], self.NO)
+        (code, _), links = self.arrive((('Plan.pdf', PDF), ('a.docm', b'x')))
+        self.assertEqual((code, links, self.kept()), (b'c', [], []))
+
+    def test_a_second_name_counts(self):
+        mail = (f'From: {VENDOR}\r\nTo: {RAVI}\r\nMessage-ID: <n@supplier.example>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=q\r\n\r\n--q\r\n'
+                'Content-Type: application/x-y; name=a.js\r\nContent-Disposition: attachment; filename=a.pdf\r\n\r\nABC\r\n--q--\r\n').encode()
+        with mock.patch.object(requests, 'raw_mail', lambda **_: mail):
+            self.assertEqual(self.arrive()[0][1], self.NO)
 
 
 class Queued(Case):
@@ -411,7 +493,7 @@ class Written(unittest.TestCase):
             self.assertEqual(rules.SETTING[key]['default'], 0, 'off until switched on')
         # Every fixed word the filter or the script can answer an app with stands in the guide.
         source = (ROOT / 'integrations/mail/filter/mail_filter.py').read_text(encoding='utf-8')
-        for code in {*re.findall(r"Refused\('([a-z-]+)'\)", source), 'later', 'infected', 'program', 'links-missing', 'attached-files', 'attached-inside'}:
+        for code in {*re.findall(r"Refused\('([a-z-]+)'\)", source), 'later', 'infected', 'program', 'links-missing', 'attached-files', 'attached-inside', 'program-file', 'locked-file', 'macros-file'}:
             self.assertIn(f'`{code}`', guide)
 
     def test_one_switch_off_changes_nothing_for_file_requests(self):

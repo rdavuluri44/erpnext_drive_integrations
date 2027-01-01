@@ -118,6 +118,7 @@ const table = [
   ['download', {code: 'failed'}, 'The file was not downloaded. Try again.\nClose', {Close: 'close'}],
   ['download', {code: 'blocked'}, 'This file was blocked. It is not from one of our sites.\nClose', {Close: 'close'}],
   ['paused', {product: 'ERP Desktop'}, 'ERP Desktop is paused for a security update. Use your phone for now.\nClose', {Close: 'close'}],
+  ['silent', {}, "The Desk isn't answering.\nWhat isn't saved will be lost.\nWait\nLoad again", {Wait: 'wait', 'Load again': 'load_again'}],
   ['unsaved', {items: ['Document', 'Sheet']}, 'You have unsaved work in Document, Sheet. If you close now, it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
   ['unsaved', {items: ['Mail', 'Document'], until: '14:30', product: 'ERP Desktop'}, 'ERP Desktop will pause for a security update at 14:30. Save your work in Mail, Document before then, or it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
 ];
@@ -128,8 +129,9 @@ test('every situation shows the agreed text, and each button says its own word',
     assert.equal(await p.texts(), text, name);
     assert.deepEqual(await p.run(`[...document.querySelectorAll('button')].filter(b=>b.offsetParent).map(b=>b.innerText)`), Object.keys(buttons), name);
     for (const [label, word] of Object.entries(buttons)) {
-      if (word === 'allow') { await p.run(`tell(wcPage.state())`); await wait(WAITS); }
-      await p.run(word === 'allow' ? 'said.length=0' : `said.length=0;tell(wcPage.state())`);
+      const late = word === 'allow' || word === 'load_again';
+      if (late) { await p.run(`tell(wcPage.state())`); await wait(WAITS); }
+      await p.run(late ? 'said.length=0' : `said.length=0;tell(wcPage.state())`);
       await p.run(`[...document.querySelectorAll('button')].forEach(b=>b.click())`);
       assert.deepEqual(await p.run('said'), [], `${name}: a script's click must not count`);
       await p.click(label);
@@ -151,6 +153,30 @@ test('nothing sticks out, light and dark, on a small and a large screen', async 
     if (process.env.PICTURES && size.dark) await p.picture(join(process.env.PICTURES, `${name}-dark.png`));
     await p.close();
   }
+});
+
+test('"Load again" takes no click in the first second, nor one that began there; "Wait" does at once', async () => {
+  const p = await open('silent', {}), begin = () => p.run('said.length=0;tell(wcPage.state());new Promise(r=>requestAnimationFrame(()=>setTimeout(r,50)))');
+  await begin();
+  await wait(400);
+  await p.click('Load again');
+  assert.deepEqual(await p.run('said'), [], 'at half a second');
+  await wait(800);
+  assert.deepEqual(await p.run('said'), [], 'and it is not kept');
+  await p.click('Load again');
+  await p.click('Load again');
+  assert.deepEqual(await p.run('said'), ['load_again'], 'after the second, once');
+  await begin();
+  const [x, y] = await p.run(`(()=>{const r=document.querySelector('[data-act=load_again]').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+  await p.s('Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1});
+  await wait(WAITS);
+  await p.s('Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+  assert.deepEqual(await p.run('said'), [], 'pressed too early, released later');
+  await begin();
+  await wait(100);
+  await p.click('Wait');
+  assert.deepEqual(await p.run('said'), ['wait']);
+  await p.close();
 });
 
 test('the keyboard: Enter on the safe choice; an unasked Enter never allows support', async () => {

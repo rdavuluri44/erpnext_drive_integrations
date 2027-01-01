@@ -121,6 +121,7 @@ class TheCode(unittest.TestCase):
                 if isinstance(node, ast.Call) and getattr(node.func, 'id', getattr(node.func, 'attr', None)) == 'go_on':
                     found.setdefault(path.relative_to(APP).as_posix(), []).append(ast.unparse(node.args[0]))
         self.assertEqual(found, {'custom_hr/setup.py': ['hr_reads_its_own_words', 'integrate_hr_navigation'],
+                                 'day_closing/setup.py': ['quick'],     # an index: without it the list is only slower
                                  'onboarding/setup.py': ['coordinator_permissions', 'projects_navigation', 'buying_navigation']})
 
     def test_no_step_checks_the_whole_form_of_somebody_else(self):

@@ -92,12 +92,100 @@ clip=null;assert.deepEqual(press(),[0,1],'no room open');'''
 
     def test_one_left_pane_and_nothing_people_should_not_use(self):
         hidden = re.search(r'const STYLE = `\n(.*?)\{display:none!important\}', MODULE, re.S).group(1)
-        for selector in ('.mx_SpacePanel', '.mx_LeftPanel_roomListContainer>:not(#uf-chat-pane)', '.mx_ToastContainer',
+        for selector in ('.mx_SpacePanel', '.mx_LeftPanel_roomListContainer>:not(#uf-chat-pane)', '.mx_ToastContainer:not(:has(.mx_IncomingCallToast))',
                          '.mx_HomePage_default_buttons', '.mx_UserSettingsDialog', '.mx_SpaceCreateMenu_wrapper'):
             self.assertIn(selector, hidden)
         self.assertIn("'.mx_UserSettingsDialog,.mx_CreateRoomDialog,.mx_SpaceCreateMenu'", MODULE)
         for heading in ("'People'", "'Other rooms'"):
             self.assertIn(heading, MODULE)
+
+    def test_only_the_call_window_of_element_s_pop_ups_is_seen(self):
+        """Owner, 31 December 2026. Seen by a person: integrations/chat/call-test/two_people.py and tabs-test/trial.py."""
+        hidden = re.search(r'const STYLE = `\n(.*?)\{display:none!important\}', MODULE, re.S).group(1).replace('\n', '').split(',')
+        self.assertNotIn('.mx_ToastContainer', hidden, 'the call window is in there')
+        for part in ('.mx_ToastContainer:not(:has(.mx_IncomingCallToast))', '.mx_ToastContainer_stacked::before', '.mx_IncomingCallToast_expandButton',
+                     '.mx_IncomingCallToast_AvatarWithDetails>:last-child>:last-child'):
+            self.assertIn(part, hidden)
+        for stays in ('.mx_IncomingCallToast_buttons', '.mx_IncomingCallToast_actionButton'):
+            self.assertFalse([part for part in hidden if stays in part], stays)
+        self.assertIn("if (cameraSeen.has(box)) continue;", MODULE, 'pressed once: what the person chooses afterwards stays')
+        self.assertIn("if (box.checked) box.click();", MODULE)
+
+    def test_the_page_does_not_take_the_keyboard_in_the_desk(self):
+        """Chat may be hidden there. In the real page: call-test/two_people.py, section 8."""
+        self.assertIn('if (FRAMED) window.focus = () => undefined;', MODULE)
+
+    def test_a_ring_does_not_outlive_its_call(self):
+        """Element starts the ring of a call missed before the first click together with the next call's. In the real page: call-test/two_people.py, section 8."""
+        self.assertIn("if (!ringWanted()) quiet(this);", MODULE)
+        self.assertIn("if (ring && !ringWanted()) quiet(ring);", MODULE)
+        self.assertIn("if (!this.loop) return;", MODULE, 'every other sound is left alone')
+
+    def test_a_call_is_told_to_the_desk_and_answered_for_it(self):
+        """Owner, 31 December 2026. In the real Element: integrations/chat/tabs-test/trial.py and call-test/two_people.py."""
+        for word in ("type: 'call', id, room: room.roomId, name, direct,", "tell({ type: 'call-end', id })", "data.type === 'call-join' && typeof data.id === 'string'",
+                     "data.type === 'call-decline' && typeof data.id === 'string'"):
+            self.assertIn(word, MODULE)
+        join = MODULE[MODULE.index('function joinCall(id)'):MODULE.index('function declineCall(id)')]
+        self.assertIn('voiceOnly: true', join, 'the camera stays off until the person switches it on in the call')
+        self.assertIn('if (!call || !window.mxDispatcher) return;', join, 'an unknown id does nothing')
+
+    @unittest.skipUnless(shutil.which('node'), 'needs node')
+    def test_which_call_is_told(self):
+        """A missed call and the call that rings, in one room; and a page that starts with windows for calls that are over."""
+        code = MODULE[MODULE.index("const CALL = 'org.matrix"):MODULE.index("/** Join in the Desk's box")]
+        script = """
+const FRAMED = true, told = [], now = Date.now(); let toasts = [], people = [], events = [];
+const tell = (m) => { told.push(m.type + ' ' + m.id); if (m.name) names.push(m.name); }, chatName = (n) => n.slice(1).split(':')[0], setInterval = () => 1, clearInterval = () => {};
+const event = (id, ago) => ({ getId: () => id, getRoomId: () => '!a', getType: () => 'org.matrix.msc4075.rtc.notification', getSender: () => '@ravi:x',
+    getTs: () => now - ago, getContent: () => ({ sender_ts: now - ago, lifetime: 60000, notification_type: 'ring' }) });
+const toast = (e) => ({ key: 'call__!a', priority: 100, props: { notificationEvent: e } });      // Element's key names the room, not the call
+let called = 'Ravi', chats = {}, shown = false; const names = [], document = { querySelector: () => shown };
+const room = { roomId: '!a', name: 'Accounts', getLiveTimeline: () => ({ getEvents: () => events }), getMember: (id) => called && id === '@ravi:x' ? { name: called + ' (@ravi:x)', rawDisplayName: called } : null };
+const cli = { getUserId: () => '@me', getRoom: () => room, getRooms: () => [room], getDeviceId: () => 'HERE', getAccountData: () => ({ getContent: () => chats }), getPushActionsForEvent: () => ({ notify: true }),
+    matrixRTC: { getRoomSession: () => ({ memberships: people.map((userId) => ({ userId, deviceId: userId === '@me' ? 'HERE' : 'THERE' })) }) } };
+const client = () => cli, window = { mxToastStore: { getToasts: () => toasts } };
+""" + code + """
+const step = (name, on) => { told.length = 0; on(); out[name] = [...told]; }, out = {};
+const missed = event('$missed', 20000), rings = event('$rings', 1000), next = event('$next', 0);
+step('a window while the page starts', () => { people = ['@ravi:x']; toasts = [toast(missed)]; lookAtCalls(); });
+step('over by the look', () => { people = []; events = [missed]; earlierCalls(cli); });
+step('its window is still there', () => { lookAtCalls(); });
+step('a new call', () => { people = ['@ravi:x']; toasts = [toast(rings)]; events = [missed, rings]; lookAtCalls(); });
+step('looked for again', () => { earlierCalls(cli); });
+step('called again at once', () => { toasts = [toast(next)]; lookAtCalls(); });
+step('over', () => { people = []; lookAtCalls(); });
+step('not told twice', () => { people = ['@ravi:x']; lookAtCalls(); });
+// the name in the box, and a call that was told after the page was loaded again
+const more = (name, on) => { names.length = 0; step(name, on); out[name] = [...names]; };
+let n = 0; const again = () => { people = ['@ravi:x']; toasts = [toast(event('$more' + n++, 0))]; lookAtCalls(); };
+more('a room', again);
+chats = { '@ravi:x': ['!a'] };
+more('between two people', again);
+called = '@ravi:x'; more('without a name', again);
+called = ''; more('not known in the chat', again);
+// Element's own window
+const text = { nodeValue: 'Accounts' }; let person; shown = { firstChild: text, closest: () => ({ toggleAttribute: (name, on) => { person = on; } }) };
+nameTheCaller(); out['the window, between two people'] = [text.nodeValue, person];
+text.nodeValue = 'Another name'; lookAtCalls(); out['another name while it rings'] = text.nodeValue;
+chats = {}; text.nodeValue = 'Accounts'; nameTheCaller(); out['the window, a room'] = [text.nodeValue, person];
+chats = { '@ravi:x': ['!a'] }; shown = false;
+toasts = []; people = []; lookAtCalls();
+const late = event('$late', 0); let elsewhere = [];
+cli.getRooms = () => [room, { roomId: '!b', getLiveTimeline: () => ({ getEvents: () => [] }) }];
+cli.matrixRTC.getRoomSession = (one) => ({ memberships: one.roomId === '!b' ? elsewhere : people.map((userId) => ({ userId })) });
+step('told after a reload', () => { people = ['@ravi:x']; events = [late]; earlierCalls(cli); });
+step('then in another call', () => { shown = true; elsewhere = [{ userId: '@me', deviceId: 'HERE' }]; lookAtCalls(); });
+console.log(JSON.stringify(out));
+"""
+        done = subprocess.run(['node', '-'], input=script, capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(json.loads(done.stdout), {
+            'a window while the page starts': [], 'over by the look': [], 'its window is still there': [], 'a new call': ['call $rings'], 'looked for again': [],
+            'called again at once': ['call-end $rings', 'call $next'], 'over': ['call-end $next'], 'not told twice': [],
+            'a room': ['Accounts'], 'between two people': ['Ravi'], 'without a name': ['ravi'], 'not known in the chat': ['ravi'],
+            'the window, between two people': ['ravi', True], 'the window, a room': ['Accounts', False], 'another name while it rings': 'ravi',
+            'told after a reload': ['call $late'], 'then in another call': ['call-end $late']})
 
     def test_the_sign_in_page_is_plain_not_a_photo(self):
         # owner, 30 November 2026: "make this white background" (P129)

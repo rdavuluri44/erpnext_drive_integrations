@@ -1205,7 +1205,9 @@ class Surface(unittest.TestCase):
         presence = 'erpnext_drive_integrations.custom_hr.presence.'  # P172, loaded always, after the features
         maker = 'erpnext_drive_integrations.custom_hr.record_maker.keep'  # first: the other checks look at who made it
         expected = dict(
-            {'on_update': [base + 'events.on_document_update'], 'on_trash': [base + 'events.on_document_trash']},
+            {'on_update': [base + 'events.on_document_update', 'erpnext_drive_integrations.form_copy.service.saved'],
+             'on_update_after_submit': ['erpnext_drive_integrations.form_copy.service.saved'],      # a saved form has no copy
+             'on_trash': [base + 'events.on_document_trash']},
             before_validate=[maker], validate=guard + [presence + 'on_save'],
             **{event: [maker, *guard, presence + 'on_save'] for event in ('before_update_after_submit', 'before_cancel')},
             before_submit=guard + [base + 'entry_points.hold_submit', base + 'entry_points.refuse_import_submit',

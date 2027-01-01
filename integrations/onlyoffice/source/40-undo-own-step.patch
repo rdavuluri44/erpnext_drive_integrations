@@ -21,7 +21,7 @@ index c4cf71d..871f776 100644
          if (lockType === c_oAscLockTypeElem.Object) {
            drawing = g_oTableId.Get_ById(lockElem.Element["rangeOrObjectId"]);
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 06af40c..4051e4b 100644
+index 06af40c..ce7a22b 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -31,6 +31,8 @@
@@ -263,7 +263,7 @@ index 06af40c..4051e4b 100644
  		}
  
  		AscCommon.CCollaborativeHistory.prototype.CommuteRelated = function(oClass, oChange, nStartPosition)
-@@ -1073,6 +1245,126 @@
+@@ -1073,6 +1245,127 @@
  			return true;
  		};
  
@@ -323,6 +323,7 @@ index 06af40c..4051e4b 100644
 +					|| (AscCommonExcel.g_oUndoRedoWorksheet === change.oClass && AscCH.historyitem_Worksheet_RemoveCell === change.nActionType);
 +			});
 +
++			trace.LookAtTables();
 +			let late = trace.GetHomeFormulas(), put = late.size ? new Set([].concat(...late.values())) : null;
 +			let takeBack = function(index, isHome) {
 +				let change = step[index];
@@ -390,7 +391,7 @@ index 06af40c..4051e4b 100644
  		AscCommon.CCollaborativeHistory.prototype.saveChanges = function(changesToSend)
  		{
  			this.CoEditing.sendChanges(false, true, changesToSend);
-@@ -1089,6 +1381,7 @@
+@@ -1089,6 +1382,7 @@
  			this.Type = c_oAscLockTypes.kLockTypeNone;
  			this.UserId = null;
  			this.Element = element;
@@ -1047,10 +1048,10 @@ index 14c0f5e..f67f5ae 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..92f6039
+index 0000000..b4d0c27
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,3471 @@
+@@ -0,0 +1,3598 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -1238,6 +1239,7 @@ index 0000000..92f6039
 +	function CUndoTrace(changes, start, end) {
 +		this.Start = start;
 +		this.End = end;					// the first change after the step
++		this.TableEnds = new Map();		// see LookAtTables
 +		this.Later = [];				// everything but cells, for the properties of a sheet
 +		this.Changes = changes;
 +		this.Count = changes.length;	// the opposite changes made so far are numbered from here
@@ -1829,6 +1831,18 @@ index 0000000..92f6039
 +		this.Reason = gone ? "gone" : "";
 +		this.Blocker = gone ? gone.dead.by : null;
 +		return pieces;
++	};
++	/**
++	 * @returns {boolean} true: the step holds several cuts, one of them to another sheet. A person's cut is a step of its own, a macro can do it
++	 */
++	CUndoTrace.prototype.IsCutTwice = function () {
++		let t = this, cuts = this.Steps.filter(function (step) {
++			return step.seq < t.End && isWorksheet(step.change) && CH.historyitem_Worksheet_MoveRange === step.change.nActionType;
++		});
++		return cuts.length > 1 && cuts.some(function (step) {
++			let sheet = step.change.oData.sheetIdTo;
++			return !!sheet && sheet !== step.change.nSheetId;
++		});
 +	};
 +	/**
 +	 * Cells that are cut to another sheet get their formulas written anew there: "B2" becomes "Sheet1!B2". The old text is one of the sheet they
@@ -2681,17 +2695,74 @@ index 0000000..92f6039
 +				item.change.nSheetId === change.nSheetId && !item.change.IsReverted();
 +		});
 +	};
++	/**
++	 * Somebody has deleted the row or column of a cell with a formula, and lines have come in there since: if he has taken it back, the formula stands there as my
++	 * step has left it, and nothing tells its place
++	 * @returns {boolean}
++	 */
++	CUndoTrace.prototype.IsPutBack = function (sheet, row, col, seq) {
++		let pieces = this.Follow(sheet, row, col, row, col, seq, 0), t = this, dead = pieces && pieces[0] && pieces[0].dead, gone = dead && this.GetLineChange(dead.by);
++		return !!gone && this.Steps.some(function (step) {
++			let line = step.seq > dead.seq && step.seq < t.Count && !step.change.IsReverted() ? t.GetLineChange(step.change) : null;
++			return !!line && line.isAdd && line.s === gone.s && line.isRow === gone.isRow && line.b1 <= gone.b2 && gone.b1 <= line.b2;
++		});
++	};
++	/**
++	 * Before anything is taken back: the tables that my step has made shorter and that still have the size it left them with. Whether the rows come back right under
++	 * them is asked when all changes are there
++	 */
++	CUndoTrace.prototype.LookAtTables = function () {
++		let found = new Map();
++		for (let i = this.Start; i < this.End; ++i) {
++			let change = this.Changes[i], undo = change && AscCommonExcel.g_oUndoRedoAutoFilters === change.oClass && change.oData && change.oData.undo;
++			if (undo && CH.historyitem_AutoFilter_Change === change.nActionType && undo.oldFilter && undo.oldFilter.DisplayName && undo.newFilterRef)
++				found.set(change.nSheetId + '|' + undo.oldFilter.DisplayName, {s: change.nSheetId, name: undo.oldFilter.DisplayName, ref: undo.newFilterRef});
++		}
++		found.forEach(function (item, key) {
++			let ws = window["Asc"]["editor"].wbModel.getWorksheetById(item.s), ref = item.ref;
++			let table = ws && (ws.TableParts || []).filter(function (one) {
++				return one.DisplayName === item.name;
++			})[0];
++			if (table && !table.isTotalsRow() && table.Ref.r2 - table.Ref.r1 === ref.r2 - ref.r1 && table.Ref.c2 - table.Ref.c1 === ref.c2 - ref.c1)
++				this.TableEnds.set(key, table);
++		}, this);
++	};
++	/**
++	 * Records at the end of a table were deleted. Their rows come back under it, and after them the table is made longer, in the way a row that is added to
++	 * its end does it: by name and by one row, whatever has moved since. Only when it has the size that my step has left it with
++	 * @param {UndoRedoItemSerializable} change
++	 * @param {AutoFilter|TablePart} old - the table before this change
++	 * @param {number} count - of rows
++	 * @returns {?[]} null: it can not come back as it was
++	 */
++	CUndoTrace.prototype.GetReverseTableEnd = function (change, old, count) {
++		let name = old.DisplayName, s = change.nSheetId, res = [];
++		this.Reason = "the size of a table";
++		// a filtered list that is no table has no name to be told by; and a total row that was deleted is more than a row
++		let table = name && !old.isTotalsRow() && this.TableEnds.get(s + '|' + name);
++		if (!table)
++			return null;
++		for (let i = 1; i <= count; ++i) {
++			let data = new AscCommonExcel.UndoRedoData_AutoFilter();
++			data.displayName = name;
++			data.type = false;
++			data.activeCells = new Asc.Range(table.Ref.c1, table.Ref.r2 + i, table.Ref.c2, table.Ref.r2 + i);
++			res.push(this.Create(change, CH.historyitem_AutoFilter_Change, s, data.activeCells, data));
++		}
++		this.Reason = "";
++		return res;
++	};
 +	CUndoTrace.prototype.GetReverseAutoFilter = function (change, seq) {
 +		let type = change.nActionType, data = change.oData, s = change.nSheetId;
 +		if (CH.historyitem_AutoFilter_Change === type) {
 +			let was = data.undo && data.undo.oldFilter && data.undo.oldFilter.Ref, now = data.undo && data.undo.newFilterRef;
-+			// ... but cells that come back make it longer only between its others: after its last row nothing says that they belong to it, and a
-+			// column has lost its name
-+			if (was && now && (now.c2 - now.c1 < was.c2 - was.c1 ||
-+				(now.r2 - now.r1 < was.r2 - was.r1 && (!data.activeCells || data.activeCells.r2 >= was.r2)))) {
++			// ... but cells that come back make it longer only between its others, and a column has lost its name
++			if (was && now && now.c2 - now.c1 < was.c2 - was.c1) {
 +				this.Reason = "the size of a table";
 +				return null;
 +			}
++			if (was && now && now.r2 - now.r1 < was.r2 - was.r1 && (!data.activeCells || data.activeCells.r2 >= was.r2))
++				return this.GetReverseTableEnd(change, data.undo.oldFilter, was.r2 - was.r1 - (now.r2 - now.r1));
 +			// the size of a table goes back together with the cells that are taken out or put back
 +			return !data.displayName || false === data.type ? [] : null;
 +		}
@@ -2728,7 +2799,7 @@ index 0000000..92f6039
 +	 * @param {number} seq
 +	 * @returns {boolean} true: it would not come back as it was
 +	 */
-+	CUndoTrace.prototype.IsCutOff = function (sheet, box, isRow, seq) {
++	CUndoTrace.prototype.IsCutOff = function (sheet, box, isRow, seq, within) {
 +		let t = this, wb = window["Asc"]["editor"].wbModel, ws = wb.getWorksheetById(sheet), graph = wb.dependencyFormulas.sheetListeners[sheet];
 +		// with several blocks in one step the others still stand: their places are not certain here
 +		let isAnyPart = this.Steps.some(function (step) {
@@ -2752,11 +2823,25 @@ index 0000000..92f6039
 +			return isRow ? box.r1 <= area.r1 && area.r2 <= box.r2 && (box.c1 <= area.c1 || area.c2 <= box.c2) :
 +				box.c1 <= area.c1 && area.c2 <= box.c2 && (box.r1 <= area.r1 || area.r2 <= box.r2);
 +		};
++		// a formula that stands in its own area, once the cut cells are at home again: they still stand in the other place now
++		let isWithin = function (listener, area) {
++			let parent = listener.getParent && listener.getParent(), at = listener.shared ? listener.shared.ref : null;
++			at = at || (parent && undefined !== parent.nRow ? new Asc.Range(parent.nCol, parent.nRow, parent.nCol, parent.nRow) : null);
++			if (!at || !parent.ws || parent.ws.getId() !== sheet)
++				return false;
++			if (within.c1 <= at.c1 && at.c2 <= within.c2 && within.r1 <= at.r1 && at.r2 <= within.r2) {
++				let dr = box.r1 - within.r1, dc = box.c1 - within.c1;
++				at = new Asc.Range(at.c1 + dc, at.r1 + dr, at.c2 + dc, at.r2 + dr);
++			}
++			return at.isIntersect(area);
++		};
 +		let isFound = false;
 +		let areas = graph ? Object.values(graph.areaMap) : [];
 +		for (let i = 0; i < areas.length; ++i) {
 +			let elem = areas[i];
-+			if (!isCut(elem.bbox, true))
++			if (!isCut(elem.bbox, true) || (within && !Object.values(elem.listeners).some(function (listener) {
++				return isWithin(listener, elem.bbox);
++			})))
 +				continue;
 +			// a formula shared by many cells listens to all of their areas at once
 +			if (isCut(elem.bbox, false) || Object.values(elem.listeners).some(function (listener) {
@@ -2766,6 +2851,8 @@ index 0000000..92f6039
 +				break;
 +			}
 +		}
++		if (within)
++			return isFound;
 +		isFound = isFound || !ws || (ws.aProtectedRanges || []).concat(ws.userProtectedRanges || []).some(function (item) {
 +			return (item.sqref || (item.ref ? [item.ref] : [])).some(function (area) {
 +				return isCut(area, false);
@@ -2856,6 +2943,9 @@ index 0000000..92f6039
 +			}
 +			case CH.historyitem_Worksheet_MoveRange: {
 +				let sTo = data.sheetIdTo || s;
++				// one cut takes the end of an area, another one brings cells to a sheet: the texts between them are not certain
++				if (!data.copyRange && this.IsCutTwice())
++					return null;
 +				if (this.IsMovedOn(sTo, data.to, seq))
 +					return null;
 +				if (data.copyRange)
@@ -2865,6 +2955,9 @@ index 0000000..92f6039
 +				if (!from || !to || !this.IsKnown(from.s, seq) || !this.IsKnown(to.s, seq) || !this.IsCertain([from.s, to.s], seq))
 +					return null;
 +				if (from.s !== to.s && this.IsCutOff(to.s, to, null, seq))
++					return null;
++				// a sum over its own cell: its area is cut off when the cells come home over an end of it
++				if (from.s === to.s && this.IsCutOff(to.s, to, null, seq, from))
 +					return null;
 +				let range = from.s === to.s ? {r1: Math.min(from.r1, to.r1), c1: Math.min(from.c1, to.c1), r2: Math.max(from.r2, to.r2), c2: Math.max(from.c2, to.c2)} : from;
 +				return [this.Create(change, type, from.s, range, new AscCommonExcel.UndoRedoData_FromTo(new BBox(from), new BBox(to), data.copyRange, to.s))];
@@ -2924,7 +3017,11 @@ index 0000000..92f6039
 +	 * The copy is emptied; what was there before comes back with the other changes of the step
 +	 */
 +	CUndoTrace.prototype.GetReverseCopy = function (change, seq, sheet) {
-+		let place = this.FollowRigid(sheet, change.oData.to, seq, WRITE.Value | WRITE.Style);
++		let from = change.oData.from, to = change.oData.to;
++		// copied over a part of itself: what stood in that part is in no record
++		if (sheet === change.nSheetId && from.r1 <= to.r2 && to.r1 <= from.r2 && from.c1 <= to.c2 && to.c1 <= from.c2)
++			return null;
++		let place = this.FollowRigid(sheet, to, seq, WRITE.Value | WRITE.Style | WRITE.Merge | WRITE.Hyperlink);
 +		let ws = place && window["Asc"]["editor"].wbModel.getWorksheetById(place.s);
 +		// the cells are read from the sheet as it is, so nothing of this undo may move them before
 +		let isMoved = this.Steps.some(function (step) {
@@ -2932,14 +3029,18 @@ index 0000000..92f6039
 +		}, this);
 +		if (!ws || isMoved || !this.IsKnown(place.s, seq))
 +			return null;
-+		// merged cells and links come along with a copy without a record of their own: they would stay behind
-+		let area = new Asc.Range(place.c1, place.r1, place.c2, place.r2);
-+		if ([ws.mergeManager, ws.hyperlinkManager].some(function (manager) {
-+			let found = manager.get(area);
-+			return found.inner.length > 0 || found.outer.length > 0;
-+		}))
++		// merged cells and links come along without a record of their own. The place was cleaned before and nobody has set any there since, so all
++		// that are there now came with the copy
++		let BBox = AscCommonExcel.UndoRedoData_BBox, res = [], t = this, area = new Asc.Range(place.c1, place.r1, place.c2, place.r2);
++		let merged = ws.mergeManager.get(area), links = ws.hyperlinkManager.get(area);
++		if (merged.outer.length || links.outer.length)
 +			return null;
-+		let res = [], t = this;
++		merged.inner.forEach(function (elem) {
++			res.push(t.Create(change, CH.historyitem_Worksheet_ChangeMerge, place.s, elem.bbox, new AscCommonExcel.UndoRedoData_FromTo(new BBox(elem.bbox), new BBox(null))));
++		});
++		links.inner.forEach(function (elem) {
++			res.push(t.Create(change, CH.historyitem_Worksheet_ChangeHyperlink, place.s, elem.bbox, new AscCommonExcel.UndoRedoData_FromToHyperlink(elem.bbox.clone(), null, elem.data.clone())));
++		});
 +		ws.getRange3(place.r1, place.c1, place.r2, place.c2)._foreachNoEmpty(function (cell) {
 +			res.push(t.Create(change, CH.historyitem_Worksheet_RemoveCell, place.s, {r1: cell.nRow, c1: cell.nCol, r2: cell.nRow, c2: cell.nCol},
 +				new AscCommonExcel.UndoRedoData_CellSimpleData(cell.nRow, cell.nCol, new AscCommonExcel.UndoRedoData_CellData(cell.getValueData(), null), null)));
@@ -3240,7 +3341,7 @@ index 0000000..92f6039
 +			});
 +			let tables = new ws.mergeManager.constructor(null);
 +			(ws.TableParts || []).forEach(function (table) {
-+				tables.add(table.Ref, null);
++				tables.add(table.Ref, table.DisplayName);
 +			});
 +			copies[id] = {merged: copyAreas(ws.mergeManager), link: copyAreas(ws.hyperlinkManager), rules: rules, tables: tables, isTables: true};
 +			return copies[id];
@@ -3254,6 +3355,7 @@ index 0000000..92f6039
 +			});
 +		};
 +		let moveLines = function (copy, line) {
++			copy.put = line;
 +			let n = line.isAdd ? line.n : -line.n, end = line.at + line.n - 1, offset = new AscCommon.CellBase(line.isRow ? n : 0, line.isRow ? 0 : n);
 +			let box = toRange(line.isRow ? {r1: line.at, c1: line.b1, r2: end, c2: line.b2} : {r1: line.b1, c1: line.at, r2: line.b2, c2: end});
 +			// merged cells that the moving cells would tear apart are taken apart, as in Range.addCellsShiftBottom and the like
@@ -3302,7 +3404,21 @@ index 0000000..92f6039
 +				item.isTouched = true;
 +			} else if (AscCommonExcel.g_oUndoRedoAutoFilters === change.oClass) {
 +				copy = getCopy(change.nSheetId);
-+				if (copy)
++				if (copy && CH.historyitem_AutoFilter_Change === type && false === data.type) {
++					let table = copy.tables.getAll().filter(function (elem) {
++						return elem.data === data.displayName;
++					})[0];
++					if (!table)
++						return refuse("a table is not there");
++					let box = table.bbox.clone(), put = copy.put;
++					box.r2 += 1;
++					if (!put || !put.isRow || !put.isAdd || box.r2 < put.at || put.at + put.n <= box.r2 || box.c1 < put.b1 || put.b2 < box.c2)
++						return refuse("the rows are not under the table");
++					copy.tables.removeElement(table);
++					if (copy.tables.get(box).all.length > 0 || copy.merged.get(new Asc.Range(box.c1, box.r2, box.c2, box.r2)).all.length > 0)
++						return refuse("no room for a table");
++					copy.tables.add(box, data.displayName);
++				} else if (copy)
 +					copy.isTables = false;		// tables come, go or change with it: that has been looked at where it was made
 +			}
 +			if (!isWorksheet(change))
@@ -3429,11 +3545,17 @@ index 0000000..92f6039
 +		return [-1, 1].some(function (way) {
 +			for (let i = index + way; i >= 0 && i < this.Changes.length; i += way) {
 +				let other = this.Changes[i], line = other && this.GetLineChange(other);
-+				if (other && !line && !isValidation(other) && AscCommonExcel.g_oUndoRedoComment !== other.oClass)
++				// between the two stand only the cells and tables that the same lines take along
++				let isBeside = other && !line && (isValidation(other) || AscCommonExcel.g_oUndoRedoComment === other.oClass ||
++					(AscCommonExcel.g_oUndoRedoCell === other.oClass && !isCellValueType(other.nActionType)) ||
++					(AscCommonExcel.g_oUndoRedoAutoFilters === other.oClass && CH.historyitem_AutoFilter_Change === other.nActionType && !other.oData.displayName) ||
++					(isWorksheet(other) && (CH.historyitem_Worksheet_RemoveCell === other.nActionType || CH.historyitem_Worksheet_RowProp === other.nActionType)));
++				if (other && !line && !isBeside)
 +					return false;
 +				if (!line)
 +					continue;
-+				if (line.s !== change.nSheetId || other.IsReverted() || line.isAdd !== (way < 0))
++				// before lines that go, after lines that come; an undo sends its lines first in both cases
++				if (line.s !== change.nSheetId || other.IsReverted() || (line.isAdd && way > 0))
 +					return false;
 +				let options = line.isAdd ? Asc.c_oAscInsertOptions : Asc.c_oAscDeleteOptions, type, isWhole = INF === line.b2;
 +				if (line.isAdd)
@@ -3708,7 +3830,7 @@ index 0000000..92f6039
 +		let chains = [], places = {}, t = this;
 +		let paths = new CCellPaths(this, WRITE.Value);
 +		// cells that the step itself has written: their opposite changes bring back what stood there, and the notes after that are of the step's own text
-+		let written = new Map(), others = 0;
++		let written = new Map(), others = 0, isPutBack = false;
 +		for (let i = start; i < start + count; ++i) {
 +			let change = this.Changes[i], data = change && change.oData, box = null, sheet = change && change.nSheetId;
 +			if (0 === (i & 63) && this.CheckTime())
@@ -3745,8 +3867,10 @@ index 0000000..92f6039
 +			if (isCell(item)) {
 +				place = paths.Follow(item.SheetId, data.nRow, data.nCol, seq);
 +				// somebody has written there since, or has removed the cell: that stays
-+				if (!place)
++				if (!place) {
++					isPutBack = isPutBack || t.IsPutBack(item.SheetId, data.nRow, data.nCol, seq);
 +					return;
++				}
 +				key = 'c|' + place.s + '|' + place.r1 + '|' + place.c1;
 +				if (written.has(key) && written.get(key) <= seq) {
 +					if (places[key])
@@ -3766,6 +3890,10 @@ index 0000000..92f6039
 +			chain.after = after;
 +			chain.isRemoved = chain.isRemoved || (isCell(item) && removed[item.SheetId + '|' + data.nRow + '|' + data.nCol] > seq);
 +		});
++		if (isPutBack) {
++			this.Reason = "a formula";
++			return null;
++		}
 +		if (this.CheckTime())
 +			return null;
 +		// what the opposite changes alone make of them

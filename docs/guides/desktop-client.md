@@ -141,8 +141,9 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | A browser on the PC, for a person whose block is on ([sign-in](sign-in.md)) | "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it." | |
 | A helper asks to see the window | "<name> wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time." (owner, 26 December 2026) | "Allow", "Decline" |
 | A helper sees the window | "<name> is seeing this window." On a page the helper may not see: "<name> can't see this page." | "End now" |
-| Quit, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
+| Quit, with unsaved work. It names what is still unsaved, and goes by itself when nothing is | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
 | Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Someone is seeking help." "Sign in again to keep getting notifications." | click it |
+| Somebody calls in Chat, or a call starts in a room, window put away | "Ravi is calling." "Call started in Accounts." | click it: the window opens with the call's message |
 
 **When a cause is named.** Only when Windows or our own check says it for certain, never by the words of an error: the disk is full (Windows' errors 112 and 39), a file is in use (32) or a program
 of ours does not end, there is no connection or it broke off, a signature, checksum or size does not fit. Everything else keeps "It did not work. Nothing was changed." or "The program could not
@@ -160,7 +161,8 @@ unless a line says otherwise.
 | Same experience as the thin client: tabs, Admin's tabs, the Ctrl+Tab strip, the session message and the update notice are the Desk's own, shared. **Every change of a thin-client screen also names what happens in the Windows client** | Owner: "i want experience to be simiar on both platforms" |
 | Full screen, ~~only a Close button. Close puts the window away~~ no window button: Esc twice puts it away (replaced 28 December 2026: the row took room of the screen), ~~and Alt+F4~~ (Alt+F4 does nothing since 25 December 2026); it stays on the taskbar and in Alt+Tab | Owner: "it starts on full screen with only close button, no minimize", "its always available on alt+tab". A window that is only beside the clock would leave Alt+Tab, so it is minimised too |
 | Installs and starts with Windows without asking | Owner. Pinning to the taskbar cannot be done without Windows asking the person, so starting with Windows takes its place |
-| Notifications on by default, only while the window is put away, no names and no amounts | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
+| Notifications on by default, only while the window is put away, no names and no amounts, but for a call (next line) | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
+| The notification of a call names the caller or the room (owner, 31 December 2026). **While the PC is locked, a call shows nothing there.** If it still rings when the PC is unlocked, the notification comes then; one that is shown goes when the PC is locked. When the program can't read whether the PC is locked, it counts as locked. It also goes when the Desk's page goes: a pause, a version that is too old, a page that crashes or does not load, a sign-out | A person must know who calls; Windows can show a notification on its lock screen, to anybody |
 | Sign-in by phone only | As on thin clients; no secret on the PC |
 | Electron, with Chromium's sandbox on for every page and no Node.js in any page (owner, 26 December 2026, after a trial; sections 5 and 6) | The sandbox keeps a page that exploits a flaw away from the person's files |
 | Only our own sites load in the Desk. Another address the person clicks goes to the Desk, one per click: a listed website opens inside the window, for any other the person can ask. An address may be typed in a new tab (owner, 27 December 2026). Nothing opens in the PC's own browser (owner, 26 December 2026) | One rule for thin clients and Windows clients |
@@ -250,8 +252,24 @@ unless a line says otherwise.
 **What is typed right after Alt+Space** goes to the command box in order; Enter, Tab, Escape and other keys do nothing until the box has the keyboard, 1.5 seconds at most. After a key that switches applications, letters do nothing
 for that moment either. What an input method (Chinese, Japanese) composes is not held.
 
+**The Desk does not answer** (owner, 1 January 2027; the same on the thin client; CONTRACT.md, section 9). ~~Ctrl + the key above Tab is only the Desk's~~ (25 December 2026) -> while the Desk's page hangs, this key also brings the
+client's own small box. The person presses it once; 6 seconds without an answer from the Desk's page, and the box is there.
+
+| Situation | Text | The person can |
+|:--|:--|:--|
+| The Desk answers within 6 seconds (a big sheet keeps it busy for some) | nothing | go on |
+| No answer for 6 seconds | "The Desk isn't answering.", under it "What isn't saved will be lost." | "Wait" (also Enter and Esc), "Load again"; in the box's first second no key counts, and no click on "Load again", because it can come up while the person types or clicks; "Wait" takes the mouse at once |
+| The Desk answers while the box is open | the box goes by itself, nothing was loaded | go on |
+| "Wait" | nothing; it comes again only after the key and another 6 seconds | wait, or press the key again |
+| "Load again" | our start page, then the Desk | sign in only if the sign-in has ended |
+
+Nothing loads again by itself. "Load again" ends the page's process, because a page that hangs does not leave; it asks nothing about unsaved work, the box has said it. Only the Desk loads: outside websites, an update and the program go on.
+No box at the sign-in, on the locked PC, over another box or question, or when another program is in front; with Shift the key brings none. A Desk's page that is older than this is never asked about. A page that **crashes** still comes
+back by itself after 2, 5, 15 or 30 seconds. Code: `src/silent.js`, `loadAgain` and `deskKey` in `src/app.js`; the Desk's answer: `deskKeys.answer` in `www/place_holder.html`. Any answer to that key or a later one counts: a key held down sends many. The box is a small window of our own (`pages/silent.html`, `askSilent` in `src/app.js`), because Windows' own message box takes every key at once. The 6 seconds and the
+1 second are constants (`Silent.AFTER`, `Silent.QUIET`), not settings: the same on both clients.
+
 **A box of Windows is open** (a page's own message, a file or print window; 29 December 2026): it is in front of our window, over a website too, and has the keyboard. A click on the window behind it, a second start, the icon's Open and a
-clicked notification bring that box; the keys of the Desk do nothing until it is closed. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
+clicked notification bring that box; the keys of the Desk do nothing until it is closed. When it closes, our window has the front, unless the person works in another program by then. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
 ends by itself,** the page in front gets the keyboard back, so both pairs of keys work without a click.
 
 The tab shown last stays when applications are switched. The print window closes with Esc and its own Cancel. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and
@@ -602,7 +620,8 @@ run 51995478453; the checks are listed in [`app/README.md`](../../integrations/d
 - a real printer, and a page that calls `window.print()` by itself;
 - two monitors, sleep and a changed network;
 - Windows' own keys (Alt+Tab, the Win key, Ctrl+Alt+Del, Win+L), and the keys in a real document in the office editor;
-- notifications as a person sees them;
+- notifications as a person sees them, and whether the name in the notification of a call stays in Windows' list of past notifications (Electron has no "don't keep" for this kind); and whether a mail's notification that came after a call's stays when the call's is taken away;
+- a file window or a message is open and another program is in front: whether the icon's Open and a clicked notification bring that box (the shortcut is tried at every build);
 - a second PC and a clean PC;
 - LocalSend between two real PCs, and a helper's view through the relay;
 - a large download through the private network, and many people at once.

@@ -29,6 +29,9 @@ export const TEXTS = {
   later: 'The mail was not sent. Try again in a few minutes.',
   refused: 'The mail was not sent. It is in your drafts.',
   virus: 'The mail was not sent. A file has a virus.',
+  program: 'Programs are not allowed.',
+  locked: 'Locked files are not allowed. Unlock it and attach it again.',
+  macros: 'Files with macros are not allowed.',
   colleagues: 'Write to colleagues in Chat.',
   noDesk: 'This file cannot be attached now. Try again in a few minutes.',
   readOnly: 'Read only.',
@@ -204,7 +207,8 @@ export const COLLEAGUES = /\binternal-mail\b/;
 /** The words for a refusal of the mail server. Its own text never reaches the person. */
 export function refusalText(description: string): { text: string; forNow: boolean } {
   const forNow = /\b4\d\d\b/.test(description) && !/\b55\d\b/.test(description);
-  return { forNow, text: /infected/.test(description) ? TEXTS.virus : COLLEAGUES.test(description) ? TEXTS.colleagues : forNow ? TEXTS.later : TEXTS.refused };
+  const file = /\b(program|locked|macros)-file\b/.exec(description)?.[1] as 'program' | 'locked' | 'macros' | undefined;
+  return { forNow, text: file ? TEXTS[file] : /infected/.test(description) ? TEXTS.virus : COLLEAGUES.test(description) ? TEXTS.colleagues : forNow ? TEXTS.later : TEXTS.refused };
 }
 
 async function sending(road: Road, reference: string): Promise<Sending | null> {

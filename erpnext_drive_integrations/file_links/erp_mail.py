@@ -6,6 +6,7 @@ on the ERP's disk alike. Here:
 
 * the person may mail the record, and may read every file they name;
 * the mail has no more files and recipients than the settings allow, and the person's links of the day are counted;
+* no file is one that nobody can send (`rule_table.py`);
 * a payslip goes to nobody but its employee;
 * a **full copy** (`legal_copy` with `legal_reason` and `legal_note`) goes only to recipients outside the company with a reason from the
   admin's list. The PDF is made and every file is read now, so that the **Full Copy Record** has the size and SHA-256 of exactly what leaves;
@@ -14,15 +15,16 @@ on the ERP's disk alike. Here:
 Off unless `cloud_features.file_links` and `cloud_features.erp_mail_links` are both true: then the call is Frappe's own, unchanged.
 
 **Refusal codes** (besides `mail_links`'s): `not_signed_in`, `no_access`, `not_found`, `file_not_found`, `file_changed`, `drive_unavailable`,
-`too_many_files`, `too_many_recipients`, `rate_limited`, `payslip_other`, `payslip_two_addresses`.
+`too_many_files`, `too_many_recipients`, `type_refused`, `file_locked`, `file_macros`, `rate_limited`, `payslip_other`, `payslip_two_addresses`.
 """
+import io
 import json
 
 import frappe
 from frappe.utils import cint
 
 from erpnext_drive_integrations.file_links import quiet
-from erpnext_drive_integrations.file_links import erp_files, erp_mail_rules, mail_links, mail_rules, rules, service
+from erpnext_drive_integrations.file_links import erp_files, erp_mail_rules, mail_links, mail_rules, rule_table, rules, service
 from erpnext_drive_integrations.phone_app import crash, signup
 
 UPSTREAM = 'frappe.core.doctype.communication.email.make'
@@ -116,11 +118,28 @@ def check(kwargs, legal=False, legal_reason=None, legal_note=None):
     if len(everyone) > values['mail_recipients_max']:
         erp_files.refuse('too_many_recipients')
     _payslip(reference if prints else None, found, reference, everyone)
+    for one in found:
+        _allowed(*one)
     if legal:
         return _full_copy(user, kwargs, reference, prints, found, everyone, legal_reason, legal_note, values)
     for _ in range(number * len(everyone)):
         signup.limited('file-link-erp-mail', user, service.DAY, values['erp_mail_links_per_person_day'])
     return None
+
+
+def _allowed(kind, row):
+    """The table of files nobody can send (`rule_table.py`), for a file the person chose."""
+    from erpnext_drive_integrations.file_links import erp_queue
+    if kind == 'drive':
+        content, _ = erp_files._spool(row)
+    else:
+        try:
+            content = row.get('fcontent') if kind == 'given' else erp_queue.bytes_of(frappe.get_doc('File', row.get('name')))
+        except (OSError, frappe.ValidationError):
+            return          # not on this server, or gone: the queue says so
+        content = io.BytesIO(content.encode() if isinstance(content, str) else content or b'')
+    with content:
+        rule_table.check('mail', content, str(row.get('file_name') or row.get('fname') or ''))
 
 
 def _payslip(printed, found, reference, everyone):

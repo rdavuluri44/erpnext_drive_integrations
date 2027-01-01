@@ -29,7 +29,7 @@ import frappe
 from frappe.utils import now_datetime
 from frappe.utils.password import decrypt, encrypt
 
-from erpnext_drive_integrations.custom_hr import domain, face, face_crowd, face_offline, face_settings
+from erpnext_drive_integrations.custom_hr import age_rules, domain, face, face_crowd, face_offline, face_settings
 from erpnext_drive_integrations.custom_hr.access import (HR_ROLES, is_hr_or_admin, is_manager, refuse_project_manager,
                                                          require_site, require_user, site_access, site_ids,
                                                          supervised_users)
@@ -496,6 +496,7 @@ def enrol(employee, photos, consent, live_step=None, override_reason=None, point
     if not worker or worker.status != 'Active':
         refuse('Choose an active employee.', 'not_active_employee')
     require_registrar(worker.name, user)
+    age_rules.check(worker.name, age_rules.FACE)  # P421: nobody under 18
     agreement = checked(face.validate_consent, consent)
     # P172 (owner, 2 December 2026, agreement version 4 approved): a face is registered only under the agreement in
     # force; an acceptance of an older version is refused, and the person accepts the current one first.
@@ -944,6 +945,7 @@ def confirm_registration(employee, decision, reason=None, version=None):
     decision, reason = checked(face.validate_confirmation, decision, reason)
     registered_by, request = doc.pending_enrolled_by, doc.get('reregistration')
     if decision == 'Confirm':
+        age_rules.check(employee, age_rules.APPROVE)  # P421: nobody under 18; a rejection stays possible
         if doc.get('templates'):
             doc.face_replaced_at = now_datetime()  # a face in use is replaced (P159: shown in face_people)
         # The new face replaces the old one; the old face's self-update templates and failed attempts go with it.

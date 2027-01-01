@@ -162,7 +162,8 @@ def page():
             wrong.append(kind + ': the file')
         for what in right:
             ok = got[what] == right[what]
-            print('%s %s: %s%s' % ('ok   ' if ok else 'WRONG', kind, what, '' if ok else '\n      is    %s\n      right %s' % (got[what], right[what])), flush=True)
+            count = ' (%d in the file)' % len(got[what]) if isinstance(got[what], list) else ''
+            print('%s %s: %s%s%s' % ('ok   ' if ok else 'WRONG', kind, what, count, '' if ok else '\n      is    %s\n      right %s' % (got[what], right[what])), flush=True)
             if not ok:
                 wrong.append('%s: %s' % (kind, what))
         if errors:

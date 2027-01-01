@@ -41,6 +41,18 @@ class InABrowser(shared.Browser):
         self.assertEqual(frame('chat').evaluate('GOT'), [], 'only Mail may ask')
         self.assertEqual(self.notice(page), '')
 
+    def test_drive_learns_which_files_it_does_not_take(self):
+        self.answers('file_links.api.file_rule', {'refused': ['program'], 'more': ['dwg']})
+        page = self.base(client=False)
+        page.evaluate("document.querySelector('[data-app-id=drive]').click()")
+        self.run_on(page, 1000)
+        for host in ('drive', 'mail'):
+            frame = next(f for f in page.frames if f.url.startswith('https://%s.example.com' % host))
+            frame.evaluate("window.GOT=[];addEventListener('message',e=>{if(e.data&&e.data.type==='file-rule')GOT.push(e.data);});"
+                           "parent.postMessage({source:'cloud-session',type:'file-rule',id:'1'},'https://erp.example.com')")
+            self.run_on(page, 1000)
+            self.assertEqual(frame.evaluate('GOT'), [{'source': 'cloud-desk', 'type': 'file-rule', 'id': '1', 'refused': ['program'], 'more': ['dwg']}] if host == 'drive' else [])
+
     def test_the_sender_will_not_send_the_file(self):
         news = [{'id': 'r1', 'event': 'declined', 'sender': 'Kumar', 'subject': 'Drawings for gate 4'}, {'id': 'r2', 'event': 'declined', 'sender': 'Kumar', 'subject': ''},
                 {'id': 'r3', 'event': 'made up', 'sender': 'Kumar', 'subject': 'x'}, {'event': 'declined', 'sender': 'Kumar'}, None]

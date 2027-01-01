@@ -18,12 +18,15 @@
       ],
       "environment": {
         "CONFIG_FILE": "${CI_PROCESSING_DOCUMENT_WORKER_CONFIG_FILE:?Set CI_PROCESSING_DOCUMENT_WORKER_CONFIG_FILE}",
-        "STATE_DIR": "${CI_PROCESSING_DOCUMENT_WORKER_STATE_DIR:?Set CI_PROCESSING_DOCUMENT_WORKER_STATE_DIR}"
+        "STATE_DIR": "${CI_PROCESSING_DOCUMENT_WORKER_STATE_DIR:?Set CI_PROCESSING_DOCUMENT_WORKER_STATE_DIR}",
+        "CLOUD_ERP_SITE": "${CI_ERP_BACKEND_NETBIRD_AUTH_SITE:?Set CI_ERP_BACKEND_NETBIRD_AUTH_SITE}",
+        "CLOUD_FILE_RULE_STATE": "/state/file-rule.json"
       },
       "volumes": [
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/processing_document_worker_0:/app/document-worker.py:ro",
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/processing_document_worker_1:/run/secrets/document-worker.json:ro",
-        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/processing_document_worker_2:/state"
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/processing_document_worker_2:/state",
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/processing_document_worker_3:/cloud-file-rule:ro"
       ],
       "tmpfs": [
         "/tmp:size=32m,noexec,nosuid"

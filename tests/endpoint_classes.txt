@@ -28,6 +28,7 @@ custom_hr.administrators.create_user
 custom_hr.administrators.initialize_system_settings_and_user
 custom_hr.administrators.pilot_request
 custom_hr.administrators.setup_complete
+custom_hr.age_list.people
 custom_hr.api.admin_blocked_tablets
 custom_hr.api.admin_request_trace
 custom_hr.api.approval_settings
@@ -161,6 +162,9 @@ drive_store.api.file
 drive_store.api.photo
 drive_store.api.photos
 drive_store.api.upload_photo
+error_reports.api.attach
+error_reports.api.offer
+error_reports.api.open
 fault_logs.api.report
 file_archive.api.ask
 file_archive.api.entries
@@ -170,6 +174,7 @@ file_archive.api.state
 file_links.api.chat_file
 file_links.api.chat_link
 file_links.api.chat_upload
+file_links.api.file_rule
 file_links.api.mail_full_copy
 file_links.api.mail_links
 file_links.api.record
@@ -216,6 +221,11 @@ file_links.request_public.decline
 file_links.request_public.finish
 file_links.request_public.open_link
 file_links.request_public.part
+file_links.rule_table.for_servers
+form_copy.api.drop
+form_copy.api.keep
+form_copy.api.newest
+form_copy.api.show
 notifications.entry_points.asset_transfer
 notifications.entry_points.bank_bulk_entry_and_reconcile
 notifications.entry_points.bank_bulk_internal_transfer

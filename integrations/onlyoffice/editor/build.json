@@ -1,0 +1,42 @@
+{
+  "version": "10.0.0 (build:169)",
+  "docker_image": "onlyoffice/documentserver@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3",
+  "source": {
+    "github": "ONLYOFFICE/sdkjs",
+    "tag": "v10.0.0.169",
+    "commit": "3679e0375a758d7dc59d31337a45461be3525ed8"
+  },
+  "compiler": {
+    "name": "google-closure-compiler-java",
+    "version": "20240317.0.0",
+    "jar_sha256": "91419c2fa4fc657cb3140b07ad758544aa12a4d6701bf59de6e93bb146a82153"
+  },
+  "patches": {
+    "10-filter-follows.patch": "1b2c14b5cc946281c90d1a43296976335efa84013be8006f26d447f22e30eb25",
+    "15-hidden-rows-stay.patch": "8230f306b5cae3136eb1ba2c59a75f5a51da1810e7d8791a1c04fad1f2716bfe",
+    "17-only-removed-rows.patch": "3a04bb9dc76184e339bc12857660a8efebac250fc8850a2694ac5c5572bc9f40",
+    "18-hidden-rows-keep-theirs.patch": "0b39549c949c52fccb71f4c750d558bb6232ca3cf220d5d1258ea427194d8ef3",
+    "20-filters-kept.patch": "9ed2398f0de274705ea40422375706de368430690fc78906a86267e8306876c2",
+    "30-headings-stay.patch": "df6a5ac56e693c22e3f5f3afd35de4031b1f3629d33f62511f2a4b803921478a",
+    "38-copy-keeps-to-itself.patch": "787d3d5b1dda8eb6731f3b7b2d575c58b42391c6d03d3c00cf5b6ad32459735c",
+    "40-undo-own-step.patch": "04e9463420ab929862fd182045c2103d934f2eabdf758077439e2d2cce9a18ca",
+    "42-lists-follow.patch": "614b7f4904527f1e4a707c206794afb55de7b2cc7737185bdfb879df11200d49",
+    "44-sign-stays.patch": "5bdf2f98eb81b77f36fffdd59e57289badbe7d8d2c0202dee18ad134407289a0",
+    "45-rules-follow.patch": "00651186e6af4a05167e71f024ba399886a2a725a8c0cf631224065644b58f25",
+    "46-heading-stays.patch": "44b91d6a580e2b87fee4f6c37faceb13b34ccb82ce49909e5041261e852ce488",
+    "47-heading-filled.patch": "ec26af897d74475eda8af386ca6997a55099caf7b92ee5224b038be7949a8c0f",
+    "49-cut-names-the-sheet.patch": "0648df5920ffd4059131f86f4e92624f27d978bf00344a0e05ee936ee845ea91",
+    "50-own-rules.patch": "2fc0ac28e618d0ff403cb746aaa4191e6a54d6aa39bf85250e1d6ce0723973c5",
+    "51-arrays-stay-whole.patch": "c861033e669804ac780ddba78c3da78d9f433786ff93abf5c858f0bd838e036e",
+    "52-joining-frees-locks.patch": "c8c6d58aad0e4268d45b5dcf44141be193472c7bd606d2acc17134b72f73aed5",
+    "60-one-pass.patch": "9dd322ac842a39c4ac88cff115db458dd3557053b5e352b429fd7bd1b883685d"
+  },
+  "ours": {
+    "sdk-all-min.js": "3b5a03f943a22ab72b2f9247f878b1c964df4b054c86854b4572807346617cc3",
+    "sdk-all.js": "19ef38ea1d211a83ef59bdb65adaf4c6e22d8d9c6c98a028bf982fbf0eb06e0f"
+  },
+  "image": {
+    "sdk-all-min.js": "1a86ee97191e50bf295ae547861a8ae3ad98f01b69898158097cb283211418ac",
+    "sdk-all.js": "163d3ba53eb6d9c84535aeb3b1b611a1f4716e15504440b945dc3713e9e4700c"
+  }
+}

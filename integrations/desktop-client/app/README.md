@@ -75,7 +75,9 @@ A start that is refused (4), or that hands over to the running copy, does not wr
 | `src/main.js` | what is settled before the first window: arguments, folders, settings, the engine's switches, one copy only |
 | `src/app.js` | the window, the Desk, our pages, the icon beside the clock, calls, help, updates, the end |
 | `src/boxes.js` | boxes of Windows over our window: one at a time, and in front whenever the window would be |
+| `src/silent.js` | the box about a Desk that does not answer Ctrl + the key above Tab: when it comes, when it goes, its texts |
 | `src/files.js`, `src/outside.js`, `src/rights.js` | files without the disk; the outside websites; full rights in the sign-in service |
+| `src/report.js` | "Report error": what is covered in the picture, what waits, whose it is, and the sending |
 | `src/node.js`, `src/win.js` | the node's process; what is asked of Windows' own programs, and the log |
 | `src/preload-*.js` | what runs in the pages before their own scripts, in a world of its own |
 | `pages/` | [our own pages](pages/README.md) |
@@ -146,6 +148,9 @@ A start that is refused (4), or that hands over to the running copy, does not wr
 - **Fault reports** (`src/faults.js`; CONTRACT.md 23, [guide](../../../docs/guides/fault-logs.md)). When a page hangs or ends by itself, the program stands still or ended without a word, a sign-in or an
   update fails or the network drops again and again, the main process tells the ERP itself, not through a page: codes and numbers only. `CODES` turns our log's lines into codes: a new line needs a row there. What
   waits is in `data\faults.json`; `data\running` is there while the program runs, so the next start knows of an end that was none.
+- **"Report error"** (`src/report.js`, `report` and `reportPicture` in `src/app.js`; CONTRACT.md 24, [guide](../../../docs/guides/report-error.md)). The Desk says which page and which boxes. Of an open page the boxes are
+  painted in the picture's bytes before it leaves the memory; of every other page no picture is taken: a grey one with the fixed words is drawn in an empty page nobody sees. The rule is the repository's `grey.json`
+  with `grey.js`, packed beside the program. What waits is in `data\reports`, one file each, marked with an HMAC of the sign-in name; `data\reports\key` is this PC's own. It goes in the person's session, with the token of the Desk's page.
 - **Outside websites** (`src/outside.js`, `src/web.js`; CONTRACT.md 16). In the same window below the Desk's bar, one tab for each site, in our own row. A tab is the site of the page in front (`#follow`), and a page that is no
   longer on the list goes (`#listed`). Each tab has back, forward and reload (`turn`); on narrow tabs only the one in front. While a page loads, reload stops that. Grey: nowhere to go, or only to a page that is not on the list; reload also on the answer to a form, because it
   would send the form again and this engine asks nobody. The Desk hears what stands on a tab, never what the website calls itself. They have a session of their own in memory, and after a

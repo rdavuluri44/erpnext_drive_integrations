@@ -24,41 +24,48 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT, DS = HERE.parents[1], '/var/www/onlyoffice/documentserver'
 NAME = 'editor'                      # the trials ask for it by this name
-FILTER, TABLE, FOLLOW, UNDO, RULES, LOCK, COPY, HIDDEN, CUT = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py', 'lock_trial.py', 'copy_trial.py', 'hidden_rows_trial.py', 'cut_trial.py'
-# register entry: (the fault in one line, the trials and their parts, the cases that show it; none named = all of them)
+FILTER, TABLE, FOLLOW, UNDO, RULES, LOCK, COPY, HIDDEN, CUT, ARRAY, JOIN = 'filter_trial.py', 'table_trial.py', 'follow_trial.py', 'undo_trial.py', 'rules_trial.py', 'lock_trial.py', 'copy_trial.py', 'hidden_rows_trial.py', 'cut_trial.py', 'array_trial.py', 'join_trial.py'
+# register entry: (the fault in one line, the trials and their parts, the cases that show it; none named = all of them; by part where its parts show it in different cases)
 FAULTS = {
     'OFFICE-2': ('a column of a view with nothing inside: the file does not open', ((FILTER, 'view'),), ('a column with nothing inside', 'the same, shown to two people')),
-    'OFFICE-8': ('a view made from a date filter: the save fails', ((FILTER, 'clean'),), ('filtered by a month, a view made from it',)),
+    'OFFICE-8': ('a view made from a date filter: the save fails', ((FILTER, 'clean'),), ('filtered by a month, a view made from it', 'filtered by an hour, a view made from it', 'filtered by a minute, a view made from it', 'filtered by a second, a view made from it')),
     'OFFICE-11': ('our rule: a typed date shows as 22-Dec-26', ((RULES, 'rules'),), ('a typed date',)),
-    'OFFICE-14': ('row height counts one line of a merged, wrapped text', ((RULES, 'rules'),), ('row height of a merged, wrapped text',)),
-    'OFFICE-15': ('a view that does not know the table: a filter stops the editor', ((FILTER, 'view'),),
-                  ('the view has no entry', 'the entry is from when the table was a range', 'an entry of a table that is gone', 'another person filtered in Default first')),
-    'OFFICE-16': ('our rule: stored private views are left out', ((FILTER, 'clean'),), ('start clean', 'only private views, one cell typed')),
+    'OFFICE-14': ('row height counts one line of a merged, wrapped text', ((RULES, 'rules'),), ('row height of a merged, wrapped text', 'row height beside hidden rows, fixed heights and turned or tall cells')),
+    'OFFICE-15': ('a view that does not know the table: a filter stops the editor', ((FILTER, 'view'), (FILTER, 'clean')),
+                  {'view': ('the view has no entry', 'the entry is from when the table was a range', 'an entry of a table that is gone', 'a plain range',
+                            'a stored sort rule', 'another person filtered in Default first'),
+                   'clean': ('the own view, made anew at every opening', 'the filter waits for the own view', 'two people at once', 'a column put in and taken back, own view',
+                             'OK with everything ticked, own view')}),
+    'OFFICE-16': ('our rule: stored private views are left out', ((FILTER, 'clean'),), ('start clean', 'only private views, one cell typed', 'a filter from an older tab, in a stored private view')),
     'OFFICE-17': ('a view made from a filter by words shows no rows', ((FILTER, 'clean'),), ('filtered by words, a view made from it',)),
     'OFFICE-19': ('filter buttons off and on: the old filter stays in the view', ((FILTER, 'made'), (FOLLOW, 'left')), ()),
     'OFFICE-20': ('a table whose file spells out its heading row: the heading is sorted along', ((TABLE, 'heading'),), ()),
     'OFFICE-21': ('a table renamed while views filter it: the filter cannot be cleared', ((TABLE, 'rename'),), ()),
     'OFFICE-22': ('hidden rows do not follow their records', ((FOLLOW, 'one'), (FOLLOW, 'two'), (FOLLOW, 'more'), (FOLLOW, 'again'), (FOLLOW, 'large')), ()),
     'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'), (COPY, 'moved')), ()),
-    'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes'), (LOCK, 'locks'), (LOCK, 'asked')), ()),
+    'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes'), (UNDO, 'noteplace'), (LOCK, 'locks'), (LOCK, 'asked')), ()),
     'OFFICE-27': ('a column left without a filter in a view, two views of one name, or a name too long: Excel refuses the saved file', ((FILTER, 'excel'),), ()),
     'OFFICE-32': ('a deleted view brought back, or a sheet copied: the view holds its tables twice', ((FILTER, 'excel'),),
                   ('a view deleted and brought back', 'a view deleted and brought back, then copied', 'a sheet copied with its view')),
     'OFFICE-35': ('a filter asked for twice, or a column put in: a view holds a column twice, or under the old number', ((FILTER, 'excel'),),
                   ('a filter asked for twice, a merged heading, a column put in', 'a table and two lists: buttons back on, and a filter by the value of a cell')),
+    'OFFICE-28': ("a coloured rule's formula keeps the old cell when cells move", ((UNDO, 'rule'), (UNDO, 'onto')), ()),
     'OFFICE-29': ('several views deleted at once: wrong ones go', ((FILTER, 'several'),), ()),
     'OFFICE-30': ('a drop-down list looks at the wrong cells after rows or columns were deleted', ((LOCK, 'sources'),), ()),
+    'OFFICE-34': ('a formula is copied and one end passes the other: the $ stays at the wrong end', ((UNDO, 'sign'),), ()),
     'OFFICE-33': ("a copy of the workbook changes the real one's name of a table", ((COPY, 'copies'), (COPY, 'copies-undo')), ()),
     'OFFICE-36': ('a heading gets another word while a column comes in before the table: the next column gets it', ((COPY, 'renamed'), (COPY, 'renamed-old')), ()),
     'OFFICE-39': ('a heading that is not a text with its column\'s name: Excel does not open the file', ((COPY, 'headings'), (COPY, 'headings-text')), ()),
     'OFFICE-38': ('the visible rows of a filtered list deleted: the hidden rows lose their drop-down lists and notes, a chart below moves too far', ((HIDDEN, 'hidden'),),
                   tuple(f'{step}: {what}' for step in ('deleted', 'deleted, taken back and done again') for what in ('drop-down lists', 'notes', 'a chart starts in row'))),
     'OFFICE-40': ('cells cut to another sheet: formulas, names, lists and charts keep the old sheet\'s name and show 0', ((CUT, 'cut-to-sheet'),), ()),
+    'OFFICE-42': ('a part of an array formula is deleted, cleared, filled or moved away: the rest keeps the whole area, two people see other numbers', ((ARRAY, 'arrays'),), ()),
+    'OFFICE-44': ('somebody who opens a file while a colleague works in it stays shut out of the place where the colleague was', ((JOIN, 'joining'),), ()),
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
 # Faults we know and do not repair yet: always a line of the table, never tried here, no reason for a red round. When the repair joins, its line moves up to FAULTS.
 NOT_REPAIRED = {
-    'OFFICE-28': "a coloured rule's formula keeps the old cell when cells move",
+    'OFFICE-41': "each lock of a colleague draws the whole selection again: with thousands of locks the page stands still for minutes",
 }
 # Repairs that no trial here can judge: the fault was never seen, so a green round proves nothing about them.
 NOT_TRIED = {
@@ -67,18 +74,24 @@ NOT_TRIED = {
 # A repair outside the spreadsheet script, with a trial of its own (start_trial.py, the round's part `start`): the table reads what that one printed.
 START = ('OFFICE-37', 'a file stays grey when some of the editor\'s scripts come first')
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
-CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 15, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
-         (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
-         (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 46, (LOCK, 'asked'): 41, (LOCK, 'sources'): 54,
+CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 15, (FILTER, 'made'): 12, (FILTER, 'excel'): 15, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 3, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
+         (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (UNDO, 'noteplace'): 6, (UNDO, 'rule'): 54, (UNDO, 'sign'): 2, (UNDO, 'onto'): 10, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
+         (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 46, (LOCK, 'asked'): 41, (LOCK, 'sources'): 56,
          (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 16, (COPY, 'renamed-old'): 2, (COPY, 'moved'): 7,
-         (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50}
+         (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50, (ARRAY, 'arrays'): 72, (JOIN, 'joining'): 32}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
-BARE = (FOLLOW, UNDO, LOCK, COPY, HIDDEN, CUT)
+BARE = (FOLLOW, UNDO, LOCK, COPY, HIDDEN, CUT, ARRAY, JOIN)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')
 SERVER = "the server's log has a changesError"
 EXCEL = 'Excel refuses a saved file'          # every workbook a trial gets back is looked at (filter_trial.look_at), whatever the part is about
 UNTIDY = 'a saved file is not as it should be'      # Excel opens it
+BLIND = 'the untouched editor we pin does not show this fault any more: the trial has gone blind, or is no longer about it'
 WORSE = ('ok', 'refused', 'broke', 'WRONG')     # refused: the editor said that it cannot, and nothing has changed
+
+
+def naming(cases, part):
+    """The cases of this part that show a fault; none = all of them."""
+    return cases[part] if isinstance(cases, dict) else cases
 
 
 def pinned():
@@ -158,7 +171,7 @@ def closing(lines, part, code):
 
 
 def published(image):
-    """The image's own two files in a folder: two trials give them to the one person whose tab is older than the server."""
+    """The image's own two files in a folder: three trials give them to the one person whose tab is older than the server."""
     folder = Path('out/published').resolve()
     folder.mkdir(parents=True, exist_ok=True)
     made = docker('create', image)
@@ -170,7 +183,7 @@ def published(image):
 
 def answers(script, part, image):
     given = [part] + (['ours'] if script == FOLLOW else [])
-    older = {(UNDO, 'more'): 'PUBLISHED_SCRIPT', (COPY, 'renamed-old'): 'OLD_KIT'}.get((script, part))
+    older = {(UNDO, 'more'): 'PUBLISHED_SCRIPT', (FILTER, 'clean'): 'PUBLISHED_SCRIPT', (COPY, 'renamed-old'): 'OLD_KIT'}.get((script, part))
     environ = {**os.environ, **({older: published(image)} if older else {})}
     run = subprocess.Popen([sys.executable, '-u', str(HERE / script), *given], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=environ, text=True, encoding='utf-8', errors='replace')
     lines = []
@@ -208,9 +221,10 @@ def attempt(side, image, kit, only=(), parts=()):
 
 def verdict(founds, side, entry):
     """'there', 'gone' or 'not known', and what says so."""
-    _, trials, cases = FAULTS[entry]
+    _, trials, named = FAULTS[entry]
     wrong, open_ = [], []
     for script, part in trials:
+        cases = naming(named, part)
         tried = [found['said'][f'{script} {part}'] for found in founds if found['side'] == side and f'{script} {part}' in found['said']]
         if not tried:
             open_.append(f'{part}: not tried')
@@ -227,13 +241,20 @@ def verdict(founds, side, entry):
     return ('there', wrong) if wrong else ('not known', open_) if open_ else ('gone', [])
 
 
+def blind(founds):
+    """Faults that the untouched editor we pin no longer shows, though every trial of them ran to its end. That image has them: a trial that says otherwise
+    sees nothing any more, and its green with our build proves nothing. Another image may have them mended."""
+    ours = [f for f in founds if f['side'] == 'image' and f.get('image') == pinned()]
+    return [entry for entry in FAULTS if verdict(ours, 'image', entry)[0] == 'gone'] if ours else []
+
+
 def judged(found):
     """One side's answers: what the untouched image is known for, by register entry, and what nobody may pass over. With our build that is every wrong
     or missing case; on the untouched image every one that no entry names. A case that is refused as a whole, with nothing changed, is right."""
     known, bad = {}, []
     for trial, one in found['said'].items():
         script, part = trial.split(' ', 1)
-        named = [(entry, cases) for entry, (_, trials, cases) in FAULTS.items() if (script, part) in trials]
+        named = [(entry, naming(cases, part)) for entry, (_, trials, cases) in FAULTS.items() if (script, part) in trials]
 
         def tell(what, entries):
             if found['side'] == 'image' and entries:
@@ -250,6 +271,7 @@ def judged(found):
             bad.append(f'{trial}: the trial did not come to its end')
         elif len(one['cases']) != CASES.get((script, part)):
             bad.append(f'{trial}: {len(one["cases"])} cases, not {CASES.get((script, part))}')
+    bad += [f'{entry}: {BLIND}' for entry in blind([found])]
     return known, bad
 
 
@@ -270,7 +292,8 @@ def unnamed(founds):
     bad = []
     for found in founds:
         for trial, one in found['said'].items() if found['side'] == 'ours' else ():
-            named = [cases for _, trials, cases in FAULTS.values() if tuple(trial.split(' ', 1)) in trials]
+            script, part = trial.split(' ', 1)
+            named = [naming(cases, part) for _, trials, cases in FAULTS.values() if (script, part) in trials]
             bad += [f'- {trial}: {kind}' for kind in (EXCEL, UNTIDY) if kind in (one['end'] or '')]
             bad += [f'- {trial}: {case}: {x}' for case, x in one['cases'].items() if x not in ('ok', 'refused') and not any(not cases or case in cases for cases in named)]
     return bad
@@ -306,6 +329,7 @@ def table(founds, only=(), start=None):
         lines.append(f'| {START[0]} | {START[1]} | {version} | known, not tried here | {opens or "not tried"} | yes |')
         if opens not in (None, 'gone'):
             bad.append(f'- {START[0]}: {opens} (the part start of the round)')
+    bad += [f'- {entry}: {BLIND}' for entry in blind(founds) if not only or entry in only]
     others = unnamed(founds)
     trials = {side: {trial for f in founds if f['side'] == side for trial in f['said']} for side in ('image', 'ours')}
     refused = [f'- {trial}: {case}' for f in founds if f['side'] == 'ours' for trial, one in f['said'].items() for case, x in one['cases'].items() if x == 'refused']

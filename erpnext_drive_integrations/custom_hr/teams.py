@@ -211,6 +211,10 @@ def request(employees, site, supervisor, remarks='', machine_required=None, acto
     frappe.db.sql('SELECT name FROM `tabUser` WHERE name=%s FOR UPDATE', (supervisor,))
     if machine_required is not None and not is_manager(user):
         machine_required = None  # only the admin sets it (the employee record's "machine required")
+    from erpnext_drive_integrations.custom_hr import age_rules
+    if age_rules.app_knows():  # P421: nobody under 18 gets a first team; asked again at the decision (service.enroll_employee)
+        age_rules.check_selection([w for w in workers.values()
+                                   if not frappe.db.exists(ASSIGNMENT, {'employee': w.name}) and not pending_for(w.name)], user)
     return [_one(workers[employee], location, supervisor, remarks, machine_required, user, department)
             for employee in employees]
 

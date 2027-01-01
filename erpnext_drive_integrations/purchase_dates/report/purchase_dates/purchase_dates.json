@@ -1,0 +1,17 @@
+{
+ "doctype": "Report",
+ "name": "Purchase Dates",
+ "report_name": "Purchase Dates",
+ "module": "Purchase Dates",
+ "is_standard": "Yes",
+ "report_type": "Script Report",
+ "ref_doctype": "Purchase Receipt",
+ "roles": [],
+ "disabled": 0,
+ "add_total_row": 0,
+ "prepared_report": 0,
+ "creation": "2027-01-01 10:00:00.000000",
+ "modified": "2027-01-01 10:00:00.000000",
+ "owner": "Administrator",
+ "modified_by": "Administrator"
+}

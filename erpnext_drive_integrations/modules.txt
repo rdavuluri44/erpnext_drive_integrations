@@ -1,6 +1,7 @@
 Cloud Integrations
 Custom HR
 Onboarding
+Purchase Dates
 Drive Store
 Team Tasks
 Mobile Push
@@ -14,3 +15,5 @@ File Archive
 Admin Record
 Fault Logs
 Outside Access
+Form Copy
+Day Closing

@@ -98,8 +98,18 @@ def _websites():
     return {**web_sites.settings(frappe.db.get_singles_dict('Thin Client Web Sites') or {}), 'all_thin_clients_new': 0}
 
 
+def _file_rule():
+    from erpnext_drive_integrations.file_links import rule_table
+    return rule_table.settings()
+
+
 def _file_archive():
     from erpnext_drive_integrations.file_archive import service
+    return service.settings()
+
+
+def _purchase_dates():
+    from erpnext_drive_integrations.purchase_dates import service
     return service.settings()
 
 
@@ -119,6 +129,8 @@ PAGES = {
     'Desk File Tab Settings': _file_tabs,
     'Thin Client Web Sites': _websites,
     'File Archive Settings': _file_archive,
+    'File Rule': _file_rule,
+    'Purchase Date Settings': _purchase_dates,
 }
 
 

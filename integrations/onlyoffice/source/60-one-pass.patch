@@ -1,0 +1,1117 @@
+diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
+index 20d8343..44e0557 100644
+--- a/cell/model/CollaborativeEditing.js
++++ b/cell/model/CollaborativeEditing.js
+@@ -1047,12 +1047,24 @@
+ 		/**
+ 		 * Undo the last own step. Called when the server lets us save: the changes of all the others are in, and nobody else can send any
+ 		 */
+-		CCollaborativeEditing.prototype.Undo = function () {
++		CCollaborativeEditing.prototype.Undo = function (opt_closeBox) {
+ 			if (true === this.Get_GlobalLock())
+ 				return;
+ 
+ 			let t = this, history = this.CoHistory, workbook = window["Asc"]["editor"].wbModel;
+ 			let range = history.OwnRanges.length > 0 ? history.OwnRanges[history.OwnRanges.length - 1] : null;
++			// Changed by Unformat, 2026-12-31: many blocks of rows take some seconds. The right to save stays with us, so nothing comes in
++			if (range && !opt_closeBox && AscCommonExcel.isSlowStep(history.Changes.slice(range.Position, range.Position + range.Length))) {
++				this.Set_GlobalLock(true);
++				AscCommonExcel.showSlowStep(function (close) {
++					t.Set_GlobalLock(false);
++					if (AscCommon.CollaborativeEditing === t)
++						t.Undo(close);
++					else
++						close();
++				});
++				return;
++			}
+ 			let change = range && history.Changes[range.Position];
+ 			let snapshot = change && change.oData && change.oData.snapshot;
+ 			// nothing is changed yet: only the opposite changes are worked out
+@@ -1072,6 +1084,13 @@
+ 			let count = history.Changes.length, note = {reason: ""};
+ 			// isNever: this step can not be undone at all, and must not stand in the way of the ones before it
+ 			let finish = function (isGiven, isNever) {
++				try {
++					finishStep(isGiven, isNever);
++				} finally {
++					opt_closeBox && opt_closeBox();
++				}
++			};
++			let finishStep = function (isGiven, isNever) {
+ 				if (AscCommon.CollaborativeEditing !== t)
+ 					return;						// another file by now
+ 				let isLate = t.haveOtherChanges() || count !== history.Changes.length || AscCommon.History.Have_Changes();
+@@ -1369,6 +1388,34 @@
+ 			return isUpdated && !trace.CheckTime() ? result : null;
+ 		};
+ 
++		// Changed by Unformat, 2026-12-31: see CShiftRuns
++		AscCommon.CCollaborativeHistory.prototype.private_LoadReverseChanges = function(reverseChanges)
++		{
++			let wb = window["Asc"]["editor"].wbModel;
++			let shiftRuns = new AscCommonExcel.CShiftRuns(wb, reverseChanges.length, function (index) {
++				let change = reverseChanges[index];
++				return {oClass: change.oClass, type: change.nActionType, sheetId: change.nSheetId, data: change.oData};
++			}, false);
++			let quietly = function (action, index) {
++				AscFormat.ExecuteNoHistory(function () {
++					wb.bUndoOwnChanges = true;
++					try {
++						action.call(shiftRuns, index);
++					} finally {
++						wb.bUndoOwnChanges = false;
++					}
++				}, null, []);
++			};
++			for (let index = 0, count = reverseChanges.length; index < count; ++index)
++			{
++				quietly(shiftRuns.Before, index);
++				reverseChanges[index].Load();
++				reverseChanges[index].CheckNeedRecalculate();
++				quietly(shiftRuns.After, index);
++			}
++			quietly(shiftRuns.End);
++		};
++
+ 		AscCommon.CCollaborativeHistory.prototype.saveChanges = function(changesToSend)
+ 		{
+ 			this.CoEditing.sendChanges(false, true, changesToSend);
+diff --git a/cell/model/FormulaObjects/parserFormula.js b/cell/model/FormulaObjects/parserFormula.js
+index 812eefb..4107237 100644
+--- a/cell/model/FormulaObjects/parserFormula.js
++++ b/cell/model/FormulaObjects/parserFormula.js
+@@ -12004,6 +12004,11 @@ function parserFormula( formula, parent, _ws ) {
+ 			return;
+ 		}
+ 		this.isInDependencies = true;
++		this.ruleAreas = null;	// Changed by Unformat, 2027-01-01: see DependencyGraph.startListeningRange
++		// Changed by Unformat, 2026-12-31: made while several blocks move
++		if (this.wb.dependencyFormulas.shiftRun) {
++			this.wb.dependencyFormulas.shiftRun.AddFresh(this);
++		}
+ 		var ref, wsR;
+ 		if (this.ca) {
+ 			this.wb.dependencyFormulas.startListeningVolatile(this);
+diff --git a/cell/model/History.js b/cell/model/History.js
+index 601d74f..2d31068 100644
+--- a/cell/model/History.js
++++ b/cell/model/History.js
+@@ -592,9 +592,12 @@ CHistory.prototype.Undo = function(Options)
+   return true;
+ };
+ CHistory.prototype.private_UndoPoint = function(Point, oRedoObjectParam) {
++	// Changed by Unformat, 2026-12-31: several blocks in one step
++	let shiftRuns = this.private_GetShiftRuns(Point, true), last = Point.Items.length - 1;
+ 	for ( var Index = Point.Items.length - 1; Index >= 0; Index-- )
+ 		{
+ 			var Item = Point.Items[Index];
++			shiftRuns.Before(last - Index);
+ 
+ 			if(!Item.Class.RefreshRecalcData)
+ 				Item.Class.Undo( Item.Type, Item.Data, Item.SheetId );
+@@ -608,8 +611,18 @@ CHistory.prototype.private_UndoPoint = function(Point, oRedoObjectParam) {
+ 			}
+ 
+ 			this._addRedoObjectParam(oRedoObjectParam, Item);
++			shiftRuns.After(last - Index);
+ 		}
+-}
++	shiftRuns.End();
++};
++// Changed by Unformat, 2026-12-31: see CShiftRuns
++CHistory.prototype.private_GetShiftRuns = function(Point, isUndo) {
++	let items = Point.Items, count = items.length;
++	return new AscCommonExcel.CShiftRuns(this.workbook, count, function (index) {
++		let item = items[isUndo ? count - 1 - index : index];
++		return {oClass: item.Class, type: item.Type, sheetId: item.SheetId, data: item.Data};
++	}, isUndo);
++};
+ CHistory.prototype.UndoRedoPrepare = function (oRedoObjectParam, bUndo, bKeepTurn) {
+ 	if (this.Is_On() && !bKeepTurn) {
+ 		oRedoObjectParam.bIsOn = true;
+@@ -743,11 +756,16 @@ CHistory.prototype.RedoExecute = function(Point, oRedoObjectParam)
+ 	this.workbook.isPlainRedo = true;
+ 	try {
+ 	// Execute all actions in direct order
++	// Changed by Unformat, 2026-12-31: several blocks in one step
++	let shiftRuns = this.private_GetShiftRuns(Point, false);
+ 	for ( var Index = 0; Index < Point.Items.length; Index++ )
+ 	{
+ 		var Item = Point.Items[Index];
++		shiftRuns.Before(Index);
+ 		this.RedoExecuteItem(Item, oRedoObjectParam);
++		shiftRuns.After(Index);
+ 	}
++	shiftRuns.End();
+ 	} finally {
+ 		this.workbook.isPlainRedo = false;
+ 	}
+diff --git a/cell/model/ShiftRun.js b/cell/model/ShiftRun.js
+new file mode 100644
+index 0000000..2102137
+--- /dev/null
++++ b/cell/model/ShiftRun.js
+@@ -0,0 +1,579 @@
++/*
++ * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
++ * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
++ *
++ * This program is a free software product. You can redistribute it and/or
++ * modify it under the terms of the GNU Affero General Public License (AGPL)
++ * version 3 as published by the Free Software Foundation, together with the
++ * additional terms provided in the LICENSE file.
++ *
++ * This program is distributed WITHOUT ANY WARRANTY; without even the implied
++ * warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. For
++ * details, see the GNU AGPL at: https://www.gnu.org/licenses/agpl-3.0.html
++ *
++ * You can contact Ascensio System SIA by email at info@onlyoffice.com
++ * or by postal mail at 20A-6 Ernesta Birznieka-Upisha Street, Riga,
++ * LV-1050, Latvia, European Union.
++ *
++ * The interactive user interfaces in modified versions of the Program
++ * are required to display Appropriate Legal Notices in accordance with
++ * Section 5 of the GNU AGPL version 3.
++ *
++ * No trademark rights are granted under this License.
++ *
++ * All non-code elements of the Product, including illustrations,
++ * icon sets, and technical writing content, are licensed under the
++ * Creative Commons Attribution-ShareAlike 4.0 International License:
++ * https://creativecommons.org/licenses/by-sa/4.0/legalcode
++ *
++ * This license applies only to such non-code elements and does not
++ * modify or replace the licensing terms applicable to the Program's
++ * source code, which remains licensed under the GNU Affero General
++ * Public License v3.
++ *
++ * SPDX-License-Identifier: AGPL-3.0-only
++ */
++
++"use strict";
++
++(function (window, undefined) {
++	const AscCH = window['AscCH'];
++	const c_oNotifyType = AscCommon.c_oNotifyType;
++
++	/**
++	 * Several blocks of cells or whole rows that one step takes out (or puts in) under each other, in the same columns: the shown rows of
++	 * a filtered table, for example. The blocks move one after the other as always. What points at them is brought to its last place
++	 * once, before the first block moves, in numbers and with the same arithmetic (Range.forShift), instead of being written again
++	 * for each block; formulas that name a table hear once, after the last block, that it became longer or shorter.
++	 * A formula of a coloured rule is told at each block, because it stands for many cells, but without a search through the workbook.
++	 * What is not known here (a formula for an area of cells, one formula shared inside the moved columns, ...) is moved
++	 * block by block, as always; so is what somebody makes while the blocks are moving.
++	 * @param {AscCommonExcel.Worksheet} ws
++	 * @param {Asc.Range[]} blocks - in the order in which they move: upwards when taken out, downwards when put in
++	 * @param {boolean} isDelete
++	 */
++	function CShiftRun(ws, blocks, isDelete) {
++		this.ws = ws;
++		this.wb = ws.workbook;
++		this.graph = this.wb.dependencyFormulas;
++		this.sheetId = ws.getId();
++		this.blocks = blocks;
++		this.isDelete = isDelete;
++		this.offsets = [];
++		this.sums = [0];	// the rows of the first blocks together
++		for (let i = 0; i < blocks.length; ++i) {
++			let height = blocks[i].r2 - blocks[i].r1 + 1;
++			this.offsets.push(new AscCommon.CellBase(isDelete ? -height : height, 0));
++			this.sums.push(this.sums[i] + height);
++		}
++		this.next = 0;		// the block that moves next
++		this.done = new Map();	// what is at its last place already, by its number as a listener
++		this.fresh = [];	// what was made since the last block moved
++		this.tables = new Map();	// the tables that became longer or shorter, by name
++		this.changed = {};	// to be calculated again when all blocks have moved
++		this.rules = new Map();	// the formulas of rules of conditional formatting, by their number as listeners
++		this.isScan = false;	// is there something that has to be moved block by block?
++	}
++
++	/**
++	 * @param {AscCommonExcel.Worksheet} ws
++	 * @param {Asc.Range[]} blocks
++	 * @param {boolean} isDelete
++	 * @returns {?CShiftRun} null: every block for itself, as always
++	 */
++	CShiftRun.Start = function (ws, blocks, isDelete) {
++		if (blocks.length < 2 || ws.workbook.dependencyFormulas.shiftRun || !CShiftRun.IsOrdered(blocks, isDelete))
++			return null;
++		let run = new CShiftRun(ws, blocks, isDelete), graph = run.graph;
++		graph.lockRecal();
++		try {
++			AscCommonExcel.executeInR1C1Mode(false, function () {
++				graph.buildDependency();
++				run.MoveAll();
++			});
++		} catch (e) {
++			// each formula is either at its last place and noted in run.done, or still at its first one
++			run.isScan = true;
++		}
++		graph.shiftRun = run;
++		return run;
++	};
++	CShiftRun.IsOrdered = function (blocks, isDelete) {
++		return blocks.every(function (block, i) {
++			let last = blocks[i - 1];
++			return block.r1 <= block.r2 && (block.r1 > 0 || block.r2 < AscCommon.gc_nMaxRow0) &&
++				(!last || (last.c1 === block.c1 && last.c2 === block.c2 && (isDelete ? block.r2 < last.r1 : last.r2 < block.r1)));
++		});
++	};
++	CShiftRun.prototype.MoveAll = function () {
++		let top = this.isDelete ? this.blocks[this.blocks.length - 1] : this.blocks[0];
++		let listeners = this.graph.getShiftListeners(this.sheetId, AscCommonExcel.shiftGetBBox(top, false));
++		for (let i = 0; i < listeners.length; ++i) {
++			if (!this.Move(listeners[i], 0))
++				this.isScan = true;
++		}
++	};
++	/**
++	 * Brings one listener to its last place
++	 * @param parsed - the formula
++	 * @param {number} from - the first block that has not moved yet
++	 * @returns {boolean} false: not known here
++	 */
++	CShiftRun.prototype.Move = function (parsed, from) {
++		let parent = parsed.parent, isCell = parent instanceof AscCommonExcel.CCellWithFormula;
++		if (parent instanceof window['Asc'].CDataFormula) {
++			// lists and conditions for what is typed: block by block, see Shift and Workbook.followValidations
++			this.done.set(parsed.getListenerId(), null);
++			return true;
++		}
++		if (parent instanceof AscCommonExcel.CConditionalFormattingFormulaParent) {
++			this.rules.set(parsed.getListenerId(), parsed);	// see TellRules
++			return true;
++		}
++		let isKnown = isCell || parent instanceof AscCommonExcel.DefName || parent instanceof AscCommonExcel.ForwardTransformationFormula;
++		if (!isKnown || parsed.getArrayFormulaRef() || parsed.getDynamicRef())
++			return false;
++		if (parsed.getShared())
++			return isCell && this.MoveShared(parsed, from);
++
++		let changes = this.Count(parsed, from, isCell ? this.GetLimit(parent, from) : this.blocks.length - 1);
++		if (!changes)
++			return false;
++		if (!changes.isTouched) {
++			this.done.set(parsed.getListenerId(), null);
++			return true;
++		}
++		parsed.removeDependencies();
++		let undo = this.Apply(parsed, changes);
++		let eventData = {notifyData: {type: c_oNotifyType.Shift, sheetId: this.sheetId}, assemble: null, formula: parsed};
++		try {
++			eventData.assemble = parsed.assemble(true);
++			this.done.set(parsed.getListenerId(), {parsed: parsed, undo: undo, from: from});
++			parent.onFormulaEvent(AscCommon.c_oNotifyParentType.ChangeFormula, eventData);
++		} catch (e) {
++			this.TakeBack(parsed, undo);
++			this.done.delete(parsed.getListenerId());
++			parsed.buildDependencies();
++			return false;
++		}
++		parsed.setFormulaString(eventData.assemble);
++		parsed.buildDependencies();
++		this.changed[parsed.getListenerId()] = parsed;
++		return true;
++	};
++	/**
++	 * One formula for many cells: the cells whose references move get their own, as for a single block (CCellWithFormula._onShared)
++	 */
++	CShiftRun.prototype.MoveShared = function (parsed, from) {
++		let t = this, shared = parsed.getShared(), ref = shared.ref, blocks = this.blocks, last = blocks.length - 1;
++		if (parsed.getWs() === this.ws && ref.c1 <= blocks[0].c2 && blocks[0].c1 <= ref.c2)
++			return false;
++		if (!this.Count(parsed, from, last))
++			return false;
++		let area = parsed.getSharedIntersect(this.sheetId, AscCommonExcel.shiftGetBBox(blocks[this.isDelete ? last : from], false));
++		if (area) {
++			parsed.getParent()._processShared(shared, area, null, parsed, false, function (formula) {
++				let changes = t.Count(formula, from, last);
++				if (!changes.isMoved)
++					return false;
++				t.done.set(formula.getListenerId(), {parsed: formula, undo: t.Apply(formula, changes), from: from});
++				t.changed[formula.getListenerId()] = formula;
++				return true;
++			});
++		}
++		this.done.set(parsed.getListenerId(), null);
++		this.changed[parsed.getListenerId()] = parsed;
++		return true;
++	};
++	/**
++	 * A formula that is taken away itself: its last text is the one it has when its own block is reached
++	 */
++	CShiftRun.prototype.GetLimit = function (parent, from) {
++		let blocks = this.blocks, last = blocks.length - 1;
++		if (this.isDelete && parent.ws === this.ws && blocks[0].c1 <= parent.nCol && parent.nCol <= blocks[0].c2) {
++			// where an earlier block was, other cells stand now
++			for (let lo = from, hi = last; lo <= hi;) {
++				let mid = (lo + hi) >> 1;
++				if (blocks[mid].r1 > parent.nRow)
++					lo = mid + 1;
++				else if (blocks[mid].r2 < parent.nRow)
++					hi = mid - 1;
++				else
++					return mid;
++			}
++		}
++		return last;
++	};
++	/**
++	 * Where the references of a formula go; nothing is changed yet
++	 * @returns {?{list: [], isTouched: boolean, isMoved: boolean}} null: the formula has parts that are not known here
++	 */
++	CShiftRun.prototype.Count = function (parsed, from, limit) {
++		let types = AscCommonExcel.cElementType, stack = parsed.outStack, res = {list: [], isTouched: false, isMoved: false};
++		if (limit < from)
++			return res;
++		let area = AscCommonExcel.shiftGetBBox(this.blocks[this.isDelete ? limit : from], false);
++		for (let i = 0; i < stack.length; ++i) {
++			let elem = stack[i], bbox = null;
++			if (types.pivotTable === elem.type || (types.operator === elem.type && ":" === elem.name))
++				return null;
++			if (types.table === elem.type) {
++				// its words stay; which cells they mean is asked when the table is told, see AddTable
++				res.isTouched = true;
++				continue;
++			}
++			if (types.cell === elem.type || types.cellsRange === elem.type || types.cell3D === elem.type) {
++				if (this.sheetId === elem.getWsId() && elem.isValid())
++					bbox = elem.getRange() && elem.getRange().getBBox0();
++			} else if (types.cellsRange3D === elem.type && elem.isValid()) {
++				if (!elem.isSingleSheet())
++					return null;
++				if (this.sheetId === elem.wsFrom.getId())
++					bbox = elem.getBBox0();
++			}
++			if (!bbox || !area.isIntersect(bbox))
++				continue;
++			res.isTouched = true;
++			let now = this.Follow(bbox, from, limit);
++			if (now !== bbox) {
++				res.isMoved = true;
++				res.list.push({index: i, bbox: now});
++			}
++		}
++		return res;
++	};
++	/**
++	 * @returns {?Asc.Range} the same object: it stays where it is; null: it was taken away
++	 */
++	CShiftRun.prototype.Follow = function (bbox, from, limit) {
++		let blocks = this.blocks, res = bbox, isUndo = this.wb.bUndoChanges, i = from;
++		let isInside = blocks[0].c1 <= bbox.c1 && bbox.c2 <= blocks[0].c2;
++		if (this.isDelete) {
++			// the blocks below it do not concern it
++			for (let hi = limit + 1; i < hi;) {
++				let mid = (i + hi) >> 1;
++				if (blocks[mid].r1 > bbox.r2)
++					i = mid + 1;
++				else
++					hi = mid;
++			}
++		}
++		for (; i <= limit; ++i) {
++			let block = blocks[i];
++			if (!this.isDelete && block.r1 > res.r2)
++				break;
++			let isAbove = this.isDelete && isInside && block.r2 < res.r1;
++			if (!isAbove && !block.isIntersectForShift(res, this.offsets[i]))
++				continue;
++			if (res === bbox)
++				res = bbox.clone();
++			if (isAbove) {
++				// this one and all that follow are above it
++				let isLastRow = res.r2 === AscCommon.gc_nMaxRow0;
++				res.setOffset(new AscCommon.CellBase(this.sums[i] - this.sums[limit + 1], 0));
++				if (isLastRow)
++					res.r2 = AscCommon.gc_nMaxRow0;
++				break;
++			}
++			if (!res.forShift(block, this.offsets[i], isUndo))
++				return null;
++		}
++		return res;
++	};
++	/**
++	 * As at the end of parserFormula.shiftCells
++	 * @returns what TakeBack needs
++	 */
++	CShiftRun.prototype.Apply = function (parsed, changes) {
++		let ws = this.ws, types = AscCommonExcel.cElementType, undo = [];
++		changes.list.forEach(function (change) {
++			let elem = parsed.outStack[change.index], isArea3D = types.cellsRange3D === elem.type;
++			undo.push({index: change.index, elem: elem, value: elem.value, place: isArea3D ? elem.bbox : elem.range});
++			if (!change.bbox) {
++				parsed.outStack[change.index] = new AscCommonExcel.cError(AscCommonExcel.cErrorType.bad_reference);
++				return;
++			}
++			if (isArea3D)
++				elem.bbox = change.bbox;
++			else
++				elem.range = elem.getRange().createFromBBox(ws, change.bbox);
++			elem.value = change.bbox.getName();
++		});
++		return undo;
++	};
++	CShiftRun.prototype.TakeBack = function (parsed, undo) {
++		undo.forEach(function (item) {
++			parsed.outStack[item.index] = item.elem;
++			item.elem.value = item.value;
++			if (AscCommonExcel.cElementType.cellsRange3D === item.elem.type)
++				item.elem.bbox = item.place;
++			else
++				item.elem.range = item.place;
++		});
++	};
++	/**
++	 * Called for each formula whose references are noted while the blocks move
++	 */
++	CShiftRun.prototype.AddFresh = function (parsed) {
++		if (!this.done.has(parsed.getListenerId()))
++			this.fresh.push(parsed);
++	};
++	/**
++	 * A table became longer or shorter: the formulas that name it hear it once, at the end
++	 */
++	CShiftRun.prototype.AddTable = function (name) {
++		this.tables.set(name.toLowerCase(), name);
++	};
++	/**
++	 * A block of this sheet moves now
++	 * @returns {?{changed: {}, shiftedShared: {}}} null: it is not the one that was expected; everything is as if there were no run
++	 */
++	CShiftRun.prototype.Shift = function (bbox, offset) {
++		let block = this.blocks[this.next];
++		if (!block || !block.isEqual(bbox) || offset.col || offset.row !== this.offsets[this.next].row) {
++			this.Stop();
++			return null;
++		}
++		// formulas that were put back since the last block are only marked until now; this notes their references, see AddFresh
++		this.graph.buildDependency();
++		let t = this, fresh = this.fresh;
++		this.fresh = [];
++		if (fresh.length > 0) {
++			AscCommonExcel.executeInR1C1Mode(false, function () {
++				for (let i = 0; i < fresh.length; ++i) {
++					if (fresh[i].isInDependencies && !t.done.has(fresh[i].getListenerId()) && !t.Move(fresh[i], t.next))
++						t.isScan = true;
++				}
++			});
++		}
++		++this.next;
++		if (this.isScan)
++			return this.graph.shift(this.sheetId, bbox, offset, this.done);
++		return this.TellRules(bbox, offset);
++	};
++	/**
++	 * As DependencyGraph._shiftMoveDelete with only the formulas of rules: those with a place they look at, or a cell of the rule, among the cells that move
++	 */
++	CShiftRun.prototype.TellRules = function (bbox, offset) {
++		let sheetId = this.sheetId, area = AscCommonExcel.shiftGetBBox(bbox, false), changed = {}, res = {changed: changed, shiftedShared: {}};
++		this.graph.getRuleListeners(sheetId, area).forEach(function (parsed) {
++			changed[parsed.getListenerId()] = parsed;
++		});
++		this.rules.forEach(function (parsed) {
++			if (parsed.isInDependencies && parsed.ruleAreas && parsed.ruleAreas.some(function (place) {return place.sheetId === sheetId && area.isIntersect(place.bbox);}))
++				changed[parsed.getListenerId()] = parsed;
++		});
++		this.wb.followValidations({type: c_oNotifyType.Shift, sheetId: sheetId, bbox: bbox, offset: offset});
++		let data = {type: c_oNotifyType.Shift, sheetId: sheetId, bbox: bbox, offset: offset, shiftedShared: res.shiftedShared};
++		for (let listenerId in changed) {
++			changed[listenerId].notify(data);
++		}
++		return res;
++	};
++	/**
++	 * All blocks have moved, or the step ends before
++	 */
++	CShiftRun.prototype.End = function () {
++		if (this !== this.graph.shiftRun)
++			return;
++		if (this.next < this.blocks.length)
++			this.Stop();
++		else
++			this.Close();
++	};
++	CShiftRun.prototype.Close = function () {
++		let t = this;
++		this.graph.shiftRun = null;
++		this.tables.forEach(function (name) {
++			let found = t.wb.getTableByName(name, true);
++			if (found && found.table)
++				t.graph.changeTableRef(found.table);
++		});
++		this.graph.notifyChanged(this.changed);
++		this.graph.unlockRecal();
++	};
++	/**
++	 * It goes on otherwise than expected: what was brought to its last place goes to where it is after the blocks that have moved
++	 */
++	CShiftRun.prototype.Stop = function () {
++		let t = this;
++		this.graph.shiftRun = null;
++		AscCommonExcel.executeInR1C1Mode(false, function () {
++			t.done.forEach(function (item) {
++				t.Settle(item) && item.parsed.buildDependencies();
++			});
++		});
++		this.Close();
++	};
++	/**
++	 * Brings a formula from its last place to where it is after the blocks that have moved; its references are no longer noted then
++	 * @returns {boolean} false: it is there already
++	 */
++	CShiftRun.prototype.Settle = function (item) {
++		if (!item || !item.parsed.isInDependencies || 0 === item.undo.length)
++			return false;
++		let parsed = item.parsed;
++		parsed.removeDependencies();
++		this.TakeBack(parsed, item.undo);
++		this.Apply(parsed, this.Count(parsed, item.from, this.next - 1));
++		let text = parsed.assemble(true);
++		parsed.parent.onFormulaEvent(AscCommon.c_oNotifyParentType.ChangeFormula, {notifyData: {type: c_oNotifyType.Shift, sheetId: this.sheetId}, assemble: text, formula: parsed});
++		parsed.setFormulaString(text);
++		return true;
++	};
++	/**
++	 * A formula that takes part up to here only (see Workbook._forwardTransformationFormula): the blocks that follow do not concern it
++	 */
++	CShiftRun.prototype.Leave = function (parsed) {
++		let t = this;
++		AscCommonExcel.executeInR1C1Mode(false, function () {
++			t.Settle(t.done.get(parsed.getListenerId()));
++		});
++		delete this.changed[parsed.getListenerId()];
++	};
++
++	/**
++	 * Finds such blocks in a list of changes that are carried out one after the other
++	 * @param {AscCommonExcel.Workbook} wb
++	 * @param {number} count
++	 * @param {function(number): {oClass, type, sheetId, data}} get - the change with this number, in the order in which they are carried out
++	 * @param {boolean} isUndo - they are taken back
++	 */
++	function CShiftRuns(wb, count, get, isUndo) {
++		this.wb = wb;
++		this.count = count;
++		this.get = get;
++		this.isUndo = isUndo;
++		this.run = null;
++		this.last = -1;		// the number of the last change that was looked at
++	}
++	/** @returns {boolean} may this change stand between two blocks? */
++	CShiftRuns.prototype.IsBetween = function (item) {
++		let type = item.type;
++		if (AscCommonExcel.g_oUndoRedoWorksheet === item.oClass) {
++			return AscCH.historyitem_Worksheet_RemoveCell === type || AscCH.historyitem_Worksheet_RowHide === type ||
++				AscCH.historyitem_Worksheet_RowProp === type ||
++				AscCH.historyitem_Worksheet_ChangeMerge === type || AscCH.historyitem_Worksheet_ChangeHyperlink === type ||
++				AscCH.historyitem_Worksheet_DataValidationAdd === type || AscCH.historyitem_Worksheet_DataValidationChange === type ||
++				AscCH.historyitem_Worksheet_DataValidationDelete === type || AscCH.historyitem_Worksheet_CFRuleAdd === type ||
++				AscCH.historyitem_Worksheet_CFRuleDelete === type;
++		}
++		if (AscCommonExcel.g_oUndoRedoAutoFilters === item.oClass)
++			return AscCH.historyitem_AutoFilter_Change === type || AscCH.historyitem_AutoFilter_ChangeTableRef === type;
++		if (AscCommonExcel.g_oUndoRedoCell === item.oClass)
++			// the second: a cell that moves leaves the formula it shared with others, whose text is not touched
++			return AscCH.historyitem_Cell_ChangeValueUndo === type || AscCH.historyitem_Cell_RemoveSharedFormula === type;
++		// the cells of one shared formula moved with the block; its text is not touched
++		if (AscCommonExcel.g_oUndoRedoSharedFormula === item.oClass)
++			return AscCH.historyitem_SharedFormula_ChangeShared === type;
++		return !!item.oClass && (AscCommonExcel.g_oUndoRedoComment === item.oClass || AscCommonExcel.g_oUndoRedoCF === item.oClass);
++	};
++	/** @returns {?Asc.Range} */
++	CShiftRuns.prototype.GetBlock = function (item) {
++		let data = item.data, type = item.type;
++		if (AscCommonExcel.g_oUndoRedoWorksheet !== item.oClass || !data)
++			return null;
++		if (AscCH.historyitem_Worksheet_ShiftCellsTop === type || AscCH.historyitem_Worksheet_ShiftCellsBottom === type)
++			return new Asc.Range(data.c1, data.r1, data.c2, data.r2);
++		if (AscCH.historyitem_Worksheet_RemoveRows === type || AscCH.historyitem_Worksheet_AddRows === type)
++			return new Asc.Range(0, data.from, AscCommon.gc_nMaxCol0, data.to);
++		return null;
++	};
++	/** Call before a change is carried out */
++	CShiftRuns.prototype.Before = function (index) {
++		if (this.run || index <= this.last)
++			return;
++		let first = this.get(index);
++		if (!this.GetBlock(first))
++			return;
++		let ws = this.wb.getWorksheetById(first.sheetId), blocks = [];
++		let isDelete = (AscCH.historyitem_Worksheet_ShiftCellsTop === first.type || AscCH.historyitem_Worksheet_RemoveRows === first.type) !== this.isUndo;
++		this.last = index;
++		for (let i = index; ws && i < this.count; ++i) {
++			let item = this.get(i), block = this.GetBlock(item);
++			if (block) {
++				if (item.type !== first.type || item.sheetId !== first.sheetId || !this.IsPlaced(item.sheetId, block) ||
++					!CShiftRun.IsOrdered(blocks.slice(-1).concat([block]), isDelete))
++					break;
++				blocks.push(block);
++				this.last = i;
++			} else if (!this.IsBetween(item)) {
++				break;
++			}
++		}
++		if (blocks.length > 1)
++			this.run = CShiftRun.Start(ws, blocks, isDelete);
++	};
++	/** Own rows that are not sent yet move the places of others: then block by block */
++	CShiftRuns.prototype.IsPlaced = function (sheetId, block) {
++		if (!this.wb.bCollaborativeChanges)
++			return true;
++		let editing = this.wb.oApi.collaborativeEditing;
++		return block.r1 === editing.getLockOtherRow2(sheetId, block.r1) && block.r2 === editing.getLockOtherRow2(sheetId, block.r2) &&
++			block.c1 === editing.getLockOtherColumn2(sheetId, block.c1) && block.c2 === editing.getLockOtherColumn2(sheetId, block.c2);
++	};
++	/** Call after a change was carried out */
++	CShiftRuns.prototype.After = function (index) {
++		if (this.run && index >= this.last)
++			this.End();
++	};
++	/** Call before a formula stops taking part between two changes */
++	CShiftRuns.prototype.Leave = function (parsed) {
++		if (this.run)
++			this.run.Leave(parsed);
++	};
++	CShiftRuns.prototype.End = function () {
++		if (this.run) {
++			this.run.End();
++			this.run = null;
++		}
++	};
++
++	const SLOW_BLOCKS = 300;	// fewer are over before the editor's box would show
++	const BOX_TIME = 600;		// the box comes up after half a second, and only while the page is not busy
++	/**
++	 * To take back or repeat a step with many blocks takes some seconds: then the editor's own box is shown while it works
++	 * @param {[]} changes - of the step, from the history or as they were sent
++	 * @returns {boolean}
++	 */
++	function isSlowStep(changes) {
++		if (window["NATIVE_EDITOR_ENJINE"])
++			return false;
++		let count = 0;
++		changes.forEach(function (change) {
++			let type = change && (change.oClass ? change.nActionType : change.Type);
++			if (change && AscCommonExcel.g_oUndoRedoWorksheet === (change.oClass || change.Class) &&
++				(AscCH.historyitem_Worksheet_ShiftCellsTop === type || AscCH.historyitem_Worksheet_ShiftCellsBottom === type ||
++				AscCH.historyitem_Worksheet_RemoveRows === type || AscCH.historyitem_Worksheet_AddRows === type))
++				++count;
++		});
++		return count >= SLOW_BLOCKS;
++	}
++	/**
++	 * @param {function} action - gets a function that takes the box away; it must be called on every way out
++	 */
++	function showSlowStep(action) {
++		let api = window["Asc"]["editor"], isOpen = true;
++		let close = function () {
++			if (isOpen) {
++				isOpen = false;
++				api.sync_EndAction(Asc.c_oAscAsyncActionType.BlockInteraction, Asc.c_oAscAsyncAction.SlowOperation);
++			}
++		};
++		api.sync_StartAction(Asc.c_oAscAsyncActionType.BlockInteraction, Asc.c_oAscAsyncAction.SlowOperation);
++		setTimeout(function () {
++			try {
++				action(close);
++			} catch (e) {
++				close();
++				throw e;
++			}
++		}, BOX_TIME);
++	}
++
++	window['AscCommonExcel'] = window['AscCommonExcel'] || {};
++	window['AscCommonExcel'].isSlowStep = isSlowStep;
++	window['AscCommonExcel'].showSlowStep = showSlowStep;
++	window['AscCommonExcel'].CShiftRun = CShiftRun;
++	window['AscCommonExcel'].CShiftRuns = CShiftRuns;
++})(window);
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index 51fc659..4c6a03e 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -650,6 +650,7 @@
+ 		this.cleanCellCache = {};
+ 		//lock
+ 		this.lockCounter = 0;
++		this.shiftRun = null;	// Changed by Unformat, 2026-12-31: several blocks that move in one step, see CShiftRun
+ 		//defined name
+ 		this.defNames = {wb: {}, sheet: {}, xlchartIndex: null};
+ 		this.tableNamePattern = "Table";
+@@ -665,6 +666,10 @@
+ 		startListeningRange: function(sheetId, bbox, listener) {
+ 			//todo bbox clone or bbox immutable
+ 			var listenerId = listener.getListenerId();
++			// Changed by Unformat, 2027-01-01: for CShiftRun.TellRules
++			if (listener.parent instanceof AscCommonExcel.CConditionalFormattingFormulaParent) {
++				(listener.ruleAreas = listener.ruleAreas || []).push({sheetId: sheetId, bbox: bbox.clone()});
++			}
+ 			var sheetContainer = this.sheetListeners[sheetId];
+ 			if (!sheetContainer) {
+ 				sheetContainer = {cellMap: {}, areaMap: {}, defName3d: {}, rangesTopFrom: null, rangesTopTo: null, rangesBottomFrom: null, rangesBottomTo: null, cells: null };
+@@ -863,9 +868,48 @@
+ 			this._shiftMoveDelete(c_oNotifyType.Delete, sheetId, bbox, null);
+ 			this.addToChangedRange(sheetId, bbox);
+ 		},
+-		shift: function(sheetId, bbox, offset) {
++		shift: function(sheetId, bbox, offset, opt_done) {
+ 			this.buildDependency();
+-			return this._shiftMoveDelete(c_oNotifyType.Shift, sheetId, bbox, offset);
++			return this._shiftMoveDelete(c_oNotifyType.Shift, sheetId, bbox, offset, undefined, undefined, opt_done);
++		},
++		// Changed by Unformat, 2026-12-31: for CShiftRun
++		/** @returns {[]} all formulas with a reference into an area */
++		getShiftListeners: function(sheetId, area) {
++			let sheetContainer = this.sheetListeners[sheetId], res = new Map();
++			let add = function (elem) {
++				for (let listenerId in elem.listeners) {
++					res.set(elem.listeners[listenerId].getListenerId(), elem.listeners[listenerId]);
++				}
++			};
++			if (sheetContainer) {
++				for (let cellIndex in sheetContainer.cellMap) {
++					getFromCellIndex(cellIndex);
++					if (area.contains(g_FCI.col, g_FCI.row)) {
++						add(sheetContainer.cellMap[cellIndex]);
++					}
++				}
++				for (let areaIndex in sheetContainer.areaMap) {
++					if (area.isIntersect(sheetContainer.areaMap[areaIndex].bbox)) {
++						add(sheetContainer.areaMap[areaIndex]);
++					}
++				}
++			}
++			return Array.from(res.values());
++		},
++		/** @returns {[]} the formulas of the rules that have cells in an area and look from cell to cell: they change with the cells of the rule, whatever they look at */
++		getRuleListeners: function(sheetId, area) {
++			let ws = this.wb.getWorksheetById(sheetId), res = [];
++			ws && ws.forEachConditionalFormattingRules(function(rule) {
++				if (rule.ranges && rule.ranges.some(function(range) {return area.isIntersect(range);})) {
++					rule.forEachFormula(function(formula, value) {
++						let parsed = formula._f;
++						if (!value && parsed && parsed.isInDependencies && parsed.hasRelativeRefs()) {
++							res.push(parsed);
++						}
++					});
++				}
++			});
++			return res;
+ 		},
+ 		move: function(sheetId, bboxFrom, offset, sheetIdTo, isTableCreated) {
+ 			this.buildDependency();
+@@ -1409,6 +1453,11 @@
+ 			}
+ 		},
+ 		changeTableRef: function(table) {
++			// Changed by Unformat, 2026-12-31: once for all blocks of a step
++			if (this.shiftRun) {
++				this.shiftRun.AddTable(table.DisplayName);
++				return;
++			}
+ 			var defName = this.getDefNameByName(table.DisplayName, null);
+ 			if (defName) {
+ 				this.buildDependency();
+@@ -2367,21 +2416,12 @@
+ 				}
+ 			}
+ 		},
+-		_shiftMoveDelete: function(notifyType, sheetId, bbox, offset, sheetIdTo, isTableCreated) {
++		_shiftMoveDelete: function(notifyType, sheetId, bbox, offset, sheetIdTo, isTableCreated, opt_done) {
+ 			var listeners = {};
+ 			var res = {changed: listeners, shiftedShared: {}};
+ 			// Changed by Unformat, 2026-12-31: a relative formula of a rule also changes when only the cells of the rule move
+-			let wsRules = this.wb.getWorksheetById(sheetId);
+-			let areaRules = c_oNotifyType.Shift === notifyType ? AscCommonExcel.shiftGetBBox(bbox, 0 !== offset.col) : bbox;
+-			wsRules && wsRules.forEachConditionalFormattingRules(function(rule) {
+-				if (rule.ranges && rule.ranges.some(function(range) {return areaRules.isIntersect(range);})) {
+-					rule.forEachFormula(function(formula, value) {
+-						let parsed = formula._f;
+-						if (!value && parsed && parsed.isInDependencies && parsed.hasRelativeRefs()) {
+-							listeners[parsed.getListenerId()] = parsed;
+-						}
+-					});
+-				}
++			this.getRuleListeners(sheetId, c_oNotifyType.Shift === notifyType ? AscCommonExcel.shiftGetBBox(bbox, 0 !== offset.col) : bbox).forEach(function(parsed) {
++				listeners[parsed.getListenerId()] = parsed;
+ 			});
+ 			// Changed by Unformat, 2026-12-31: the formulas of lists and conditions, for all of their cells
+ 			this.wb.followValidations({type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, isTableCreated: isTableCreated});
+@@ -2424,6 +2464,14 @@
+ 			var notifyData = {
+ 				type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, shiftedShared: res.shiftedShared, isTableCreated: isTableCreated
+ 			};
++			// Changed by Unformat, 2026-12-31: these are at their last place already, see CShiftRun
++			if (opt_done) {
++				for (let listenerId in listeners) {
++					if (opt_done.has(listeners[listenerId].getListenerId())) {
++						delete listeners[listenerId];
++					}
++				}
++			}
+ 			for (var listenerId in listeners) {
+ 				listeners[listenerId].notify(notifyData);
+ 			}
+@@ -5032,6 +5080,11 @@
+ 				addAt(leaving, ftFormula.elem.LeaveAt, ftFormula.parsed);
+ 			});
+ 			//apply useful theirs changes
++			// Changed by Unformat, 2026-12-31: several blocks in one step
++			let shiftRuns = new AscCommonExcel.CShiftRuns(wbSnapshot, changes.length, function (index) {
++				let change = changes[index];
++				return {oClass: change.oClass, type: change.nActionType, sheetId: change.nSheetId, data: change.oData};
++			}, false);
+ 			for (i = 0; i < changes.length; ++i) {
+ 				// Changed by Unformat, 2026-12-31: an undo has only so much time
+ 				if (opt_until && Date.now() > opt_until) {
+@@ -5042,11 +5095,15 @@
+ 					parsed.buildDependencies();
+ 				});
+ 				(leaving.get(i) || []).forEach(function(parsed) {
++					shiftRuns.Leave(parsed);
+ 					parsed.removeDependencies();
+ 				});
+ 				elem = changes[i];
++				shiftRuns.Before(i);
+ 				elem.oClass.Redo(elem.nActionType, elem.oData, elem.nSheetId, wbSnapshot);
++				shiftRuns.After(i);
+ 			}
++			shiftRuns.End();
+ 			//assemble
+ 			for (i = 0; i < formulas.length; ++i) {
+ 				ftFormula = formulas[i];
+@@ -5222,9 +5279,15 @@
+ 			var changesMine = [].concat.apply([], oThis.aCollaborativeActions);
+ 			oThis._forwardTransformation(oThis.snapshot, changesMine, aUndoRedoElems);
+ 			oThis.cleanCollaborativeFilterObj();
++			// Changed by Unformat, 2026-12-31: several blocks in one step
++			let shiftRuns = new AscCommonExcel.CShiftRuns(oThis, aUndoRedoElems.length, function (index) {
++				let elem = aUndoRedoElems[index];
++				return {oClass: elem.oClass, type: elem.nActionType, sheetId: elem.nSheetId, data: elem.oData};
++			}, false);
+ 			for (var i = 0, length = aUndoRedoElems.length; i < length; ++i)
+ 			{
+ 				var item = aUndoRedoElems[i];
++				shiftRuns.Before(i);
+ 				if ((null != item.oClass || (item.oData && typeof item.oData.sChangedObjectId === "string")) && null != item.nActionType) {
+ 					if (window["NATIVE_EDITOR_ENJINE"] === true && window["native"]["CheckNextChange"]) {
+ 						if (!window["native"]["CheckNextChange"]())
+@@ -5250,7 +5313,9 @@
+ 
+ 					}
+ 				}
++				shiftRuns.After(i);
+ 			}
++			shiftRuns.End();
+ 			AscFonts.IsCheckSymbols = false;
+ 
+ 			var oFontMap = this._generateFontMap();
+@@ -8681,11 +8746,34 @@
+ 	};
+ 	Worksheet.prototype.removeRows=function(start, stop, bExcludeHiddenRows){
+ 		var removeRowsArr = bExcludeHiddenRows ? this._getNoHiddenRowsArr(start, stop) : [{start: start, stop: stop}];
+-		for(var i = removeRowsArr.length - 1; i >= 0; i--) {
+-			var oRange = this.getRange(new CellAddress(removeRowsArr[i].start, 0, 0), new CellAddress(removeRowsArr[i].stop, gc_nMaxCol0, 0));
+-			oRange.deleteCellsShiftUp();
++		// Changed by Unformat, 2026-12-31: what points at the rows is moved once for all blocks
++		let run = this.startShiftRun(removeRowsArr, 0, gc_nMaxCol0);
++		try {
++			for(var i = removeRowsArr.length - 1; i >= 0; i--) {
++				var oRange = this.getRange(new CellAddress(removeRowsArr[i].start, 0, 0), new CellAddress(removeRowsArr[i].stop, gc_nMaxCol0, 0));
++				oRange.deleteCellsShiftUp();
++			}
++		} finally {
++			if (run) {
++				run.End();
++			}
+ 		}
+ 	};
++	// Changed by Unformat, 2026-12-31: see CShiftRun
++	/**
++	 * @param {[]} rows - blocks of rows (start, stop) that are about to be taken out, the last one first
++	 * @param {number} c1 - in these columns
++	 * @param {number} c2
++	 */
++	Worksheet.prototype.startShiftRun = function (rows, c1, c2) {
++		if (rows.length < 2) {
++			return null;
++		}
++		AscCommon.History.Create_NewPoint();
++		return AscCommonExcel.CShiftRun.Start(this, rows.map(function (elem) {
++			return new Asc.Range(c1, elem.start, c2, elem.stop);
++		}).reverse(), true);
++	};
+ 	Worksheet.prototype._getNoHiddenRowsArr=function(start, stop){
+ 		var res = [];
+ 		var elem = null;
+@@ -11297,6 +11385,12 @@
+ 		return res;
+ 	};
+ 	Worksheet.prototype.renameDependencyNodes = function(offset, oBBox){
++		// Changed by Unformat, 2026-12-31: several blocks in one step
++		let run = this.workbook.dependencyFormulas.shiftRun;
++		let res = run && run.sheetId === this.Id ? run.Shift(oBBox, offset) : null;
++		if (res) {
++			return res;
++		}
+ 		return this.workbook.dependencyFormulas.shift(this.Id, oBBox, offset);
+ 	};
+ 	Worksheet.prototype.getAllCol = function(){
+@@ -28071,6 +28165,7 @@
+ 	window['AscCommonExcel'].checkFormulaContainCell = checkFormulaContainCell;
+ 	window['AscCommonExcel'].Range = Range;
+ 	window['AscCommonExcel'].DefName = DefName;
++	window['AscCommonExcel'].ForwardTransformationFormula = ForwardTransformationFormula;	// Changed by Unformat, 2026-12-31: for CShiftRun
+ 	window['AscCommonExcel'].DependencyGraph = DependencyGraph;
+ 	window['AscCommonExcel'].HiddenManager = HiddenManager;
+ 	window['AscCommonExcel'].CCellWithFormula = CCellWithFormula;
+diff --git a/cell/view/WorkbookView.js b/cell/view/WorkbookView.js
+index a98f487..64aa2f9 100644
+--- a/cell/view/WorkbookView.js
++++ b/cell/view/WorkbookView.js
+@@ -3697,6 +3697,9 @@
+ 	  {
+ 		  if (this.History.Can_Undo())
+ 		  {
++			  // Changed by Unformat, 2026-12-31: many blocks of rows take some seconds
++			  if (this._showSlowStep(this.History.Points[this.History.Index], function () {this.undo(Options);}))
++				  return;
+ 			  this.Api.sendEvent("asc_onBeforeUndoRedo");
+ 			  var oFormulaLocaleInfo = AscCommonExcel.oFormulaLocaleInfo;
+ 			  oFormulaLocaleInfo.Parse = false;
+@@ -3722,7 +3725,28 @@
+ 
+   };
+ 
++  // Changed by Unformat, 2026-12-31
++  /** @returns {boolean} false: it is short, or the box is there already: go on at once */
++  WorkbookView.prototype._showSlowStep = function (point, action) {
++	  if (this.isSlowStep || !point || this.getCellEditMode() || this.Api.isEditVisibleAreaOleEditor || this.Api.isLongAction() || !AscCommonExcel.isSlowStep(point.Items))
++		  return false;
++	  let t = this;
++	  AscCommonExcel.showSlowStep(function (close) {
++		  t.isSlowStep = true;
++		  try {
++			  action.call(t);
++		  } finally {
++			  t.isSlowStep = false;
++			  close();
++		  }
++		  t.restoreFocus();
++	  });
++	  return true;
++  };
++
+   WorkbookView.prototype.redo = function() {
++	  if (this._showSlowStep(this.History.Can_Redo() ? this.History.Points[this.History.Index + 1] : null, this.redo))
++		  return;
+ 	  this.Api.sendEvent("asc_onBeforeUndoRedo");
+ 	  if (this.Api.isEditVisibleAreaOleEditor) {
+ 		  const oOleSize = this.getOleSize();
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index ea40ef0..f44f1c3 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -19218,13 +19218,21 @@ function isAllowPasteLink(pastedWb) {
+ 
+ 								var bExcludeHiddenRows = t.model.autoFilters.bIsExcludeHiddenRows(checkRange, t.model.selectionRange.activeCell);
+ 								var goneRows = bExcludeHiddenRows ? t.model._getNoHiddenRowsArr(checkRange.r1, checkRange.r2) : [{start: checkRange.r1, stop: checkRange.r2}];
+-								for (var i = goneRows.length - 1; i >= 0; i--) {
+-									var goneRange = new asc_Range(checkRange.c1, goneRows[i].start, checkRange.c2, goneRows[i].stop);
+-									t.cellCommentator.updateCommentsDependencies(false, val, goneRange);
+-									t.shiftCellWatches(false, val, goneRange);
+-									t.model.shiftDataValidation(false, val, goneRange, true);
+-									t.model.removeRows(goneRange.r1, goneRange.r2);
+-									goneRanges.push(goneRange);
++								// Changed by Unformat, 2026-12-31: what points at the rows is moved once for all blocks
++								var goneRun = t.model.startShiftRun(goneRows, 0, gc_nMaxCol0);
++								try {
++									for (var i = goneRows.length - 1; i >= 0; i--) {
++										var goneRange = new asc_Range(checkRange.c1, goneRows[i].start, checkRange.c2, goneRows[i].stop);
++										t.cellCommentator.updateCommentsDependencies(false, val, goneRange);
++										t.shiftCellWatches(false, val, goneRange);
++										t.model.shiftDataValidation(false, val, goneRange, true);
++										t.model.removeRows(goneRange.r1, goneRange.r2);
++										goneRanges.push(goneRange);
++									}
++								} finally {
++									if (goneRun) {
++										goneRun.End();
++									}
+ 								}
+ 
+ 								t._updateSlicers(updateRange);
+@@ -23515,10 +23523,17 @@ function isAllowPasteLink(pastedWb) {
+ 						shownRows = [{start: arn.r1, stop: arn.r2}];
+ 					}
+ 					var chosenRange = arn;
+-					for (var i = shownRows.length - 1; i >= 0; i--) {
+-						arn = new asc_Range(chosenRange.c1, shownRows[i].start, chosenRange.c2, shownRows[i].stop);
+-						range = t.model.getRange3(arn.r1, arn.c1, arn.r2, arn.c2);
+-						res = range.deleteCellsShiftUp(preDeleteAction) || res;
++					var shiftRun = t.model.startShiftRun(shownRows, chosenRange.c1, chosenRange.c2);
++					try {
++						for (var i = shownRows.length - 1; i >= 0; i--) {
++							arn = new asc_Range(chosenRange.c1, shownRows[i].start, chosenRange.c2, shownRows[i].stop);
++							range = t.model.getRange3(arn.r1, arn.c1, arn.r2, arn.c2);
++							res = range.deleteCellsShiftUp(preDeleteAction) || res;
++						}
++					} finally {
++						if (shiftRun) {
++							shiftRun.End();
++						}
+ 					}
+ 					arn = chosenRange;
+ 					range = t.model.getRange3(arn.r1, arn.c1, arn.r2, arn.c2);
+diff --git a/common/collaborativeHistory.js b/common/collaborativeHistory.js
+index ffd50c5..84e2bc1 100644
+--- a/common/collaborativeHistory.js
++++ b/common/collaborativeHistory.js
+@@ -362,6 +362,15 @@
+ 	{
+ 		return this.CoEditing.Get_CollaborativeMarks();
+ 	}
++	// Changed by Unformat, 2026-12-31: a step of its own, spreadsheets have another one
++	CCollaborativeHistory.prototype.private_LoadReverseChanges = function(reverseChanges)
++	{
++		for (let index = 0, count = reverseChanges.length; index < count; ++index)
++		{
++			reverseChanges[index].Load();
++			reverseChanges[index].CheckNeedRecalculate();
++		}
++	};
+ 	/**
+ 	 * Undo own last actions by rolling them through others' changes
+ 	 * @returns {[]} returns array of new changes
+@@ -377,11 +386,8 @@
+ 			return [];
+ 		}
+ 
+-		for (let index = 0, count = reverseChanges.length; index < count; ++index)
+-		{
+-			reverseChanges[index].Load();
+-			reverseChanges[index].CheckNeedRecalculate();
+-		}
++		// Changed by Unformat, 2026-12-31: spreadsheets carry out several blocks of rows as one step
++		this.private_LoadReverseChanges(reverseChanges);
+ 
+ 		// Create a point in history. Execute actions through regular functions (with disabled recalculation) that write to
+ 		// history. Save the list of changes in a new point, delete this point.
+diff --git a/configs/cell.json b/configs/cell.json
+index 5db6e7a..a11e3ca 100644
+--- a/configs/cell.json
++++ b/configs/cell.json
+@@ -160,6 +160,7 @@
+ 			"cell/document/empty.js",
+ 			"cell/model/UndoRedo.js",
+ 			"cell/model/UndoTrace.js",
++			"cell/model/ShiftRun.js",
+ 			"cell/model/clipboard.js",
+ 			"cell/model/autofilters.js",
+ 			"cell/graphics/DrawingContext.js",

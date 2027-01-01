@@ -433,6 +433,7 @@
         "tests/test_custom_hr_approver_role.py",
         "tests/test_approval_routes.py",
         "tests/test_attendance_closing.py",
+        "tests/test_nobody_under_18.py",
         "tests/test_custom_hr_hr_writes.py",
         "tests/test_custom_hr_roles_and_moves.py",
         "tests/test_custom_hr_pm_everywhere.py",
@@ -500,6 +501,7 @@
         "tests/test_custom_hr_approver_role.py",
         "tests/test_approval_routes.py",
         "tests/test_attendance_closing.py",
+        "tests/test_nobody_under_18.py",
         "tests/test_custom_hr_hr_writes.py",
         "tests/test_custom_hr_roles_and_moves.py",
         "tests/test_custom_hr_pm_everywhere.py",
@@ -641,6 +643,19 @@
       ]
     },
     {
+      "id": "purchase-dates",
+      "title": "The four dates of a purchase",
+      "summary": "Goods are entered at the gate and accepted after the check, and a vendor's bill is due counted from the arrival (P418). With ERPNext's own receipt, quality inspection, rejected warehouse and payment terms.",
+      "readme": "erpnext_drive_integrations/purchase_dates/README.md",
+      "paths": ["erpnext_drive_integrations/purchase_dates/**", "tests/test_purchase_dates.py"],
+      "depends_on": ["erp-addon-shell", "day-closing"],
+      "tests": ["tests/test_purchase_dates.py"],
+      "upstream": [
+        {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
+        {"name": "ERPNext", "license": "GPL-3.0", "url": "https://github.com/frappe/erpnext"}
+      ]
+    },
+    {
       "id": "outside-access",
       "title": "Reading for people from outside",
       "summary": "Auditors, accountants and inspectors read chosen records of chosen projects for a time (P414): asked by a department, confirmed by its head, approved by an administrator; they only read and keep notes of their own, everything else is refused; the end comes by itself.",
@@ -706,6 +721,8 @@
         "tests/test_file_link_page.py",
         "tests/test_desk_mail_files.py",
         "tests/test_file_requests.py",
+        "tests/test_file_rule.py",
+        "tests/test_programs.py",
         "tests/test_mail_files_boxes.py",
         "tests/test_mail_archive_check.py",
         "tests/test_mail_files_erp.py",
@@ -734,6 +751,8 @@
         "tests/test_file_link_page.py",
         "tests/test_desk_mail_files.py",
         "tests/test_file_requests.py",
+        "tests/test_file_rule.py",
+        "tests/test_programs.py",
         "tests/test_mail_files_boxes.py",
         "tests/test_mail_archive_check.py",
         "tests/test_mail_files_erp.py",
@@ -878,8 +897,10 @@
         "tools/prepare_native_drive_clients.py",
         "tests/test_mail_picker.py",
         "tests/test_downloads_to_drive.py",
+        "tests/test_drive_file_rule.py",
         "tests/test_drive_open_dialog.py",
-        "tests/test_drive_recent.py"
+        "tests/test_drive_recent.py",
+        "tests/test_drive_share_wait.py"
       ],
       "depends_on": [
         "authentik-identity"
@@ -888,8 +909,10 @@
         "tests/test_rebuild_templates.py",
         "tests/test_mail_picker.py",
         "tests/test_downloads_to_drive.py",
+        "tests/test_drive_file_rule.py",
         "tests/test_drive_open_dialog.py",
-        "tests/test_drive_recent.py"
+        "tests/test_drive_recent.py",
+        "tests/test_drive_share_wait.py"
       ],
       "upstream": [
         {
@@ -947,6 +970,8 @@
         "tests/test_mail_retention.py",
         "tests/test_file_mail.py",
         "tests/test_mail_files_filter.py",
+        "tests/test_file_rule.py",
+        "tests/test_programs.py",
         "tests/test_mail_files_setup.py",
         "tests/test_mail_archive_check.py",
         "tests/test_mail_shared_folders.py",
@@ -1009,6 +1034,7 @@
         "integrations/chat/**",
         "deployment/stacks/chat.compose.json",
         "tests/test_chat_stack.py",
+        "tests/test_desk_call_notice.py",
         "tests/test_chat_web_module.py",
         "tests/test_chat_mas_templates.py"
       ],
@@ -1017,6 +1043,7 @@
       ],
       "tests": [
         "tests/test_chat_stack.py",
+        "tests/test_desk_call_notice.py",
         "tests/test_chat_web_module.py",
         "tests/test_chat_mas_templates.py"
       ],
@@ -1199,6 +1226,36 @@
       ]
     },
     {
+      "id": "error-reports",
+      "title": "Report error",
+      "summary": "A person who is stopped tells the administrators with one button (P107, in the making). So far the grey rule (what of a picture, a sentence and a log may leave a device) and the calls that take a report; the cases and the button follow.",
+      "readme": "erpnext_drive_integrations/error_reports/README.md",
+      "paths": [
+        "erpnext_drive_integrations/error_reports/**",
+        "tests/test_desk_report.py",
+        "tests/test_error_reports.py",
+        "tests/test_grey_rule.py",
+        "tests/grey_examples.js"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "custom-hr",
+        "fault-logs"
+      ],
+      "tests": [
+        "tests/test_desk_report.py",
+        "tests/test_error_reports.py",
+        "tests/test_grey_rule.py"
+      ],
+      "upstream": [
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
+        }
+      ]
+    },
+    {
       "id": "fault-logs",
       "title": "Fault reports of our PCs",
       "summary": "A thin client or Windows client reports by itself when something hangs, crashes or does not start: fixed codes and cleaned technical lines, no words of a person. The ERP groups the same fault into one numbered problem for the administrators (P198).",
@@ -1224,6 +1281,62 @@
           "name": "Frappe Framework",
           "license": "MIT",
           "url": "https://github.com/frappe/frappe"
+        }
+      ]
+    },
+    {
+      "id": "form-copy",
+      "title": "Private copy of an unsaved form",
+      "summary": "When the sign-in ends before a form of the business system is saved, the person gets it back after the next sign-in, still unsaved. The copy is encrypted, only that person opens it, and it goes with the save or after some days.",
+      "readme": "erpnext_drive_integrations/form_copy/README.md",
+      "paths": [
+        "erpnext_drive_integrations/form_copy/**",
+        "erpnext_drive_integrations/public/form-copy.js",
+        "tests/test_form_copy.py",
+        "tools/form_copy_trial/**"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "custom-hr",
+        "portal-sso"
+      ],
+      "tests": [
+        "tests/test_form_copy.py"
+      ],
+      "upstream": [
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
+        }
+      ]
+    },
+    {
+      "id": "day-closing",
+      "title": "The day closing of papers",
+      "summary": "Every morning the unfinished papers of the day before are listed, to be settled by noon; a paper that is too old is not taken, and one that comes late is marked (P417).",
+      "readme": "erpnext_drive_integrations/day_closing/README.md",
+      "paths": [
+        "erpnext_drive_integrations/day_closing/**",
+        "tests/test_day_closing.py"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "custom-hr"
+      ],
+      "tests": [
+        "tests/test_day_closing.py"
+      ],
+      "upstream": [
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
+        },
+        {
+          "name": "ERPNext",
+          "license": "GPL-3.0",
+          "url": "https://github.com/frappe/erpnext"
         }
       ]
     },
@@ -1724,7 +1837,6 @@
         "tests/test_refresh_editor_original.py",
         "tests/test_editor_safety.py",
         "tools/onlyoffice_filter_check.py",
-        "tests/test_onlyoffice_sdk_correction.py",
         "tests/test_onlyoffice_source_patches.py",
         "tests/test_onlyoffice_filter_check.py",
         "tests/test_onlyoffice_built_script.py",
@@ -1744,7 +1856,6 @@
         "tests/test_onlyoffice_filter_check.py",
         "tests/test_onlyoffice_built_script.py",
         "tests/test_onlyoffice_faults.py",
-        "tests/test_onlyoffice_sdk_correction.py",
         "tests/test_onlyoffice_source_patches.py",
         "tests/test_onlyoffice_visiblecells.py"
       ],
@@ -1920,10 +2031,12 @@
       "paths": [
         "integrations/scanner/**",
         "deployment/stacks/scanner.compose.json",
+        "tests/test_file_check.py",
         "tests/test_virus_scanning.py"
       ],
       "depends_on": [],
       "tests": [
+        "tests/test_file_check.py",
         "tests/test_virus_scanning.py"
       ],
       "upstream": [

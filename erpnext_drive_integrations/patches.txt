@@ -29,3 +29,4 @@ erpnext_drive_integrations.portal.patches.name_strength
 erpnext_drive_integrations.operations.patches.late_limit_five_days
 erpnext_drive_integrations.operations.patches.closing_at_noon
 erpnext_drive_integrations.operations.patches.report_table_off
+erpnext_drive_integrations.operations.patches.file_rule

@@ -1,0 +1,136 @@
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index e4d7695..ff7fcf9 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -13282,6 +13282,33 @@
+ 
+ 		return res;
+ 	};
++	// Changed by Unformat, 2027-01-01
++	/**
++	 * Rows that a filter hides are left out when rows are deleted, cleared or filled. An array formula with hidden and shown rows
++	 * would then lose some of its cells and keep the others, each of them still with the whole area: it cannot be changed.
++	 * An array that reaches out of the range is found by checkShiftArrayFormulas and intersectionFormulaArray.
++	 * @param {Asc.Range} range - what is changed, except for its hidden rows
++	 * @param {boolean} [opt_ignoreDynamic] - dynamic arrays are left out, as in intersectionFormulaArray
++	 * @returns {boolean} true when a part of an array formula would be changed
++	 */
++	Worksheet.prototype.isArrayFormulaPartlyHidden = function (range, opt_ignoreDynamic) {
++		var shownRows = this._getNoHiddenRowsArr(range.r1, range.r2);
++		if (!shownRows.length || (1 === shownRows.length && shownRows[0].start === range.r1 && shownRows[0].stop === range.r2)) {
++			return false;
++		}
++		var t = this, res = false, checked = {};
++		this.getRange3(range.r1, range.c1, range.r2, range.c2)._foreachNoEmpty(function (cell) {
++			var parsed = !res && cell.isFormula() && cell.getFormulaParsed();
++			var ref = parsed && parsed.getArrayFormulaRef();
++			if (!ref || checked[parsed._index] || (opt_ignoreDynamic && parsed.getCm() != null)) {
++				return;
++			}
++			checked[parsed._index] = true;
++			var r1 = Math.max(ref.r1, range.r1), r2 = Math.min(ref.r2, range.r2), shown = t._getNoHiddenRowsArr(r1, r2);
++			res = shown.length > 0 && !(1 === shown.length && shown[0].start === r1 && shown[0].stop === r2);
++		});
++		return res;
++	};
+ 	Worksheet.prototype.setRowsCount = function (val) {
+ 		if(val > gc_nMaxRow0 || val < 0) {
+ 			return;
+diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
+index 4ca25f6..8bee6ce 100644
+--- a/cell/model/autofilters.js
++++ b/cell/model/autofilters.js
+@@ -6573,6 +6573,17 @@
+ 				return result;
+ 			},
+ 
++			// Changed by Unformat, 2027-01-01
++			// bIsExcludeHiddenRows before the rows are deleted: a filter whose own rows are chosen goes with them, and its hidden rows too (isEmptyAutoFilters)
++			isHiddenRowsStay: function (range, activeCell) {
++				if (!this.bIsExcludeHiddenRows(range, activeCell)) {
++					return false;
++				}
++				let filter = this.worksheet.AutoFilter, table = this._getTableIntersectionWithActiveCell(activeCell), isView = this.worksheet.getActiveNamedSheetViewId();
++				return !!((filter && (isView || filter.isApplyAutoFilter()) && !range.containsFirstLineRange(filter.Ref)) ||
++					(table && (isView || table.isApplyAutoFilter()) && !range.containsRange(table.Ref)));
++			},
++
+ 			_getTableIntersectionWithActiveCell: function (activeCell, checkApplyFiltering, excludeHeader) {
+ 				var result = false;
+ 
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index cb7cd3d..ea40ef0 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -16209,7 +16209,9 @@ function isAllowPasteLink(pastedWb) {
+ 			}
+ 
+ 
+-			if (this.intersectionFormulaArray(changedRange, null, null, true)) {
++			// Changed by Unformat, 2027-01-01: also for the rows that a filter hides, they are not filled
++			if (this.intersectionFormulaArray(changedRange, null, null, true) ||
++				(this.model.autoFilters.bIsExcludeHiddenRows(arn, this.model.selectionRange.activeCell) && this.model.isArrayFormulaPartlyHidden(changedRange, true))) {
+ 				// Reset autofill parameters
+ 				this.activeFillHandle = null;
+ 				this.fillHandleDirection = -1;
+@@ -17945,7 +17947,16 @@ function isAllowPasteLink(pastedWb) {
+ 				c_oAscError.Level.NoCritical);
+ 			return;
+ 		}
+-		if ("empty" === prop && this.intersectionFormulaArray(arn, null, null, true)) {
++		// Changed by Unformat, 2027-01-01: every area chosen is asked about, and an array formula with rows that a filter hides: they stay
++		var clearsPartOfArray = "empty" === prop && (this.intersectionFormulaArray(arn, null, null, true) ||
++			((c_oAscCleanOptions.All === val || c_oAscCleanOptions.Text === val || c_oAscCleanOptions.Formula === val) && checkRange.some(function (item) {
++				return t.intersectionFormulaArray(item, null, null, true) ||
++					(ws.autoFilters.bIsExcludeHiddenRows(item, activeCell) && ws.isArrayFormulaPartlyHidden(item, true));
++			})));
++		// merging leaves the cells of hidden rows alone as well
++		if (clearsPartOfArray || ("merge" === prop && c_oAscMergeOptions.None !== val && checkRange.some(function (item) {
++				return ws.autoFilters.bIsExcludeHiddenRows(item, activeCell) && ws.isArrayFormulaPartlyHidden(item);
++			}))) {
+ 			t.handlers.trigger("onErrorEvent", c_oAscError.ID.CannotChangeFormulaArray, c_oAscError.Level.NoCritical);
+ 			return;
+ 		}
+@@ -19172,7 +19183,12 @@ function isAllowPasteLink(pastedWb) {
+ 								isError = true;
+ 								return;
+ 							}
+-							if (!t.model.checkShiftArrayFormulas(lockRange, new AscCommon.CellBase(-count, 0))) {
++							// Changed by Unformat, 2027-01-01: also for the rows that stay and would keep their part of an array: those that a filter
++							// hides, and the first row of a table when all its rows are chosen
++							var goneRange = new asc_Range(0, t.model.autoFilters.checkDeleteAllRowsFormatTable(updateRange.clone()).r1, gc_nMaxCol0, updateRange.r2);
++							if (!t.model.checkShiftArrayFormulas(lockRange, new AscCommon.CellBase(-count, 0)) ||
++								(goneRange.r1 !== lockRange.r1 && goneRange.r1 <= goneRange.r2 && !t.model.checkShiftArrayFormulas(goneRange, new AscCommon.CellBase(goneRange.r1 - goneRange.r2 - 1, 0))) ||
++								(t.model.autoFilters.isHiddenRowsStay(goneRange, t.model.selectionRange.activeCell) && t.model.isArrayFormulaPartlyHidden(goneRange))) {
+ 								t.model.workbook.handlers.trigger("asc_onError", c_oAscError.ID.CannotChangeFormulaArray, c_oAscError.Level.NoCritical);
+ 								isError = true;
+ 								return;
+@@ -23431,6 +23447,12 @@ function isAllowPasteLink(pastedWb) {
+ 			return;
+ 		}
+ 
++		// Changed by Unformat, 2027-01-01: only the cells under or beside the table move, an array formula wider than the table stays whole
++		if (!t.model.checkShiftArrayFormulas(newActiveRange, _cellBase)) {
++			t.model.workbook.handlers.trigger("asc_onError", c_oAscError.ID.CannotChangeFormulaArray, c_oAscError.Level.NoCritical);
++			return;
++		}
++
+ 		insertCellsAndShiftDownRight(newActiveRange, displayName, type)
+ 	};
+ 
+@@ -23449,6 +23471,15 @@ function isAllowPasteLink(pastedWb) {
+             if (isCheckChangeAutoFilter === false) {
+                 return false;
+             }
++			// Changed by Unformat, 2027-01-01: no part of an array formula, neither beside or under the table nor in rows that a filter hides
++			var isRows = type !== c_oAscDeleteOptions.DeleteCellsAndShiftLeft;
++			if (!t.model.checkShiftArrayFormulas(arn, new AscCommon.CellBase(isRows ? arn.r1 - arn.r2 - 1 : 0, isRows ? 0 : arn.c1 - arn.c2 - 1)) ||
++				(isRows && !activeRange && t.model.autoFilters.bIsExcludeHiddenRows(arn, t.model.selectionRange.activeCell) && t.model.isArrayFormulaPartlyHidden(arn))) {
++				if (!skipError) {
++					t.model.workbook.handlers.trigger("asc_onError", c_oAscError.ID.CannotChangeFormulaArray, c_oAscError.Level.NoCritical);
++				}
++				return false;
++			}
+ 
+             var callback = function (isSuccess) {
+                 if (false === isSuccess) {

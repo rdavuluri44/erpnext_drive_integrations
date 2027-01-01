@@ -105,11 +105,21 @@ RETIRED_LINK_FILES = ('assetlinks.json', 'chat-return.html')
 # made without it), and a later attempt to switch a room to encryption is refused. Rooms made before this rule are
 # not changed by it (Matrix cannot switch encryption off in a room).
 COMPANY_RULES = '''\"\"\"Company rules for the chat server (written by configure.py; P73, owner 29 November 2026; P273).\"\"\"
+import json
 import logging
+import os
 import socket
 import struct
+import subprocess
+import sys
+import threading
 
 ENCRYPTION = 'm.room.encryption'
+FILE_CHECK = '/cloud-file-rule/file_check.py'
+TURNS = threading.BoundedSemaphore(2)      # so many files are looked at together; the others wait
+NAME_TURNS = threading.BoundedSemaphore(2)     # names alone have turns of their own: a room waits for its message
+AT_IT = set()      # whose files are looked at now: one turn a person
+WAITS = 600      # of 0.2 seconds
 PICTURES = (b'\\x89PNG\\r\\n', b'\\xff\\xd8\\xff', b'GIF8')
 logger = logging.getLogger(__name__)
 
@@ -150,6 +160,34 @@ def scan_file(path, host, port, timeout):
     return 'error:' + (text[:120] or 'no answer')
 
 
+def file_rule(path, *names):
+    """P17: what the table "which files nobody can send" refuses: a kind, '' for nothing, or 'error:...'. It runs beside the chat server."""
+    if not os.path.exists(FILE_CHECK):
+        return 'error:the program that looks at files is missing (%s)' % FILE_CHECK
+    try:
+        done = subprocess.run([sys.executable, '-B', FILE_CHECK, 'chat', path, *names], capture_output=True, timeout=30)
+        return json.loads(done.stdout)['kind'] or '' if done.returncode == 0 else 'error:it ended with %s' % done.returncode
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
+        return 'error:' + error.__class__.__name__
+
+
+def who():
+    """Who sends the request that is worked on now, or None when the chat server does not say."""
+    try:
+        from synapse.logging.context import current_context
+        return current_context().request.requester or None
+    except (ImportError, AttributeError):
+        return None
+
+
+def file_names(event):
+    """The names of the files a message brings, also in the new version of an edited one."""
+    content = getattr(event, 'content', None) or {}
+    parts = [part for part in (content, content.get('m.new_content')) if hasattr(part, 'get')]
+    names = [part.get('filename') or part.get('body') for part in parts if part.get('url') or part.get('file')]
+    return [name[:1000] for name in names if isinstance(name, str) and name]
+
+
 def carries_a_file(event):
     """Whether a message brings a file of the chat server itself: a picture, a sound, a video, a document or a sticker, also as
     the new version of an edited message. A link to a file in Drive is text and has none of these."""
@@ -174,9 +212,12 @@ class CompanyRules:
         self.api = api
         self.scanner = config.get('virus_scan') or None
         self.files_only_in_drive = config.get('files_only_in_drive') is True
+        self.file_rule = config.get('file_rule') is True
         api.register_third_party_rules_callbacks(on_create_room=self.on_create_room,
                                                  check_event_allowed=self.check_event_allowed)
-        if self.scanner or self.files_only_in_drive:
+        if self.file_rule and not os.path.exists(FILE_CHECK):
+            logger.error('Every upload will be refused: the program that looks at files is missing (%s)', FILE_CHECK)
+        if self.scanner or self.files_only_in_drive or self.file_rule:
             # P273: every uploaded file is scanned before it is stored; an infected file, or one that could not be
             # scanned (the scanner down), is refused and the person's app shows the upload as failed.
             api.register_spam_checker_callbacks(check_media_file_for_spam=self.check_media_file_for_spam)
@@ -194,7 +235,33 @@ class CompanyRules:
     async def check_event_allowed(self, event, state_events):
         if self.files_only_in_drive and carries_a_file(event):
             return False, None
+        if self.file_rule and event.type == 'm.room.message' and (names := file_names(event)):
+            if await self.ruled('-', *names):
+                return False, None
         return event.type != ENCRYPTION, None
+
+    async def ruled(self, path, *names):
+        """`file_rule` in its turn. The wait holds none of the threads the chat server shares with its other work."""
+        turns, person = (NAME_TURNS, None) if path == '-' else (TURNS, who())
+        for _ in range(WAITS):
+            if person not in AT_IT and turns.acquire(blocking=False):
+                break
+            await self.api.sleep(0.2)
+        else:
+            logger.warning('Refused: the file could not be checked (busy)')
+            return 'error:busy'
+        if person:
+            AT_IT.add(person)
+        try:
+            kind = await self.api.defer_to_thread(file_rule, path, *names)
+            if kind.startswith('error:'):
+                logger.warning('Refused: the file could not be checked (%s)', kind[len('error:'):])
+            elif kind:
+                logger.info('Refused by the table of files: %s', kind)
+            return kind
+        finally:
+            AT_IT.discard(person)
+            turns.release()
 
     async def check_media_file_for_spam(self, file_wrapper, file_info):
         from synapse.module_api import NOT_SPAM
@@ -204,6 +271,8 @@ class CompanyRules:
             return NOT_SPAM
         if self.files_only_in_drive and not await self.api.defer_to_thread(is_picture, file_wrapper.path):
             return Codes.FORBIDDEN      # P181: only the pictures of people and rooms are kept here
+        if self.file_rule and await self.ruled(file_wrapper.path):
+            return Codes.FORBIDDEN
         if not self.scanner:
             return NOT_SPAM
         result = await self.api.defer_to_thread(scan_file, file_wrapper.path, self.scanner['host'],
@@ -366,6 +435,7 @@ def homeserver(values):
         'encryption_enabled_by_default_for_room_type': 'off',
         'modules': [{'module': 'company_rules.CompanyRules',
                      'config': {**({'virus_scan': dict(SCANNER)} if values['VIRUS_SCAN'] == 'on' else {}),
+                                'file_rule': True,
                                 **({'files_only_in_drive': True} if values['DIRECT_FILES'] == 'off' else {})}}],
         'extra_well_known_client_content': {'io.element.e2ee': {'default': False, 'force_disable': True}},
         'url_preview_enabled': False,

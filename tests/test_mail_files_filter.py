@@ -16,6 +16,7 @@ import html
 import http.client
 import io
 import json
+import random
 import re
 import socket
 import struct
@@ -25,6 +26,8 @@ import threading
 import time
 import unittest
 import urllib.error
+import zipfile
+import zlib
 from email.message import EmailMessage
 from pathlib import Path
 from unittest import mock
@@ -51,14 +54,14 @@ class Erp:
     def __init__(self):
         self.asked, self.files, self.fail, self.left = [], {}, {}, set()
         self.switches = dict(dict.fromkeys(mail_filter.SWITCHES, True), inside_mail=False)       # it has a class of its own
-        self.answer, self.may_attach = {}, []
+        self.answer, self.may_attach, self.rule = {}, [], {}
 
     def good(self, call, question, timeout):
         self.asked.append((call, question))
         if call in self.fail:
             raise self.fail[call]
         if call == 'mail_arrivals.beat':
-            return {'ok': True, 'switches': self.switches, 'domains': ['example.com'], 'picture_kb': 1, 'may_attach': self.may_attach}
+            return {'ok': True, 'switches': self.switches, 'domains': ['example.com'], 'picture_kb': 1, 'may_attach': self.may_attach, **self.rule}
         if call == 'mail_arrivals.part':
             have = self.files.setdefault((question['upload'], question['number']), bytearray())
             assert len(have) == question['start']
@@ -136,6 +139,14 @@ class Case(unittest.TestCase):
         return ('pass' if code == b'c' else data.rstrip(b'\0').decode()), after, added
 
 
+def zipped(**files):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return out.getvalue()
+
+
 def mail(files=(), text='Hello, the plan is here.', page=None, to=OURS, **headers):
     made = EmailMessage()
     made['From'], made['To'], made['Subject'], made['Message-ID'] = OUTSIDER, to, 'Plan', '<one@supplier.example>'
@@ -182,6 +193,156 @@ class Arriving(Case):
         self.assertEqual([len(base64.b64decode(q['data'])) for q in self.erp.calls('mail_arrivals.part')],
                          [4 << 20, 4 << 20, len(big) - (8 << 20)])
 
+    NO = "554 5.7.1 Programs can't be sent to us by email."
+
+    def told(self, sent, **more):
+        """'program', or the names of the files the ERP is given to keep."""
+        self.erp.asked.clear()
+        said = self.ask(sent, **more)[0]
+        rows = [row for asked in self.erp.calls('mail_arrivals.finish') for row in asked['files']]
+        return 'program' if said == self.NO else (said, [row['name'] for row in rows if not row.get('program')])
+
+    def test_a_program_gets_one_sentence_and_the_log_its_kind(self):
+        sent = raw(mail([('Secret plan.exe', b'MZ', 'application/x-msdownload')]))
+        self.assertEqual(self.ask(sent)[0], self.NO)
+        self.assertEqual((self.filter.counts['refused_program'], self.filter.counts['refused_program_exe']), (1, 1))
+        self.assertIn('refused program exe', self.log.getvalue())
+        self.assertNotIn('Secret', self.log.getvalue())
+        with self.assertRaises(mail_filter.NotAllowed) as caught:
+            mail_filter.Erp.told({'ok': False, 'code': 'program', 'kind': 'a name.exe', 'retry': False}, 'x')
+        self.assertEqual(str(caught.exception), 'other')
+
+    def test_only_a_virus_needs_the_erp(self):
+        sent = raw(mail([('plan.pdf', PDF, 'application/pdf'), ('tool.exe', b'MZ', 'application/octet-stream')]))
+        for take in (True, False):
+            self.erp.switches['take_files'] = take
+            self.filter.beat()
+            self.erp.fail = {'mail_arrivals.finish': mail_filter.Refused('infected')}
+            self.assertEqual(self.ask(sent)[0], '554 5.7.1 infected')
+            for error in (mail_filter.Later('x'), mail_filter.TooSlow('x'), mail_filter.Left('limit')):
+                self.erp.fail = {'mail_arrivals.part': error}
+                self.assertEqual(self.ask(sent)[0], self.NO, 'it waits for nobody')
+            self.erp.fail = {}
+
+    def test_without_taking_files_no_other_mail_asks_the_erp(self):
+        self.erp.switches['take_files'] = False
+        self.filter.beat()
+        self.assertFalse(self.filter.idle())
+        self.erp.asked.clear()
+        self.erp.fail = {'mail_arrivals.part': mail_filter.Later('x'), 'mail_arrivals.finish': mail_filter.Later('x')}
+        for files in ([('plan.pdf', PDF, 'application/pdf')], [], [('a.docm', b'x', 'application/x-y'), ('a.rar', b'Rar!', 'application/x-y')]):
+            self.assertEqual(self.ask(raw(mail(files)))[::2], ('pass', {}))
+        self.assertEqual(self.erp.asked, [])
+
+    def test_before_the_first_word_of_the_erp_the_refusal_is_on(self):
+        self.filter.settings = None
+        self.assertEqual(self.told(raw(mail([('tool.exe', b'MZ', 'application/octet-stream')]))), 'program')
+        self.assertEqual(self.told(raw(mail([('a.pdf', PDF, 'application/pdf')]))), ('pass', []))
+
+    def test_the_files_of_a_mail_that_stays_whole_are_looked_at(self):
+        tool = ('tool.exe', b'MZ', 'application/octet-stream')
+        outer = mail()
+        outer.add_attachment(mail([tool]))
+        many = [(f'{n}.dat', b'x%d' % n, 'application/x-y') for n in range(400)]
+        odd = '--q\r\nContent-Type: application/x-y; name=a.%s\r\n\r\nABC\r\n'
+        for sent in (raw(outer), raw(mail([('invite.ics', b'BEGIN:VCALENDAR', 'text/calendar'), tool])), raw(mail([*many, tool])),
+                     written('multipart/mixed; boundary=q', odd % 'exe')):
+            self.assertEqual(self.told(sent), 'program')
+        for sent in (raw(mail(many)), written('multipart/mixed; boundary=q', odd % 'dat')):
+            self.assertEqual(self.told(sent), ('pass', []))
+
+    def test_only_our_own_mail_comes_back_in_a_delivery_report_without_a_look(self):
+        back = ('--q\r\nContent-Type: message/rfc822\r\n\r\nSubject: s\r\nMessage-ID: <ours@example.com>\r\nContent-Type: application/x-y; name=mine.exe\r\n\r\nABC\r\n')
+        beside = '--q\r\nContent-Type: application/x-y; name=beside.exe\r\n\r\nABC\r\n'
+        report, false = (written('multipart/report; report-type=delivery-status; boundary=q', back + more + '--q--\r\n') for more in ('', beside))
+        self.assertEqual(self.told(report, sender=''), 'program', 'nobody here sent that mail')
+        for files in ((), [('mine.exe', b'ABC', 'application/x-y')]):
+            self.assertEqual(self.told(report, sender=''), 'program', 'what we sent had no file')
+            own = mail(files, to=OUTSIDER)
+            own.replace_header('Message-ID', '<ours@example.com>')
+            self.ask(raw(own), user=OURS, to=(OUTSIDER,), sender=OURS)
+        self.assertEqual(self.told(report, sender=''), ('pass', []))
+        self.assertEqual(self.told(false, sender=''), 'program', 'beside it')
+        self.assertEqual(self.told(report), 'program', 'a report has no sender')
+        with mock.patch.object(mail_filter, 'LEFT_MAX', 1):
+            self.ask(raw(mail([('plan.pdf', b'%PDF', 'application/pdf')])), user=OURS, to=(OUTSIDER,), sender=OURS)
+        self.assertEqual(len(self.filter.left), 1)
+
+    def test_a_program_beside_the_taken_files_is_found(self):
+        def made(name, data):
+            one = mail(page='<p>see <img src="cid:logo1"></p>')
+            one.get_payload()[1].add_related(data, maintype='image', subtype='png', cid='<logo1>', filename=name)
+            one.add_attachment(PDF, maintype='application', subtype='pdf', filename='a.pdf')
+            return raw(one)
+        self.assertEqual(self.told(made('logo.exe', b'MZ')), 'program')
+        self.assertEqual(self.told(made('logo.png', PNG)), ('pass', ['a.pdf']))
+        self.assertEqual(self.told(written('multipart/mixed; boundary=q', '--q\r\nContent-Type: application/x-msdownload\r\n\r\nMZ\0\0\r\n--q--\r\n')), 'program')
+
+    def test_a_zip_not_looked_at_to_the_end_is_counted(self):
+        def zipped(names):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, 'w') as archive:
+                for number in range(names):
+                    archive.writestr(f'{number}.txt', b'')
+            return raw(mail([('a.zip', out.getvalue(), 'application/zip')]))
+        self.assertEqual(self.told(zipped(5000)), ('pass', ['a.zip']))
+        self.assertNotIn('left_partly', self.filter.counts)
+        self.assertEqual(self.told(zipped(5001)), ('pass', ['a.zip']))
+        self.assertEqual(self.filter.counts['left_partly'], 1)
+        self.assertIn('not looked at to the end', self.log.getvalue())
+
+    LOCKED = 'Locked files are not allowed. Unlock it and attach it again.'
+
+    def test_a_locked_file_is_refused_in_both_directions_and_a_locked_pdf_is_not(self):
+        locked = bytearray(zipped(**{'plan.pdf': PDF}))
+        locked[locked.index(b'PK\1\2') + 8] |= 1
+        file, pdf = ('Plans.zip', bytes(locked), 'application/zip'), ('plan.pdf', b'%PDF-1.7 <</Encrypt 5 0 R>>', 'application/pdf')
+        self.assertEqual(self.ask(raw(mail([file])))[0], '554 5.7.1 ' + self.LOCKED)
+        self.assertEqual((self.filter.counts['refused_locked_archive'], self.filter.counts['refused_locked_archive_zip']), (1, 1))
+        for to in (OTHER, OUTSIDER):
+            self.assertEqual(self.ask(raw(mail([file])), user=OURS, to=(to,), sender=OURS)[0], '554 5.7.1 locked-file ' + self.LOCKED)
+            self.assertEqual(self.ask(raw(mail([('a.exe', b'MZ', 'application/x-y')])), user=OURS, to=(to,), sender=OURS)[0],
+                             '554 5.7.1 program-file Programs are not allowed.')
+        self.erp.switches = dict.fromkeys(mail_filter.SWITCHES, False)
+        self.filter.beat()
+        self.assertFalse(self.filter.idle(), 'the table works by itself')
+        self.assertEqual(self.ask(raw(mail([file])), user=OURS, to=(OTHER,), sender=OURS)[0], '554 5.7.1 locked-file ' + self.LOCKED)
+        self.assertEqual(self.ask(raw(mail([pdf])), user=OURS, to=(OTHER,), sender=OURS)[0], 'pass')
+        self.assertEqual(self.ask(raw(mail([pdf])))[0], 'pass')
+        self.filter.settings = None
+        self.assertEqual(self.ask(raw(mail([file])), user=OURS, to=(OTHER,), sender=OURS)[0], '554 5.7.1 locked-file ' + self.LOCKED)
+        self.erp.rule = {'refused': ['locked_pdf', 'nonsense'], 'more': ['dwg']}
+        self.filter.beat()
+        self.assertEqual(self.filter.rule(), {'refused': ['locked_pdf'], 'more': ['dwg']})
+        self.assertEqual(self.ask(raw(mail([file])))[0], 'pass')
+        self.assertEqual(self.ask(raw(mail([pdf])))[0], '554 5.7.1 ' + self.LOCKED)
+
+    def test_an_encrypted_mail_is_no_locked_file(self):
+        text = '-----BEGIN PGP MESSAGE-----\r\n\r\nabc\r\n-----END PGP MESSAGE-----\r\n'
+        whole = (f'--q\r\nContent-Type: application/pgp-encrypted\r\n\r\nVersion: 1\r\n--q\r\nContent-Type: application/octet-stream; name=encrypted.asc\r\n\r\n'
+                 f'{text}--q--\r\n')
+        self.assertEqual(self.ask(written('multipart/encrypted; boundary=q', whole))[0], 'pass')
+        self.assertEqual(self.ask(written('text/plain', text))[0], 'pass')
+        self.assertEqual(self.ask(written('multipart/mixed; boundary=q', whole))[0], '554 5.7.1 ' + self.LOCKED, 'a file of its own')
+
+    def test_a_mail_of_ours_that_cannot_be_read_goes_and_is_counted(self):
+        sent = written('multipart/mixed; boundary=q', '--q\r\nContent-Type: application/json' + '\r\n    "a": "b",' * 700 + '\r\n\r\nabc\r\n--q--\r\n')
+        self.erp.switches = dict.fromkeys(mail_filter.SWITCHES, False)
+        self.filter.beat()
+        self.assertEqual(self.ask(sent, user=OURS, to=(OTHER,), sender=OURS)[0], 'pass')
+        self.assertEqual(self.filter.counts['left_partly'], 1)
+
+    def test_with_the_table_open_a_program_arrives(self):
+        self.erp.rule = {'refused': []}
+        self.filter.beat()
+        outer = mail()
+        outer.add_attachment(mail([('tool.exe', b'MZ', 'application/octet-stream')]))
+        self.assertEqual(self.told(raw(outer)), ('pass', []))
+
+    def test_two_numbers_are_never_the_same_for_the_erp(self):
+        self.told(raw(mail([(f'{n}.pdf', PDF + bytes([n]), 'application/pdf') for n in range(5)] + [('a.exe', b'MZ', 'application/x-y')])))
+        self.assertEqual([row['number'] for row in self.erp.calls('mail_arrivals.finish')[0]['files']], [0, 1, 2, 3, 4, 5])
+
     def test_mails_that_must_stay_whole(self):
         part = '--q\r\nContent-Type: application/pdf; name=a.pdf\r\n\r\nABC\r\n--q--\r\n'
         inner = mail()
@@ -210,11 +371,11 @@ class Arriving(Case):
         made = mail(page='<p>see <img src="cid:logo1"></p>')
         made.get_payload()[1].add_related(PNG, maintype='image', subtype='png', cid='<logo1>', filename='logo.png')
         made.add_attachment(PDF, maintype='application', subtype='pdf', filename='a.pdf')
-        made.add_attachment(b'MZ', maintype='application', subtype='octet-stream', filename='tool.exe')
-        self.erp.left = {'tool.exe'}
+        made.add_attachment(b'x', maintype='application', subtype='octet-stream', filename='tool.docm')
+        self.erp.left = {'tool.docm'}
         _, _, added = self.ask(raw(made))
         self.assertEqual(sorted(added), [LINE, f'{LINE}-6'])
-        self.assertEqual([r['name'] for r in self.erp.calls('mail_arrivals.finish')[0]['files']], ['a.pdf', 'tool.exe'])
+        self.assertEqual([r['name'] for r in self.erp.calls('mail_arrivals.finish')[0]['files']], ['a.pdf', 'tool.docm'])
 
     def test_when_the_erp_does_not_answer_the_sender_tries_again_but_only_with_files(self):
         sent = raw(mail([('plan.pdf', PDF, 'application/pdf')]))
@@ -228,10 +389,55 @@ class Arriving(Case):
         self.assertEqual((self.ask(sent)[0], self.filter.counts['left_unknown']), ('pass', 1), 'before the first word of the ERP')
 
     def test_switched_off_nothing_is_taken(self):
-        self.erp.switches['take_files'] = False
+        self.erp.switches.update(take_files=False)
+        self.erp.rule = {'refused': []}
         self.filter.beat()
         self.assertEqual(self.ask(raw(mail([('plan.pdf', PDF, 'application/pdf')])))[2], {})
         self.assertEqual(self.erp.files, {})
+
+    def one(self, head, body='ABC', above='multipart/mixed'):
+        return self.told(written(f'{above}; boundary=q', f'--q\r\n{head}\r\n\r\n{body}\r\n--q--\r\n'))
+
+    def test_every_name_a_file_has_counts(self):
+        kind = 'Content-Type: application/x-y'
+        for head in (f'{kind}\r\nContent-Disposition: attachment; filename="a.pdf"; filename*=UTF-8\'\'a.js',
+                     f'{kind}\r\nContent-Disposition: attachment; filename="a.pdf"; filename="a.js"',
+                     f'{kind}; name=a.js\r\nContent-Disposition: attachment; filename=a.pdf',
+                     f'{kind}; name=a.pdf\r\nContent-Disposition: attachment; filename=a.js',
+                     f'{kind}\r\nContent-Disposition: attachment; filename=a.pdf\r\nContent-Disposition: attachment; filename=a.js',
+                     f'{kind}; name="=?x-nobody?B?YS5qcw==?="', f'{kind}; name="=?utf-8?Q?a=2Ejs?="', f"{kind}; name*=x-nobody''a%2Ejs",
+                     f'{kind}; name*0="a."; name*1="js"', f'{kind}; name*{"0" * 5000}="a."; name*1="js"', f'{kind}; name="=?utf-8?B?YS4=?= =?utf-8?B?anM=?="',
+                     f"{kind}; name*=\x00''a.js", f'{kind}; name = "a\\.js"', f'{kind}; name=a.js (a plan)', f'{kind}; name="a%2Ejs"', f'{kind};\r\n name=\r\n a.js',
+                     f'{kind}; name*{"7" * 5000}=a.js', f'{kind}; name{" " * 5000}=a.js', f'{kind}; name="{"x" * 400}.bat"', f'{kind}; x={"y" * 9000}; name=a.pdf'):
+            self.assertEqual(self.one(head), 'program', head[:200])
+        hindi = '%E0%A4%95' * 199
+        pieces = ''.join(f"; filename*{n}*={hindi[at:at + 60]}" for n, at in enumerate(range(0, len(hindi), 60)))
+        self.assertEqual(self.one(f"{kind}\r\nContent-Disposition: attachment{pieces.replace('=', '=UTF-8' + chr(39) * 2, 1)}.pdf")[0], 'pass', 'a long name of ours')
+
+    def test_a_file_that_does_not_decode_is_read_as_a_lenient_program_does(self):
+        page = ('--q\r\nContent-Type: text/html\r\n\r\n<img src="cid:l1">\r\n--q\r\nContent-Type: image/png; name=%s\r\nContent-ID: <l1>\r\n'
+                'Content-Transfer-Encoding: base64\r\n\r\nTVq*QAAM=\r\n--q--\r\n')
+        for name in ('a.js', 'a.png'):
+            self.assertEqual(self.told(written('multipart/mixed; boundary=q', page % name)), 'program', name)
+        self.assertEqual(self.one('Content-Type: application/x-y; name=a.pdf\r\nContent-Transfer-Encoding: base64', 'TVq*QAAM='), 'program')
+
+    def test_one_odd_part_hides_none_of_the_others(self):
+        for odd in ("name*=\x00''x", 'name*' + '7' * 5000 + '=x', 'name' + ' ' * 5000 + '=x', 'name="' + '\\' * 5000, 'x="' + ';' * 8000):
+            parts = f'--q\r\nContent-Type: application/x-y; {odd}\r\n\r\nABC\r\n--q\r\nContent-Type: application/x-y; name=b.exe\r\n\r\nMZ\r\n--q--\r\n'
+            for above in ('multipart/signed; protocol="x"', 'multipart/mixed'):
+                self.assertEqual(self.told(written(above + '; boundary=q', parts)), 'program', (above, odd[:9]))
+        deep = ''.join(f'Content-Type: multipart/mixed; boundary=b{n}\r\n\r\n--b{n}\r\n' for n in range(1200))
+        self.assertEqual(self.told(written('multipart/mixed; boundary=q', f'--q\r\n{deep}Content-Type: application/x-y; name=b.exe\r\n\r\nMZ\r\n')), 'program')
+        self.assertIn('refused_program_unreadable', self.filter.counts)
+
+    def test_a_part_that_only_says_it_is_a_mail_is_a_file(self):
+        coded = 'Content-Transfer-Encoding: base64'
+        inner = base64.b64encode(raw(mail([('in.exe', b'MZ', 'application/x-y')]))).decode()
+        for head, body in ((f'Content-Type: message/rfc822; name="a.js"\r\n{coded}', 'dmFyIGE7'), (f'Content-Type: message/rfc822\r\n{coded}', 'TVqQAAM='),
+                           ('Content-Type: message/rfc822', 'MZ\0\0'), ('Content-Type: message/partial; id=x; number=1; name=a.js', 'ABC'),
+                           ('Content-Type: message/external-body; name=a.js', 'Subject: s\r\n\r\nABC'), (f'Content-Type: message/rfc822\r\n{coded}', inner)):
+            self.assertEqual(self.one(head, body), 'program', head)
+        self.assertEqual(self.one('Content-Type: message/rfc822', 'Subject: s\r\n\r\nHello'), ('pass', []))
 
     def test_a_link_that_travels_on_is_told_to_the_erp_until_it_took_it(self):
         self.ask(raw(mail(text='see ' + INSIDE)))
@@ -300,6 +506,13 @@ class Sending(Case):
         sealed = written('multipart/signed; protocol="application/pkcs7-signature"; boundary=q',
                          '--q\r\n\r\nABC\r\n--q--\r\n', 'X-Cloud-Files: ref-1\r\n')
         self.assertEqual(self.ask(sealed, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 cannot-change')
+        signature = '--q\r\nContent-Type: application/pkcs7-signature; name=smime.p7s\r\nContent-Disposition: attachment;\r\n filename=smime.p7s\r\n\r\nQUJD\r\n--q--\r\n'
+        for first, word in (('Content-Type: text/plain\r\n\r\nname=x', 'cannot-change'),
+                            ('Content-Type: application/pdf; name=a.pdf\r\n\r\nABC', 'cannot-change ' + mail_filter.file_rule.UNCHECKED_TEXT)):
+            signed = written('multipart/signed; protocol="application/pkcs7-signature"; boundary=q', f'--q\r\n{first}\r\n{signature}', 'X-Cloud-Files: ref-1\r\n')
+            self.erp.switches.update(refuse_files=False, refuse_files_inside=False)
+            self.filter.beat()
+            self.assertEqual(self.ask(signed, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 ' + word, first)
         self.erp.fail = {'mail_server.lines': mail_filter.Later('x')}
         self.assertEqual(self.send(self.with_block())[0], '451 4.3.0 later')
         self.erp.fail = {'mail_server.lines': mail_filter.Refused('recipients-differ')}
@@ -477,6 +690,8 @@ def hostile():
 
 @unittest.skipUnless(hasattr(__import__('os'), 'memfd_create'), 'the limits are the ones of Linux')
 class Heavy(Case):
+    UNCHECKED = "This file can't be checked. Send it another way."
+
     """No mail holds up the others, and no mail waits for ever."""
 
     def slow(self, seconds=1):
@@ -494,7 +709,9 @@ class Heavy(Case):
         for name, sent in hostile().items():
             began = time.monotonic()
             said, after, added = self.ask(sent)
-            self.assertEqual((said, bool(added)), ('pass', name == 'many parameters'), name)     # that one is only slow, and read
+            # A line of 45 KB that names a file is written by no mail program.
+            wanted = "554 5.7.1 Programs can't be sent to us by email." if name == 'many parameters' else 'pass'
+            self.assertEqual((said, bool(added)), (wanted, False), name)
             self.assertLess(time.monotonic() - began, 15, name)
             self.assertTrue(self.ask(sent, user=OURS, to=['c@outside.example'])[0][:3] in ('554', '451'), name + ', leaving')
         waited, threads = [], [threading.Thread(target=self.ask, args=(sent,)) for sent in list(hostile().values()) * 3]
@@ -511,15 +728,37 @@ class Heavy(Case):
         self.assertEqual(len(self.ask(plain)[2]), 2, 'afterwards files are taken again')
         self.assertEqual((self.filter.room.held, self.filter.room.work, self.filter.room.free), (0, 0, mail_filter.PLACES))
 
+    def test_a_program_beside_a_zip_that_unfolds_to_very_much_is_found(self):
+        def packed(**files):
+            out = io.BytesIO()
+            with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
+                for name, data in files.items():
+                    archive.writestr(name, data)
+            return out.getvalue()
+        for inner in (packed(a=bytes(60 << 20)), packed(a=packed(b=packed(c=bytes(60 << 20)))), b'PK\3\4' + bytes(60 << 20)):
+            sent = raw(mail([('Plans.zip', packed(a=inner, b=inner, c=b'MZ\0\0'), 'application/zip')]))
+            begin = time.monotonic()
+            self.assertEqual(self.ask(sent)[0], "554 5.7.1 Programs can't be sent to us by email.")
+            self.assertLess(time.monotonic() - begin, 5)
+        large = random.Random(1).randbytes(20 << 20)
+        sent = raw(mail([('Delivery.zip', packed(a=packed(plan=large, setup=b'MZ\0\0')), 'application/zip')]))
+        signed = sent.replace(b'multipart/mixed', b'multipart/signed', 1)
+        self.assertNotEqual(signed, sent)
+        for one in (sent, signed):
+            self.assertEqual(self.ask(one)[0], "554 5.7.1 Programs can't be sent to us by email.", 'a zip of 20 MB in a zip')
+
     def test_what_is_not_read_in_time_or_ends_badly(self):
         self.slow()
         file = raw(mail([('plan.pdf', PDF, 'application/pdf')]))
         self.assertEqual(self.ask(file)[0], 'pass')
         self.assertEqual(self.filter.counts['left_slow'], 1)
         self.assertEqual([self.ask(file, user=OURS, to=['c@outside.example'])[0] for _ in range(3)],
-                         ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change'], 'a busy hour refuses no mail at once')
+                         ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change ' + self.UNCHECKED], 'a busy hour refuses no mail at once')
         self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later')
         self.erp.switches['refuse_files_inside'] = False
+        self.filter.beat()
+        self.assertEqual(self.ask(file, user=OURS, to=[OTHER, 'third@example.com'])[0], '451 4.3.0 later', 'the table asks for the look')
+        self.erp.rule = {'refused': []}
         self.filter.beat()
         self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass', 'no rule asks about it')
         self.assertEqual(self.ask(raw(mail(X_Cloud_Files='ref-1')), user=OURS, to=[OTHER])[0], '451 4.3.0 later')
@@ -531,12 +770,12 @@ class Heavy(Case):
         self.assertEqual((said, after), ('pass', file), 'our own header leaves with no mail')
 
     def test_a_mistake_of_ours_is_met_once_not_for_ever(self):
-        self.erp.switches['refuse_files_inside'] = False
+        self.erp.switches['refuse_files_inside'], self.erp.rule = False, {'refused': []}
         self.filter.beat()
         file = raw(mail([('plan.pdf', PDF, 'application/pdf')]))
         with mock.patch.object(mail_filter.Filter, 'read', side_effect=ValueError('plan.pdf')):
             self.assertEqual(self.ask(file)[0], 'pass')
-            self.assertEqual(self.ask(file, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 cannot-change')
+            self.assertEqual(self.ask(file, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 cannot-change ' + self.UNCHECKED)
             self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass')
         self.assertEqual(self.filter.counts['left_error'], 2)
         self.assertNotIn('plan.pdf', self.log.getvalue())
@@ -552,7 +791,45 @@ class Heavy(Case):
             self.assertEqual(self.filter.counts['left_busy'], 1, 'a mail without files has a place')
             self.filter.room.free['sent'] = 0
             self.assertEqual(self.ask(file, user=OURS, to=['c@outside.example'])[0], '451 4.3.0 later')
-            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass')
+            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later', 'the table asks for the look')
+            self.assertEqual(self.ask(raw(mail()), user=OURS, to=[OTHER])[0], 'pass', 'a mail without a file')
+            self.filter.settings = None
+            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], '451 4.3.0 later', 'the table that ships asks too')
+            self.erp.rule = {'refused': []}
+            self.filter.beat()
+            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass', 'nothing is refused, so nothing has to be looked at')
+            self.erp.rule = {}
+            self.filter.beat()
+            self.filter.room.free['sent'] = 1
+            self.assertEqual(self.ask(file, user=OURS, to=[OTHER])[0], 'pass', 'with a place it is looked at and leaves')
+
+    def test_a_file_that_could_not_be_checked_is_not_taken_as_allowed(self):
+        """Nothing else asks for a look: only the table does."""
+        self.erp.switches = dict.fromkeys(mail_filter.SWITCHES, False)
+        self.filter.beat()
+        plain, real = raw(mail([('plan.pdf', PDF, 'application/pdf')])), mail_filter.ask_reader
+        for answer in ({'short': True}, {'unchecked': 'memory'}):       # as one that is too slow: a few tries, not for ever
+            with mock.patch.object(mail_filter, 'ask_reader', lambda *given, answer=answer: answer if 'short' in answer else {**real(*given), **answer}):
+                self.assertEqual([self.ask(plain, user=OURS, to=[OTHER])[0] for _ in range(3)], ['451 4.3.0 later'] * 2 + ['554 5.7.1 cannot-change ' + self.UNCHECKED], answer)
+        data = b'\1' + b'\x11\0' * 200001
+        marks = b"7z\xbc\xaf'\x1c\0\4" + struct.pack('<IQQI', 0, 0, len(data), zlib.crc32(data)) + data
+        crowded = raw(mail([('a.7z', marks, 'application/x-7z-compressed')]))
+        self.assertEqual(self.ask(crowded, user=OURS, to=[OTHER])[0], '554 5.7.1 cannot-change ' + self.UNCHECKED)
+        both = raw(mail([('a.7z', marks, 'application/x-7z-compressed'), ('a.exe', b'MZ', 'application/x-y')]))
+        self.assertEqual(self.ask(both, user=OURS, to=[OTHER])[0], '554 5.7.1 program-file Programs are not allowed.', 'the next file is looked at all the same')
+        self.assertNotIn('left_partly', self.filter.counts)
+        self.assertEqual((self.ask(crowded)[0], self.filter.counts['left_partly']), ('pass', 1))
+        self.assertEqual(self.ask(plain, user=OURS, to=[OTHER])[0], 'pass')
+
+    def test_a_large_mail_without_a_file_is_not_told_about_one(self):
+        page = '<meta name="Generator" content="x"><p>' + 'word ' * 250000
+        for files, word in (((), 'cannot-change'), ([('plan.pdf', PDF, 'application/pdf')], 'cannot-change ' + self.UNCHECKED)):
+            made = raw(mail(files, page=page, X_Cloud_Files='ref-1'))
+            self.assertGreater(len(made), mail_filter.SMALL)
+            with mock.patch.object(mail_filter, 'READER', '/nothing'):
+                self.assertEqual(self.ask(made, user=OURS, to=[OTHER])[0], '554 5.7.1 ' + word)
+            with mock.patch.object(mail_filter, 'MAIL_MAX', 1 << 17):
+                self.assertEqual(self.ask(made, user=OURS, to=[OTHER])[0], '554 5.7.1 ' + word, 'too large to hold')
 
     def test_the_memory_for_waiting_mails_has_an_end(self):
         file = raw(mail([('big.pdf', PDF * 50, 'application/pdf')]))
@@ -592,10 +869,10 @@ class Heavy(Case):
 
 
 class Switches(Case):
-    def test_with_every_switch_off_no_mail_is_shown(self):
+    def test_with_every_switch_off_and_an_open_table_no_mail_is_shown(self):
         self.ask(raw(mail()))
         self.assertTrue(self.shown)
-        self.erp.switches = dict.fromkeys(self.erp.switches, False)
+        self.erp.switches, self.erp.rule = dict.fromkeys(self.erp.switches, False), {'refused': []}
         self.filter.beat()
         with mock.patch.object(self.filter, 'decide', side_effect=AssertionError):
             sent = raw(mail([('plan.pdf', PDF, 'application/pdf')]))

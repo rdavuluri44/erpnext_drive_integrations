@@ -1,0 +1,89 @@
+{
+ "doctype": "DocType",
+ "name": "Unsaved Form",
+ "module": "Form Copy",
+ "engine": "InnoDB",
+ "creation": "2026-12-31 12:00:00.000000",
+ "modified": "2026-12-31 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "autoname": "hash",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "permissions": [],
+ "description": "The private copy of a form that is not saved yet. Only the person who typed it opens it, in their own page; no role has a right on it, and it is no document.",
+ "field_order": [
+  "user",
+  "window",
+  "session",
+  "form",
+  "at",
+  "saved",
+  "size",
+  "head",
+  "content"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Data",
+   "label": "Who",
+   "read_only": 1,
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "window",
+   "fieldtype": "Data",
+   "label": "Window",
+   "read_only": 1
+  },
+  {
+   "fieldname": "session",
+   "fieldtype": "Data",
+   "label": "Sign-in",
+   "read_only": 1
+  },
+  {
+   "fieldname": "form",
+   "fieldtype": "Data",
+   "label": "Form",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "at",
+   "fieldtype": "Int",
+   "label": "At (seconds)",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "saved",
+   "fieldtype": "Data",
+   "label": "Saved",
+   "read_only": 1
+  },
+  {
+   "fieldname": "size",
+   "fieldtype": "Int",
+   "label": "Size",
+   "read_only": 1
+  },
+  {
+   "fieldname": "head",
+   "fieldtype": "Long Text",
+   "label": "What (encrypted)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "content",
+   "fieldtype": "Long Text",
+   "label": "Content (encrypted)",
+   "read_only": 1
+  }
+ ],
+ "track_changes": 0,
+ "in_create": 1
+}

@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { webFrameMain, app, BaseWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
+const { webFrameMain, app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
 const core = require('./core.js');
 const { Boxes } = require('./boxes.js');
 const colours = require('./colours.js');
@@ -13,7 +13,9 @@ const { Files, again } = require('./files.js');
 const { Hangs, processes, stands } = require('./faults.js');
 const { Node } = require('./node.js');
 const { Outside } = require('./outside.js');
+const { Reports, words, drawGrey, PICTURE, SIDE } = require('./report.js');
 const { Rights } = require('./rights.js');
+const { Silent } = require('./silent.js');
 const win = require('./win.js');
 
 const CLEARS = 10000;      // the engine's time for all of a wipe
@@ -31,6 +33,12 @@ const IN_CALL = 3500;      // a page of Chat's says each second that a call runs
 const { up } = win;
 const lives = view => !!view && !!view.webContents && !view.webContents.isDestroyed();      // a closed view has none
 
+// The repository's one grey rule (error_reports); tools/package.py puts both files beside this one.
+const greyRule = () => {
+  const beside = fs.existsSync(path.join(__dirname, 'grey.json')) ? __dirname : path.join(__dirname, '../../../../erpnext_drive_integrations/error_reports');
+  return require(path.join(beside, 'grey.js'))(JSON.parse(fs.readFileSync(path.join(beside, 'grey.json'), 'utf8')));
+};
+
 class App {
   // start: {config or null, root, version, folder (the program's), pages (their folder), away, checks (the build machine's own)}
   constructor(start) {
@@ -41,8 +49,10 @@ class App {
     this.drop = path.join(this.data, 'drop');
     this.logger = new win.Log(this.data, t => this.faults.line(t));
     this.faults.sign = sha => (this.node ? this.node.signFault(sha) : Promise.resolve(null));
-    this.faults.boxed = () => this.boxes.open;
+    this.faults.boxed = () => this.boxes.open && !this.silent.shown;      // under our box about a silent Desk the page hangs, and not because of the box
     this.faults.mode = () => (this.holds && !this.due ? 'work' : 'none');
+    this.reports = new Reports({ folder: path.join(this.data, 'reports'), now: Date.now, grey: greyRule(), version: this.version, name: (os.hostname().replace(/[^A-Za-z0-9-]/g, '').replace(/^-+/, '') || 'windows').slice(0, 63),
+      who: () => this.reporter(), post: (call, body, who) => this.postReport(call, body, who), tell: event => this.tellDesk('report', event), log: t => this.log(t) });
     this.proxy = new core.ProxyRule(this.config.hostNames);
     this.hold = new core.KeyHold();
     this.switching = new core.Switching();
@@ -53,24 +63,31 @@ class App {
     this.requests = new core.FileRequests();
     this.question = new core.SupportQuestion();
     this.notices = new core.Notices();
+    this.calls = new core.CallNotice();
+    this.pcLocked = false;
     this.offline = new core.OfflineCopy();
     this.pauseWait = new core.PauseWait(this.checks.pauseWait);
     // pages of ours: name of the slot -> {view, page, state, ready}
     this.slots = {};
     this.taken = new Set();
     this.clicks = new WeakMap();
-    this.state = { deskLoaded: false, deskTrying: false, deskEver: false, deskFailed: false, deskReady: false, leftDesk: false, signIn: false, signInFailed: false, bluetooth: 'unknown', bluetoothAt: 0, bluetoothAsked: false,
+    this.state = { deskLoaded: false, deskTrying: false, deskEver: false, deskFailed: false, deskReady: false, takesKeys: false, leftDesk: false, signIn: false, signInFailed: false, bluetooth: 'unknown', bluetoothAt: 0, bluetoothAsked: false,
       retries: 0, retryAt: 0, lostAt: 0, needsApproval: false, code: '', connected: false, open: false, paused: false, tooOld: false, updateState: '', ready: '', pauseWaits: false, pauseAt: 0, asking: false, forPause: false, thenUpdate: false,
-      unsaved: [], givenUp: [], filesAt: 0, checkAt: 0, helper: null, calls: { port: 0, password: '' }, chatsEnd: 0, chatsGo: false, noteLeft: 0, note: '', on: null, barSaid: false, noticeKind: '', ending: false, picking: null, finding: null, bar: BAR, turn: 0 };
+      unsaved: [], givenUp: [], filesAt: 0, checkAt: 0, helper: null, calls: { port: 0, password: '' }, chatsEnd: 0, chatsGo: false, noteLeft: 0, note: '', on: null, barSaid: false, noticeKind: '', callNotice: false, ending: false, picking: null, finding: null, bar: BAR, turn: 0 };
     this.chats = new Set();
     this.emptying = new Set();      // Chat's frames that have not become an empty page yet, after a sign-out
     this.altF4 = this.altSpace = -Infinity;
     this.covers = { seq: 0, desk: null, place: '', waiting: new Map() };
     this.deskTop = 0;
     this.watch = new core.DeskWatch();
-    this.hangs = new Hangs({ pages: () => this.pagesInFront(), boxed: () => !this.window.isEnabled(), box: open => this.boxOpen(open), hung: part => { this.log('page: slow to answer'); this.faults.slow(part); },
+    this.hangs = new Hangs({ pages: () => this.pagesInFront(), boxed: () => !this.window.isEnabled() && !this.silent.shown, box: open => this.boxOpen(open), hung: part => { this.log('page: slow to answer'); this.faults.slow(part); },
       ended: part => { this.log('page: ended by itself, one of its frames'); this.faults.gone(part, ''); this.leaveFrame(); }, back: () => this.log('page: answers again'), waits: part => this.faults.happened('box_waits', part) });
-    this.boxes = new Boxes({ window: () => this.window, log: t => this.log(t) });
+    this.boxes = new Boxes({ window: () => this.window, own: () => this.asks, log: t => this.log(t) });
+    this.silent = new Silent({ now: up, log: t => this.log(t), there: () => this.deskRuns() && this.deskInFront() && !this.away && !this.state.ending, held: () => this.boxes.open,
+      may: () => this.silent.app.there() && !this.passkeys && !this.pcLocked && this.window.isFocused(), load: () => this.loadAgain(),
+      box: signal => this.askSilent(signal) });
+    this.asks = null;       // the small window that asks it
+    this.again = false;      // the person loads a Desk that hangs again: we end its process ourselves
     this.block = new core.CopyBlock();
     this.blocked = true;      // no program may copy our window from the screen; see copies()
     this.copiesAt = Infinity;
@@ -105,8 +122,9 @@ class App {
   // Which part of ours a page is, for a fault report; '' for one that we end ourselves.
   partOf(wc) {
     const view = v => !!v && v.webContents === wc;
-    if (view(this.desk)) return this.empties ? '' : this.state.signIn ? 'sign_in' : 'desk';
+    if (view(this.desk)) return this.empties || this.again ? '' : this.state.signIn ? 'sign_in' : 'desk';
     if (this.rights && view(this.rights.view)) return 'rights';
+    if (this.asks && !this.asks.isDestroyed() && this.asks.webContents === wc) return 'program';
     return Object.values(this.slots).some(s => view(s.view)) ? 'program' : 'browser';
   }
 
@@ -170,6 +188,9 @@ class App {
     w.on('blur', () => { this.question.hidden(); this.escapes.clear(); this.switched('cancel'); });
     // After a key that no page got, the engine keeps every release to itself until the next press: Ctrl's comes from the window's own messages (WM_KEYUP, WM_SYSKEYUP).
     for (const m of [0x101, 0x105]) w.hookWindowMessage(m, key => { if (key.readUInt32LE(0) === 0x11 && this.switched('ctrl-up')) this.regain(200); });
+    // WM_ACTIVATE and WM_ENABLE: the last box over our window closes.
+    w.hookWindowMessage(6, (how, before) => this.boxes.activated(how.readUInt16LE(0) !== 0, before.readBigUInt64LE(0) !== 0n));
+    w.hookWindowMessage(0xA, on => { if (on.readUInt32LE(0) && !s.ending) { this.silent.freed(); this.boxes.closed(); } });
     w.on('resize', () => this.layout());
     w.on('move', () => { if (this.nameMark) this.layout(); });
     // The engine is gone the moment 'session-end' is answered; what has to be on the disk is asked for here.
@@ -368,7 +389,7 @@ class App {
   bring() {
     if (this.state.ending) return;
     const w = this.window;
-    if (this.boxes.open) { this.boxes.front(); return; }
+    if (this.boxes.open) { this.boxes.bring(); return; }
     if (w.isMinimized()) w.restore();
     w.show();
     this.fit();
@@ -387,7 +408,7 @@ class App {
     this.tellDesk('visible', !away);
     this.sayWindow();
     s.barSaid = false;      // the node starts anew at each of these
-    if (away) { this.question.hidden(); this.cancelPick(); this.escapes.clear(); this.lower(); return; }
+    if (away) { this.silent.clear(); this.question.hidden(); this.cancelPick(); this.escapes.clear(); this.lower(); return; }
     this.forgetAway();
     this.refresh();
     this.questionShown();
@@ -432,6 +453,24 @@ class App {
     this.tray.displayBalloon({ iconType: 'none', title: '', content: core.noticeText(kind), noSound: false, respectQuietTime: true });
     this.log('notice: ' + kind);
   }
+  // Not known counts as locked.
+  locked() { if (this.pcLocked) return true; try { return !['active', 'idle'].includes(powerMonitor.getSystemIdleState(60)); } catch { return true; } }
+  lookAtCall() {
+    const s = this.state, what = s.ending ? '' : this.calls.look(up(), this.away && !!this.tray, this.locked());
+    if (what === 'show') {
+      s.noticeKind = 'call';
+      s.callNotice = true;      // another notice may come after it, and this one is still there then
+      this.tray.displayBalloon({ iconType: 'none', title: '', content: this.calls.text, noSound: false, respectQuietTime: true });
+      this.log('notice: call');
+    } else if (what === 'take' && s.callNotice) {
+      s.callNotice = false;
+      if (s.noticeKind === 'call') s.noticeKind = '';
+      if (this.tray) { this.tray.removeBalloon(); this.log('notice: call, taken away'); }
+      if (s.noticeKind === 'signin' && !this.stopped) this.notice('signin');      // it came after the call's and went with it, and is for whoever comes
+    }
+  }
+  // The Desk's page went: nobody tells us any more when the call is over, and a click could not open it. A Desk that comes again tells a call that still rings.
+  callGone() { this.calls.set(null); this.lookAtCall(); }
   // The window may have left the Desk meanwhile, for the page after a sign-in that ended: nobody hears us there, so the Desk is loaded
   // again, which leads to the sign-in.
   openNotice(kind) {
@@ -587,6 +626,7 @@ class App {
       if (this.state.ending) return;
       const slot = Object.values(this.slots).find(x => x.view.webContents === e.sender);
       if (slot && e.senderFrame && !e.senderFrame.parent && e.senderFrame.origin === core.PAGES) return this.pageSaid(slot, name, parsed(args));
+      if (this.asks && !this.asks.isDestroyed() && e.sender === this.asks.webContents && e.senderFrame && !e.senderFrame.parent && e.senderFrame.origin === core.PAGES) return this.silentSaid(name, parsed(args));
       if (!top(e)) { this.log('bridge: refused, not from its page'); return; }
       const call = core.parseDeskCall(name, parsed(args));
       if (call) this.deskSaid(call); else this.log('bridge: a call was refused');
@@ -632,7 +672,8 @@ class App {
     powerMonitor.on('suspend', () => this.log('window: the PC goes to sleep'));
     powerMonitor.on('resume', () => { this.log('window: the PC woke'); this.faults.woke(); });
     for (const what of ['display-added', 'display-removed']) screen.on(what, () => this.log('window: the screens changed'));
-    powerMonitor.on('lock-screen', () => { this.log('window: locked'); if (this.locks) this.locks(true); });
+    powerMonitor.on('lock-screen', () => { this.log('window: locked'); if (this.locks) this.locks(true); this.pcLocked = true; this.lookAtCall(); });
+    powerMonitor.on('unlock-screen', () => { this.log('window: unlocked'); this.pcLocked = false; this.lookAtCall(); });
   }
 
   tellPage(slot) { if (slot.ready && lives(slot.view)) slot.view.webContents.send('wc', 'state', slot.state); }
@@ -661,13 +702,17 @@ class App {
         // The next one is in before the last one's things went: those first, then the Desk again.
         if ((this.wiping || (this.due && this.due.told)) && core.isDeskPage(this.config, this.desk.webContents.getURL())) { this.loadDesk(); break; }
         s.deskReady = true;
+        this.callGone();
         this.tellDesk('helper', s.helper);
         if (s.ready) this.tellDesk('update', { version: s.ready });
         if (s.on) this.tellDesk('support', { type: 'state', state: 'allowed', helper: s.on.name });
         if (this.rights.view) this.tellDesk('rights', { type: 'open', case: this.rights.case });      // the Desk loaded again
         break;
+      case 'takesKeys': s.takesKeys = true; break;      // this page answers a key that has an id
+      case 'keyTaken': this.silent.taken(call.id); break;
       case 'notify': if (this.notices.tell(call.kind, call.count, this.away)) this.notice(call.kind); break;
-      case 'unsaved': s.unsaved = call.names; s.givenUp = []; if (s.asking) this.refresh(); break;
+      case 'call': this.calls.set(call.call, up()); this.lookAtCall(); break;
+      case 'unsaved': s.unsaved = call.names; s.givenUp = []; if (s.asking) { this.stillAsks(); this.refresh(); } break;
       case 'keepOffline':
         // Not from a page whose person has left or is on the way out: an answer of the server may come after the sign-out.
         if (this.page !== this.undressed && !this.wiping && !this.out && !(this.due && this.due.told)) this.offline.keep(call.inbox, call.tasks, up());
@@ -704,6 +749,7 @@ class App {
       case 'web.show': this.rights.show(false); this.outside.show(); this.focus(); break;
       case 'web.hide': this.outside.hide(); this.focus(); break;
       case 'rights.open': this.answerDesk(call.n, this.deskRuns() && this.deskInFront() ? this.rights.open(call.id) : 'not_now'); break;
+      case 'report': this.report(call.report).then(code => this.answerDesk(call.n, code), () => this.answerDesk(call.n, 'not_now')); break;
       case 'rights.time': this.rights.told(call.id, call.left); break;
       case 'rights.close': this.rights.close(call.id); break;
       case 'rights.show': this.rights.show(true); break;
@@ -761,12 +807,15 @@ class App {
 
   signedOut(pageStays) {
     const s = this.state;
+    this.silent.clear();
     this.undressed = this.page;
     this.dress(null);
     s.turn++;
     this.offline.clear();
     this.notices.clear();
+    this.callGone();
     s.unsaved = s.givenUp = [];
+    this.stillAsks();
     // The node ends an open question or view by itself then, with the reason "signed_out": nothing of ours may come before it.
     this.question.clear();
     s.on = null;
@@ -843,6 +892,54 @@ class App {
     const of = async name => { const [c] = await this.session.cookies.get({ url: this.config.deskOrigin, name }).catch(() => []); return c ? c.value : ''; };
     return { sid: await of('sid'), user: await of('user_id') };
   }
+  // ---- "Report error" (report.js; CONTRACT.md 24)
+  // A page directly inside the Desk's own page did not open: the Desk says so, and has the button.
+  frameFailed(wc, frame, address, status, error) {
+    const failed = this.onDesk() && frame && frame.parent === wc.mainFrame ? core.frameFailure(address, status, error, frame.name) : null;
+    if (failed) { this.log(`page inside the Desk: did not open (${status || error})`); this.tellDesk('frame', failed); }
+  }
+
+  // The person whose session the Desk runs in, with the names our log may not hold; null while nobody is in.
+  async reporter() {
+    const plain = v => { try { return decodeURIComponent(v); } catch { return ''; } };
+    const user = plain((await this.person()).user), [full] = await this.session.cookies.get({ url: this.config.deskOrigin, name: 'full_name' }).catch(() => []);
+    if (!user || user === 'Guest' || !this.deskRuns()) return null;
+    const token = await this.desk.webContents.mainFrame.executeJavaScript("(() => { try { return String(JSON.parse(document.getElementById('ph-tc-data').textContent).csrf || ''); } catch { return ''; } })()").catch(() => '');
+    // The token is the session's own: once somebody else is in, the ERP takes nothing with it, so no report goes under the next person's name.
+    return { user, names: [full ? plain(full.value) : ''].filter(Boolean), token: typeof token === 'string' && /^[A-Za-z0-9]{16,128}$/.test(token) ? token : '' };
+  }
+  // In the person's session, with the token that the Desk's page was given; the page itself sends nothing.
+  async postReport(call, body, { token }) {
+    if (!token) return null;
+    const r = await this.session.fetch(`${this.config.deskOrigin}/api/method/erpnext_drive_integrations.error_reports.api.${call}`, { method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(60000),
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Frappe-CSRF-Token': token }, body: JSON.stringify(body) });
+    return (await r.json()).message;
+  }
+  async report(call) {
+    if (!call) return 'bad_request';
+    const person = this.deskInFront() ? await this.reporter() : null;
+    if (!person) return 'not_now';
+    let picture = null;
+    try { picture = await Promise.race([this.reportPicture(call, this.reports.sentence(call, person)), new Promise(done => setTimeout(done, 1900, null))]); } catch { /* the report goes without one */ }
+    const after = await this.reporter();
+    if (!after || after.user !== person.user) return 'not_now';      // the picture could be the next person's
+    if (!picture) this.log('report: without a picture');
+    this.reports.take(call, person, picture, win.lastOf(this.logger.file, 256 * 1024));
+    return '';
+  }
+  // Grey, of the size of the Desk's page area, with the fixed words and the sentence. No picture of the page is taken.
+  async reportPicture(call, message) {
+    const scale = screen.getDisplayMatching(this.window.getBounds()).scaleFactor, at = this.desk.getBounds(), width = Math.round(at.width * scale), height = Math.round(at.height * scale);
+    if (!(width > 0 && height > 0 && width <= SIDE && height <= SIDE)) return null;
+    const view = new WebContentsView({ webPreferences: { session: this.ownSession, sandbox: true, contextIsolation: true, nodeIntegration: false } });
+    try {
+      view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+      await view.webContents.loadURL('about:blank');
+      const address = await view.webContents.executeJavaScript(`(${drawGrey})(${width}, ${height}, ${JSON.stringify(words(call, message, this.reports.grey, width, height))})`), jpeg = Buffer.from(String(address).replace(/^data:image\/jpeg;base64,/, ''), 'base64');
+      return jpeg.length && jpeg.length <= PICTURE ? jpeg : null;
+    } finally { view.webContents.close(); }
+  }
+
   // While no page with a person in it is there, an app's site is asked only by what is still going away with the last one: a frame has a process of
   // its own, and ends later than the Desk. The sign-in needs the Desk's site and its own.
   goesOn(address) {
@@ -904,6 +1001,8 @@ class App {
     // What the version on CEF kept, its sign-in too. Only now: until this one works, that one is the way back.
     if (!this.oldGone) fs.rm(path.join(this.data, 'profile'), { recursive: true, force: true, maxRetries: 3 }, e => { if (e) this.log(`files: the old profile stays, ${e.code}`); });
     this.oldGone = true;
+    // Only now: a page that gives way again must not be the one that heard the end of a report.
+    void this.reports.back().catch(() => {}).then(() => this.reports.soon());
   }
   // `again`: the Desk comes next, so the page that still stands there goes first. Else a sign-in page is there, for some seconds already.
   wipe(again) { return this.wiping ??= this.wipeNow(again).finally(() => { this.wiping = null; }); }
@@ -1048,6 +1147,7 @@ class App {
     if (s.ending || !this.window) return;
     const [page, state] = this.pageNow();
     if (page) this.showPage('page', page, state); else this.hidePage('page');
+    this.silent.look();
     if (s.on) this.showPage('support', 'support-bar', { name: s.on.name, code: s.on.covered ? 'covered' : '' }); else this.hidePage('support');
     if (s.noteLeft) this.showPage('note', 'download', { code: s.note }); else this.hidePage('note');
     this.webPage();
@@ -1158,6 +1258,62 @@ class App {
     this.layout();
   }
 
+  // The box about a Desk that does not answer: a small window of ours in front of our own, which takes nothing meanwhile. Windows' own box would take every key
+  // at once, also the Enter meant for the Desk. -> whether to load again; no window in front, or none that can be made, is a no.
+  askSilent(signal) {
+    return new Promise(done => {
+      const at = this.window.getBounds(), width = 420, height = 190;
+      const b = this.asks = new BrowserWindow({ parent: this.window, modal: true, show: false, x: Math.round(at.x + (at.width - width) / 2), y: Math.round(at.y + (at.height - height) / 2), width, height, title: this.config.name, backgroundColor: this.shades.canvas,
+        resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, webPreferences: { session: this.ownSession, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
+      let since = Infinity, kept = -Infinity;
+      const end = again => {
+        signal.removeEventListener('abort', gone);
+        if (this.asks !== b) return;
+        const front = !b.isDestroyed() && b.isFocused();
+        this.asks = this.silentSays = null;
+        if (!b.isDestroyed()) b.destroy();
+        if (front && !this.state.ending && !this.window.isDestroyed()) this.window.focus();
+        done(again);
+      };
+      const gone = () => end(false), wc = b.webContents;
+      this.silentSays = act => { const again = Silent.chose(act, up() - since); if (again !== null) end(again); };
+      signal.addEventListener('abort', gone);
+      wc.on('before-input-event', (e, input) => { if (!Silent.takes(input, up() - since)) { e.preventDefault(); if (input.key === 'F4') kept = up(); } });
+      b.on('page-title-updated', e => e.preventDefault());
+      b.on('close', e => { e.preventDefault(); if (up() - kept > 500) end(false); });      // its X is "Wait"; Alt+F4 does nothing, as in our window
+      wc.on('will-navigate', e => e.preventDefault());
+      wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+      wc.on('render-process-gone', gone);
+      wc.loadURL(`${core.PAGES}/silent.html`).then(() => {
+        if (this.asks !== b) return;
+        if (!this.window.isFocused()) { end(false); return; }      // the person went elsewhere meanwhile
+        b.show();
+        since = up();
+      }).catch(gone);
+    });
+  }
+  silentSaid(name, args) {
+    const call = core.parsePageCall('silent', name, args);
+    if (!call) { this.log("bridge: a page's call was refused"); return; }
+    if (call.what === 'act') { this.silentSays(call.act); return; }
+    this.asks.webContents.send('wc', 'look', JSON.stringify(this.theme));
+    this.asks.webContents.send('wc', 'state', '{}');
+  }
+
+  // The person chose it in the box about a Desk that does not answer. Such a page does not give way, so its process is ended: nobody can ask it about unsaved work, and the box has said so.
+  // Only the Desk: the program, the outside websites and an update go on.
+  loadAgain() {
+    const s = this.state, wc = lives(this.desk) ? this.desk.webContents : null;
+    if (s.ending || this.stopped || this.again) return;
+    this.log('page: the person loads the Desk again');
+    const on = () => { clearTimeout(late); if (!this.again) return; this.again = false; s.deskLoaded = s.deskReady = false; this.loadDesk(); this.refresh(); };
+    const late = setTimeout(on, LEAVES);      // should the engine not tell of the end
+    this.again = true;
+    if (!wc || wc.isCrashed()) { on(); return; }
+    wc.once('render-process-gone', () => setImmediate(on));
+    wc.forcefullyCrashRenderer();
+  }
+
   restart() {
     if (this.state.ending) return;
     this.log('sign-out: a new start clears what is left');
@@ -1196,17 +1352,17 @@ class App {
     wc.on('input-event', (e, input) => { if (/^(?:rawKeyDown|keyDown|mouseDown|touchStart|pointerDown)$/.test(input.type)) this.touched = true; if (/^(?:mouseDown|mouseWheel|touchStart|pointerDown)$/.test(input.type)) this.escapes.clear(); });
     wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.yesAt = -Infinity; view.ground = null; s.deskReady = false; this.started(); if (!core.isDeskPage(config, address)) this.dress(null); this.deskGround(); this.moved(address); this.wentOut(address, status); this.committed(status, address); this.pageGone(); this.watch.stays(); this.status = status; });
     wc.on('did-frame-navigate', (e, address, code, text, main, process, frame) => {
-      if (!main) this.yesAt = -Infinity;
+      if (!main) { this.yesAt = -Infinity; this.frameFailed(wc, webFrameMain.fromId(process, frame), address, code, 0); }
       const f = !main && address === 'about:blank' && this.emptying.size ? webFrameMain.fromId(process, frame) : null;
       if (f) this.emptying.delete(f.frameTreeNodeId);
     });
     wc.on('did-navigate-in-page', (e, address, main) => { if (main) this.moved(address); });
     // The engine's page of an error finishes too, with the address that failed: that is no page of ours, and the tries go on.
     wc.on('did-finish-load', () => { if (!this.failed) this.loaded(this.status, wc.getURL()); });
-    wc.on('did-fail-load', (e, code, text, address, main) => { if (main) { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
+    wc.on('did-fail-load', (e, code, text, address, main, process, frame) => { if (!main) this.frameFailed(wc, webFrameMain.fromId(process, frame), address, 0, code); else { if (code === -3) { stays(); this.stayed(); } else { this.failed = true; this.callGone(); this.pageGone(); this.watch.stays(); if (code === EMPTY) { this.wentOut(address, this.answered); this.refusedOut(this.answered); } this.loadFailed(code, address); } } });
     wc.on('page-title-updated', (e, title) => this.window.setTitle(title));
     wc.on('will-prevent-unload', e => { if (this.leaving || this.empties || this.mayLeave()) e.preventDefault(); });
-    wc.on('render-process-gone', () => { view.ground = null; this.pageGone(); if (this.empties) return; this.log('page: its process ended by itself'); this.loadFailed(0, ''); });
+    wc.on('render-process-gone', () => { view.ground = null; this.callGone(); this.pageGone(); if (this.empties || this.again) return; this.silent.clear(); this.log('page: its process ended by itself'); this.loadFailed(0, ''); });
     wc.on('unresponsive', () => { this.lower(); this.watch.slow(); this.coverAgain(); this.log('page: slow to answer'); });
     wc.on('context-menu', (e, p) => this.menu(wc, p));
     wc.on('zoom-changed', (e, way) => this.zoom(wc, way === 'in' ? 1 : -1));
@@ -1214,7 +1370,7 @@ class App {
     wc.on('enter-html-full-screen', () => { this.full = view; this.layout(); });
     wc.on('leave-html-full-screen', () => { this.full = null; this.fit(); this.layout(); });
     wc.on('content-bounds-updated', e => e.preventDefault());
-    wc.on('destroyed', () => { if (this.desk !== view || s.ending) return; this.desk = null; this.pageGone(); Object.assign(s, { deskLoaded: false, deskTrying: false, deskReady: false, retryAt: up() + 1000 }); this.refresh(); });
+    wc.on('destroyed', () => { if (this.desk !== view || s.ending) return; this.desk = null; this.callGone(); this.pageGone(); Object.assign(s, { deskLoaded: false, deskTrying: false, deskReady: false, retryAt: up() + 1000 }); this.refresh(); });
   }
 
   // The engine asks once for the Desk's page and once more for the apps' frames in it; the person answers once for one way out. The answer ends when a page or a frame has gone.
@@ -1236,7 +1392,7 @@ class App {
     return leaves;
   }
 
-  started() { this.block.clear(); this.copies(); this.state.unsaved = this.state.givenUp = []; this.state.chatsGo = false; this.chats.clear(); this.requests.newPage(); if (this.outside) { this.outside.hide(); this.rights.show(false); } this.closeFind(); }
+  started() { this.silent.clear(); this.state.takesKeys = false; this.callGone(); this.block.clear(); this.copies(); this.state.unsaved = this.state.givenUp = []; if (this.stillAsks()) this.refresh(); this.state.chatsGo = false; this.chats.clear(); this.requests.newPage(); if (this.outside) { this.outside.hide(); this.rights.show(false); } this.closeFind(); }
   moved(address) {
     const s = this.state, a = core.parseAddress(address);
     const left = !!a && (a.origin !== this.config.deskOrigin || a.path === '/login' || a.path.startsWith('/login/')), signIn = core.atSignIn(this.config, address);
@@ -1419,9 +1575,9 @@ class App {
     if (!this.deskRuns()) { if (word === 'home') this.loadDesk(); return; }
     // From an outside website the Desk takes the keyboard first; what is in front, the Desk decides.
     this.switching.begins(word);
-    const web = from !== 'desk' || this.siteShown, tell = () => {
+    const web = from !== 'desk' || this.siteShown, id = word.startsWith('app-') && this.state.takesKeys ? this.silent.pressed(word) : '', tell = () => {
       const number = this.hold.start(word, up());
-      if (number) this.tellDesk('hold', { n: String(number), box: this.hold.box, key: word }); else this.tellDesk('key', word);
+      if (number) this.tellDesk('hold', { n: String(number), box: this.hold.box, key: word, ...(id ? { id } : {}) }); else this.tellDesk('key', id ? { key: word, id } : word);
     };
     if (web) { this.desk.webContents.focus(); this.regain(core.KeyHold.LONGEST); }
     this.inTurn(tell, web);
@@ -1619,7 +1775,7 @@ class App {
       s.code = s.needsApproval ? line.code : '';
       if (s.connected && line.state !== 'connected') this.faults.dropped();
       s.connected = line.state === 'connected';
-      if (s.connected) this.faults.soon();
+      if (s.connected) { this.faults.soon(); this.reports.soon(); }
       if (s.connected) s.lostAt = s.retryAt = 0; else if (!s.lostAt) s.lostAt = up();
       if (s.connected && s.open && !s.deskLoaded && !s.deskTrying && !this.stopped) this.loadDesk();
     } else if (line.t === 'support_ask') {
@@ -1656,6 +1812,7 @@ class App {
     const s = this.state, now = up();
     if (s.ending) return;
     if (this.away && !this.tray) this.trayShown(true);
+    this.lookAtCall();
     if (s.noteLeft && !this.away && !--s.noteLeft) this.refresh();      // it waits for a person who is away
     if (!this.configured) return;
     this.copies();
@@ -1748,6 +1905,13 @@ class App {
     });
     it.stop = stop;
   }
+  // The question on Quit is there for unsaved work only: with none left it goes and the Desk is in front again. A pause has its own way (tick).
+  stillAsks() {
+    const s = this.state;
+    if (!s.asking || s.forPause || s.unsaved.length) return false;
+    s.asking = false;
+    return true;
+  }
   // "Close anyway", and we stay open all the same: the work is still there and not saved. The Desk says its list only when it changes.
   takeBack() {
     const s = this.state;
@@ -1796,6 +1960,7 @@ class App {
   stop() {
     const s = this.state;
     Object.assign(s, { asking: false, forPause: false, pauseWaits: false, unsaved: [], givenUp: [], deskLoaded: false, deskTrying: false, deskReady: false });
+    this.callGone();
     this.cancelPick();
     this.closeFind();
     this.webOut().catch(() => {});      // the next wipe tries again
@@ -1829,9 +1994,11 @@ class App {
     // Full rights end at the server first. The Desk has a moment for it; else the ERP ends them when it hears nothing more from here.
     if (!now && this.rights && this.rights.view && !this.saidBye) { this.saidBye = true; this.rights.end(BYE, () => this.end()); return; }
     this.pageGone();
+    this.silent.clear();
     s.ending = true;
     this.log('window: ends');
     this.faults.ends();
+    this.reports.ends();
     clearInterval(this.timer);
     const late = setTimeout(() => { this.log('window: the engine took too long to end'); app.exit(0); }, 8000);
     this.offline.clear();

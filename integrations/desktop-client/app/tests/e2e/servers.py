@@ -188,6 +188,10 @@ class Sites:
                     self.give(200, b"text\r\n", "application/octet-stream", Content_Disposition=f'attachment; filename="{url.path[1:]}"')
                 elif url.path == "/api/method/pdf":
                     self.give(200, b"%PDF-1.4\n%%EOF\n", "application/pdf", Content_Disposition=f'inline; filename="{url.query}.pdf"')
+                elif url.path == "/down":
+                    self.give(502, b"down", "text/plain")
+                elif url.path == "/gone":      # no answer at all
+                    self.close_connection = True
                 elif url.path == "/slow":
                     time.sleep(15)
                     self.give(200, b"slow", "text/plain")

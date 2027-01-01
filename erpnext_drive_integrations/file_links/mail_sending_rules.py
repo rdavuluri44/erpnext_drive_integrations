@@ -12,7 +12,7 @@ import html
 import re
 from datetime import timedelta
 
-from erpnext_drive_integrations.file_links import mail_rules, rules
+from erpnext_drive_integrations.file_links import file_rule, mail_rules, rules
 
 FILE, SENDING, HAND_OVER = 'Mail File', 'Mail Sending', 'Mail Hand Over'
 COMING, READY, REMOVED, GONE = 'Coming', 'Ready', 'Removed', 'Gone'
@@ -32,12 +32,13 @@ INSIDE = re.compile(r'/received-file\?id=([A-Za-z0-9_-]{43})(?![A-Za-z0-9_-])')
 MESSAGES = {
     'not_available': rules.MESSAGES['not_available'],
     'name_invalid': 'This file needs a name.',
-    'type_refused': 'Files of this type cannot be sent.',
+    'type_refused': file_rule.PROGRAM_TEXT, 'file_locked': file_rule.LOCKED_TEXT, 'file_macros': file_rule.MACRO_TEXT,
     'file_empty': 'This file is empty.',
     'file_too_large': 'This file is too large.',
     'part_invalid': 'This part does not fit what has arrived.',
     'file_changed': 'The file did not arrive whole. Attach it again.',
     'virus': 'This file has a virus.',
+    'file_uncheckable': file_rule.UNCHECKED_TEXT,
     'not_ready': 'The file cannot be checked now. Try again in a few minutes.',
     'file_not_found': 'A file is no longer there. Attach it again.',
     'no_access': rules.MESSAGES['no_access'],

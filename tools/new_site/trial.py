@@ -119,7 +119,8 @@ class Browser:
 
 
 def wizard_args(email, password):
-    year = time.gmtime().tm_year
+    today = time.gmtime(time.time() + 19800)        # in India, as the site
+    year = today.tm_year - (today.tm_mon < 4)       # the fiscal year today is in
     return json.dumps({'language': 'English', 'country': 'India', 'timezone': 'Asia/Kolkata', 'currency': 'INR', 'full_name': 'First Person',
                        'email': email, 'password': password, 'company_name': 'Example Works', 'company_abbr': 'EW',
                        'chart_of_accounts': 'Standard', 'fy_start_date': f'{year}-04-01', 'fy_end_date': f'{year + 1}-03-31', 'setup_demo': 0})
@@ -256,6 +257,14 @@ def over_the_web(stamp):
     print('The people without attendance, day by day')
     import closing
     closing.tried(check, in_the_site)
+
+    print('The unfinished papers of the day before, and a paper that comes late')
+    import papers
+    papers.tried(check, in_the_site)
+
+    print('Nobody under 18')
+    import ages
+    ages.tried(check, in_the_site, Browser, Browser(FIRST, password))
 
     print('Files in a mail, with several calls at the same moment')
     import mail_links

@@ -209,13 +209,14 @@ def code_defaults():
     """{doctype: {field: the code's default}} from each module's default table, where one exists."""
     from erpnext_drive_integrations.custom_hr import app_settings, approval_rules, exception_rules, face_settings
     from erpnext_drive_integrations.file_archive import rules as archive_rules
-    from erpnext_drive_integrations.file_links import rules as file_rules
+    from erpnext_drive_integrations.file_links import rule_table, rules as file_rules
     from erpnext_drive_integrations.notifications import mail_rules, rules as notice_rules
     from erpnext_drive_integrations.notifications.patches import mail_alert_defaults
     from erpnext_drive_integrations.onboarding import monitor
     from erpnext_drive_integrations.outside_chat import rules as outside_rules
     from erpnext_drive_integrations.phone_app import crash_rules, signup_rules
     from erpnext_drive_integrations.portal import file_tabs, trace, web_app
+    from erpnext_drive_integrations.purchase_dates import rules as purchase_rules
     from erpnext_drive_integrations.thinclient_sessions import rules as thin_rules
     timing = {f.name: getattr(notice_rules.DEFAULT, f.name) for f in notice_rules.dataclasses.fields(notice_rules.DEFAULT)}
     return {
@@ -226,6 +227,8 @@ def code_defaults():
         'Field Attendance Exception Settings': {s['key']: s['default'] for s in exception_rules.SETTINGS},
         'File Archive Settings': {s['key']: s['default'] for s in (*archive_rules.SETTINGS, *archive_rules.SWITCHES)},
         'File Link Settings': dict(file_rules.DEFAULTS),
+        'File Rule': dict(rule_table.FIELDS),
+        'Purchase Date Settings': dict(purchase_rules.SETTINGS),
         'Phone Sign-up Settings': dict(signup_rules.DEFAULTS),
         'Outside Chat Settings': {k: s['default'] for k, s in outside_rules.SETTING.items()},
         'Notification Service Settings': {**{k: v for k, v in timing.items() if isinstance(v, (bool, int, float))},
@@ -381,6 +384,25 @@ class TheLateLimitAtTheRelease(unittest.TestCase):
         text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
         self.assertIn('erpnext_drive_integrations.operations.patches.late_limit_five_days',
                       text.split('[post_model_sync]', 1)[1].split())
+
+
+class TheFileRuleAtTheRelease(unittest.TestCase):
+    """Endings added to chat's old list go on counting, now in the table for all files; its own old ones are in the code."""
+
+    def test_only_what_was_added_moves(self):
+        import contextlib
+        import io
+        from erpnext_drive_integrations.operations.patches import file_rule
+        for stored, after in (({}, {}), ({file_rule.OLD: 'exe\nmsi\n.DWG\nscr\niso'}, {'more_programs': 'dwg\niso'}), ({file_rule.OLD: 'exe\nbad ending'}, {}), ({file_rule.OLD: 'pl\nrun\nx-y'}, {'more_programs': 'x-y'})):
+            with fake_site({file_rule.OLD_PAGE: dict(stored)}) as site, contextlib.redirect_stdout(io.StringIO()) as said:
+                file_rule.execute()
+                file_rule.execute()
+                self.assertEqual(site.values.get('File Rule', {}), after)
+                self.assertEqual('not carried over' in said.getvalue(), 'bad ending' in stored.get(file_rule.OLD, ''))
+
+    def test_it_runs_in_the_migrate(self):
+        text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
+        self.assertIn('erpnext_drive_integrations.operations.patches.file_rule', text.split('[post_model_sync]', 1)[1].split())
 
 
 class TheClosingAtNoonAtTheRelease(unittest.TestCase):

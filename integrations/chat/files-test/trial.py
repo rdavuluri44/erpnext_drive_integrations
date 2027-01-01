@@ -168,7 +168,7 @@ addEventListener('message',e=>{const d=e.data;if(!d||d.source!=='cloud-session')
   if(/drive down/.test(d.name))return back({code:'drive_unavailable',said:'Drive cannot be reached now. Try again in a few minutes.'});
   if(window.left&&!d.people){window.left=0;return back({code:'room_unknown',said:'x'});}
   if(/virus/.test(d.name))return back({code:'infected',said:'Not agreed yet.'});
-  if(/refused/.test(d.name))return back({code:'type_refused',said:'Files of this type are not sent in chat.'});
+  if(/refused/.test(d.name))return back({code:'type_refused',said:'Programs are not allowed.'});
   return setTimeout(()=>back({message:link('FL-NEW'+(++n),d)}),50);}
  if(d.call==='cards'){asked.push({call:'cards',links:d.links});return back({cards:d.links.map(l=>{const id='chat:'+l,c=CARDS[l];
    if(l==='FL-DOC1'&&window.withdrawn)return {id,may_open:false,code:'link_revoked',message:'This link was withdrawn.',again:false};
@@ -273,7 +273,7 @@ with sync_playwright() as pw:
     check('too large: the agreed sentence, nothing sent', wait(lambda: 'larger than 1 MB' in frame().locator('.uf-file-say').inner_text()) and len(asked('send')) == count, dialog()); shot('too-large')
     frame().locator('.uf-file-say button').click(); check('no second window', dialog() == '', dialog())
     choose('refused.exe', 'application/octet-stream', b'x'); confirm()
-    check('a refused type: the ERP\'s sentence', wait(lambda: 'Files of this type' in frame().locator('.uf-file-say').inner_text())); frame().locator('.uf-file-say button').click()
+    check('a refused type: the ERP\'s sentence', wait(lambda: 'Programs are not allowed' in frame().locator('.uf-file-say').inner_text())); frame().locator('.uf-file-say button').click()
     choose('virus.txt', 'text/plain', b'x'); confirm()
     check('a refusal without an agreed sentence: Element\'s own window', wait(lambda: 'virus.txt' in dialog()) and 'Not agreed' not in dialog(), dialog()); shot('failed'); closed()
     for down in ('erp down.txt', 'drive down.txt'):

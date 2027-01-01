@@ -96,6 +96,16 @@ Set by the app before any page script, in the top frame of the Desk's own origin
   shows one only while the window is put away; it shows nothing for a `count` that did not grow. A click on any of them brings
   the window back. On the Desk's address the Desk gets `open` with the kind; when the window has left it (an expired session leads
   to the company website), the app loads the Desk again and sends no `open`
+- `call({name, room, left} | null)`: a call in Chat waits for this person's answer; `null`: none waits any more.
+  `name`: the name of the person who calls, or of the room, one line of plain text, at most 80 characters; the Desk cuts a longer one before it calls. `room`: true for a call in a room.
+  `left`: whole milliseconds until its ringing ends, 1 to 600000. Anything else is refused.
+  The Desk calls it when the call that comes first changes, also while Chat is in front. A new call replaces the one before.
+  The app owns the two texts: "<name> is calling." and "Call started in <name>."
+  The app shows the notice only while the window is put away and the PC is not locked. A lock state that can't be read counts as locked.
+  If the PC is unlocked while the call still rings, the notice comes then. It is taken away when the PC is locked, at `null`, when `left` is over, at sign-out, and when the window comes back.
+  A click brings the window back and sends the Desk `open` with the kind `call`.
+  The name goes into no log, no fault report and not into `notify`; `notify('call')` is refused.
+  An app without `call` breaks nothing in the Desk, and a Desk that never calls it breaks nothing in the app
 - `unsaved(names)`: the apps with unsaved work (`[]` when none), for the question on Quit
 - `keepOffline(inbox, tasks)`: the last-read lists, already without pay and amounts, kept in the app's memory only; each
   is at most 50 of `{title, detail}`, strings of up to 200 characters; two empty lists clear the copy
@@ -108,6 +118,7 @@ Set by the app before any page script, in the top frame of the Desk's own origin
   `false`), `update` (`{version}`: an update is ready; sent again after each load of the Desk while one waits)
 - `restartForUpdate()`
 - `can` has `full-rights` when the settings have a `sign_in_site`; only then `rights` is there (section 22)
+- `can` has `report` when the app can take "Report error" (section 24)
 
 A missing function never breaks the Desk: it checks before each call. The app checks every value it is given
 (type, length, range) and accepts calls only from that origin's top frame. The Desk is recognised by this object alone:
@@ -247,6 +258,14 @@ Where it differs from the sections above, this part counts. The owner of a part 
 - **Thin client, the same words:** `{source:"thinclient", type:"key", key}` to the Desk's own window, `key` one of `ctrl-up`, `app-next`, `left`, `right`, `up`, `down`, `enter`, `cancel`, `commands`, `home`. The thin client names `keys-1228` in
   `tc-info.can`, the Desk in its `hello`; without the Desk's word it does as before, so the Desk's page goes out first. `tab-next` and `tab-previous` (Ctrl+Tab, with Shift) come only when the Desk's `hello` names `tab-keys-1228`; the thin client then takes the key before
   the page, which without the word handles it itself. Not from its Browser or Guest: there the key belongs to their own tabs. `switched` in `/web/status` rises only at `app-next` without `over-1228`, never for `commands` or `home`.
+- **A Desk that does not answer** (owner, 1 January 2027; replaces, for this case only, "Ctrl + the key above Tab is only the Desk's" of 25 December 2026). The client takes Ctrl + the key above Tab, with and without Shift, in every frame and before the page, and hands it to the Desk as `app-next` / `app-previous` with an `id`: text, 1 to 64 letters, digits, `-`, a new one for each press and each repeat of a held key. The words keep the order of the keys; `ctrl-up` follows once when Ctrl is let go, always after its press, as above.
+  - **Thin client:** `{source:"thinclient", type:"key", key, id, front}` to the Desk's own window; `front` is `"desk"` (pressed in the Desk's window, in any of its frames) or `"browser"` (pressed in the thin client's Browser; also what a word without `front` means).
+  - **Windows client:** the event `key` with `{key, id}` in place of the word alone.
+  - **The Desk's answer, one for both:** `window.postMessage({source:"desk", type:"key-taken", id}, location.origin)`, once for every `id`, after it has handled the key, also when the key did nothing (a question is open) or failed. Only the Desk's own page answers, never a frame. The client takes it only when `event.source` is that same window, it is the top frame, the origin is the Desk's, and the `id` is one it waits for.
+  - **Who knows it:** the Desk names `key-taken` in `can` of its `hello` (`{source:"desk", type:"hello", can}`), now on the Windows client too. The client forgets it at each new document. Without the word the client does as before: the thin client leaves the key in the Desk's window to the page, no `id` is sent and no box ever comes. So the Desk's page goes out first.
+  - **The box:** 6 seconds after the first `app-next` that has no answer, also when it was pressed only once: "The Desk isn't answering.", under it "What isn't saved will be lost.", buttons "Wait" (has the keyboard; Esc is the same) and "Load again". More presses in that time neither start it anew nor bring a second box. An answer to that press, or to any press or repeat after it, ends the wait, or takes the box away. For its first second the box takes no key, Esc too, and "Load again" takes no click either, also not one whose button went down before, because the box can come up while the person types or clicks; "Wait" takes the mouse at once. On the thin client the Browser, when it is open, comes forward with the box on top; after "Wait" the person goes on in the Browser. After "Wait" it comes again only after another press and 6 seconds.
+  - **No box** at the sign-in, while the screen is locked, over another box or question of the client's, when the client's window is not in front, or after the page has gone. Time in which the PC slept or another box held the page does not count.
+  - **"Load again"** ends the Desk's page process, asks the page nothing, and loads the Desk. The program, the Browser and the outside websites stay open. Nothing loads again by itself. A page that crashes is handled as before.
 - **Thin client, the letters before the box:** after `commands` it sends `{source:"thinclient", type:"typed", text}` to the Desk's own window, exactly once and first thing when the page loses the keyboard within 4 seconds, also with an empty text:
   single characters only, at most 100; Enter, Tab and Escape dropped. None comes when the page keeps the keyboard, or when `home` or an `app-*` word follows first. Never carried across a sign-out, never logged. The Desk puts the text before what the
   box holds, as plain text; it starts nothing by itself. An Enter pressed before the text is there waits, 500 ms at most, then it is dropped and the next one counts; after a text that moved the person's choice Enter does nothing for 500 ms.
@@ -861,3 +880,18 @@ The program tells the ERP by itself when something unusual happened. The guide's
 - **The call:** `POST /api/method/erpnext_drive_integrations.fault_logs.api.report` with `report`, `key`, `signature`; at most 80 KB, `report` at most 32 KB.
 - **The signature:** the node signs three lines of its own: `pc-fault-v1`, the ERP's origin, the SHA-256 of `report`. It takes only the SHA-256 from the app (section 1), and its helper port has no such call.
 - **Not sent is not lost:** what waits stays on the PC for 7 days, 20 reports at most.
+
+## 24. "Report error" (P107)
+
+The fields, answers, limits and the grey rule stand in `docs/guides/report-error.md`; here is only what the app and the Desk say to each other.
+
+- `desktopClient.report({id, kind, page, code, message, all, boxes, message_box, labels, names})`: the person pressed "Report error". Gives a promise: `{ok: true}` once the picture is taken and covered, `{ok: false, code}` with `bad_request` or `not_now`. Until the answer, 2 seconds at most, the Desk paints nothing new.
+- `all` and `boxes` as in section 17: pixels of the window's page area, at most 32 boxes. For now the app covers everything for every call, whatever `page`, `all` and `boxes` say, and takes no picture of the page: it draws a grey one. `boxes` stays in the call for a page that needs more one day.
+- When everything is covered, the app draws two things again as text, never from the picture: `labels`, at most 32 of `{text, box}`, only words that stand in the list `labels` of `grey.json`; and `message` at `message_box`.
+- The app adds its log, cleaned by the same rule (`names`, at most 200, are the names the Desk knows; used for this only), keeps the report and sends it in the person's session. `on("report", fn)` tells `{id, state, case}`: `sent` with the case's number, `waiting`, or `failed`.
+- At most 5 unsent reports of one person stay for 7 days, readable by this Windows user only. One more is not taken: `on("report")` tells `failed` for it, and no other report is dropped. One goes only while the person who made it is signed in.
+- After the Desk has loaded, the app tells the state of each report of the person signed in that the Desk has not heard the end of: `waiting`, `sent` with its case, or `failed`. An end that no Desk was there to hear is kept until one is. Before a sign-out the Desk says how many are not sent.
+- `on("frame", fn)` tells `{origin, code, frame}` when a page directly inside the Desk's page did not open: `origin` is the address's origin, never its path; `code` is `SERVER_ERROR` (answered 500 or above) or `NO_ANSWER`. `frame` is the name the Desk gave that frame (`place-holder-...`), or empty. The Desk marks only that frame. Without a name it believes the word only when a single frame of that origin has never opened, so a page that works is never covered. Not for a load that was stopped or that the app itself refused. A page that answers 500 or above with an empty body may not be told. The Desk takes only origins it put into a frame itself, and asks the ERP first, so a lost connection shows nothing.
+- Without `report` in `can` the Desk sends the case itself, without a picture or a log.
+
+The Windows client and the Desk are written; `offer` says no until the ERP has a place for the cases.

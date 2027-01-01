@@ -32,6 +32,7 @@ LIMIT_DEFAULT, LIMIT_MAX = 50, 200
 CODE = re.compile(r'[a-z][a-z0-9_]{0,39}')
 GATE = 'erpnext_drive_integrations.portal.mobile.check_access'
 RESOURCE = re.compile(r'/api/(?:v[12]/)?(?:resource|document)/([^/]+)')
+AGE_CODES = ('under_18', 'birth_date_missing')  # P421: nothing about such a refusal is stored, so the row says http_417
 FIELDS = ['creation', 'user', 'device', 'method', 'code', 'http_status', 'request_id', 'app_version']
 
 
@@ -63,6 +64,8 @@ def outcome(response, status):
     message = local.get('message')
     for value in (local.get('code'), message.get('code') if isinstance(message, dict) else None, local.get('error')):
         if isinstance(value, str) and CODE.fullmatch(value):
+            if value in AGE_CODES and status >= 400:
+                break
             return value
     return 'ok' if status < 400 else f'http_{status}'
 

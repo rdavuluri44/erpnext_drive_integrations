@@ -224,8 +224,18 @@ class Files(Mails):
         self.assertEqual(self.code(mail_files.state, file), 'file_not_found')
         self.assertEqual(self.drive_paths(), [])
 
+    def test_a_file_that_can_never_be_checked_is_told_once(self):
+        from erpnext_drive_integrations.file_links import file_rule, rule_table
+        file = mail_files.start('a.7z', len(PDF), self.request())['file']
+        self.piece(file, 0, PDF)
+        for word, code, after in (('memory', 'not_ready', None), ('marks', 'file_uncheckable', 'file_not_found')):
+            with mock.patch.object(rule_table, 'look', side_effect=file_rule.Unchecked(word)):
+                self.assertEqual(self.code(mail_files.finish, file, hashlib.sha256(PDF).hexdigest()), code)
+            self.assertEqual(self.code(mail_files.state, file) if after else None, after)
+        self.assertEqual(self.drive_paths(), [])
+
     def test_what_is_refused_before_anything_is_sent(self):
-        self.settings(chat_refused_types='exe', max_file_mb=1)
+        self.settings(max_file_mb=1)
         for name, size, code in (('', 5, 'name_invalid'), ('a.exe', 5, 'type_refused'), ('a.pdf', 0, 'file_empty'),
                                  ('a.pdf', 2 * 1024 * 1024, 'file_too_large')):
             self.assertEqual(self.code(mail_files.start, name, size, self.request()), code)
@@ -234,7 +244,7 @@ class Files(Mails):
         mail_files.start('a.pdf', 5, self.request())
         self.assertEqual(self.code(mail_files.start, 'b.pdf', 5, self.request()), 'rate_limited')
         limits = mail_sending.for_start()
-        self.assertEqual((limits['file_mb'], limits['refused_types']), (1, ['exe']))
+        self.assertEqual((limits['file_mb'], 'exe' in limits['refused_types'], 'com' in limits['refused_types']), (1, True, True))
         self.settings(mail_put_links=0)
         self.assertIsNone(mail_sending.for_start())
         base.TABLES['User']['shop@customer.example'] = {'name': 'shop@customer.example', 'enabled': 1, 'user_type': 'Website User'}
@@ -259,6 +269,11 @@ class Files(Mails):
         token = self.token(self.hand_over(found, [ANNA]))
         self.assertEqual(self.opened(token), PDF, 'the version of then')
         self.assertEqual(self.code(mail_files.from_drive, 'PROJ-1', 'Elsewhere/secret.pdf', request_id=self.request()), 'no_access')
+
+    def test_a_program_in_drive_is_not_taken_under_another_name(self):
+        for content in (b'MZ program', b'#!/bin/sh made up', b'\x7fELF made up'):
+            self.drive.put(drives.SPACE, links.PLAN, content)
+            self.assertEqual(self.code(mail_files.from_drive, 'PROJ-1', links.PLAN, request_id=self.request()), 'type_refused', content)
 
     def test_drives_own_chooser_names_the_space(self):
         self.drive.put(drives.SPACE, links.PLAN, PDF)

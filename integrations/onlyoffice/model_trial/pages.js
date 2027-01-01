@@ -9,12 +9,17 @@ const make = () => {
 	C.sendClientLog = (l, t) => p.log.push(String(t).slice(0, 300));
 	A.editor.CoAuthoringApi = {saveChanges: s => p.out.push(...s), sendClientLog: C.sendClientLog, onUnSaveLock() {}};
 	A.editor.sendEvent = () => {};
-	co.CoHistory.saveChanges = s => p.out.push(...s);
+	// what sendChanges does after each save, the undo's too: the editor's notes of rows and columns that came and went are for what is not sent yet
+	const saved = () => { co.clearRecalcIndex(); co.m_oInsertRows = {}; co.m_oInsertColumns = {}; };
+	co.CoHistory.saveChanges = s => { p.out.push(...s); saved(); };
 	A.editor.binaryChanges = false;
 	A.editor._loadFonts = (m, f) => f();
+	// the window that says a long step is running: nobody waits for it here, the step is done at once
+	if (S.X.showSlowStep) S.X.showSlowStep = then => then(() => {});
 	p.act = f => {
 		S.step(f);
 		const [s, all] = wb.SerializeHistory();
+		saved();
 		C.History.Clear();
 		co.CoHistory.AddOwnChanges(all, null);
 		return s;
@@ -29,6 +34,17 @@ const make = () => {
 		p.log = [];
 		co.Undo();
 		return p.out;
+	};
+	// pressed while somebody else holds the cells: no lock is given. True: the step can be tried again; false: it is given up for good
+	p.denied = () => {
+		const ask = co.askUndoLocks, n = co.CoHistory.OwnRanges.length;
+		co.askUndoLocks = (locks, callback) => callback(false);
+		try {
+			if (p.undo().length) throw new Error('an undo without its locks has sent something');
+		} finally {
+			co.askUndoLocks = ask;
+		}
+		return co.CoHistory.OwnRanges.length === n;
 	};
 	return p;
 };
