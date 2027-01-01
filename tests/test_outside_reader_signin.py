@@ -1003,6 +1003,99 @@ class TheTool(Authentik):
             with self.assertRaisesRegex(ValueError, says):
                 tool.checked({**PROFILE, **change})
 
+    def two(self):
+        """A second staff group on the ERP's application, and somebody who is only in that one."""
+        self.erpnext.policy_engine_mode = 'any'
+        office = self.t.Group.create(name='Office', is_superuser=False, attributes={})
+        office.__class__ = self.group_class
+        self.t.PolicyBinding.create(target=self.erpnext, policy=None, group=office, order=3)
+        omar = self.person('omar', False)
+        omar.groups = Rows([office])
+        omar.all_groups = lambda: omar.groups
+        return office, omar, {**PROFILE, 'staff_groups': ['Workspace Users', 'Office']}
+
+    def rules(self):
+        return sorted((b.order, b.group and b.group.name, b.policy and b.policy.name) for b in self.t.PolicyBinding.filter(target=self.erpnext))
+
+    def enters(self, user):
+        """Whether the rules on the ERP's application let this person in."""
+        return self.passes(self.erpnext, types.SimpleNamespace(user=user, http_request=self.http(user=user), context={}, obj=self.erpnext))[0]
+
+    def test_one_staff_group(self):
+        before = self.rules()
+        tool.apply(PROFILE, self.receipt)
+        self.assertEqual(self.rules(), [(0, None, 'outside-reader-open-erpnext')])
+        self.assertEqual((self.enters(self.staff), self.enters(self.anna)), (True, False))
+        said = json.loads(Path(self.receipt).read_text(encoding='utf-8'))
+        said['staff']['erpnext'], = said['staff']['erpnext']             # a receipt of before there could be several
+        Path(self.receipt).write_text(json.dumps(said), encoding='utf-8')
+        self.assertEqual(tool.apply(PROFILE, self.receipt), [])
+        tool.rollback(self.receipt)
+        self.assertEqual(self.rules(), before)
+
+    def test_two_staff_groups(self):
+        _, omar, profile = self.two()
+        before, people = self.rules(), (self.staff, omar, self.anna)
+        self.assertEqual([self.enters(user) for user in people], [True, True, False])
+        tool.apply(profile, self.receipt)
+        self.assertEqual(self.rules(), [(0, None, 'outside-reader-open-erpnext')])
+        self.assertEqual([self.enters(user) for user in people], [True, True, False], 'nobody gets more or less')
+        self.assertEqual((tool.check(profile), tool.apply(profile, self.receipt)), ([], []))
+        with self.assertRaisesRegex(RuntimeError, 'of the receipt is not in staff_groups'):
+            tool.apply(PROFILE, self.receipt)
+        self.assertIn('erpnext: also for outside readers', tool.check(PROFILE), 'a group that left the profile is no longer let in quietly')
+        tool.rollback(self.receipt)
+        self.assertEqual(self.rules(), before)
+
+    def test_the_way_back_without_a_group_that_is_gone(self):
+        office, _, profile = self.two()
+        tool.apply(profile, self.receipt)
+        office.name = 'Another name'
+        self.assertEqual(tool.rollback(self.receipt), "rolled back; erpnext: there is no group 'Office' any more, it was not put back")
+        self.assertEqual(self.rules(), [(0, 'Workspace Users', None)])
+
+    def test_the_way_back_leaves_no_application_without_a_rule(self):
+        tool.apply(PROFILE, self.receipt)
+        self.workspace.name = 'Another name'
+        with self.assertRaisesRegex(RuntimeError, 'none of its staff groups'):
+            tool.rollback(self.receipt)
+        self.assertEqual(self.rules(), [(0, None, 'outside-reader-open-erpnext')])
+
+    def test_the_way_back_names_the_mode_all(self):
+        _, _, profile = self.two()
+        tool.apply(profile, self.receipt)
+        self.erpnext.policy_engine_mode = 'all'
+        self.assertIn('every one of its groups', tool.rollback(self.receipt))
+
+    def test_two_staff_groups_that_are_both_needed(self):
+        _, _, profile = self.two()
+        self.erpnext.policy_engine_mode = 'all'
+        with self.assertRaisesRegex(RuntimeError, 'every staff group'):
+            tool.apply(profile, self.receipt)
+
+    def test_a_group_the_profile_does_not_name(self):
+        office, _, profile = self.two()
+        before = self.rules()
+        for named in (PROFILE, {**PROFILE, 'other_groups': ['Apple exception', 'Office']}):
+            self.assertIn("erpnext: staff_groups does not name 'Office', which stands on it", tool.plan(named)['problems'])
+            with self.assertRaisesRegex(RuntimeError, "does not name 'Office'"):
+                tool.apply(named, self.receipt)
+        self.assertEqual(self.rules(), before)
+        self.assertFalse(Path(self.receipt).exists())
+        for row in self.t.PolicyBinding.filter(target=self.erpnext, group=office):
+            row.delete()
+        tool.apply(PROFILE, self.receipt)
+        self.t.PolicyBinding.create(target=self.erpnext, policy=None, group=office, order=5)
+        self.assertEqual(tool.check(PROFILE), ["erpnext: staff_groups does not name 'Office', which stands on it"], 'also one that comes later')
+        self.assertEqual(tool.check(profile)[0], 'erpnext: a staff group stands beside our own rule')
+
+    def test_no_staff_group(self):
+        with self.assertRaisesRegex(ValueError, 'staff_groups: a list of names'):
+            tool.plan({**PROFILE, 'staff_groups': []})
+        for row in self.t.PolicyBinding.filter(target=self.erpnext):
+            row.delete()
+        self.assertEqual(tool.plan(PROFILE)['problems'], ['erpnext: no group of staff_groups opens it'])
+
     def test_an_error_opens_nothing(self):
         meena, event = self.ready()
         key, = self.t.Device_

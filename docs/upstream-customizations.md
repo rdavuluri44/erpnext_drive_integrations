@@ -3200,7 +3200,7 @@ every authentik upgrade.**
 ### AUTHENTIK-26 Outside readers: an own way in, for a time, to the ERP only
 
 - **What and why:** auditors read in the business system with a passkey of their own laptop, which nobody else may use (owner, 28 December 2026; P414). `integrations/authentik/outside-reader/outside_reader.py` makes a group,
-  two flows with their stages and policies, a redirect step right after the name in the ordinary sign-in flow, a policy on every authorization flow, a policy in the place of the staff group on the ERP's applications, a claim and the
+  two flows with their stages and policies, a redirect step right after the name in the ordinary sign-in flow, a policy on every authorization flow, a policy in the place of the staff groups on the ERP's applications, a claim and the
   application `outside-reader-commands`. Every other application without a staff group gets a plain rule "not this group" (mode "all") and a policy with its text. Live objects, with a receipt, a rollback and `everybody_out`. The browser block has an optional setting `outside_readers`.
 - **Relies on (2026.8.7):** the redirect stage's mode `flow` with `keep_context` handing on `pending_user` and the address to go back to; `authentication: require_redirect`; `ReevaluateMarker` dropping a step whose
   policy says no; a policy changing `flow_plan.context`; the deny stage's text from `deny_message`; an invitation deleted when it is opened and `continue_flow_without_invitation`; `device_type_restrictions` when a key is made and `webauthn_allowed_device_types` per

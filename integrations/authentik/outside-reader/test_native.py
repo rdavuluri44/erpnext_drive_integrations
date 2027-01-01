@@ -169,6 +169,8 @@ def everything():
     for aaguid in {*module['ALLOWED_AAGUIDS'], *module['PHONE_AAGUIDS'], GOOGLE}:
         WebAuthnDeviceType.objects.get_or_create(aaguid=aaguid, defaults={'description': 'test'})
     staff, callers = Group.objects.create(name='Outside test staff'), Group.objects.create(name='Outside test callers')
+    office = Group.objects.create(name='Outside test office')            # a second staff group, on the ERP only
+    clerk = person('clerk@staff.example', office)
     plain, erp = person('plain@staff.example', staff), person('erp@staff.example', callers, kind='service_account')
     caller = Token.objects.create(identifier='outside-erp-caller', user=erp, intent=TokenIntents.INTENT_API, expiring=False)
     everybody = WebAuthnDeviceType.objects.filter(aaguid=GOOGLE)            # stands for passkey-providers.json's list for everybody
@@ -188,9 +190,11 @@ def everything():
         app = Application.objects.create(slug=slug, name=slug, provider=provider)
         if slug in ('erp', 'mail'):         # the others are open to everybody who has signed in: the hard case
             PolicyBinding.objects.create(target=app, group=staff, order=0)
+        if slug == 'erp':
+            PolicyBinding.objects.create(target=app, group=office, order=1)
     signer = Ed25519PrivateKey.generate()
     public = base64.b64encode(signer.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)).decode()
-    profile = {'expect_base_url': BASE, 'site': 'erp.example.com', 'public_key': public, 'caller_group': callers.name, 'staff_groups': [staff.name], 'erp_clients': ['erp'],
+    profile = {'expect_base_url': BASE, 'site': 'erp.example.com', 'public_key': public, 'caller_group': callers.name, 'staff_groups': [staff.name, office.name], 'erp_clients': ['erp'],
                'applications': ['erp'], 'signin_flow': 'ordinary', 'gate_addresses': [GATE]}
     PROFILE_.append(profile)
     last = [0]
@@ -262,6 +266,10 @@ def everything():
         expression=module['HEAD'] + 'raise ValueError("broken by the test")')          # with the tool's mark: apply repairs only its own
     check(not any(opens(browser, slug)[0] for slug in OTHERS), 'with checks that raise an error every other application still refuses her')
     check(all(opens(colleague, slug)[0] for slug in ('erp', *OTHERS)), 'and the staff work on')
+    other, hers = Client(), Passkey(GOOGLE)
+    hers.kept_for(clerk)
+    walk(other, 'ordinary', clerk.username, hers)
+    check(who(other) == clerk.username and opens(other, 'erp')[0] and not opens(other, 'mail')[0], 'who is only in the second staff group opens the ERP as before, and the mail no more than before')
     PolicyBinding.objects.filter(target=Application.objects.get(slug='files'), group__name='Outside Readers').update(enabled=False)
     check(opens(browser, 'files')[0], 'the plain rule is what refuses: without it the broken check lets her pass')
     check(module['apply'](profile, receipt) and module['check'](profile) == [] and not opens(browser, 'files')[0], 'the tool finds this and puts it right')
@@ -318,7 +326,9 @@ def everything():
     module['rollback'](receipt)
     check(not User.objects.filter(path='outside-readers/phones').exists() and not Flow.objects.filter(slug__startswith='outside-reader').exists() and not ExpressionPolicy.objects.filter(name__startswith='outside-reader').exists()
           and PolicyBinding.objects.filter(target=Application.objects.get(slug='erp'), group=staff).count() == 1
+          and PolicyBinding.objects.filter(target=Application.objects.get(slug='erp'), group=office, order=1).count() == 1
           and not PolicyBinding.objects.filter(group__name='Outside Readers').exists() and Application.objects.get(slug='files').policy_engine_mode == 'any', 'the way back leaves nothing')
+    PolicyBinding.objects.filter(group=office).delete()         # the next tests on this server know one staff group
 
 
 def our_computers(call):
