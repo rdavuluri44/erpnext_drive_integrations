@@ -28,6 +28,12 @@ Where the number is heard:
 
 What the desk does with a number (Phone; in thinclient-profile-ctl, root):
 - below the minimum signal: no notice at all;
+- many numbers at once (anyone in range can send made-up ones): a new number is taken only while fewer than
+  ASKING_MOST `heard` questions run, fewer than STARTS_MOST starts are kept and fewer than NEW_PER_MINUTE new numbers
+  were taken in the last 60 seconds; the rest are dropped and not remembered, so a real phone heard again after the
+  flood is taken then. R is kept for REMEMBERED_MOST numbers at most. The host passes FORWARD_NEW_PER_MINUTE new
+  numbers a minute at most to its desks. No thread to be had: that start goes, not remembered; an error while passing
+  a number on closes our listener's socket (listening is false) and it opens again;
 - each number once: R = SHA-256(N) is remembered for REMEMBER_SECONDS (the contract: a used number cannot be used again
   for 15 minutes); N itself is kept only while its start is live, in memory. N is never logged, never written to disk,
   never sent to a server: only R goes to the ERP;
@@ -148,6 +154,13 @@ QUIET_SECONDS = 300                 # ... then no window opens by itself for 5 m
 LISTEN_FRESH = 30                   # the host listens while a desk asked within this
 LISTEN_EVERY = 10                   # a desk asks again this often
 FORWARD_EVERY = 0.5                 # the host passes one number to the desks at most this often (unless stronger)
+# Many numbers at once (anyone in range can send made-up ones): what one desk takes, fixed, no setting. A number over
+# these limits is dropped and not remembered, so the same phone heard again a moment later is taken then.
+ASKING_MOST = 4                     # `heard` questions running at once (each a thread, a signature and ERP calls)
+NEW_PER_MINUTE = 20                 # new numbers taken in any 60 seconds (a busy office sees a few)
+STARTS_MOST = 32                    # starts kept at once (dark, asking, open or signing in)
+REMEMBERED_MOST = 400               # R kept at most (20 a minute for 15 minutes is 300); past it the soonest to go goes
+FORWARD_NEW_PER_MINUTE = 120        # the host passes this many new numbers to its desks in any 60 seconds (6 desks' 20)
 TICK = 1.0
 QR_MOST_SECONDS = 300               # a QR step whose end was never told (page gone) counts as over after this (the
                                     # page's own longest hold of a passkey question is 5 minutes too)
@@ -341,6 +354,8 @@ class Forward:
         self.asked_at = {}      # desk -> when it last asked for numbers
         self.sent = {}          # number -> (when, rssi) last passed on
         self.told = {}          # desk -> whether it was last told the host scans
+        self.new_at = []        # when new numbers were passed on (the last 60 seconds)
+        self.pruned_at = -1e9
 
     def asked(self, desk):
         self.asked_at[desk] = self.clock()
@@ -360,11 +375,21 @@ class Forward:
         return sorted(d for d, t in self.asked_at.items() if now - t < LISTEN_FRESH and d in running)
 
     def due(self, number, rssi):
+        """Whether to pass this number on now. A number not passed on within the last minute is new: at most
+        FORWARD_NEW_PER_MINUTE new ones in any 60 seconds; the rest are dropped and not kept."""
         now = self.clock()
-        self.sent = {n: v for n, v in self.sent.items() if now - v[0] < 60}
+        if now - self.pruned_at >= 1:
+            self.pruned_at = now
+            self.sent = {n: v for n, v in self.sent.items() if now - v[0] < 60}
+            self.new_at = [t for t in self.new_at if now - t < 60]
         last = self.sent.get(number)
         if last is not None and now - last[0] < FORWARD_EVERY and rssi <= last[1]:
             return False
+        if last is None:
+            self.new_at = [t for t in self.new_at if now - t < 60]
+            if len(self.new_at) >= FORWARD_NEW_PER_MINUTE:
+                return False
+            self.new_at.append(now)
         self.sent[number] = (now, rssi)
         return True
 
@@ -601,15 +626,21 @@ class LocalListener:
             self._reports(self.sock.recv(4096))
 
     def run(self):
+        """Rounds until stopped. Any error (the socket's, or one from passing a number on) closes the socket, so
+        listening() says false, and it opens again after 5 seconds: the thread never ends by itself."""
         while not self.stop:
             try:
                 self.round()
-            except OSError as exc:
+            except Exception as exc:   # noqa: BLE001 one bad round never ends the listener
                 self._say(f'the Bluetooth management socket: {exc.__class__.__name__}')
                 try:
                     self.close()
-                except OSError:
-                    self.sock = None
+                except Exception:   # noqa: BLE001
+                    try:
+                        self.sock.close()
+                    except Exception:   # noqa: BLE001
+                        pass
+                    self.sock, self.handle, self.powered = None, None, False
                 self.sleep(5)
 
     def start(self):
@@ -825,6 +856,8 @@ class Phone:
         self.untyped = []           # when windows closed here with nothing typed (the last QUIET_WITHIN seconds)
         self.quiet_until = 0.0      # no window opens by itself until then
         self.told = None            # the last end told: {'end', 'told': telling | accepted | not_accepted}
+        self.new_at = []            # when new numbers were taken (the last 60 seconds; NEW_PER_MINUTE)
+        self.crowded = False        # numbers are being dropped now (said once in the log)
 
     def listening(self):
         """Listening really runs for this desk now: our own listener, or the host's scan (told within LISTEN_FRESH)."""
@@ -923,7 +956,40 @@ class Phone:
         self.starts.pop(start.r, None)
         start.n, start.secret = None, ''
         if remember:
-            self.remembered[start.r] = self.clock() + REMEMBER_SECONDS
+            now = self.clock()
+            self.remembered[start.r] = now + REMEMBER_SECONDS
+            if len(self.remembered) > REMEMBERED_MOST:
+                self.remembered = {r: t for r, t in self.remembered.items() if t > now}
+                over = len(self.remembered) - REMEMBERED_MOST
+                if over > 0:
+                    for r in sorted(self.remembered, key=self.remembered.get)[:over]:
+                        del self.remembered[r]
+
+    def _asking(self):
+        return sum(1 for s in self.starts.values() if s.state == 'asking')
+
+    def _room(self, now):
+        """Whether a new number may be taken now (the lock is held): fewer than ASKING_MOST questions running, fewer
+        than STARTS_MOST starts kept and fewer than NEW_PER_MINUTE new numbers in the last 60 seconds. Taken: counted.
+        Not taken: dropped and not remembered (said once in the log, never which)."""
+        self.new_at = [t for t in self.new_at if now - t < 60]
+        room = (len(self.new_at) < NEW_PER_MINUTE and len(self.starts) < STARTS_MOST
+                and self._asking() < ASKING_MOST)
+        if room:
+            self.new_at.append(now)
+        elif not self.crowded:
+            self.log('many phones\' numbers at once: some are not taken for now')
+        self.crowded = not room
+        return room
+
+    def _ask_heard(self, start):
+        """`heard` for this start on a thread of its own; no thread to be had: the start goes, not remembered."""
+        try:
+            self.spawn(lambda: self._heard(start))
+        except Exception as exc:   # noqa: BLE001 (RuntimeError: no thread can start now)
+            with self.lock:
+                self._forget(start, remember=False)
+            self.log(f'a phone nearby: not asked ({exc.__class__.__name__})')
 
     def number(self, n, rssi):
         """A number heard (the host's, or our own listener's)."""
@@ -942,7 +1008,7 @@ class Phone:
                 start.heard_at = now
                 return
             place = self.place()
-            if not self._allowed(place, way):
+            if not self._allowed(place, way) or not self._room(now):
                 return
             start = self.starts[r] = Start(n, r, now)
             start.place = place
@@ -953,7 +1019,7 @@ class Phone:
             if start.state != 'dark':
                 return
             start.state = 'asking'
-        self.spawn(lambda: self._heard(start))
+        self._ask_heard(start)
 
     def woken(self):
         """Somebody touched the mouse or the keys (swayidle's resume): ask for the numbers still heard."""
@@ -962,12 +1028,13 @@ class Phone:
         way = self.way()
         with self.lock:
             due = [s for s in self.starts.values() if s.state == 'dark' and now - s.heard_at <= DARK_HEARD_SECONDS]
+            due = due[:max(0, ASKING_MOST - self._asking())]     # the others stay dark for now
             for start in due:
                 start.state, start.place = 'asking', place
         quiet = self.quiet()
         for start in due:
             if self._allowed(place, way) and not quiet:
-                self.spawn(lambda start=start: self._heard(start))
+                self._ask_heard(start)
             else:
                 with self.lock:
                     self._forget(start, remember=False)

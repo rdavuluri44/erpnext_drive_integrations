@@ -257,6 +257,59 @@ class DeskSide(unittest.TestCase):
         phone.number(N2, -50)
         self.assertEqual(len(self.asker.of('heard')), 2)    # another number is another start
 
+    # -- many numbers at once --
+    def test_a_thousand_made_up_numbers_then_a_real_one_a_minute_later(self):
+        phone = self.make()
+        self.asker.show = False                              # the ERP knows none of them
+        for i in range(1000):
+            phone.number(struct.pack('>Q', 0x1000 + i), -50)
+        self.assertEqual(len(self.asker.of('heard')), tcphone.NEW_PER_MINUTE)
+        self.assertLessEqual(len(phone.starts), tcphone.STARTS_MOST)
+        self.assertEqual(len(phone.remembered), tcphone.NEW_PER_MINUTE)   # the dropped ones are not remembered
+        self.assertEqual(sum('not taken' in line for line in self.logs), 1)   # said once, never which
+        phone.number(N1, -50)                                # a real phone during the flood: not taken yet
+        self.assertNotIn(R1, phone.remembered)
+        self.clock.now += 60
+        self.asker.show = True
+        phone.number(N1, -50)                                # heard again a minute later: taken
+        self.assertEqual(self.asker.of('heard')[-1], ('heard', R1, 'out'))
+        self.assertTrue(phone.window()['show'])
+
+    def test_at_most_four_questions_at_once(self):
+        phone = self.make()
+        waiting = []
+        phone.spawn = lambda call: waiting.append(call) if call != phone._poll else None
+        numbers = [struct.pack('>Q', 0x2000 + i) for i in range(10)]
+        for n in numbers:
+            phone.number(n, -50)
+        self.assertEqual(len(waiting), tcphone.ASKING_MOST)
+        self.assertEqual(len(phone.starts), tcphone.ASKING_MOST)
+        self.assertEqual(phone.remembered, {})               # the others: dropped, not remembered
+        for call in waiting:
+            call()
+        phone.number(numbers[-1], -50)                       # heard again once there is room: asked
+        self.assertEqual(len(waiting), tcphone.ASKING_MOST + 1)
+
+    def test_no_thread_to_be_had_drops_that_start(self):
+        phone = self.make()
+
+        def no_thread(call):
+            raise RuntimeError("can't start new thread")
+        phone.spawn = no_thread
+        phone.number(N1, -50)                                # nothing escapes to the listener
+        self.assertEqual(phone.starts, {})
+        self.assertNotIn(R1, phone.remembered)
+
+    def test_remembered_numbers_have_a_ceiling(self):
+        phone = self.make()
+        phone.remembered = {f'{i:064x}': self.clock.now + 10 + i for i in range(tcphone.REMEMBERED_MOST)}
+        phone.remembered['old'] = self.clock.now - 1            # gone already
+        start = tcphone.Start(N1, R1, self.clock.now)
+        phone._forget(start)
+        self.assertEqual(len(phone.remembered), tcphone.REMEMBERED_MOST)
+        self.assertIn(R1, phone.remembered)                  # the newest stays; the soonest to go went
+        self.assertNotIn(f'{0:064x}', phone.remembered)
+
     def test_a_number_heard_again_while_its_field_is_open_is_not_asked_again(self):
         phone = self.make()
         phone.number(N1, -50)
@@ -850,6 +903,17 @@ class HostRules(unittest.TestCase):
         clock.now += tcphone.FORWARD_EVERY
         self.assertTrue(forward.due(N1, -80))
 
+    def test_the_host_passes_a_limited_number_of_new_numbers_a_minute(self):
+        clock = Clock()
+        forward = tcphone.Forward(clock)
+        passed = sum(forward.due(struct.pack('>Q', 0x3000 + i), -60) for i in range(1000))
+        self.assertEqual(passed, tcphone.FORWARD_NEW_PER_MINUTE)
+        self.assertEqual(len(forward.sent), tcphone.FORWARD_NEW_PER_MINUTE)   # the dropped ones are not kept
+        self.assertFalse(forward.due(N1, -60))             # a real phone during the flood
+        clock.now += 60
+        self.assertTrue(forward.due(N1, -60))              # a minute later: passed on
+        self.assertEqual(len(forward.sent), 1)
+
     def test_the_desks_are_told_whether_the_host_scans(self):
         clock = Clock()
         forward = tcphone.Forward(clock)
@@ -1088,6 +1152,36 @@ class LocalListening(unittest.TestCase):
         self.assertEqual(tcphone.own_controller([{'index': 0, 'virtual': True}, {'index': 2, 'virtual': False},
                                                  {'index': 1, 'virtual': False}])['index'], 1)
         self.assertIsNone(tcphone.own_controller([{'index': 0, 'virtual': True}]))
+
+    def test_any_error_closes_the_socket_and_the_listener_goes_on(self):
+        class Sock:
+            closed = False
+
+            def send(self, data):
+                raise OSError('gone')
+
+            def close(self):
+                self.closed = True
+        said, rounds = [], []
+        listener = tcphone.LocalListener(lambda n, rssi: None, lambda: True, controllers=lambda: [],
+                                         open_socket=Sock, log=said.append, monitor_file=os.devnull)
+        sock = listener.sock = Sock()
+        listener.handle, listener.powered = 7, True
+        self.assertTrue(listener.listening())
+
+        def round_():
+            rounds.append(1)
+            if len(rounds) == 1:
+                raise RuntimeError("can't start new thread")   # from passing a number on, not the socket's
+            listener.stop = True
+        listener.round = round_
+        listener.sleep = lambda s: None
+        listener.run()                                       # returns only because it was stopped
+        self.assertEqual(len(rounds), 2)                     # it went on after the error
+        self.assertTrue(sock.closed)
+        self.assertIsNone(listener.sock)
+        self.assertFalse(listener.listening())               # the page shows no line meanwhile
+        self.assertIn('the Bluetooth management socket: RuntimeError', said)
 
     @unittest.skipUnless(LINUX, 'Linux only (a sequenced-packet socket pair stands in for the kernel)')
     def test_adds_its_monitor_reads_reports_and_takes_it_away(self):
