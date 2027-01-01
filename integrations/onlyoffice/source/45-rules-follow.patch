@@ -655,10 +655,10 @@ index d576fd7..601d74f 100644
  	this.UndoRedoPrepare(oRedoObjectParam, true);
  
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index d3ca06b..91c08a7 100644
+index 3a96afd..cede4a6 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
-@@ -2768,6 +2768,9 @@ function (window, undefined) {
+@@ -2777,6 +2777,9 @@ function (window, undefined) {
  		this.id = id;
  		this.from = from;
  		this.to = to;
@@ -668,7 +668,7 @@ index d3ca06b..91c08a7 100644
  	}
  	UndoRedoData_CF.prototype.CreateReverseChangeSpreadsheet = function () {
  		return new UndoRedoData_CF(this.id, this.to, this.from);
-@@ -6108,14 +6111,29 @@ function (window, undefined) {
+@@ -6117,14 +6120,29 @@ function (window, undefined) {
  						return ascRanges;
  					};
  
@@ -906,7 +906,7 @@ index 3ce06e7..709276e 100644
  	 * How many of the deleted rows or columns a validation has: with its cells, and with each area that its formulas look at
  	 * @param {?{}} line - null: as if none of them were its own
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 1109cb4..b79e718 100644
+index e4d7695..825cceb 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -646,6 +646,7 @@
@@ -1068,7 +1068,7 @@ index 1109cb4..b79e718 100644
  			})
  		}
  		if (wsFrom.sheetPr)
-@@ -10566,11 +10617,13 @@
+@@ -10575,11 +10626,13 @@
  		var prepared = this._moveMergedAndHyperlinksPrepare(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset);
  		this._movePivots(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this._moveCleanRanges(oBBoxFrom, oBBoxTo, copyRange, wsTo);
@@ -1083,7 +1083,7 @@ index 1109cb4..b79e718 100644
  		this.moveSparklineGroup(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this.moveProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this._moveUserProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
-@@ -14405,10 +14458,14 @@
+@@ -14416,10 +14469,14 @@
  		}
  		this.aConditionalFormattingRules[rule.id] = rule;
  	};
@@ -1100,7 +1100,7 @@ index 1109cb4..b79e718 100644
  		});
  	};
  
-@@ -14451,6 +14508,7 @@
+@@ -14462,6 +14519,7 @@
  
  		val.recalcInterfaceFormula(this);
  		this.addConditionalFormattingRule(val);
@@ -1108,7 +1108,7 @@ index 1109cb4..b79e718 100644
  		this.cleanConditionalFormattingRangeIterator();
  		if (addToHistory) {
  			AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleAdd, this.getId(), val.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(val.id, null, val.clone ? val.clone() : val));
-@@ -14504,6 +14562,8 @@
+@@ -14515,6 +14573,8 @@
  		let oRule = this.getCFRuleById(id);
  		if (oRule) {
  			delete this.aConditionalFormattingRules[id];
@@ -1117,7 +1117,7 @@ index 1109cb4..b79e718 100644
  			this.cleanConditionalFormattingRangeIterator();
  			if (addToHistory) {
  				AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleDelete, this.getId(), oRule.getUnionRange(),
-@@ -14539,17 +14599,31 @@
+@@ -14550,24 +14610,42 @@
  	Worksheet.prototype.setConditionalFormattingOffset = function (range, offset) {
  		let t = this;
  		this.forEachConditionalFormattingRules(function (oRule) {
@@ -1152,7 +1152,19 @@ index 1109cb4..b79e718 100644
  		var t = this;
  		if (!wsTo) {
  			wsTo = this;
-@@ -14601,6 +14675,13 @@
+ 		}
+ 		if (false === this.workbook.bUndoChanges && false === this.workbook.bRedoChanges) {
+ 			//clean the area we're moving to
+-			wsTo.clearConditionalFormattingRulesByRanges([oBBoxTo], oBBoxFrom);
++			// Changed by Unformat, 2026-12-31: cells that are cut take nothing out of the rules they are put on; only those from another sheet that has rules do (as Excel does)
++			if (copyRange)
++				wsTo.clearConditionalFormattingRulesByRanges([oBBoxTo], oBBoxFrom);
++			else if (wsTo !== this && Object.keys(this.aConditionalFormattingRules || {}).length)
++				wsTo.clearConditionalFormattingRulesByRanges([oBBoxTo]);
+ 
+ 			if (!wsFrom) {
+ 				wsFrom = this;
+@@ -14612,6 +14690,13 @@
  							if (_moveRanges.length) {
  								_newRule = _rule.clone();
  								_newRule.ranges = _moveRanges;

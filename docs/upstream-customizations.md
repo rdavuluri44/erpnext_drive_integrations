@@ -4161,6 +4161,10 @@ on the pinned image 26 November 2026).
 - **Single cells deleted, the rest shifted left or up** (DocumentServer issue 4066): where the deleted cells are as wide (or high) as the rule, it stays whole, and the cell that comes into the gap gets it. ONLYOFFICE gave the
   deleted cell's part to the cell beside it. Compared with Excel LTSC 2021: a rule on C2:C9 with C5 deleted, on C2:D9 with C5 and with C5:D5, on C2:F5 with D3 deleted upward, and two cells put in to the right. The first or last
   cell of the rule is treated in the same way; that was not looked at in Excel.
+- **Cells cut onto cells that have a rule:** ONLYOFFICE took the place out of the rule at every cut. Now the rule keeps it, as in Excel, also beside a rule that the cells bring along on the same sheet. Cells from another
+  sheet still take their place out of it when that sheet has a rule anywhere: Excel does the same. Compared with Excel LTSC 2021 in eleven cases, seven of them in the trial. Copied cells are as before.
+- **Cells with a rule cut to another sheet** (ONLYOFFICE's own, left as it is): the rule goes along, and one whose cells have all gone stays on the old sheet as well. Excel takes it away there. Deleting it at the cut was tried: where
+  the rule looks at the cells that are cut, the undo brought it back with `#REF!`.
 - **A difference from Excel that stays:** a cell put in below a coloured one is coloured in Excel. In ONLYOFFICE it isn't, before and after this patch.
 - **Also put right on the way:** a copied sheet shared its rules with the first one, so a row put in on one moved the rules of both. Each has its own now.
 - **The change record keeps its bytes;** each person's editor shifts the formula by itself. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
