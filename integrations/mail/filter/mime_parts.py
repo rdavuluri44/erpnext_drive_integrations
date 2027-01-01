@@ -152,6 +152,11 @@ def _lean(raw, found):
     return b''.join(out) + raw[at:] if out else raw
 
 
+_ABOUT = re.compile(rb'(?im)^content-(type|disposition):((?:[^\r\n]|\r?\n[ \t]){1,2000})')
+_SIGNATURE = re.compile(rb'pkcs7-signature|pgp-signature|smime\.p7s|signature\.asc')
+NEAR = 4 << 20      # a file behind more text than this is not told of
+
+
 def whole(found):
     """Whether this mail must stay as it is: signed, sealed, an invitation, a report, a mail inside a mail, Outlook's own pack."""
     return any(p.kind in WHOLE or name(p).lower() == 'winmail.dat' for p in found)
@@ -159,6 +164,17 @@ def whole(found):
 
 def sealed_text(raw):
     return b'-----BEGIN PGP ' in raw
+
+
+def names_a_file(raw):
+    """Whether an attached file is named near the mail's beginning. Only for the sentence the sender reads: the signature of a signed mail
+    is no file of theirs, and a name in the text or its page is none either."""
+    for hit in _ABOUT.finditer(raw, 0, NEAR):
+        value = hit[2].lower()
+        if not _SIGNATURE.search(value) and (re.search(rb'name[*0-9\s]*=', value) or value.strip().startswith(b'attachment') or (
+                hit[1].lower() == b'type' and not value.strip().startswith((b'text/', b'multipart/')))):
+            return True
+    return False
 
 
 def _disposition(part):

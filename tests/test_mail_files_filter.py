@@ -506,6 +506,13 @@ class Sending(Case):
         sealed = written('multipart/signed; protocol="application/pkcs7-signature"; boundary=q',
                          '--q\r\n\r\nABC\r\n--q--\r\n', 'X-Cloud-Files: ref-1\r\n')
         self.assertEqual(self.ask(sealed, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 cannot-change')
+        signature = '--q\r\nContent-Type: application/pkcs7-signature; name=smime.p7s\r\nContent-Disposition: attachment;\r\n filename=smime.p7s\r\n\r\nQUJD\r\n--q--\r\n'
+        for first, word in (('Content-Type: text/plain\r\n\r\nname=x', 'cannot-change'),
+                            ('Content-Type: application/pdf; name=a.pdf\r\n\r\nABC', 'cannot-change ' + mail_filter.file_rule.UNCHECKED_TEXT)):
+            signed = written('multipart/signed; protocol="application/pkcs7-signature"; boundary=q', f'--q\r\n{first}\r\n{signature}', 'X-Cloud-Files: ref-1\r\n')
+            self.erp.switches.update(refuse_files=False, refuse_files_inside=False)
+            self.filter.beat()
+            self.assertEqual(self.ask(signed, user=OURS, to=['c@outside.example'])[0], '554 5.7.1 ' + word, first)
         self.erp.fail = {'mail_server.lines': mail_filter.Later('x')}
         self.assertEqual(self.send(self.with_block())[0], '451 4.3.0 later')
         self.erp.fail = {'mail_server.lines': mail_filter.Refused('recipients-differ')}
@@ -813,6 +820,16 @@ class Heavy(Case):
         self.assertNotIn('left_partly', self.filter.counts)
         self.assertEqual((self.ask(crowded)[0], self.filter.counts['left_partly']), ('pass', 1))
         self.assertEqual(self.ask(plain, user=OURS, to=[OTHER])[0], 'pass')
+
+    def test_a_large_mail_without_a_file_is_not_told_about_one(self):
+        page = '<meta name="Generator" content="x"><p>' + 'word ' * 250000
+        for files, word in (((), 'cannot-change'), ([('plan.pdf', PDF, 'application/pdf')], 'cannot-change ' + self.UNCHECKED)):
+            made = raw(mail(files, page=page, X_Cloud_Files='ref-1'))
+            self.assertGreater(len(made), mail_filter.SMALL)
+            with mock.patch.object(mail_filter, 'READER', '/nothing'):
+                self.assertEqual(self.ask(made, user=OURS, to=[OTHER])[0], '554 5.7.1 ' + word)
+            with mock.patch.object(mail_filter, 'MAIL_MAX', 1 << 17):
+                self.assertEqual(self.ask(made, user=OURS, to=[OTHER])[0], '554 5.7.1 ' + word, 'too large to hold')
 
     def test_the_memory_for_waiting_mails_has_an_end(self):
         file = raw(mail([('big.pdf', PDF * 50, 'application/pdf')]))
