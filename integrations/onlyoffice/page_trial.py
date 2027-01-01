@@ -611,6 +611,7 @@ def password(browser, name):
     """What the editor offers on its Protection tab and what a file saved with a password is for the file rule (P17). It only looks."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mail/filter'))
     import file_rule
+    known = set(t.FOUND)
     v, said = t.Visit(browser, t.book()), {}
     v.js('()=>{const tab=document.querySelector("[data-tab=protect]"); if(tab) tab.click()}', wait=2)
     said['on the tab'] = v.js('()=>[...document.querySelectorAll("#toolbar section.panel.active button, [data-tab=protect].panel button")].filter(e=>e.getBoundingClientRect().width).map(e=>e.innerText.trim()).filter(Boolean)')
@@ -634,6 +635,8 @@ def password(browser, name):
     while time.time() < end and not t.SAVES.get(v.ident):
         time.sleep(2)
     data = (t.SAVES.get(v.ident) or [b''])[-1]
+    if data[:4].hex() == 'd0cf11e0' and t.UNTIDY not in known:
+        t.FOUND.discard(t.UNTIDY)       # a locked workbook cannot be read, and here it should not be
     said.update(saved=len(data), begins=data[:4].hex(), rule=file_rule.look(io.BytesIO(data), ['a.xlsx'], file_rule.KINDS) if data else None)
     return said
 
@@ -672,7 +675,7 @@ CASES = {
 # line: ONLYOFFICE's own behaviour, the same with its untouched page and script (30 Dec 2026). Two cases are WRONG there: something typed a second before a
 # cut of 5 seconds or a restart is kept, but the sheet is locked afterwards, with a message.
 BESIDE = {
-    'password': (password, lambda s: s['the button is there'] and s['saved'] > 0),
+    'password': (password, lambda s: s['the button is there'] and s['begins'] == 'd0cf11e0'),
     'the file opened again in the tab': (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
                                          and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0 and not s['thrown']),
     'line cut for 5 seconds, nothing unsaved': line_lost(5, typed=False),
