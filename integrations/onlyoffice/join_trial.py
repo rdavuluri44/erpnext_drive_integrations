@@ -134,8 +134,16 @@ def a_range(b, word):
     return set_range(b, word), b.js('()=>String((%s)().asc_getIsLock())' % RANGE, wait=50)
 
 
-def asked(b, can):
+SEES = {a_view: lambda v: sorted(v.views().split()), a_cell: lambda v: v.seen('B', 3, 3), a_rule: lambda v: v.js('()=>String((%s)().asc_getValue1())' % RULE, wait=50),
+        a_range: lambda v: v.js('()=>(%s)().asc_getName()' % RANGE, wait=50)}
+
+
+def asked(b, can, a=None):
+    """`a`: whose change must already be in B's page before B is let in; read before B does anything."""
+    both = a and (SEES[can](a), SEES[can](b))
     said = {'at once': can(b, 'first')}
+    if a:
+        said['A and B see'] = both
     if not said['at once'][0]:
         b.p.wait_for_timeout(30000)
         said['half a minute later'] = can(b, 'second')
@@ -154,7 +162,7 @@ def while_loading(do, can):
         def during():
             do(a)
             a.p.wait_for_timeout(8000)
-        return asked(Person('B', during), can)
+        return asked(Person('B', during), can, a)
     return steps
 
 
@@ -169,7 +177,8 @@ def held_until_later(do, can):
             a.p.wait_for_timeout(4000)
         b = Person('B', during)
         a.arrive()
-        return asked(b, can)
+        b.p.wait_for_timeout(4000)
+        return asked(b, can, a)
     return steps
 
 
@@ -178,7 +187,7 @@ def both_there(do, can):
         a, b = Person('A'), Person('B')
         do(a)
         a.p.wait_for_timeout(8000)
-        return asked(b, can)
+        return asked(b, can, a)
     return steps
 
 
@@ -210,9 +219,9 @@ def gone_while_loading(do, can):
     return steps
 
 
-def saved_after_release(do, can):
+def saved_after_release(do, can, types=True):
     """The release comes before the change is saved: A's line breaks with a step not yet saved, B types in that cell, and A comes back with the old step.
-    Right is: everybody sees the same in the end, or A is told. Nobody's word may go without a sign."""
+    Right is: everybody sees the same in the end, or A is told. Nobody's word may go without a sign. `types` off: B leaves the cell alone; does A's step come then?"""
     def steps():
         a = Person('A')
 
@@ -223,15 +232,19 @@ def saved_after_release(do, can):
             a.cut()
             time.sleep(12)
         b = Person('B', during)
-        first = can(b, 'first')
+        first = can(b, 'first') if types else None
         b.p.wait_for_timeout(8000)
+        told, screen = [], "()=>({may_edit:Asc.editor.asc_getViewMode?!Asc.editor.asc_getViewMode():null,unsaved:Asc.editor.asc_isDocumentModified(),errors:window.SAID," \
+            "shown:[...document.querySelectorAll('.asc-window,.synch-tip-root,#status-label-action,.tip-container,.notification')].filter(w=>w.offsetWidth>0).map(w=>w.innerText.trim().slice(0,160)).filter(Boolean)})"
+        told.append(['line gone', a.js(screen, wait=50)])
         a.back()
-        a.p.wait_for_timeout(45000)
+        for after in (10, 30, 60, 120):
+            a.p.wait_for_timeout((after - (told[-1][0] if len(told) > 1 else 0)) * 1000)
+            told.append([after, a.js(screen, wait=50), a.seen('B', 3, 3), b.seen('B', 3, 3)])
         c = Person('C')
         seen = {who: v.seen('B', 3, 3) for who, v in (('A', a), ('B', b), ('C', c))}
-        windows = a.js("()=>[...document.querySelectorAll('.asc-window')].filter(w=>w.offsetWidth>0).map(w=>w.innerText.trim().slice(0,160))", wait=50)
-        good = seen['B'] == seen['C'] and (seen['A'] == seen['C'] or bool(windows))
-        return {'at once': [good, ''], 'B could type': first, 'in the end': seen, 'A was told': windows, 'B heard': ' '.join(b.told)}
+        good = seen['B'] == seen['C'] and (seen['A'] == seen['C'] or any(t[1]['shown'] or t[1]['errors'] for t in told))
+        return {'at once': [good, ''], 'B could type': first, 'in the end': seen, 'A, second by second': told, 'A heard': ' '.join(a.told), 'B heard': ' '.join(b.told)}
     return steps
 
 
@@ -299,6 +312,7 @@ CASES = {f'{what}: {when}': way(do, can) for what, do, can in (('a view', view, 
     ('both were there', both_there), ('A goes without saving', gone_unsaved), ('A goes without saving while B opens the file', gone_while_loading), ('C is still at it', still_held),
     ('what else frees B', freed_by_colleague))}
 CASES['the same cell: A saves after the release'] = saved_after_release(cell, a_cell)
+CASES['the same cell: A saves after the release, B leaves the cell alone'] = saved_after_release(cell, a_cell, types=False)
 
 
 def count():
@@ -329,7 +343,7 @@ def main():
             book()
             try:
                 said = steps()
-                good = said['at once'][0]
+                good = said['at once'][0] and len({str(x) for x in said.get('A and B see') or ()}) < 2
             except Exception as e:                        # not a proof of anything
                 said, good = {'the trial broke': f'{type(e).__name__}: {e}'[:900]}, False
             print(('ok    ' if good else 'WRONG ') + name + '\n      ' + json.dumps(said), flush=True)
