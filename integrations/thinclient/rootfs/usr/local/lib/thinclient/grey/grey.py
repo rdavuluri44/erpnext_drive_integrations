@@ -89,7 +89,7 @@ class Grey:
 
     def _known(self, text, names):
         # Of a mail address only what stands before the @: its other words are the site's.
-        words = {w for name in list(names)[:NAMES_MOST] if isinstance(name, str) for w in (name.strip(), *re.split(r'[ .,_-]+', name.split('@')[0])) if len(w) >= 3}
+        words = {w for name in list(names)[:NAMES_MOST] if isinstance(name, str) for w in (name.strip(), name.split('@')[0].strip(), *re.split(r'[ .,_-]+', name.split('@')[0])) if len(w) >= 3}
         if not words:
             return text
         # One search for all of them, the longest first, by their first letter: a long log with many names takes no time.

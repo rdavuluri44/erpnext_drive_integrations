@@ -146,7 +146,7 @@ class Names(unittest.TestCase):
 
     def test_the_names_and_their_words(self):
         self.assertEqual(tcreport.name_words(['Jane Example', 'first.person@example.com', 'Al']),
-                         ['first.person@example.com', 'Jane Example', 'Example', 'person', 'first', 'Jane', 'Al'])
+                         ['first.person@example.com', 'Jane Example', 'first.person', 'Example', 'person', 'first', 'Jane', 'Al'])
         self.assertEqual(tcreport.grey_names('Leave for JANE EXAMPLE refused; personal stays', ['Jane Example']),
                          'Leave for ' + tcreport.GREY_MARK + ' refused; personal stays')
         self.assertEqual(tcreport.grey_names('personal data', ['person']), 'personal data', 'not inside a longer word')

@@ -201,12 +201,12 @@ def known_names(work, desk_names=()):
 
 def name_words(names):
     """What of the names is looked for, as the grey rule's reader does it: each whole name, and each word of three
-    letters or more of it (of a mail address only what stands before the @), the longest first."""
+    letters or more of it (of a mail address only what stands before the @, also that part whole), the longest first."""
     words = set()
     for name in names:
         if isinstance(name, str) and NAME_LEAST <= len(name.strip()) <= NAME_MOST:
             words.add(name.strip())
-            words.update(w for w in re.split(r'[ .,_-]+', name.split('@')[0]) if len(w) >= 3)
+            words.update(w for w in (name.split('@')[0].strip(), *re.split(r'[ .,_-]+', name.split('@')[0])) if len(w) >= 3)
     return sorted(words, key=lambda w: (-len(w), w))
 
 
