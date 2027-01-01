@@ -45,10 +45,14 @@ What it watches (each a code or a number, never a line of our own log, a text, a
 
 "Report error" (P107; owner, 29 and 30 December 2026, "build" 1 January 2027; tcreport, docs/guides/thin-clients.md):
 the kiosk's helper (thinclient-consent-host, the kiosk user) hands over the Desk's `report` as {what: "report",
-report: {...}} on the same socket. This service takes the picture (tcreport.capture, tccapture), answers one line
-{"taken": true}, covers the picture, collects the log (this start's lines of the thin client's own services, as the
+report: {...}} on the same socket. This service draws the picture (for now a plain grey one of the
+focused monitor's size, nothing of the screen: tcreport.grey_frame, contract section 24), answers one line
+{"taken": true}, draws the agreed words on it, collects the log (this start's lines of the thin client's own services, as the
 support report lists them, and the fault reports that wait), keeps the report with the Work session's person and
-answers a second line {"state"}. {what: "report_state", id} answers {"state", "case"}. The reports go by themselves,
+answers a second line {"state"}. {what: "report_state", id} answers {"state", "case"} ("other" for another person's
+report); {what: "report_back"} answers {"reports"}, the person's reports that wait and their ends no Desk heard yet;
+{what: "report_heard", ids} marks those ends heard (contract section 24; Service.report_word, only ever of the person
+signed in to Work now, each on its own thread). The reports go by themselves,
 with the Work session's ticket, in their own thread (tcreport.Reports); nothing of them while Personal runs.
 
 Personal (Guest): only that it hung; nothing is noted while it runs, and what was noted is forgotten at its end
@@ -97,6 +101,8 @@ FOLDER = 'faults'
 QUEUE, MARK = 'reports.json', 'start.json'
 BOOT_ID = os.environ.get('THINCLIENT_BOOT_ID', '/proc/sys/kernel/random/boot_id')
 WORD_MOST = 128 * 1024   # one word on the socket at most (P107: a report with its labels, boxes and up to 200 names)
+REPORT_WORDS = ('report_state', 'report_back', 'report_heard')   # P107: each on its own thread (who is signed in)
+HEARD_MOST = 64          # P107: ids in one report_heard at most
 LINES_PER_SECOND = 50     # journal lines read in one second at most (a storm of lines is not a storm of work)
 STOPPING_SECONDS = 5      # how long one answer of "is the PC shutting down" is used
 KIOSK_USER = 'kiosk'
@@ -567,12 +573,11 @@ class Service:
         return tcreport.log_text(rows, self.grey, names=names)
 
     def report(self, conn, msg, arrived=None, wall=None):
-        """One press of "Report error" on its own connection (the kiosk's helper): the picture first, then the line
-        {"taken": true}; then it is covered, the log collected and the report kept: the line {"state"}. `arrived` and
-        `wall`: when the press reached the socket (monotonic, and time.time()); with the press's `at` (when it reached
-        desk-support.js) the looks and the frame keep within tcreport.FRAME_SECONDS of the press."""
-        arrived = time.monotonic() if arrived is None else arrived
-        wall = time.time() if wall is None else wall
+        """One press of "Report error" on its own connection (the kiosk's helper): the grey picture first (nothing of
+        the screen, tcreport.grey_frame), then the line {"taken": true}; then the words are drawn on it, the log
+        collected and the report kept: the line {"state"}. `arrived` and `wall` (when the press reached the socket)
+        and the press's `at` are not used while no picture of the screen is taken: they timed the looks and the
+        frame (tcreport.press_arrived, looked_frame), kept for a page that needs more one day."""
         try:
             request = tcreport.from_desk(msg.get('report'))
             if request is None or self.faults.quiet:      # not a report, or Personal runs (nobody signed in to Work)
@@ -587,12 +592,10 @@ class Service:
             asked = {}
             asking = threading.Thread(target=lambda: asked.setdefault('work', self.reports.work()), daemon=True)
             asking.start()
-            # the Desk alone on the screen at each look (look, wait, look, the frame, look), or all of it grey (Get
-            # help's rule); past tcreport.FRAME_SECONDS from the press (its `at`, or none), no picture (the case goes)
-            pressed = tcreport.press_arrived(request.get('at'), arrived, wall)
-            taken, alone = tcreport.looked_frame(pressed) if pressed is not None else (None, False)
-            if taken and not alone:
-                tcreport.not_alone(request)
+            # contract section 24, 1 January 2027 (as the Windows client): no picture of the screen is taken for now; a
+            # plain grey one of the focused monitor's size is drawn, with the agreed buttons and the sentence on it.
+            # (The looks and the frame, tcreport.looked_frame and capture, stay in the tree, unused here.)
+            taken = tcreport.grey_frame()
             conn.sendall(b'{"taken": true}\n')
             asking.join()
             work = asked.get('work')
@@ -624,6 +627,37 @@ class Service:
             pass
         except Exception as exc:   # noqa: BLE001 a fault of the reporting itself is never reported
             log(f'a report was not taken ({exc.__class__.__name__})')
+        finally:
+            conn.close()
+
+    def report_word(self, conn, raw):
+        """P107 (contract section 24, 1 January 2027), one line back, only of the person signed in to Work now:
+        {what: "report_state", id} -> {"state", "case"}; "other" when the report is another person's (or nobody is
+        signed in), so a Desk is never told of another person's report; "failed" when it is not known here.
+        {what: "report_back"} -> {"reports": [{id, state, case}]}: after the Desk has loaded, each of the person's
+        reports that waits and each whose end no Desk of theirs heard yet.
+        {what: "report_heard", ids} -> {"heard": n}: a Desk page of the person was told these ends."""
+        try:
+            what = raw.get('what')
+            work = None if self.faults.quiet else self.reports.work()   # Personal runs: nobody is signed in to Work
+            if what == 'report_state':
+                rid = raw.get('id')
+                got = self.reports.state(rid) if isinstance(rid, str) and tcreport.ID.match(rid) else None
+                owner = self.reports.whose(rid) if got else None
+                other = owner is not None and owner != tcreport.who(work, self.reports.key)
+                state, case = ('other', '') if other else got or ('failed', '')
+                answer = {'state': state, 'case': case}
+            elif what == 'report_back':
+                answer = {'reports': [{'id': i, 'state': s, 'case': c} for i, s, c in self.reports.back(work)]}
+            else:
+                ids = raw.get('ids') if isinstance(raw.get('ids'), list) else []
+                ids = [i for i in ids[:HEARD_MOST] if isinstance(i, str) and tcreport.ID.match(i)]
+                answer = {'heard': self.reports.heard(ids, work) if ids else 0}
+            conn.sendall(json.dumps(answer).encode() + b'\n')
+        except OSError:
+            pass
+        except Exception as exc:   # noqa: BLE001 a fault of the reporting itself is never reported
+            log(f'a report word was not answered ({exc.__class__.__name__})')
         finally:
             conn.close()
 
@@ -662,11 +696,8 @@ class Service:
                         threading.Thread(target=self.report, args=(conn.dup(), raw, time.monotonic(), time.time()),
                                          daemon=True).start()
                         continue
-                    if isinstance(raw, dict) and raw.get('what') == 'report_state':
-                        rid = raw.get('id')
-                        got = self.reports.state(rid) if isinstance(rid, str) and tcreport.ID.match(rid) else None
-                        state, case = got or ('failed', '')
-                        conn.sendall(json.dumps({'state': state, 'case': case}).encode() + b'\n')
+                    if isinstance(raw, dict) and raw.get('what') in REPORT_WORDS:   # P107: who is signed in is asked
+                        threading.Thread(target=self.report_word, args=(conn.dup(), raw), daemon=True).start()
                         continue
                     msg = tcfaults.from_kiosk(raw, uid)
                     if msg:

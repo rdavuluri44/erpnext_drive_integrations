@@ -36,6 +36,8 @@ import tcfaults  # noqa: E402
 import tcmark  # noqa: E402
 import tcreport  # noqa: E402
 
+REAL_GREY_FRAME = tcreport.grey_frame   # the faults service's tests give it a small size
+
 RID = 'a' * 32
 NAME = 'tc-office-1'
 ORIGIN = 'https://erp.example.com'
@@ -359,16 +361,35 @@ class CarriedGrey(unittest.TestCase):
             self.assertTrue(self.grey.private_page(page), page)
         self.assertTrue(self.grey.private_page('no.such-page'), 'a page without an entry is covered whole')
 
-    def test_an_open_page_keeps_its_picture_but_the_boxes(self):
-        open_pages = [p for p in self.rules['pages']['open'] if tcreport.PAGE.match(p)]
-        if not open_pages:
-            self.skipTest('this copy of grey.json names no page as open')
-        request = tcreport.from_desk(desk(page=open_pages[0], boxes=[[0, 0, 5, 5]]))
-        pixels = bytearray(b'\xff\x00\x00' * 100)
-        data = tcreport.covered_picture((10, 10, pixels), request, self.grey)
-        self.assertEqual(pixel(pixels, 10, 0, 0), tcreport.GREY)
-        self.assertEqual(pixel(pixels, 10, 9, 9), (255, 0, 0))
-        self.assertTrue(data.startswith(b'\x89PNG'))
+    def test_the_grey_picture_is_drawn_not_taken(self):
+        width, height, pixels = tcreport.grey_frame(lambda: (30, 20))
+        self.assertEqual((width, height, len(pixels)), (30, 20, 30 * 20 * 3))
+        self.assertEqual(set(bytes(pixels)), set(tcreport.GREY))
+        for bad in (None, (0, 10), (10, tcreport.SIDE_MOST + 1), (1.5, 2), 'x'):
+            self.assertEqual(tcreport.grey_frame(lambda: bad)[:2], tcreport.GREY_SIZE, bad)
+        self.assertEqual(tcreport.grey_frame(lambda: 1 / 0)[:2], tcreport.GREY_SIZE, 'sway not there: the fixed size')
+
+    def test_the_focused_monitors_size_from_sway_only(self):
+        import tccapture
+        outputs = [{'name': 'HDMI-A-1', 'focused': False, 'rect': {'width': 800, 'height': 600}, 'scale': 1},
+                   {'name': 'DP-1', 'focused': True, 'rect': {'width': 1280, 'height': 720}, 'scale': 1.5}]
+        self.assertEqual(tccapture.focused_size(outputs=outputs), (1920, 1080), 'its place times its scale')
+        self.assertIsNone(tccapture.focused_size(outputs=[dict(outputs[1], focused=False)]))
+        self.assertIsNone(tccapture.focused_size(outputs=[dict(outputs[1], rect={'width': 9000, 'height': 10})]))
+        self.assertIsNone(tccapture.focused_size(outputs=[dict(outputs[1], scale='2')]))
+        self.assertIsNone(tccapture.focused_size(path=str(Path(tempfile.gettempdir()) / 'no-such-sway.sock')))
+
+    def test_an_open_page_with_boxes_is_all_grey_too(self):
+        # contract section 24, 1 January 2027: for now the whole picture is grey for every call, whatever `page`,
+        # `all` and `boxes` say (as the Windows client)
+        pages = [p for p in self.rules['pages']['open'] if tcreport.PAGE.match(p)] + ['hr.leave', 'unknown']
+        for page in pages:
+            request = tcreport.from_desk(desk(page=page, all=False, boxes=[[0, 0, 5, 5]]))
+            self.assertFalse(request['all'], 'the call still carries its boxes')
+            pixels = bytearray(b'\xff\x00\x00' * 100)
+            data = tcreport.covered_picture((10, 10, pixels), request, self.grey)
+            self.assertEqual(set(bytes(pixels)), set(tcreport.GREY), page)
+            self.assertTrue(data.startswith(b'\x89PNG'))
 
     def test_the_log_keeps_its_time_with_the_reader(self):
         text = tcreport.log_text([(1_800_000_000.0, 'thinclient-wifi', 'mail to person@example.org refused')], self.grey)
@@ -587,12 +608,77 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.press(r), 'failed')
         self.assertEqual(r.waiting, 0)
 
-    def test_five_at_most_the_oldest_goes(self):
+    def test_five_unsent_of_one_person_then_one_more_is_not_taken(self):
+        # contract section 24, 1 January 2027: a sixth is `failed`; no older report, and no other person's, is dropped
         r = self.reports()
-        for n in range(6):
-            self.press(r, rid=f'{n:032x}')
+        for n in range(5):
+            self.assertEqual(self.press(r, rid=f'{n:032x}'), 'waiting')
+        self.assertEqual(self.press(r, rid=f'{5:032x}'), 'failed', 'one too many')
+        self.assertIsNone(r.state(f'{5:032x}'), 'it was not taken')
         self.assertEqual(r.waiting, tcreport.KEPT)
-        self.assertEqual(r.state(f'{0:032x}'), ('failed', ''))
+        for n in range(5):
+            self.assertEqual(r.state(f'{n:032x}'), ('waiting', ''), 'the oldest is not dropped for it')
+        self.work = dict(WORK, user='someone-else@example.org', ticket='U' * 40, session_id='s9')
+        self.assertEqual(self.press(r, rid=f'{6:032x}'), 'waiting', "another person's five are their own")
+        self.assertEqual(r.waiting, tcreport.KEPT + 1)
+        self.work = dict(WORK)
+        self.net.answers = [(200, {'ok': True, 'case': 'T-1'})]
+        r.send_one()
+        self.assertEqual(r.state(f'{0:032x}'), ('sent', 'T-1'))
+        self.assertEqual(self.press(r, rid=f'{7:032x}'), 'waiting', 'a report with its case open is not unsent')
+        self.assertEqual(self.reports().unsent(tcreport.who(WORK, KEY)), tcreport.KEPT, 'the same after a restart')
+
+    def test_after_the_desk_has_loaded_the_person_hears_what_waits_and_what_ended(self):
+        r = self.reports()
+        self.press(r, rid='a' * 32)
+        self.clock.now += 1
+        self.press(r, rid='b' * 32)
+        self.clock.now += 1
+        self.press(r, rid='c' * 32)
+        self.net.answers = [(200, {'ok': True, 'case': 'T-1'}), (409, {'ok': False, 'code': 'id_taken'})]
+        r.send_one()                    # a: its case is open, its log still goes
+        r.send_one()                    # b: refused, failed
+        self.assertEqual(r.back(), [('a' * 32, 'sent', 'T-1'), ('b' * 32, 'failed', ''), ('c' * 32, 'waiting', '')])
+        other = dict(WORK, user='someone-else@example.org', ticket='U' * 40, session_id='s9')
+        self.assertEqual(r.back(other), [], "nothing of another person's")
+        self.assertEqual(r.back(None), [], 'nobody signed in')
+        self.assertEqual(r.heard(['a' * 32, 'b' * 32, 'c' * 32], other), 0, 'heard only by a Desk of that person')
+        kept = self.reports()           # a restart: the ends nobody heard are kept
+        self.assertEqual(kept.back(), [('a' * 32, 'sent', 'T-1'), ('b' * 32, 'failed', ''), ('c' * 32, 'waiting', '')])
+        self.assertEqual(r.heard(['a' * 32, 'b' * 32, 'c' * 32]), 2, 'a waiting one has no end to hear')
+        self.assertEqual(r.back(), [('c' * 32, 'waiting', '')])
+        self.assertEqual(r.state('b' * 32), ('failed', ''), 'still answered for a while')
+        self.assertEqual(self.reports().back(), [('c' * 32, 'waiting', '')], 'heard, also after a restart')
+        self.net.answers = [(200, {'ok': True, 'case': 'T-3'}), (200, {'ok': True})]
+        for _ in range(4):              # c's case; a's log; c's log (no answer); a done, its end heard already
+            self.clock.now += 1
+            r.send_one()
+        self.assertEqual(r.state('a' * 32), ('sent', 'T-1'))
+        kept = json.loads((self.dir / 'error-reports.json').read_text(encoding='utf-8'))
+        self.assertEqual([e['id'] for e in kept['queue']], ['c' * 32])
+        self.assertEqual(kept['ends'], [])
+        self.assertNotIn('person@example.org', json.dumps(kept))
+
+    def test_an_end_nobody_heard_is_kept_seven_days(self):
+        r = self.reports()
+        self.press(r)
+        self.net.answers = [(409, {'ok': False, 'code': 'id_taken'})]
+        r.send_one()
+        self.assertEqual(r.back(), [(RID, 'failed', '')])
+        self.clock.now += tcreport.KEPT_SECONDS - 1
+        self.assertEqual(self.reports().back(), [(RID, 'failed', '')])
+        self.clock.now += 2
+        self.assertEqual(self.reports().back(), [])
+
+    def test_a_case_that_waits_seven_days_for_its_parts_ends_sent(self):
+        r = self.reports()
+        self.press(r)
+        self.net.answers = [(200, {'ok': True, 'case': 'T-5'})]
+        r.send_one()
+        self.work = None                # the person never signs in here again
+        self.clock.now += tcreport.KEPT_SECONDS + 1
+        r.send_one()
+        self.assertEqual(r.state(RID), ('sent', 'T-5'), 'its case is open: never "failed"')
 
     def test_kept_across_a_restart_and_gone_after_seven_days(self):
         self.press(self.reports())
@@ -754,8 +840,7 @@ class FaultsService(unittest.TestCase):
 
     def press(self, msg):
         conn = mock.Mock()
-        with mock.patch.object(tcreport, 'capture', return_value=None), \
-                mock.patch.object(tcreport, 'desk_alone', return_value=False), \
+        with mock.patch.object(tcreport, 'grey_frame', side_effect=lambda: REAL_GREY_FRAME(lambda: (10, 10))), \
                 mock.patch.object(self.script, 'journal_lines', return_value=json.dumps(
                 {'__REALTIME_TIMESTAMP': '1800000000000000', 'MESSAGE': 'psk=wifi-passphrase-42',
                  'SYSLOG_IDENTIFIER': 'thinclient-wifi'})):
@@ -763,55 +848,53 @@ class FaultsService(unittest.TestCase):
         conn.close.assert_called_once()
         return [json.loads(line) for call in conn.sendall.call_args_list for line in call.args[0].splitlines()]
 
-    def press_frame(self, msg, alone, arrived=None, age=0.05):
-        """A press with a frame of red, the Desk alone or not at the three looks, `age` seconds after it reached
-        desk-support.js (None: no `at`); the request the cover got (None: no picture was covered)."""
-        if age is not None and 'at' not in msg:
-            msg = dict(msg, at=(time.time() - age) * 1000)
+    def press_grey(self, msg, arrived=None, size=(10, 10)):
+        """A press; nothing of the screen may be read (capture, looked_frame, desk_alone fail the test when called);
+        the request the grey picture got (None: none was drawn)."""
         seen = []
         real = tcreport.covered_picture
 
         def spy(taken, request, grey, font=None):
             seen.append(json.loads(json.dumps(request)))
-            return real(taken, request, grey, font)
+            out = real(taken, request, grey, font)
+            self.covered = (taken[0], taken[1], set(bytes(taken[2])))
+            return out
+        never = mock.Mock(side_effect=AssertionError('nothing of the screen is taken (contract section 24)'))
         conn = mock.Mock()
-        with mock.patch.object(tcreport, 'capture', return_value=(10, 10, bytearray(b'\xff\x00\x00' * 100))), \
-                mock.patch.object(tcreport, 'desk_alone', side_effect=list(alone)), \
+        with mock.patch.object(tcreport, 'capture', never), mock.patch.object(tcreport, 'looked_frame', never), \
+                mock.patch.object(tcreport, 'desk_alone', never), \
+                mock.patch.object(tcreport, 'grey_frame', side_effect=lambda: REAL_GREY_FRAME(lambda: size)), \
                 mock.patch.object(tcreport, 'covered_picture', side_effect=spy), \
                 mock.patch.object(self.script, 'journal_lines', return_value=''):
             self.svc.report(conn, {'what': 'report', 'report': msg}, arrived)
+        never.assert_not_called()
         return seen[0] if seen else None
 
-    def test_the_desk_not_alone_before_or_after_the_frame_all_grey_and_no_words(self):
+    def test_no_picture_of_the_screen_a_grey_one_with_the_words(self):
+        # contract section 24, 1 January 2027 (as the Windows client): for now no picture of the screen is taken; a
+        # plain grey one is drawn, whatever page, all and boxes say, with the agreed buttons and the sentence on it
         self.svc.grey = tcreport.Grey(str(CARRIED / 'grey.json'))
         rules = json.loads((CARRIED / 'grey.json').read_text(encoding='utf-8'))
         page = next(p for p in rules['pages']['open'] if tcreport.PAGE.match(p))
         words = dict(labels=[{'text': 'Report error', 'box': [1, 1, 5, 5]}], message_box=[0, 0, 9, 9])
-        for n, alone in enumerate(([False, True, True], [True, False, True], [True, True, False],
-                                   [False, False, False])):
-            got = self.press_frame(desk(id='%x' % (n + 1) * 32, page=page, **words), alone)
-            self.assertEqual((got['all'], got['boxes'], got['labels'], got['message_box']), (True, [], [], None), alone)
-        got = self.press_frame(desk(id='e' * 32, page=page, **words), [True, True, True])
-        self.assertFalse(got['all'], 'alone at every look: the open page keeps its picture but the boxes')
-        self.assertEqual(len(got['labels']), 1)
+        got = self.press_grey(desk(page=page, all=False, boxes=[[0, 0, 5, 5]], **words), size=(40, 30))
+        self.assertEqual(len(got['labels']), 1, 'the words go on the grey picture')
+        width, height, colours = self.covered
+        self.assertEqual((width, height), (40, 30), "the focused monitor's size, as sway says it")
+        self.assertIn(tcreport.GREY[0], colours)
+        self.assertTrue(all(0x1f <= v <= 0x80 for v in colours), 'grey, and at most the ink of the words')
+        self.assertTrue((self.dir / (RID + '.png.b64')).exists(), 'the grey picture goes with the case')
 
-    def test_no_picture_without_a_good_press_time_the_case_goes(self):
-        for n, (age, at) in enumerate(((None, None), (-1, None), (tcreport.FRAME_SECONDS + 0.2, None),
-                                       (None, 'soon'), (None, float('nan')))):
+    def test_the_press_time_no_longer_holds_up_the_picture(self):
+        # the looks and their deadline were for a frame of the screen; without one every press gets its grey picture
+        for n, (age, at) in enumerate(((None, None), (-1, None), (tcreport.FRAME_SECONDS + 5, None),
+                                       (None, float('nan')))):
             rid = '%x' % (n + 1) * 32
             msg = desk(id=rid) if at is None else desk(id=rid, at=at)
-            self.assertIsNone(self.press_frame(msg, [True, True, True], age=age), (age, at))
-            self.assertFalse((self.dir / (rid + '.png.b64')).exists())
-        kept = json.loads((self.dir / 'error-reports.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(kept['queue']), 5, 'each case goes all the same')
-        self.assertIsNotNone(self.press_frame(desk(id='e' * 32), [True, True, True], age=1.0), 'a second old: taken')
-
-    def test_a_press_that_reached_the_service_too_long_ago_goes_without_a_picture(self):
-        got = self.press_frame(desk(), [True, True, True], arrived=time.monotonic() - tcreport.FRAME_SECONDS - 1)
-        self.assertIsNone(got, 'no frame is covered or kept: the Desk may already show another page')
-        kept = json.loads((self.dir / 'error-reports.json').read_text(encoding='utf-8'))
-        self.assertEqual(len(kept['queue']), 1, 'the case goes all the same')
-        self.assertFalse((self.dir / (RID + '.png.b64')).exists())
+            if age is not None:
+                msg['at'] = (time.time() - age) * 1000
+            self.assertIsNotNone(self.press_grey(msg, arrived=time.monotonic() - 10), (age, at))
+            self.assertTrue((self.dir / (rid + '.png.b64')).exists())
 
     def test_taken_first_then_kept(self):
         self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'waiting'}])
@@ -865,6 +948,42 @@ class FaultsService(unittest.TestCase):
         self.assertNotIn('thinclient-ssh', units)
         self.assertIn('thinclient-wifi', units)
         self.assertEqual(units[-1], 'thinclient-faults')
+
+    def word(self, raw):
+        conn = mock.Mock()
+        self.svc.report_word(conn, raw)
+        conn.close.assert_called_once()
+        [line] = [line for call in conn.sendall.call_args_list for line in call.args[0].splitlines()]
+        return json.loads(line)
+
+    def test_state_back_and_heard_only_of_the_person_signed_in(self):
+        # contract section 24, 1 January 2027: after the Desk has loaded it hears each report whose end it did not hear
+        self.press(desk())
+        self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'waiting', 'case': ''})
+        self.assertEqual(self.word({'what': 'report_back'}),
+                         {'reports': [{'id': RID, 'state': 'waiting', 'case': ''}]})
+        self.svc.reports.call = Network((409, {'ok': False, 'code': 'id_taken'}))
+        self.svc.reports.send_one()
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': [{'id': RID, 'state': 'failed', 'case': ''}]})
+        other = dict(WORK, user='someone-else@example.org', ticket='U' * 40)
+        self.svc.reports.work = lambda: dict(other)
+        self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'other', 'case': ''},
+                         "a Desk is never told of another person's report")
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': []})
+        self.assertEqual(self.word({'what': 'report_heard', 'ids': [RID]}), {'heard': 0})
+        self.svc.faults.quiet = 'personal'
+        self.svc.reports.work = lambda: dict(WORK)
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': []}, 'Personal runs: nobody is in Work')
+        self.svc.faults.quiet = False
+        self.assertEqual(self.word({'what': 'report_heard', 'ids': [RID, 'x', 7]}), {'heard': 1})
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': []}, 'heard: not told again')
+        self.assertEqual(self.word({'what': 'report_state', 'id': 'b' * 32}), {'state': 'failed', 'case': ''},
+                         'not known here')
+
+    def test_the_words_are_answered_on_their_own_thread(self):
+        text = (SBIN / 'thinclient-faults').read_text(encoding='utf-8')
+        self.assertIn("REPORT_WORDS = ('report_state', 'report_back', 'report_heard')", text)
+        self.assertIn('threading.Thread(target=self.report_word, args=(conn.dup(), raw), daemon=True).start()', text)
 
     def test_the_socket_takes_a_report_with_its_labels(self):
         text = (SBIN / 'thinclient-faults').read_text(encoding='utf-8')
@@ -944,11 +1063,14 @@ class LookedFrame(unittest.TestCase):
         self.assertLessEqual(tcreport.FRAME_SECONDS, 1.8, 'the Desk paints again 2 seconds after the press')
         self.assertGreater(tcreport.FRAME_SECONDS, tcreport.LOOK_GAP + 0.9)
 
-    def test_the_service_passes_when_the_press_arrived(self):
+    def test_the_service_takes_nothing_of_the_screen_for_now(self):
+        # contract section 24, 1 January 2027: the looks and the frame stay in the tree, unused by the report
         text = (SBIN / 'thinclient-faults').read_text(encoding='utf-8')
+        body = text[text.index('    def report(self, conn, msg'):text.index('    def report_word(self, conn, raw):')]
         self.assertIn('args=(conn.dup(), raw, time.monotonic(), time.time())', text)
-        self.assertIn("tcreport.press_arrived(request.get('at'), arrived, wall)", text)
-        self.assertIn('tcreport.looked_frame(pressed)', text)
+        self.assertIn('taken = tcreport.grey_frame()', body)
+        for never in ('tcreport.looked_frame(', 'tcreport.capture(', 'tcreport.desk_alone(', 'tccapture.capture('):
+            self.assertNotIn(never, body, never)
 
     def test_a_second_on_the_way_leaves_0_7_seconds(self):
         wall, mono = 1_800_000_000.0, 100.0
@@ -1012,6 +1134,64 @@ class ConsentHost(unittest.TestCase):
                                 {'type': 'report-state', 'id': RID, 'state': 'waiting', 'case': ''},
                                 {'type': 'report-state', 'id': RID, 'state': 'sent', 'case': 'T-1042'}])
 
+    def test_another_persons_report_is_not_followed(self):
+        told = []
+        lines = (x for x in [{'taken': True}, {'state': 'waiting'}])
+        states = iter([('waiting', ''), ('other', '')])
+        with mock.patch.object(self.host, '_faults_lines', return_value=lines), \
+                mock.patch.object(self.host, 'report_state', side_effect=lambda rid, path=None: next(states)):
+            self.host.report_tell(desk(), told.append, sleep=lambda s: None)
+        self.assertEqual(told, [{'type': 'report-taken', 'id': RID},
+                                {'type': 'report-state', 'id': RID, 'state': 'waiting', 'case': ''}],
+                         'somebody else signed in: nothing more is told; its person hears it after their next Desk')
+        self.assertEqual(self.host.FOLLOWED, set())
+
+    def test_other_from_thinclient_faults(self):
+        with mock.patch.object(self.host, '_faults_lines', return_value=iter([{'state': 'other', 'case': 'T-1'}])):
+            self.assertEqual(self.host.report_state(RID), ('other', ''))
+        with mock.patch.object(self.host, '_faults_lines', return_value=iter([{'state': 'sent', 'case': 'T-1'}])):
+            self.assertEqual(self.host.report_state(RID), ('sent', 'T-1'))
+
+    def test_after_the_desk_has_loaded(self):
+        # contract section 24, 1 January 2027: each report of the person whose end no Desk heard yet; a waiting one
+        # is then followed as after a press
+        told, words = [], []
+        answer = {'reports': [{'id': 'a' * 32, 'state': 'sent', 'case': 'T-1'}, {'id': 'b' * 32, 'state': 'failed'},
+                              {'id': RID, 'state': 'waiting', 'case': 'x'}, {'id': 'bad', 'state': 'sent'},
+                              {'id': 'c' * 32, 'state': 'other'}]}
+
+        def lines(word, seconds, path=None):
+            words.append(word)
+            return iter([answer])
+        started = []
+        with mock.patch.object(self.host, '_faults_lines', side_effect=lines), \
+                mock.patch.object(self.host.threading, 'Thread',
+                                  side_effect=lambda target, args, daemon: mock.Mock(start=lambda: started.append(args))):
+            self.host.report_back(told.append)
+        self.assertEqual(words, [{'what': 'report_back'}])
+        self.assertEqual(told, [{'type': 'report-state', 'id': 'a' * 32, 'state': 'sent', 'case': 'T-1'},
+                                {'type': 'report-state', 'id': 'b' * 32, 'state': 'failed', 'case': ''},
+                                {'type': 'report-state', 'id': RID, 'state': 'waiting', 'case': ''}])
+        self.assertEqual([a[:2] for a in started], [(RID, 'waiting')], 'the waiting one is followed')
+
+    def test_a_waiting_report_is_followed_by_one_thread_only(self):
+        self.assertTrue(self.host._following(RID, True))
+        self.assertFalse(self.host._following(RID, True))
+        told = []
+        self.host.report_follow(RID, 'waiting', told.append, sleep=lambda s: self.fail('not asked again'))
+        self.host._following(RID, False)
+        self.assertEqual(told, [])
+
+    def test_the_ends_a_desk_page_took(self):
+        words = []
+        with mock.patch.object(self.host, '_faults_lines', side_effect=lambda w, s, p=None: words.append(w) or iter([])):
+            self.host.report_heard({'type': 'report-heard', 'ids': [RID, 'x', 3]})
+            self.host.report_heard({'type': 'report-heard', 'ids': 'no'})
+        self.assertEqual(words, [{'what': 'report_heard', 'ids': [RID]}])
+        text = (SBIN / 'thinclient-consent-host').read_text(encoding='utf-8')
+        self.assertIn("msg.get('type') == 'report-back'", text)
+        self.assertIn("msg.get('type') == 'report-heard'", text)
+
     def test_without_thinclient_faults_it_failed(self):
         told = []
         with mock.patch.object(self.host, 'FAULTS_SOCK', str(Path(tempfile.gettempdir()) / 'no-such-faults.sock')):
@@ -1064,7 +1244,7 @@ vm.runInNewContext(fs.readFileSync(script, 'utf-8'), sandbox);
   for (const e of c.events) {
     clock = e.at || 0;
     if (e.error) errors.forEach((f) => f(e.error));
-    if (e.status) messages.forEach((f) => f({type: 'frame-status', status: e.status}, e.sender, () => {}));
+    if (e.status) messages.forEach((f) => f({type: 'frame-status', status: e.status, frame: e.frame}, e.sender, () => {}));
     await new Promise((r) => setImmediate(r)); await new Promise((r) => setImmediate(r));
   }
   process.stdout.write(JSON.stringify(sent));
@@ -1080,6 +1260,7 @@ const told = []; let ready = null;
 const top = {}; const parent = c.where === 'nested' ? {} : top;
 const win = c.where === 'top' ? top : {};
 win.top = top; win.parent = c.where === 'top' ? top : parent;
+if (c.name !== undefined) win.name = c.name;
 const sandbox = {
   window: win,
   performance: {getEntriesByType: () => (c.entry ? [c.entry] : [])},
@@ -1087,6 +1268,7 @@ const sandbox = {
   chrome: {runtime: {sendMessage: (m, cb) => { told.push(m); if (cb) cb(); }, lastError: undefined}},
 };
 vm.runInNewContext(fs.readFileSync(script, 'utf-8'), sandbox);
+if (c.renamed !== undefined) win.name = c.renamed;   // the page's own script renames its window later
 if (c.later) { sandbox.performance.getEntriesByType = () => [c.later]; if (ready) ready(); }
 process.stdout.write(JSON.stringify(told));
 """
@@ -1103,8 +1285,9 @@ class FrameFailed(unittest.TestCase):
         case = {'desk': DESK, 'events': events, 'windows': list(windows), 'frames': frames or {}}
         out = subprocess.run(['node', '-e', FRAME_HARNESS, str(EXTENSION / 'background.js'), json.dumps(case)],
                              capture_output=True, text=True, check=True, timeout=30)
-        return [(tab, m['message'], m['origin'], o) for tab, m, o in json.loads(out.stdout)
-                if m.get('type') == 'support-to-desk']
+        got = [(tab, m, o) for tab, m, o in json.loads(out.stdout) if m.get('type') == 'support-to-desk']
+        self.envelopes = [m for _, m, _ in got]
+        return [(tab, m['message'], m['origin'], o) for tab, m, o in got]
 
     @staticmethod
     def error(error='net::ERR_CONNECTION_REFUSED', frame=5, parent=0, tab=10,
@@ -1113,8 +1296,10 @@ class FrameFailed(unittest.TestCase):
 
     def test_no_answer_goes_to_the_desks_page_with_the_origin_only(self):
         self.assertEqual(self.run_case([self.error()]),
-                         [(10, {'type': 'frame-failed', 'origin': 'https://mail.example.com', 'code': 'NO_ANSWER'},
-                           'https://erp.example.com', {'frameId': 0})])
+                         [(10, {'type': 'frame-failed', 'origin': 'https://mail.example.com', 'code': 'NO_ANSWER',
+                                'frame': ''}, 'https://erp.example.com', {'frameId': 0})])
+        self.assertEqual(self.envelopes[0]['address'], 'https://mail.example.com/some/path?who=person@example.org',
+                         'the address, for desk-support.js to find the frame by (never posted to the page)')
 
     def test_not_for_a_stopped_load_or_the_thin_clients_own_blocks(self):
         for error in ('net::ERR_ABORTED', 'net::ERR_BLOCKED_BY_ADMINISTRATOR', 'net::ERR_BLOCKED_BY_CLIENT',
@@ -1130,17 +1315,34 @@ class FrameFailed(unittest.TestCase):
         self.assertEqual(self.run_case([self.error(tab=20)], windows=[KIOSK_WINDOW, popup]), [], 'another window')
 
     def test_server_error_from_the_frames_own_answer(self):
-        sender = {'tab': {'id': 10}, 'frameId': 5, 'origin': 'https://drive.example.com'}
+        sender = {'tab': {'id': 10}, 'id': 'x', 'frameId': 5, 'origin': 'https://drive.example.com'}
         frames = {'5': {'parentFrameId': 0, 'url': 'https://drive.example.com/x'}}
         self.assertEqual(self.run_case([{'status': 502, 'sender': sender}], frames=frames),
-                         [(10, {'type': 'frame-failed', 'origin': 'https://drive.example.com', 'code': 'SERVER_ERROR'},
-                           'https://erp.example.com', {'frameId': 0})])
+                         [(10, {'type': 'frame-failed', 'origin': 'https://drive.example.com', 'code': 'SERVER_ERROR',
+                                'frame': ''}, 'https://erp.example.com', {'frameId': 0})])
         self.assertEqual(self.run_case([{'status': 404, 'sender': sender}], frames=frames), [], 'below 500')
         sandboxed = dict(sender, origin='null')
         self.assertEqual(self.run_case([{'status': 500, 'sender': sandboxed}], frames=frames)[0][1]['origin'],
                          'https://drive.example.com', 'a sandboxed frame: its own address')
         self.assertEqual(self.run_case([{'status': 503, 'sender': sender}],
                                        frames={'5': {'parentFrameId': 2}}), [], 'deeper inside')
+
+    def test_server_error_with_the_frames_own_name(self):
+        # contract section 24, 1 January 2027: ERPNext and an Admin tab share one address; the name tells them apart
+        sender = {'tab': {'id': 10}, 'id': 'x', 'frameId': 5, 'origin': 'https://erp.example.com'}
+        frames = {'5': {'parentFrameId': 0, 'url': 'https://erp.example.com/app/user'}}
+        [(_, message, _, _)] = self.run_case([{'status': 502, 'sender': sender, 'frame': 'place-holder-admin-3'}],
+                                             frames=frames)
+        self.assertEqual(message, {'type': 'frame-failed', 'origin': 'https://erp.example.com', 'code': 'SERVER_ERROR',
+                                   'frame': 'place-holder-admin-3'})
+        self.assertEqual(self.envelopes[0]['address'], '', 'no address when the name is known')
+        for bad in ('other-name', 'place-holder-', 'place-holder-a b', 'place-holder-' + 'x' * 101, 7):
+            [(_, message, _, _)] = self.run_case([{'status': 502, 'sender': sender, 'frame': bad}], frames=frames)
+            self.assertEqual(message['frame'], '', bad)
+        both = self.run_case([{'status': 502, 'sender': sender, 'frame': 'place-holder-admin-3'},
+                              {'status': 502, 'sender': sender, 'frame': 'place-holder-erpnext'}], frames=frames)
+        self.assertEqual([m['frame'] for _, m, _, _ in both], ['place-holder-admin-3', 'place-holder-erpnext'],
+                         'two frames of one address are two failures')
 
     def test_the_same_once_in_ten_seconds(self):
         got = self.run_case([self.error(at=0), self.error(at=5000), self.error(at=11000)])
@@ -1161,15 +1363,25 @@ class FrameStatus(unittest.TestCase):
         return json.loads(out.stdout)
 
     def test_a_frame_directly_inside_the_top_answered_500_or_above(self):
-        self.assertEqual(self.run_case(where='child', entry={'responseStatus': 503}), [{'type': 'frame-status', 'status': 503}])
+        self.assertEqual(self.run_case(where='child', entry={'responseStatus': 503}),
+                         [{'type': 'frame-status', 'status': 503, 'frame': ''}])
         self.assertEqual(self.run_case(where='child', entry={'responseStatus': 200}), [])
         self.assertEqual(self.run_case(where='top', entry={'responseStatus': 500}), [], 'the top frame: not its part')
         self.assertEqual(self.run_case(where='nested', entry={'responseStatus': 500}), [], 'deeper inside')
         self.assertEqual(self.run_case(where='child', entry={}, later={'responseStatus': 500}),
-                         [{'type': 'frame-status', 'status': 500}], 'read again once the document is there')
+                         [{'type': 'frame-status', 'status': 500, 'frame': ''}], 'read again once the document is there')
         self.assertEqual(self.run_case(where='child', entry={'responseStatus': 0}, later={'responseStatus': 502}),
-                         [{'type': 'frame-status', 'status': 502}], 'a 0 at the start is no answer yet')
+                         [{'type': 'frame-status', 'status': 502, 'frame': ''}], 'a 0 at the start is no answer yet')
         self.assertEqual(self.run_case(where='child', entry={'responseStatus': 0}, later={'responseStatus': 0}), [])
+
+    def test_the_frames_own_name_read_at_its_start(self):
+        # contract section 24, 1 January 2027: the name the Desk gave the frame, before the page's scripts run
+        self.assertEqual(self.run_case(where='child', name='place-holder-erpnext', entry={'responseStatus': 0},
+                                       later={'responseStatus': 503}, renamed='place-holder-mail'),
+                         [{'type': 'frame-status', 'status': 503, 'frame': 'place-holder-erpnext'}])
+        for bad in ('', 'erpnext', 'place-holder-a.b', 'place-holder-' + 'x' * 101):
+            self.assertEqual(self.run_case(where='child', name=bad, entry={'responseStatus': 500}),
+                             [{'type': 'frame-status', 'status': 500, 'frame': ''}], bad)
 
 
 # desk-support.js in a fake top frame: the Desk's page posts a report; what goes to the background comes back.
@@ -1205,6 +1417,135 @@ class DeskSupportReport(unittest.TestCase):
         self.assertEqual(sent['at'], 1_800_000_000_500)
 
 
+# desk-support.js in a fake Desk page with frame elements: steps post(data) (the page posts to its own window) and
+# back(message, address) (the background's support-to-desk); what went to the background, what the page got, and what
+# this script answered the background come back (contract section 24, 1 January 2027).
+DESK_BACK_HARNESS = r"""
+const fs = require('fs'); const vm = require('vm');
+const [script, caseJson] = process.argv.slice(1);
+const c = JSON.parse(caseJson);
+const ORIGIN = 'https://erp.example.com';
+const sent = [], posted = [], answers = [], pageListeners = [], extListeners = [];
+const win = {addEventListener: (name, f) => { if (name === 'message') pageListeners.push(f); },
+             postMessage: (data) => posted.push(data)};
+win.top = win;
+const document = {querySelectorAll: (q) => (q === 'iframe' ? c.frames : [])};
+const sandbox = {window: win, document, URL, location: {origin: ORIGIN}, Date: {now: () => 0},
+                 chrome: {runtime: {id: 'x', lastError: undefined, sendMessage: (m, cb) => { sent.push(m); if (cb) cb(); },
+                                    onMessage: {addListener: (f) => extListeners.push(f)}}}};
+vm.runInNewContext(fs.readFileSync(script, 'utf-8'), sandbox);
+for (const s of c.steps) {
+  if (s.post) pageListeners.forEach((f) => f({source: win, origin: ORIGIN, data: s.post}));
+  if (s.back) extListeners.forEach((f) => f({type: 'support-to-desk', origin: ORIGIN, message: s.back, address: s.address},
+                                            {id: 'x'}, (a) => answers.push(a)));
+}
+process.stdout.write(JSON.stringify({sent, posted, answers}));
+"""
+
+HELLO = {'source': 'desk', 'type': 'hello', 'can': ['open-link']}
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node is not installed')
+class DeskSupportBack(unittest.TestCase):
+    FRAMES = [{'src': 'https://erp.example.com/app', 'name': 'place-holder-erpnext'},
+              {'src': 'https://erp.example.com/app/user', 'name': 'place-holder-admin-1'},
+              {'src': 'https://mail.example.com/', 'name': 'place-holder-mail-2'},
+              {'src': 'https://mail.example.com/', 'name': 'place-holder-mail-3'}]
+
+    def run_case(self, steps, frames=FRAMES):
+        case = {'steps': steps, 'frames': frames}
+        out = subprocess.run(['node', '-e', DESK_BACK_HARNESS, str(EXTENSION / 'desk-support.js'), json.dumps(case)],
+                             capture_output=True, text=True, check=True, timeout=30)
+        return json.loads(out.stdout)
+
+    @staticmethod
+    def failed(frame=None, origin='https://erp.example.com', code='NO_ANSWER'):
+        m = {'type': 'frame-failed', 'origin': origin, 'code': code}
+        if frame is not None:
+            m['frame'] = frame
+        return m
+
+    def test_the_frame_by_its_name_or_by_the_one_frame_at_that_address(self):
+        got = self.run_case([{'back': self.failed('place-holder-admin-1', code='SERVER_ERROR')},
+                             {'back': self.failed(), 'address': 'https://erp.example.com/app/user#x'},
+                             {'back': self.failed(), 'address': 'https://erp.example.com/nowhere'},
+                             {'back': self.failed(origin='https://mail.example.com'), 'address': 'https://mail.example.com/'},
+                             {'back': self.failed('not-ours'), 'address': 'https://erp.example.com/app'}])
+        self.assertEqual([p['frame'] for p in got['posted']],
+                         ['place-holder-admin-1', 'place-holder-admin-1', '', '', 'place-holder-erpnext'],
+                         'a name of its form; else the one frame at that address; none or two: empty')
+        for p in got['posted']:
+            self.assertEqual(set(p), {'source', 'type', 'origin', 'code', 'frame'}, 'never the address')
+
+    def test_after_the_desks_hello_once_its_reports_and_the_ends_it_heard(self):
+        state = {'type': 'report-state', 'id': RID, 'state': 'sent', 'case': 'T-1'}
+        got = self.run_case([{'back': state}, {'post': HELLO}, {'post': HELLO}, {'back': state},
+                             {'back': {'type': 'cover-ok', 'seq': 1}}])
+        self.assertEqual(got['sent'], [{'type': 'report-back'}], 'asked once, at the first hello')
+        self.assertEqual([p['type'] for p in got['posted']], ['report-state', 'report-state', 'cover-ok'])
+        self.assertEqual(got['answers'], [{'posted': True}],
+                         'heard only by a page that said its hello; nothing else is answered')
+
+
+# background.js with a fake chrome API and its native port: the Desk's tab 10 answers a message it took with
+# {posted: true} when the case says so; what reached the native helper comes back (contract section 24).
+REPORT_BG_HARNESS = r"""
+const fs = require('fs'); const vm = require('vm');
+const [script, caseJson] = process.argv.slice(1);
+const c = JSON.parse(caseJson);
+const DESK = 'https://erp.example.com/app/home';
+const native = [], toTabs = [];
+let fromNative = null, onMsg = null;
+const ev = () => ({addListener: () => {}});
+const chrome = {
+  runtime: {connectNative: () => ({onMessage: {addListener: (f) => { fromNative = f; }}, onDisconnect: ev(),
+                                   postMessage: (m) => native.push(m)}),
+            onMessage: {addListener: (f) => { onMsg = f; }}, onConnect: ev(), getURL: (x) => x, id: 'x', lastError: undefined},
+  tabs: {query: (q, cb) => cb([{id: 10, url: DESK}]),
+         sendMessage: (id, m, o, cb) => { toTabs.push(m); if (typeof cb === 'function') cb(c.posted ? {posted: true} : undefined); },
+         update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
+  webNavigation: {onErrorOccurred: ev(), onCommitted: ev()},
+  webRequest: {onCompleted: ev()},
+  windows: {onCreated: ev(), getAll: () => {}},
+};
+const fetch = () => Promise.resolve({json: () => ({desk: DESK})});
+vm.runInNewContext(fs.readFileSync(script, 'utf-8'),
+  {chrome, fetch, URL, setTimeout: () => 0, setInterval: () => 0, Map, Set, Date, console, Number, Array, JSON, Object, Math});
+(async () => {
+  for (const s of c.steps) {
+    if (s.native) fromNative(s.native);
+    if (s.page) onMsg(s.page, Object.assign({tab: {id: 10}, id: 'x', origin: 'https://erp.example.com', url: DESK, frameId: 0},
+                                          s.sender || {}), () => {});
+    for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r));
+  }
+  process.stdout.write(JSON.stringify({native: native.filter((m) => ['report-back', 'report-heard'].includes(m.type)),
+                                       toTabs: toTabs.filter((m) => m.type === 'support-to-desk')}));
+})();
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node is not installed')
+class BackgroundReportBack(unittest.TestCase):
+    def run_case(self, steps, posted=True):
+        case = {'steps': steps, 'posted': posted}
+        out = subprocess.run(['node', '-e', REPORT_BG_HARNESS, str(EXTENSION / 'background.js'), json.dumps(case)],
+                             capture_output=True, text=True, check=True, timeout=30)
+        return json.loads(out.stdout)
+
+    def test_report_back_from_the_desks_top_frame_only(self):
+        self.assertEqual(self.run_case([{'page': {'type': 'report-back'}}])['native'], [{'type': 'report-back'}])
+        for sender in ({'frameId': 3}, {'origin': 'https://elsewhere.example.com', 'url': 'https://elsewhere.example.com/'}):
+            self.assertEqual(self.run_case([{'page': {'type': 'report-back'}, 'sender': sender}])['native'], [], sender)
+
+    def test_an_end_a_desk_page_took_is_heard(self):
+        sent = {'type': 'report-state', 'id': RID, 'state': 'sent', 'case': 'T-1'}
+        got = self.run_case([{'native': sent}, {'native': dict(sent, id='b' * 32, state='waiting', case='')}])
+        self.assertEqual(got['native'], [{'type': 'report-heard', 'ids': [RID]}], 'a waiting one has no end to hear')
+        self.assertEqual([m['message']['id'] for m in got['toTabs']], [RID, 'b' * 32])
+        self.assertEqual(self.run_case([{'native': sent}], posted=False)['native'], [],
+                         'no page took it: it is told again after the next load')
+
+
 class BackgroundReport(unittest.TestCase):
     def test_the_press_time_passes_as_a_finite_number(self):
         background = (EXTENSION / 'background.js').read_text(encoding='utf-8')
@@ -1218,7 +1559,8 @@ class DeskSupportFrame(unittest.TestCase):
         support = (EXTENSION / 'desk-support.js').read_text(encoding='utf-8')
         branch = support[support.index("if (m.type === 'frame-failed') {"):]
         branch = branch[:branch.index('    }')]
-        self.assertIn("{type: 'frame-failed', origin: m.origin, code: m.code}", branch)
+        self.assertIn("{type: 'frame-failed', origin: m.origin, code: m.code, frame}", branch)
+        self.assertIn('FRAME_NAME.test(m.frame) ? m.frame : frameAt(address)', branch)
         self.assertIn("FRAME_ORIGIN = /^https?:\\/\\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/", support)
         self.assertIn("const FRAME_CODES = ['SERVER_ERROR', 'NO_ANSWER'];", support)
 

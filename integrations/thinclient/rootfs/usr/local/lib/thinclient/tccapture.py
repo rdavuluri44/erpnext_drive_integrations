@@ -96,6 +96,26 @@ def focused_output(path=None, seconds=0.3):
     return name if isinstance(name, str) else None
 
 
+def focused_size(path=None, seconds=0.3, outputs=None):
+    """(width, height) in pixels of the monitor that has the focus, as sway's IPC says it (its place's size times its
+    scale, so a turned monitor counts as it is turned): only sway's numbers, nothing of the screen. None when it can't
+    say, or a side is over SIDE_MOST. "Report error" draws its grey picture at this size (contract section 24,
+    1 January 2027: no picture of the screen is taken for now)."""
+    outputs = sway(GET_OUTPUTS, path, seconds) if outputs is None else outputs
+    if not isinstance(outputs, list):
+        return None
+    focused = next((o for o in outputs if isinstance(o, dict) and o.get('focused')), None)
+    rect = focused.get('rect') if isinstance(focused, dict) else None
+    scale = focused.get('scale', 1) if isinstance(focused, dict) else None
+    if not isinstance(rect, dict) or type(scale) not in (int, float) or not 0 < scale <= 8:
+        return None
+    width, height = rect.get('width'), rect.get('height')
+    if type(width) is not int or type(height) is not int:
+        return None
+    width, height = round(width * scale), round(height * scale)
+    return (width, height) if 0 < width <= SIDE_MOST and 0 < height <= SIDE_MOST else None
+
+
 def desk_alone(tree_fn=None, locked_fn=None, kiosk_uid=None, uid_fn=None, seconds=0.3):
     """Whether the Desk's own window is the only window on the screen, has the keyboard, and the screen is not locked:
     "Get help"'s rule (tccover.desk_alone), asked of sway now, within `seconds` (0.3 at most). The Desk's boxes know

@@ -256,13 +256,17 @@ class Rules(unittest.TestCase):
         for never in ('wayvnc', '.listen(', 'sock.bind(', ' open(', 'subprocess', 'tempfile'):
             self.assertNotIn(never, text, never)
 
-    def test_the_report_takes_it_and_covers_it_before_it_is_kept(self):
+    def test_the_report_draws_a_grey_one_and_takes_nothing_of_the_screen(self):
+        # the server side's contract, section 24, 1 January 2027 (as the Windows client): for now no picture of the
+        # screen is taken; the capture stays here, unused by the report, for a page that needs more one day
         self.assertIn('tccapture.capture()', (LIB / 'tcreport.py').read_text(encoding='utf-8'))
         faults = (ROOT / 'integrations/thinclient/rootfs/usr/local/sbin/thinclient-faults').read_text(encoding='utf-8')
-        body = faults[faults.index('    def report(self, conn, msg'):faults.index('    def serve(self):')]
-        taken = body.index('tcreport.looked_frame(pressed)')
-        self.assertGreater(body.find("conn.sendall(b'{\"taken\": true}\\n')", taken), taken, 'taken once in memory')
-        self.assertLess(body.index('covered_picture('), body.index('self.reports.take('), 'covered before it is kept')
+        body = faults[faults.index('    def report(self, conn, msg'):faults.index('    def report_word(self, conn, raw):')]
+        taken = body.index('taken = tcreport.grey_frame()')
+        self.assertGreater(body.find("conn.sendall(b'{\"taken\": true}\\n')", taken), taken, 'drawn, then taken')
+        self.assertLess(body.index('covered_picture('), body.index('self.reports.take('), 'the words before it is kept')
+        self.assertNotIn('looked_frame(', body)
+        self.assertNotIn('capture(', body)
         self.assertLessEqual(tccapture.SECONDS, 1.8)
 
     def test_the_report_gives_none_when_capture_fails(self):

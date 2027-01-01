@@ -101,8 +101,10 @@ back; a faults service that is not there changes nothing.
 message_box, labels} (its own address and top frame only); this helper rebuilds it with those fields only and hands it
 to thinclient-faults on the same socket, on a thread of its own. Back to the Desk's page go {"type": "report-taken", id}
 once the picture is taken, and {"type": "report-state", id, state, case}: "waiting" (kept, it goes by itself), "sent"
-with the case, or "failed"; a waiting one is asked again (REPORT_ASK) and told when it changes. Without an answer of
-thinclient-faults: report-taken, then failed."""
+with the case, or "failed"; a waiting one is asked again (REPORT_ASK) and told when it changes, as long as it is the
+report of the person signed in. Without an answer of thinclient-faults: report-taken, then failed. After the Desk has
+loaded (the extension's "report-back", contract section 24), the same "report-state" for each report of the person
+signed in whose end no Desk heard yet; the extension's "report-heard" {ids} says which ends a Desk page took."""
 import json
 import math
 import os
@@ -201,6 +203,9 @@ IN_MOST = 128 * 1024           # one message from the extension at most (P107: a
 REPORT_TAKEN_SECONDS = 5       # the picture: the Desk paints nothing new for 2 seconds at most
 REPORT_KEPT_SECONDS = 30       # the log read and the report kept
 REPORT_ASK = ((5, 12), (60, 60))   # a waiting report asked again: every 5 s for a minute, then every minute for an hour
+REPORT_WORD_SECONDS = 15       # thinclient-faults asks who is signed in to Work first (up to 10 s) for these words
+REPORT_BACK_MOST = 64          # reports told after the Desk has loaded, and ends heard in one word, at most
+FOLLOWED, FOLLOW_LOCK = set(), threading.Lock()   # the waiting reports being asked again (report_follow)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', '/run/thinclient/faults.sock')   # P198: thinclient-faults
@@ -461,12 +466,80 @@ def _faults_lines(word, seconds, path=None):
 
 
 def report_state(report_id, path=None):
-    """(state, case) of a report kept by thinclient-faults, ('failed', '') without an answer."""
-    for answer in _faults_lines({'what': 'report_state', 'id': report_id}, 5, path):
-        if isinstance(answer, dict) and answer.get('state') in ('sent', 'waiting', 'failed'):
+    """(state, case) of a report kept by thinclient-faults, ('failed', '') without an answer; ('other', '') when it is
+    not the report of the person signed in now (nothing is told then)."""
+    for answer in _faults_lines({'what': 'report_state', 'id': report_id}, REPORT_WORD_SECONDS, path):
+        if isinstance(answer, dict) and answer.get('state') in ('sent', 'waiting', 'failed', 'other'):
             case = answer.get('case') if isinstance(answer.get('case'), str) else ''
-            return answer['state'], case[:32]
+            return answer['state'], case[:32] if answer['state'] == 'sent' else ''
     return 'failed', ''
+
+
+def _following(rid, add):
+    """A waiting report is asked again by one thread only (a press, or the Desk loaded again): True when this one
+    may."""
+    with FOLLOW_LOCK:
+        if not add:
+            FOLLOWED.discard(rid)
+            return True
+        if rid in FOLLOWED:
+            return False
+        FOLLOWED.add(rid)
+        return True
+
+
+def report_follow(rid, state, send, path=None, sleep=time.sleep):
+    """A waiting report asked again (REPORT_ASK), and the Desk told when it changes; it stops at its end, or when it is
+    no longer the report of the person signed in ("other": told after that person's next Desk has loaded)."""
+    if state != 'waiting' or not _following(rid, True):
+        return
+    try:
+        for every, times in REPORT_ASK:
+            for _ in range(times):
+                sleep(every)
+                now, case = report_state(rid, path)
+                if now == 'other':
+                    return
+                if now != state:
+                    state = now
+                    send({'type': 'report-state', 'id': rid, 'state': state, 'case': case})
+                if state != 'waiting':
+                    return
+    finally:
+        _following(rid, False)
+
+
+def report_back(send, path=None, sleep=time.sleep):
+    """P107 (contract section 24, 1 January 2027): the Desk has loaded. It is told the state of each report of the
+    person signed in whose end no Desk of theirs heard yet ("report-state": waiting, sent with its case, failed); a
+    waiting one is then asked again as after a press. The ends are marked heard only when a Desk page took them
+    (the extension's "report-heard")."""
+    reports = []
+    for answer in _faults_lines({'what': 'report_back'}, REPORT_WORD_SECONDS, path):
+        if isinstance(answer, dict) and isinstance(answer.get('reports'), list):
+            reports = answer['reports']
+        break
+    waiting = []
+    for r in reports[:REPORT_BACK_MOST]:
+        if not (isinstance(r, dict) and isinstance(r.get('id'), str) and tcreport.ID.match(r['id'])
+                and r.get('state') in ('sent', 'waiting', 'failed')):
+            continue
+        case = r.get('case') if r['state'] == 'sent' and isinstance(r.get('case'), str) else ''
+        send({'type': 'report-state', 'id': r['id'], 'state': r['state'], 'case': case[:32]})
+        if r['state'] == 'waiting':
+            waiting.append(r['id'])
+    for rid in waiting:
+        threading.Thread(target=report_follow, args=(rid, 'waiting', send, path, sleep), daemon=True).start()
+
+
+def report_heard(msg, path=None):
+    """P107: a Desk page took these ends (the extension's "report-heard"): thinclient-faults keeps them no longer, if
+    they are the person's signed in now."""
+    ids = msg.get('ids') if isinstance(msg.get('ids'), list) else []
+    ids = [i for i in ids[:REPORT_BACK_MOST] if isinstance(i, str) and tcreport.ID.match(i)]
+    if ids:
+        for _ in _faults_lines({'what': 'report_heard', 'ids': ids}, REPORT_WORD_SECONDS, path):
+            break
 
 
 def report_tell(msg, send, path=None, sleep=time.sleep):
@@ -489,16 +562,10 @@ def report_tell(msg, send, path=None, sleep=time.sleep):
     if not taken:
         send({'type': 'report-taken', 'id': rid})
     state, case = (state, '') if state in ('waiting', 'failed') else report_state(rid, path) if state else ('failed', '')
+    if state == 'other':
+        return                                    # somebody else signed in meanwhile: told to its person later
     send({'type': 'report-state', 'id': rid, 'state': state, 'case': case})
-    for every, times in REPORT_ASK:
-        for _ in range(times):
-            if state != 'waiting':
-                return
-            sleep(every)
-            now, case = report_state(rid, path)
-            if now != state:
-                state = now
-                send({'type': 'report-state', 'id': rid, 'state': state, 'case': case})
+    report_follow(rid, state, send, path, sleep)
 
 
 def lock_answer(call=None):
@@ -813,6 +880,10 @@ def main():
             sys.stderr.flush()
         elif isinstance(msg, dict) and msg.get('type') == 'report':    # P107: "Report error", on a thread of its own
             threading.Thread(target=report_tell, args=(msg, lambda m: write_native(out, m, lock)), daemon=True).start()
+        elif isinstance(msg, dict) and msg.get('type') == 'report-back':   # P107: the Desk has loaded
+            threading.Thread(target=report_back, args=(lambda m: write_native(out, m, lock),), daemon=True).start()
+        elif isinstance(msg, dict) and msg.get('type') == 'report-heard':  # P107: a Desk page took these ends
+            threading.Thread(target=report_heard, args=(msg,), daemon=True).start()
         elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu

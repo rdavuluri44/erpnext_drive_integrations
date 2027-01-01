@@ -254,16 +254,28 @@ function reportShape(m) {
   if (typeof m.at === 'number' && Number.isFinite(m.at)) out.at = m.at;
   return out;
 }
-// A gate message for the Desk's page: to the top frame of every tab that shows the Desk's address.
-function toDeskPage(msg) {
+// A gate message for the Desk's page: to the top frame of every tab that shows the Desk's address. took(): once, when
+// a Desk page posted it to itself after its own hello (desk-support.js answers {posted: true} then).
+function toDeskPage(msg, took) {
+  let once = !took;
   deskReady.then(() => {
     if (!deskOrigin) return;
     chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
       if (!(t.url || '').startsWith(deskOrigin + '/') && t.url !== deskOrigin) return;
-      chrome.tabs.sendMessage(t.id, {type: 'support-to-desk', origin: deskOrigin, message: msg}, {frameId: 0},
-        () => void chrome.runtime.lastError);
+      chrome.tabs.sendMessage(t.id, {type: 'support-to-desk', origin: deskOrigin, message: msg}, {frameId: 0}, (answer) => {
+        void chrome.runtime.lastError;
+        if (!once && answer && answer.posted === true) { once = true; took(); }
+      });
     }));
   });
+}
+// P107 (contract section 24, 1 January 2027): the end of a report (sent with its case, or failed) that a Desk page of
+// the person took is not kept any more by thinclient-faults (which checks that it is that person's); one that no Desk
+// page took is told again after the person's next Desk has loaded (report-back).
+function reportToDesk(msg) {
+  const end = msg.type === 'report-state' && (msg.state === 'sent' || msg.state === 'failed') &&
+    typeof msg.id === 'string' && /^[0-9a-f]{32}$/.test(msg.id);
+  toDeskPage(msg, end ? () => { if (port) port.postMessage({type: 'report-heard', ids: [msg.id]}); } : null);
 }
 
 function connect() {
@@ -319,7 +331,7 @@ function connect() {
     if (msg && msg.type === 'desk-key') { deskKeyFromWeb(msg.key, msg.id, msg.front); return; }   // 28 December 2026: the Web window's keys
     if (msg && msg.type === 'desk-reload') { deskReload(); return; }   // 1 January 2027: "Load again" (below)
     if (msg && msg.type === 'desk-typed') { deskTypedFromWeb(msg.text); return; }   // and the letters after Alt+Space
-    if (msg && DESK_ONLY.includes(msg.type)) { toDeskPage(msg); return; }   // Get help: the Desk's page only
+    if (msg && DESK_ONLY.includes(msg.type)) { reportToDesk(msg); return; }   // Get help, P107: the Desk's page only
     if (!msg || !SCREEN.includes(msg.type)) return;   // nothing else reaches a page
     if (msg.type === 'strip') {
       // Get help: the page was covered or shown again; the strip switches its text, and a page opened meanwhile too
@@ -505,10 +517,20 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const tabId = sender.tab.id, frameId = sender.frameId;
       chrome.webNavigation.getFrame({tabId, frameId}, (f) => {
         if (chrome.runtime.lastError || !f) return;
-        // the frame's own address (a sandboxed frame's sender.origin is "null")
-        frameFailed(tabId, frameId, f.parentFrameId, f.url || sender.url, 'SERVER_ERROR');
+        // the frame's own address (a sandboxed frame's sender.origin is "null"), and its own name (frame-status.js)
+        frameFailed(tabId, frameId, f.parentFrameId, f.url || sender.url, 'SERVER_ERROR', msg.frame);
       });
     }
+    return;
+  }
+  if (msg && msg.type === 'report-back') {
+    // P107 (contract section 24, 1 January 2027): the Desk's own page has loaded (desk-support.js, at its first
+    // hello): the helper tells it the state of each report of the person signed in whose end no Desk heard yet.
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    deskReady.then(() => {
+      if (port && deskOrigin && origin === deskOrigin && sender.frameId === 0) port.postMessage({type: 'report-back'});
+    });
     return;
   }
   if (msg && msg.type === 'report') {
@@ -675,12 +697,16 @@ chrome.webNavigation.onErrorOccurred.addListener((e) => {
 
 // P107 "Report error" (the server side's contract, section 24): when a page directly inside the Desk's page did not
 // open, the Desk's page is told, so a person meets its "Report error" there too: {source: 'thinclient', type:
-// 'frame-failed', origin, code}, the address's origin only, never its path. NO_ANSWER: the frame's load failed
+// 'frame-failed', origin, code, frame}, the address's origin only, never its path; frame: the name the Desk gave that
+// frame (place-holder-...), or '' (contract section 24, 1 January 2027). NO_ANSWER: the frame's load failed
 // (webNavigation); SERVER_ERROR: it was answered with 500 or above (frame-status.js, the document's own answer; a
 // webRequest watch of every site would need a permission this extension does not take, P252). Only a frame whose
 // parent is the top frame, in the Desk's own tab of the Desk's window. Not for a load that was stopped
 // (net::ERR_ABORTED) or that the thin client itself refused (its own blocks). The same origin and code once in
-// FRAME_QUIET for a tab. Without it nothing breaks: the Desk then shows what it shows today.
+// FRAME_QUIET for a tab and frame (its name, or its address). Without it nothing breaks: the Desk then shows what it shows today. The name: for
+// SERVER_ERROR the frame's own window.name (frame-status.js); for NO_ANSWER no script of ours runs in the failed frame
+// (Chromium's error page), so desk-support.js in the Desk's top frame looks for the one frame element whose address is
+// the one that failed (address, never posted to the page); none or several: ''.
 const FRAME_CODES = ['SERVER_ERROR', 'NO_ANSWER'];
 // Not told: a stopped load, the thin client's own blocks, and an answer of 400 or above with an empty body (the server
 // did answer, so it is no NO_ANSWER, and whether it was 500 or above is not known here).
@@ -692,10 +718,13 @@ function frameOrigin(url) {
   try { u = new URL(url); } catch (e) { return ''; }
   return (u.protocol === 'https:' || u.protocol === 'http:') && u.origin !== 'null' ? u.origin : '';
 }
-function frameFailed(tabId, frameId, parentFrameId, url, code) {
+const FRAME_NAME = /^place-holder-[A-Za-z0-9_-]{1,100}$/;   // as the Windows client (CONTRACT section 24)
+function frameFailed(tabId, frameId, parentFrameId, url, code, name) {
   if (!Number.isInteger(tabId) || tabId < 0 || frameId === 0 || parentFrameId !== 0 || !FRAME_CODES.includes(code)) return;
   const origin = frameOrigin(url);
   if (!origin) return;
+  const frame = typeof name === 'string' && FRAME_NAME.test(name) ? name : '';
+  const address = frame ? '' : String(url).slice(0, 2048);   // for desk-support.js only, never for the page
   deskReady.then(() => {
     if (!deskOrigin) return;
     chrome.windows.getAll({populate: true}, (all) => {
@@ -704,13 +733,14 @@ function frameFailed(tabId, frameId, parentFrameId, url, code) {
       const tab = deskWin && (deskWin.tabs || []).find((t) => t.id === tabId);
       const url = tab && (tab.url || '');
       if (!tab || !(url === deskOrigin || url.startsWith(deskOrigin + '/'))) return;   // the Desk's window and page only
-      const key = tabId + ' ' + origin + ' ' + code;
+      const key = tabId + ' ' + origin + ' ' + code + ' ' + (frame || address);   // in memory only
       const now = Date.now();
       if (frameTold.has(key) && now - frameTold.get(key) < FRAME_QUIET) return;
       frameTold.delete(key);
       frameTold.set(key, now);
       if (frameTold.size > 200) frameTold.delete(frameTold.keys().next().value);
-      chrome.tabs.sendMessage(tabId, {type: 'support-to-desk', origin: deskOrigin, message: {type: 'frame-failed', origin, code}},
+      const message = {type: 'frame-failed', origin, code, frame};
+      chrome.tabs.sendMessage(tabId, {type: 'support-to-desk', origin: deskOrigin, message, address},
         {frameId: 0}, () => void chrome.runtime.lastError);
     });
   });

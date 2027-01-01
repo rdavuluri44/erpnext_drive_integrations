@@ -20,8 +20,18 @@
 //   the Desk posts  {source: 'desk', type: 'report', id, kind, page, code, message, all, boxes, message_box, labels}
 //   this script     {source: 'thinclient', type: 'report-taken', id}               the picture is taken
 //   posts back      {source: 'thinclient', type: 'report-state', id, state, case}  sent (with case), waiting or failed
-//   and             {source: 'thinclient', type: 'frame-failed', origin, code}      a page directly inside this one
-//                   did not open (contract section 24): its origin only; code SERVER_ERROR or NO_ANSWER
+//   and             {source: 'thinclient', type: 'frame-failed', origin, code, frame}   a page directly inside this
+//                   one did not open (contract section 24): its origin only; code SERVER_ERROR or NO_ANSWER; frame the
+//                   name the Desk gave that frame (place-holder-...), or '' when it is not known. For NO_ANSWER the
+//                   background knows no name (no script of ours runs in Chromium's error page): this script takes the
+//                   name of the one frame element of this page whose address is the one that failed (the background
+//                   gives that address to this script only, never to the page); none, or several: ''.
+//
+// After the Desk's page has loaded (its first {source: 'desk', type: 'hello'} in this document, contract section 24,
+// 1 January 2027), this script asks the background once ({type: 'report-back'}), and the thin client posts a
+// report-state for each report of the person signed in whose end no Desk heard yet (waiting, sent with its case,
+// failed). An end counts as heard when this script posted it to a page that said its hello: it answers the background
+// {posted: true} then, and the thin client keeps that end no longer; until then it is told again after the next load.
 //
 // Its shape: everything grey unless `all` is exactly false and there are at most 32 boxes of four numbers (else all
 // grey, never refused); at most 32 labels {text (1 to 40 characters), box}, else none; message_box four numbers or
@@ -43,6 +53,7 @@
   const REPORT_STATES = ['sent', 'waiting', 'failed'];
   const FRAME_CODES = ['SERVER_ERROR', 'NO_ANSWER'];   // P107, contract section 24
   const FRAME_ORIGIN = /^https?:\/\/[a-z0-9.-]{1,253}(:[0-9]{1,5})?$/;
+  const FRAME_NAME = /^place-holder-[A-Za-z0-9_-]{1,100}$/;   // as the Windows client (CONTRACT section 24)
 
   const num = (n) => typeof n === 'number' && Number.isFinite(n) && Math.abs(n) <= MAX_COORD;
   const seqOk = (n) => Number.isSafeInteger(n) && n >= 0;
@@ -86,8 +97,21 @@
     return {type: 'cover', seq: d.seq, all: false, boxes};
   }
 
+  // P107: the name of the one frame element of this page whose address is the one that failed, or ''.
+  const bare = (a) => { try { const u = new URL(a); u.hash = ''; return u.href; } catch (e) { return ''; } };
+  function frameAt(address) {
+    const want = typeof address === 'string' && address ? bare(address) : '';
+    if (!want) return '';
+    const names = new Set();
+    try {
+      for (const f of document.querySelectorAll('iframe')) if (bare(f.src) === want) names.add(f.name);
+    } catch (e) { return ''; }
+    const [name] = names;
+    return names.size === 1 && typeof name === 'string' && FRAME_NAME.test(name) ? name : '';
+  }
+
   // The gate's message for the page, checked and rebuilt, or null.
-  function toDesk(m) {
+  function toDesk(m, address) {
     if (m.type === 'cover-ok') return seqOk(m.seq) ? {type: 'cover-ok', seq: m.seq} : null;
     if (m.type === 'support-state') {
       if (typeof m.state !== 'string' || !WORD.test(m.state)) return null;
@@ -99,17 +123,24 @@
       return {type: 'report-state', id: m.id, state: m.state, case: typeof m.case === 'string' ? m.case.slice(0, 32) : ''};
     }
     if (m.type === 'frame-failed') {   // P107, contract section 24: the origin only, never a path
-      return typeof m.origin === 'string' && FRAME_ORIGIN.test(m.origin) && FRAME_CODES.includes(m.code)
-        ? {type: 'frame-failed', origin: m.origin, code: m.code} : null;
+      if (typeof m.origin !== 'string' || !FRAME_ORIGIN.test(m.origin) || !FRAME_CODES.includes(m.code)) return null;
+      const frame = typeof m.frame === 'string' && FRAME_NAME.test(m.frame) ? m.frame : frameAt(address);
+      return {type: 'frame-failed', origin: m.origin, code: m.code, frame};
     }
     if (m.type === 'support-ended') return typeof m.reason === 'string' && WORD.test(m.reason) ? {type: 'support-ended', reason: m.reason} : null;
     return null;
   }
 
   let open = false;   // this page handed a view over and has not closed it
+  let hello = false;  // P107: the Desk's page said its hello in this document (its own script runs and listens)
   window.addEventListener('message', (e) => {
     const d = e.data;
     if (e.source !== window || e.origin !== location.origin || !d || typeof d !== 'object' || d.source !== 'desk') return;
+    if (d.type === 'hello') {   // the Desk has loaded: once in this document, its reports' states (contract section 24)
+      if (!hello) chrome.runtime.sendMessage({type: 'report-back'}, () => void chrome.runtime.lastError);
+      hello = true;
+      return;
+    }
     const out = fromDesk(d);
     if (!out) return;
     if (out.type === 'support-open') open = true;
@@ -123,11 +154,13 @@
     chrome.runtime.sendMessage({type: 'support-close'}, () => void chrome.runtime.lastError);
   });
 
-  chrome.runtime.onMessage.addListener((msg, sender) => {
+  chrome.runtime.onMessage.addListener((msg, sender, answer) => {
     if (!msg || sender.id !== chrome.runtime.id || msg.type !== 'support-to-desk' || msg.origin !== location.origin ||
         !msg.message || typeof msg.message !== 'object') return false;
-    const out = toDesk(msg.message);
+    const out = toDesk(msg.message, msg.address);
     if (out) window.postMessage(Object.assign({source: 'thinclient'}, out), location.origin);
+    // P107: a report's state reached a Desk page that said its hello: it counts as heard
+    if (out && out.type === 'report-state' && hello && typeof answer === 'function') answer({posted: true});
     return false;
   });
 })();

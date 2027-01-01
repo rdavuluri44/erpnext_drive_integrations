@@ -7584,7 +7584,10 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   fault reports; the ERP takes the person from it, never from the report. Nothing
   is sent while nobody is signed in to Work, or while Guest runs.
 - **Kept, and for whom.** In `TC_DATA/faults/error-reports.json` (in memory without a TC_DATA, lost with a restart),
-  root only: 5 at most (a sixth drops the oldest), 7 days. Each belongs to the person who pressed, kept as
+  root only: at most 5 unsent of one person, 7 days (the server side's contract, section 24, 1 January 2027). One
+  more of that person is not taken: its state is `failed`, and no report that waits, the person's or another's, is
+  dropped for it (**replaced:** until 1 January 2027 a sixth on the PC dropped the oldest, whoever's it was). A report
+  whose case is open counts no more while its log and picture still go. Each belongs to the person who pressed, kept as
   HMAC-SHA-256 of the sign-in name in lower case with this PC's own key (never the name or the ticket, and no plain
   hash, which could be guessed from a list of names; contract version 6), and goes only with that person's ticket.
 - **Whose it is, asked once at the press** (contract version 7, section 3). `thinclient-faults` asks who is signed in
@@ -7593,6 +7596,23 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   the picture is taken, nothing is kept and the Desk is told `failed`.
 - **Cases first.** The sender opens every waiting case of the person first, then sends the parts, the one tried
   longest ago first, so a log or a picture that keeps failing holds up no other report.
+- **No end is lost unheard** (the server side's contract, section 24, 1 January 2027). The end of a report, `sent`
+  with its case or `failed`, is kept (`ends` in `error-reports.json`: the id, the person's keyed value, the state
+  and the case, never the log or the picture) until a Desk page of that person has heard it, at most 7 days after the
+  end, and at most 200 on the PC (the oldest go; our own bound, so the file can't grow without end). A report that
+  was 7 days in the queue ends `failed`, or `sent` when its case is open, and is kept as an end too. After the
+  Desk has loaded (its first `hello` in a document), the person signed in to Work is told the state of each report
+  of theirs whose end no Desk heard yet: `waiting`, `sent` with its case, or `failed`, as `report-state`, the
+  name it had already; a waiting one is then asked again as after a press. The Desk offers no answer of its own, so
+  an end counts as heard when `desk-support.js` posted it to a Desk page that had said its `hello` in that
+  document (so its own script listens): it answers the background `{posted: true}`, the background tells the
+  helper `report-heard` with the id, and `thinclient-faults` keeps that end no longer, only when it is the report
+  of the person signed in to Work then. An end that reached no such page is told again after the next load.
+- **Only the person's own reports.** `thinclient-faults` answers the asks of a report's state, the list after a
+  load and the ends heard only for the person signed in to Work at that moment (it asks who that is; nothing while
+  Personal runs). A report of somebody else is `other`: the helper stops asking and tells the Desk nothing, so a
+  person who signed in after another never hears of the other's report; its own person hears it after their next
+  load.
 - **This PC's key** (`tcreport.report_key`): 32 random bytes, made once on the PC and kept root only (0600 in a 0700
   folder) in its vault, `/run/thinclient-vault/error-reports/key`, which only this PC opens (sealed to its TPM, or bound
   to its hardware), so a copy of the stick does not carry it. The key is in no report, no log and no queue; the queue
@@ -7645,14 +7665,25 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   names, when the reader takes them), `private_page` and `label`. Without them, or with a reader that can't be read, the safe side: every page counts as private, a
   sentence without its list is all grey, a log line loses what stands in quotation marks, no button's word is drawn.
   A page that the file does not name as open is covered whole.
-- **The picture, covered before it is kept.** Everything is grey unless the Desk says `all: false` with at most 32
-  boxes of four numbers (more, or one of another form: all grey, not refused) and the grey rule names the page as
-  open. On a grey page, only after the grey is painted, the buttons (`labels`, only words on `grey.json`'s list) and
+- **The picture: drawn grey, nothing of the screen taken.** For now no picture of the screen is taken at all, for
+  every call, whatever `page`, `all` and `boxes` the Desk sends (the server side's contract, section 24, 1 January
+  2027, as the Windows client: the Desk shows people's data on nearly every page). `tcreport.grey_frame` draws a
+  plain grey picture of the focused monitor's size, as sway's IPC says it (`tccapture.focused_size`: the monitor's
+  place times its scale, only sway's numbers, nothing of the screen), so the Desk's boxes for the buttons and the
+  sentence stand where they stood; 1280 x 720 (`tcreport.GREY_SIZE`, our own) when sway can't say. **Replaced:** until
+  1 January 2027 one frame of the screen was taken (the next three points) and a call with `all: false`, at most 32
+  boxes and a page the grey rule names as open kept the rest of it. The Desk has always sent `all: true`, but any
+  script of the Desk's own page could have sent `all: false`; that is closed. `from_desk` still reads the boxes and
+  `cover` can still paint boxes only, `covered_picture` now greys all of it, and `capture`, `looked_frame`,
+  `press_arrived` and `tccapture.capture` stay in the tree, unused by the report, for a page that needs more one day.
+  On the grey picture the buttons (`labels`, only words on `grey.json`'s list) and
   the error sentence (`message_box`, the same text that goes to the ERP; a `▇` as a solid block) are drawn again as
   text in DejaVu Sans Bold (tcmark's reader, standard library only): smaller to fit, down to 0.3 of the size, then cut
   at the box, never drawn outside it; a box not wholly in the picture is left out. The picture goes as PNG, at most
   2 MB and 8192 pixels a side, or not at all; the case goes either way.
-- **Taking the picture** (`tccapture`; coordinator's choice of option 2, 1 January 2027). Our own small Wayland client,
+- **Taking the picture** (`tccapture`; coordinator's choice of option 2, 1 January 2027; **unused by the report since
+  the contract of 1 January 2027, section 24**, kept in the tree; this point and the next three describe it as it
+  was built). Our own small Wayland client,
   standard library only, like `tcwayland`: it connects to sway's main socket in the kiosk user's runtime folder, asks
   sway's IPC which monitor has the focus, and takes one frame of it through wlr-screencopy
   (`zwlr_screencopy_manager_v1`, version 1) into a shared-memory buffer of its own (memfd: memory only, never a file).
@@ -7696,14 +7727,21 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   minute, then every minute for an hour, and the Desk is told when it changes. `tc-info`'s `can` has `report`; without
   it the Desk sends the case itself, without a picture or a log.
 - **A page inside the Desk that did not open** (the server side's contract, section 24, 1 January 2027), so ordinary
-  people meet the button too: the Desk's page is told `{source: 'thinclient', type: 'frame-failed', origin, code}`
-  through the same `desk-support.js` path, to the Desk's own origin and top frame, in the Desk's own tab of the Desk's
-  window only. `origin` is the address's origin, never its path. `NO_ANSWER`: the frame's load failed
-  (`webNavigation.onErrorOccurred`); `SERVER_ERROR`: the server answered 500 or above, which the frame's own document
+  people meet the button too: the Desk's page is told `{source: 'thinclient', type: 'frame-failed', origin, code,
+  frame}` through the same `desk-support.js` path, to the Desk's own origin and top frame, in the Desk's own tab of
+  the Desk's window only. `origin` is the address's origin, never its path. `frame` (contract section 24,
+  1 January 2027: ERPNext and an Admin tab share one address, and a failed Admin tab put its sentence over a working
+  ERPNext) is the name the Desk gave that frame (`place-holder-...`, of the Windows client's form), or `''`. For
+  `SERVER_ERROR` it is the frame's own `window.name`, read by `frame-status.js` at the document's start, before
+  the page's own scripts run. For `NO_ANSWER` no script of ours runs in the failed frame (Chromium's error page), so
+  the background passes the failed address to `desk-support.js` only (never to the page), which takes the name of
+  the one frame element of the Desk's page whose address is that one (its `#` part aside); none, or two with
+  different names (a link followed inside the frame, a redirect): `''`, and the Desk then believes the word only for a
+  single frame of that origin that never opened. `NO_ANSWER`: the frame's load failed (`webNavigation.onErrorOccurred`); `SERVER_ERROR`: the server answered 500 or above, which the frame's own document
   reads from its answer (`frame-status.js`, `PerformanceNavigationTiming.responseStatus`) and the background checks.
   Only a frame whose parent is the Desk's top frame; not for a load that was stopped (`net::ERR_ABORTED`) or that the
   thin client itself refused (`net::ERR_BLOCKED_BY_ADMINISTRATOR`, `net::ERR_BLOCKED_BY_CLIENT`); the same origin and
-  code once in 10 seconds for a tab. **Not as agreed:** on 1 January 2027 the server side named
+  code once in 10 seconds for a tab and frame (its name, or its address). **Not as agreed:** on 1 January 2027 the server side named
   `webRequest.onCompleted` as the source for `SERVER_ERROR`. It is not used, because it would need the extension to
   watch every site's requests, and P252 allows its `webRequest` the sign-in gateway's return address only. So an
   answer of 400 or above with an empty body, which Chromium replaces with its own error page (where no script of ours
@@ -7713,16 +7751,23 @@ The thin client draws nothing of its own in this step: its own pages get no butt
 **Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcreport.py`: `from_desk` (the Desk's message),
 `scrub` (the secrets), `Grey` (the grey rule), `known_names`, `name_words`, `names_form`, `grey_names`, `grey_message`
 (the names), `journal_rows`, `fault_rows`, `log_text` (the log), `cover`,
-`words_in_box`, `png`, `covered_picture` and `capture` (the picture; `tccapture.py`: `capture`, `focused_output`,
+`words_in_box`, `png`, `covered_picture`, `grey_frame` and `GREY_SIZE` (the picture; `tccapture.focused_size` its size;
+unused for now: `capture`, `looked_frame`, `tccapture.py`: `capture`, `focused_output`,
 `kiosk_display`, `to_rgb`), `call`, `read_offer`, `button_shown`,
 `report_key`, `key_id`, `who`,
-`Reports` (the queue and the ERP's answers). `thinclient-faults`: `work`, `journal_units`, `journal_lines`,
-`Service.report` (a press, on its own thread), `last_fault`, `report_log`, the words `report` and `report_state` on its
+`Reports` (the queue and the ERP's answers; `unsent`, `back`, `heard`, `whose`, `ends`). `thinclient-faults`: `work`,
+`journal_units`, `journal_lines`, `Service.report` (a press, on its own thread), `Service.report_word` (the words
+`report_state`, `report_back` and `report_heard`, `REPORT_WORDS`, each on its own thread, at most `HEARD_MOST` 64
+ids), `last_fault`, `report_log`, the word `report` on its
 socket (at most `WORD_MOST` bytes, 128 KB, for 200 names), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:
-`REPORT_CAPABILITY`, `report_word`, `KNOWN_NAME`, `report_tell`, `report_state`, `IN_MOST` (one message from the extension, 128 KB). `consent-extension/background.js` (`reportShape`,
-`DESK_ONLY`, `frameFailed`) and `desk-support.js` (`reportShape`, `toDesk`), `frame-status.js`. Limits, as constants in `tcreport` from the server side's
+`REPORT_CAPABILITY`, `report_word`, `KNOWN_NAME`, `report_tell`, `report_state`, `report_follow` (one thread for each
+waiting report), `report_back`, `report_heard`, `REPORT_WORD_SECONDS` 15, `REPORT_BACK_MOST` 64, `IN_MOST` (one message from the
+extension, 128 KB). `consent-extension/background.js` (`reportShape`, `DESK_ONLY`, `toDeskPage`, `reportToDesk`,
+`report-back`, `frameFailed`, `FRAME_NAME`) and `desk-support.js` (`reportShape`, `toDesk`, `frameAt`, the first
+`hello`, `{posted: true}`), `frame-status.js` (the frame's own name). Limits, as constants in `tcreport` from the server side's
 contract: `KEPT` 5, `KEPT_SECONDS` 7 days, `LOG_MOST` 256 KB, `PICTURE_MOST` 2 MB, `SIDE_MOST` 8192, `BOXES_MOST` and
-`LABELS_MOST` 32, `MESSAGE_MOST` 300, `NAMES_MOST` 200, `NAME_MOST` 80; our own: `NAME_LEAST` 2, `JOURNAL_LINES` 3000, `LINE_MOST` 1000 characters. Tests:
+`LABELS_MOST` 32, `MESSAGE_MOST` 300, `NAMES_MOST` 200, `NAME_MOST` 80; our own: `NAME_LEAST` 2, `JOURNAL_LINES` 3000, `LINE_MOST` 1000 characters,
+`ENDS_MOST` 200 ends no Desk heard yet. Tests:
 `tests/test_thinclient_report_error.py` (also every example of the carried `grey.json`) and
 `tests/test_thinclient_capture.py` (the capture against a fake compositor).
 
@@ -7735,8 +7780,12 @@ contract: `KEPT` 5, `KEPT_SECONDS` 7 days, `LOG_MOST` 256 KB, `PICTURE_MOST` 2 M
   nobody is signed in to Work on most of them, nothing could be sent without the SMS way, and their texts are for the
   owner to agree first. `tcreport.read_offer` and `button_shown` are ready for it.
 - **The SMS way** for a person who is not signed in, and its QR code: off on every site for now.
-- **"1 report not sent yet." before a sign-out:** the Desk's; the thin client's part (how many of the person's reports
-  wait) is not asked for yet.
+- **"1 report not sent yet." before a sign-out:** the Desk's text, counted from the states it was told; since
+  1 January 2027 a Desk that has loaded again is told each report of the person that waits ("No end is lost unheard"
+  above), so its count holds. No count of its own is asked of the thin client.
+- **The road after a load, in a real browser:** that the Desk's `hello` comes after its "Report error" listener is
+  in place (both are in the Desk's one script, read from the server side's branch, not tried), and that an end
+  posted to the Desk's page is shown there, are checked on the virtual PC with the Desk of the server side's branch.
 - Not tried on a PC, a virtual PC or the test site: every part is checked by the unit tests only (run on the build VM
   or GitHub), the extensions' files by reading and `node --check`.
 

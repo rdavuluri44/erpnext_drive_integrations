@@ -12,10 +12,15 @@ to the ERP by itself, from the system side (thinclient-faults, root), as it send
   from the report. Nobody signed in: nothing is sent (the SMS way waits until the ERP's `offer` says `sms` true).
 - **One report is one case:** its `id` is made once, when the person presses, and is the same at every try; the same
   `id` again sends nothing new.
-- **Kept** in TC_DATA/faults (in memory without it, lost with a restart): 5 at most, 7 days; each is bound to the
-  person who pressed (an HMAC-SHA-256 of the sign-in name with this PC's own random key, never the name or the ticket;
-  report_key) and goes only with that person's ticket. A sent one is deleted at once. A new key (none was kept, or
-  another one) can't match the kept ones: they are dropped, never sent without their person.
+- **Kept** in TC_DATA/faults (in memory without it, lost with a restart): 5 unsent at most of one person (one more is
+  not taken: `failed`, and nothing that waits is dropped for it), 7 days; each is bound to the person who pressed
+  (an HMAC-SHA-256 of the sign-in name with this PC's own random key, never the name or the ticket; report_key) and
+  goes only with that person's ticket. A sent one is deleted at once. A new key (none was kept, or another one) can't
+  match the kept ones: they are dropped, never sent without their person.
+- **Its end, until a Desk of that person heard it** (contract section 24, 1 January 2027): `sent` with its case, or
+  `failed`, kept (`ends`, without the log or the picture) until a Desk page of the same person was told (`heard`),
+  at most KEPT_SECONDS after the end. After the Desk has loaded, `back` gives the person signed in each report of
+  theirs whose end no Desk heard yet, and each that waits.
 - **The log** (log_text): lines `YYYY-MM-DD HH:MM:SS place: text` in UTC, the newest last, at most LOG_MOST bytes (the
   older lines are cut). Passwords, keys, tokens and Wi-Fi passphrases are removed from every line (scrub), then the
   grey rule's `log`; the names this thin client knows (the signed-in person's, the Desk's `names`) are grey in it.
@@ -25,9 +30,11 @@ to the ERP by itself, from the system side (thinclient-faults, root), as it send
   and swapped whole when the server side makes a new one.
   Without them, Grey takes the safe side: every page is private, a sentence without a list is all grey, no label is
   drawn.
-- **The picture** (capture, tccapture): the focused monitor, one frame through sway's wlr-screencopy into a memory
-  buffer, no file; then the cover: everything that is to be grey is painted first; only then the buttons (`labels`,
-  only those
+- **The picture** (grey_frame): for now no picture of the screen is taken (contract section 24, 1 January 2027, as
+  the Windows client): a plain grey one of the focused monitor's size (sway's numbers only; GREY_SIZE when it can't
+  say) is drawn, whatever `page`, `all` and `boxes` say. capture (tccapture: one frame through sway's wlr-screencopy
+  into a memory buffer) and looked_frame stay in the tree, unused by the report. On the grey picture the buttons
+  (`labels`, only those
   that stand exactly so in grey.json) and the error sentence (`message_box`) are drawn again as text, in DejaVu Sans
   Bold (tcmark's reader), each inside its own box and never outside it. An uncovered picture is never kept or sent.
 
@@ -88,6 +95,7 @@ STORE = 'error-reports.json'
 PART_FILES = {'log': '.log.b64', 'picture': '.png.b64'}
 PART_FILE = re.compile(r'^[0-9a-f]{32}\.(?:log|png)\.b64(?:\.new)?\Z')
 DONE_KEPT = 3600                     # how long a finished report's state can still be asked (seconds)
+ENDS_MOST = 200                      # ends no Desk heard yet, on this PC at most (the oldest go past it; our own bound)
 VAULT = os.environ.get('THINCLIENT_VAULT', '/run/thinclient-vault')
 KEY_PATH = os.path.join(VAULT, 'error-reports', 'key')   # the key that binds a kept report to its person
 KEY_BYTES = 32
@@ -98,6 +106,7 @@ GREY_MARK = '\u2587\u2587\u2587'
 BLOCK = '\u2587'
 GREY = (0x80, 0x80, 0x80)            # the flat grey of "Get help"'s cover (tcrfb.GREY)
 INK = (0x1f, 0x23, 0x28)             # the words drawn again
+GREY_SIZE = (1280, 720)              # the grey picture's size when sway can't say the focused monitor's (our own)
 SMALLEST = 0.3                       # a text is made smaller down to this part of its size, then cut (as tcmark)
 
 
@@ -524,20 +533,43 @@ def png(pixels, width, height, most=None):
 
 def covered_picture(taken, request, grey, font=None):
     """The picture as it may leave, as PNG bytes: `taken` (width, height, RGB bytearray) covered for `request`
-    (from_desk) in place. All of it grey also when grey.private_page says the page is private; labels only as
-    Grey.label allows. None: nothing taken, a size of no screen, or over PICTURE_MOST (no picture goes; the case goes
-    all the same)."""
+    (from_desk) in place. For now all of it is grey for every call, whatever `page`, `all` and `boxes` say (the server
+    side's contract, section 24, 1 January 2027, as the Windows client does: the Desk shows people's data on nearly
+    every page); then the labels Grey.label allows and the sentence are drawn again as text. `boxes` stay in the call
+    (from_desk, cover) for a page that needs more one day; they uncover nothing here. None: nothing taken, a size of
+    no screen, or over PICTURE_MOST (no picture goes; the case goes all the same)."""
     if not taken:
         return None
     width, height, pixels = taken
     if not (0 < width <= SIDE_MOST and 0 < height <= SIDE_MOST and len(pixels) == width * height * 3):
         return None
-    everything = request['all'] or grey.private_page(request['page'])
+    everything = True                      # every call; never request['all'] or the page
     labels = [(t, b) for t, b in request['labels'] if grey.label(t)]
     cover(pixels, width, height, everything, request['boxes'], labels, request.get('message', ''),
           request['message_box'], font)
     data = png(pixels, width, height, PICTURE_MOST)
     return data if data and len(data) <= PICTURE_MOST else None
+
+
+def grey_frame(size_fn=None):
+    """The picture of a report for now (the server side's contract, section 24, 1 January 2027, as the Windows
+    client): no picture of the screen is taken; a plain grey one is drawn, (width, height, RGB bytearray), of the
+    focused monitor's size as sway says it (tccapture.focused_size: only its numbers), so the Desk's boxes for the
+    buttons and the sentence stand where they stood; GREY_SIZE when sway can't say. covered_picture then draws the
+    words on it. capture and looked_frame stay in the tree, unused by the report, for a page that needs more one
+    day."""
+    size = None
+    try:
+        if size_fn is None:
+            import tccapture
+            size_fn = tccapture.focused_size
+        size = size_fn()
+    except Exception:   # noqa: BLE001 the size not known: the fixed one
+        size = None
+    if not (isinstance(size, tuple) and len(size) == 2 and all(type(v) is int and 0 < v <= SIDE_MOST for v in size)):
+        size = GREY_SIZE
+    width, height = size
+    return width, height, bytearray(bytes(GREY) * (width * height))
 
 
 def capture(seconds=None):
@@ -721,6 +753,12 @@ def _entry_ok(e):
             and all(p in PART_FILES for p in e['parts']))
 
 
+def _end_ok(e):
+    return (isinstance(e, dict) and isinstance(e.get('id'), str) and ID.match(e['id']) is not None
+            and type(e.get('at')) in (int, float) and e.get('state') in ('sent', 'failed')
+            and isinstance(e.get('who'), str) and e['who'] != '' and isinstance(e.get('case', ''), str))
+
+
 class Reports:
     """The reports of "Report error" that wait, in `folder` (TC_DATA/faults, or in memory without it). Every function
     given: origin() -> 'https://<site>' or ''; work() -> {ticket, device, user, session_id} of the open Work session,
@@ -728,7 +766,12 @@ class Reports:
 
     Kept reports whose key is not this one (a new key: none was kept in the vault, the vault is new, or the key lives
     in memory and the PC started again) can no longer be matched to their person; they are dropped at once, with their
-    parts, and never sent with no owner binding, which would let them go with whoever signs in next."""
+    parts, and never sent with no owner binding, which would let them go with whoever signs in next.
+
+    At most KEPT unsent reports of one person (contract section 24, 1 January 2027): one more is not taken (`failed`),
+    and no report that waits, the person's or another's, is dropped for it. The end of a report (`sent` with its case,
+    `failed`) is kept in `ends`, with the person's keyed value and without the log or the picture, until a Desk page of
+    that person was told it (heard), or KEPT_SECONDS after the end."""
 
     def __init__(self, folder, version, origin, work, call_fn=None, clock=time.time, write=None, read=None, key=None):
         self.folder, self.origin, self.work = folder, origin, work
@@ -740,7 +783,8 @@ class Reports:
         self.lock = threading.RLock()
         self.wake = threading.Event()
         self.tries = 0
-        self.done = {}            # id -> (state, case, at): finished here, still asked for a while
+        self.done = {}            # id -> (state, case, at, who): finished here and heard, still asked for a while
+        self.ends = []            # {id, who, state, case, at}: finished, and no Desk of that person heard it yet
         if isinstance(key, bytes) and len(key) >= 16:
             self.key = key
         else:
@@ -749,14 +793,18 @@ class Reports:
         self.key_id = key_id(self.key)
         try:
             kept = json.loads(self.read(self._path(STORE)) or '{}')
-            self.queue = [e for e in (kept.get('queue') or []) if _entry_ok(e)][-KEPT:]
+            self.queue = [e for e in (kept.get('queue') or []) if _entry_ok(e)]
+            self.ends = [e for e in (kept.get('ends') or []) if _end_ok(e)][-ENDS_MOST:]
             other_key = kept.get('key') != self.key_id
         except Exception:   # noqa: BLE001 any fault in the file: an empty start
-            self.queue, other_key = [], False
-        if other_key and self.queue:
-            log(f'{len(self.queue)} kept report(s) dropped: this PC\'s key is new, they can\'t be matched to a person')
+            self.queue, self.ends, other_key = [], [], False
+        if other_key and (self.queue or self.ends):
+            log(f'{len(self.queue)} kept report(s) and {len(self.ends)} end(s) dropped: this PC\'s key is new, '
+                'they can\'t be matched to a person')
+            self.ends = []
             for entry in list(self.queue):
-                self._drop(entry, 'failed')
+                self._drop(entry, 'failed', end=False)
+            self._keep()
         self._tidy()
 
     def _tidy(self):
@@ -779,23 +827,45 @@ class Reports:
 
     def _keep(self):
         try:
-            self.write(self._path(STORE), json.dumps({'key': self.key_id, 'queue': self.queue}, separators=(',', ':')))
+            self.write(self._path(STORE), json.dumps({'key': self.key_id, 'queue': self.queue, 'ends': self.ends},
+                                                     separators=(',', ':')))
         except OSError:
             pass
 
-    def _drop(self, entry, state):
+    def _drop(self, entry, state, end=True):
+        """The report leaves the queue with its parts. Its end is kept until a Desk of its person hears it (`end`),
+        unless one heard it already (a case that was told while its parts still went)."""
         self.queue = [e for e in self.queue if e['id'] != entry['id']]
         for part in PART_FILES:
             try:
                 os.unlink(self._path(entry['id'] + PART_FILES[part]))
             except OSError:
                 pass
-        self.done[entry['id']] = (state, entry.get('case', ''), self.clock())
+        case = entry.get('case', '') if state == 'sent' else ''
+        now = self.clock()
+        if end and not (state == 'sent' and entry.get('heard')):
+            self.ends = [e for e in self.ends if e['id'] != entry['id']]
+            self.ends.append({'id': entry['id'], 'who': entry['who'], 'state': state, 'case': case, 'at': float(now)})
+            del self.ends[:-ENDS_MOST]
+        else:
+            self.done[entry['id']] = (state, case, now, entry['who'])
         self._keep()
+
+    def _tidy_ends(self, now):
+        """An end that no Desk of its person heard within KEPT_SECONDS goes."""
+        if any(now - e['at'] > KEPT_SECONDS for e in self.ends):
+            log('end(s) that no Desk heard in 7 days dropped')
+            self.ends = [e for e in self.ends if now - e['at'] <= KEPT_SECONDS]
+            self._keep()
+
+    def unsent(self, person):
+        """How many of this person's reports the ERP has no case for yet."""
+        return sum(1 for e in self.queue if e['who'] == person and not e.get('case'))
 
     def take(self, request, log_data, picture=None, fault=None, work=_ASK):
         """A press of "Report error" (`request` from from_desk), kept to go by itself. Its state: 'waiting'; the state
-        it has already (the same id again sends nothing new); or 'failed' (nobody signed in to Work). `work`: who was
+        it has already (the same id again sends nothing new); or 'failed' (nobody signed in to Work, or KEPT of this
+        person wait already: not taken, and nothing that waits is dropped for it). `work`: who was
         signed in at the press (asked once, then handed on, so a sign-in while the log is read can't make the report
         another person's); asked here only when it is not given."""
         with self.lock:
@@ -806,6 +876,9 @@ class Reports:
                 work = self.work()
             person = who(work, self.key)
             if not person or not tcfaults.NAME.match(str(work.get('device') or '')):
+                return 'failed'
+            if self.unsent(person) >= KEPT:   # one too many: not taken; nothing that waits is dropped for it
+                log(f'a report was not kept: {KEPT} of this person wait already')
                 return 'failed'
             entry = {'id': request['id'], 'at': float(self.clock()), 'kind': request['kind'], 'page': request['page'],
                      'who': person, 'parts': []}
@@ -822,8 +895,6 @@ class Reports:
                     except OSError:
                         pass
             self.queue.append(entry)
-            while len(self.queue) > KEPT:
-                self._drop(self.queue[0], 'failed')
             self._keep()
         self.soon()
         return 'waiting'
@@ -831,15 +902,67 @@ class Reports:
     def state(self, report_id):
         """(state, case) of a report: ('sent', case) once its case is open, ('waiting', ''), ('failed', ''); None when
         it is not known here."""
+        got = self._known(report_id)
+        return got[:2] if got else None
+
+    def whose(self, report_id):
+        """The keyed value of the person a report belongs to, or None when it is not known here."""
+        got = self._known(report_id)
+        return got[2] if got else None
+
+    def _known(self, report_id):
         with self.lock:
             now = self.clock()
             self.done = {k: v for k, v in self.done.items() if now - v[2] < DONE_KEPT}
             if report_id in self.done:
-                return self.done[report_id][:2]
+                state, case, _, person = self.done[report_id]
+                return state, case, person
+            end = next((e for e in self.ends if e['id'] == report_id), None)
+            if end is not None:
+                return end['state'], end.get('case', ''), end['who']
             entry = next((e for e in self.queue if e['id'] == report_id), None)
             if entry is None:
                 return None
-            return ('sent', entry['case']) if entry.get('case') else ('waiting', '')
+            return ('sent', entry['case'], entry['who']) if entry.get('case') else ('waiting', '', entry['who'])
+
+    def back(self, work=_ASK):
+        """After the Desk has loaded (contract section 24): [(id, state, case)] of the person signed in now, oldest
+        first: each report of theirs that waits, and each whose end no Desk of theirs heard yet. [] when nobody is."""
+        if work is _ASK:
+            work = self.work()
+        person = who(work, self.key)
+        if not person:
+            return []
+        with self.lock:
+            self._tidy_ends(self.clock())
+            out = [(e['at'], e['id'], 'sent', e['case']) if e.get('case') else (e['at'], e['id'], 'waiting', '')
+                   for e in self.queue if e['who'] == person and not (e.get('case') and e.get('heard'))]
+            out += [(e['at'], e['id'], e['state'], e.get('case', '')) for e in self.ends if e['who'] == person]
+        return [(rid, state, case) for _, rid, state, case in sorted(out)]
+
+    def heard(self, ids, work=_ASK):
+        """A Desk page of the person signed in now was told the end of these reports: their ends are not kept any more
+        (the state can still be asked for DONE_KEPT). Ends of another person, and reports that still wait, stay. How
+        many were heard."""
+        if work is _ASK:
+            work = self.work()
+        person = who(work, self.key)
+        if not person:
+            return 0
+        ids, n = set(ids), 0
+        with self.lock:
+            now = self.clock()
+            for end in [e for e in self.ends if e['id'] in ids and e['who'] == person]:
+                self.ends.remove(end)
+                self.done[end['id']] = (end['state'], end.get('case', ''), now, end['who'])
+                n += 1
+            for entry in self.queue:
+                if entry['id'] in ids and entry['who'] == person and entry.get('case') and not entry.get('heard'):
+                    entry['heard'] = True
+                    n += 1
+            if n:
+                self._keep()
+        return n
 
     @property
     def waiting(self):
@@ -870,7 +993,8 @@ class Reports:
         with self.lock:
             now = self.clock()
             for e in [e for e in self.queue if now - e['at'] > KEPT_SECONDS]:
-                self._drop(e, 'failed')
+                self._drop(e, 'sent' if e.get('case') else 'failed')   # its end is kept until its person hears it
+            self._tidy_ends(now)
             if not self.queue:
                 return HOUR
             work = self.work()
