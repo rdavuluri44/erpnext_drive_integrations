@@ -662,6 +662,50 @@ class DeskSide(unittest.TestCase):
         self.assertLess(at[-1] - first, left)                # each try left within the code's seconds
         self.assertLessEqual(tcphone.TYPED_MOST_SECONDS, 15 - 5)   # the page's and the lock's 15 s, with room
 
+    def http_asker(self, statuses, answer):
+        """A real Asker whose POSTs get these HTTP statuses first (an empty body), then `answer` with 200."""
+        seq = iter(statuses)
+
+        def post(url, body, timeout):
+            kind = url.rsplit('.', 1)[-1]
+            self.asker.calls.append((kind, json.loads(body).get('end', '')))
+            status = next(seq, 200)
+            return (status, b'') if status != 200 else (200, json.dumps({'message': answer}).encode())
+        return tcphone.Asker(proof=FakeProof(), machine_key_fn=lambda: 'c' * 32, desk_url_fn=lambda: SITE + '/app',
+                             post_fn=post, get_fn=lambda url, timeout: (500, b''))
+
+    def test_http_busy_answers_to_heard_are_asked_again_and_the_field_opens(self):
+        for statuses in ([429, 429, 429], [502, 503, 502]):
+            phone = self.make()
+            phone.asker = self.http_asker(statuses, {'ok': True, 'show': True, 'secret': 'a' * 64,
+                                                     'seconds_left': 12})
+            slept = []
+
+            def sleep(seconds, phone=phone):
+                slept.append(seconds)
+                self.clock.now += seconds
+                phone.number(N1, -50)                        # the phone still sends its number
+            phone.sleep = sleep
+            phone.number(N1, -50)
+            self.assertEqual(len(self.asker.of('heard')), 4, statuses)   # more than a lost answer's two tries
+            self.assertEqual(slept, [tcphone.HEARD_AGAIN_EVERY] * 3)
+            self.assertTrue(phone.window()['show'])
+            self.assertNotIn(R1, phone.remembered)
+            self.asker.calls.clear()
+
+    def test_http_busy_answers_to_typed_and_the_end_end_nothing(self):
+        phone = self.make()
+        phone.number(N1, -50)
+        phone.asker = self.http_asker([503, 429], {'ok': True, 'number_hash': R1, 'note': 'a-note'})
+        phone.sleep = lambda seconds: setattr(self.clock, 'now', self.clock.now + seconds)
+        self.assertEqual(phone.typed('AB', F), {'result': 'note', 'note': 'a-note', 'number': N1.hex()})
+        self.assertEqual(len(self.asker.of('typed')), 3)
+        phone.asker = self.http_asker([429, 502, 503], {'ok': True, 'state': 'ended', 'accepted': True})
+        self.asker.calls.clear()
+        phone.end('signed_in')
+        self.assertEqual(self.asker.of('state'), [('state', 'signed_in')] * 4)
+        self.assertEqual(phone.result()['told'], 'accepted')
+
     def test_a_busy_state_keeps_the_field_and_counts_nothing_for_the_quiet(self):
         phone = self.make()
         self.asker.state_answer = {'result': 'not_available'}
@@ -819,7 +863,7 @@ class DeskSide(unittest.TestCase):
         self.assertEqual(phone.result(), {'state': 'none', 'told': 'accepted', 'told_end': 'unlocked'})
 
     def test_not_available_for_the_whole_30_seconds_is_not_accepted(self):
-        for busy in ('not_available', 'none'):           # none: no answer, an HTTP error or 429
+        for busy in ('not_available', 'none'):           # none: no answer or an HTTP error not in HTTP_BUSY
             phone = self.signed_in_here()
             self.asker.calls.clear()
             first = self.clock.now
@@ -962,6 +1006,18 @@ class Answers(unittest.TestCase):
         self.assertEqual(tcphone.read_state(*self.body({'ok': True, 'state': 'ended', 'accepted': 'yes'})),
                          {'result': 'ended', 'note': None})
         self.assertEqual(tcphone.read_state(500, b''), {'result': 'none'})
+
+    def test_http_429_502_and_503_are_the_erp_busy(self):
+        for read in (tcphone.read_heard, tcphone.read_typed, tcphone.read_state):
+            self.assertEqual(read(429, b''), {'result': 'limited'})
+            self.assertEqual(read(502, b'<html>bad gateway</html>'), {'result': 'not_available'})
+            self.assertEqual(read(503, b''), {'result': 'not_available'})
+            for status in (400, 404, 500, 504):
+                self.assertEqual(read(status, b''), {'result': 'none'}, status)
+        for status in tcphone.HTTP_BUSY:
+            self.assertIn(tcphone.HTTP_BUSY[status], tcphone.PASSING)
+            self.assertIn(tcphone.HTTP_BUSY[status], tcphone.END_AGAIN)
+            self.assertIsNone(tcphone.read_offered(status, b''))   # `offered`: no answer, today's page
 
 
 class FakeProof:

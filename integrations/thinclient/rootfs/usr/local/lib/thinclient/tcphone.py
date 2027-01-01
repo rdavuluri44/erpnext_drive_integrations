@@ -45,7 +45,8 @@ What the desk does with a number (Phone; in thinclient-profile-ctl, root):
   (looked at DARK_LOOK_EVERY seconds at most);
 - otherwise `heard` (R, the device, out or locked, signed with this start's session key: tcproof.heard_text), sent
   again once when no answer came (the ERP gives the same secret). show: true opens the field for the seconds left.
-- The ERP busy (not_available or limited, PASSING; contract draft 6, change 10: "ask again; it never ends a sign-in"):
+- The ERP busy (not_available or limited, PASSING; contract draft 6, change 10: "ask again; it never ends a sign-in";
+  an HTTP 429, 502 or 503 is read as limited or not_available, HTTP_BUSY):
   `heard` is asked again every HEARD_AGAIN_EVERY seconds while the number is still heard, CODE_SECONDS at most;
   `typed` again with the same fields once a second while the code's seconds last, TYPED_MOST_SECONDS at most; `state`
   again at the next round, and the field stays open (a busy answer never counts as a window with nothing typed).
@@ -54,9 +55,10 @@ What the desk does with a number (Phone; in thinclient-profile-ctl, root):
 - `typed` carries the newest live start's secret; the answer names in `number_hash` which start matched, and from
   then on `state` is asked with that start's secret. A `typed` that left before the 15 seconds ended is answered
   whenever its answer comes.
-- How the sign-in ended (`state` with `end`) is sent again, once a second, while the ERP gives no answer (none, an
-  HTTP error, 429) or says not_available (or limited), until END_SECONDS after it was first sent (contract draft 6,
-  changes 7 and 10: one busy moment of the ERP must not sign an honest person out); END_TRIES is only an outer cap.
+- How the sign-in ended (`state` with `end`) is sent again, once a second, while the ERP gives no answer (none,
+  another HTTP error) or is busy (not_available or limited, an HTTP 429, 502 or 503 too), until END_SECONDS after it
+  was first sent (contract draft 6, changes 7 and 10: one busy moment of the ERP must not sign an honest person out);
+  END_TRIES is only an outer cap.
   The ERP's answer says whether it accepted this PC's end (accepted, draft 6, changes 15 and 16: true only when this
   PC's own unlocked or signed_in came in time; a repeat gets the same answer). accepted: false, or an ok answer
   without the field (an older server), is not accepted; any refusal (not_proven, too_late, ...) stops it at once, not
@@ -171,6 +173,8 @@ QUIET_SECONDS = 300                 # ... then no window opens by itself for 5 m
 LISTEN_FRESH = 30                   # the host listens while a desk asked within this
 LISTEN_EVERY = 10                   # a desk asks again this often
 FORWARD_EVERY = 0.5                 # the host passes one number to the desks at most this often (unless stronger)
+# The ERP's own limit (429) or its proxy while the ERP restarts (502, 503): busy, asked again like its own codes
+HTTP_BUSY = {429: 'limited', 502: 'not_available', 503: 'not_available'}
 # Many numbers at once (anyone in range can send made-up ones): what one desk takes, fixed, no setting. A number over
 # these limits is dropped and not remembered, so the same phone heard again a moment later is taken then.
 ASKING_MOST = 4                     # `heard` questions running at once (each a thread, a signature and ERP calls)
@@ -742,6 +746,12 @@ def read_offered(status, body):
             'minimum_signal': signal if signal_ok(signal) else None}
 
 
+def _busy(status):
+    """{'result': limited | not_available} for an HTTP answer that means the ERP is busy (HTTP_BUSY), else None."""
+    code = HTTP_BUSY.get(status)
+    return {'result': code} if code else None
+
+
 def _refusal(message):
     if message.get('ok') is False and message.get('code') in CODES:
         return {'result': message['code']}
@@ -752,7 +762,7 @@ def read_heard(status, body):
     """{'result': 'show', secret, seconds_left} | {'result': 'quiet'} | {'result': <code>} | {'result': 'none'}."""
     message = _message(status, body)
     if message is None:
-        return {'result': NONE}
+        return _busy(status) or {'result': NONE}
     if message.get('ok') is not True:
         return _refusal(message)
     if message.get('show') is False:
@@ -771,7 +781,7 @@ def read_typed(status, body):
     """{'result': 'note', number_hash, note} | {'result': 'wait', number_hash} | {'result': <code>} | 'none'."""
     message = _message(status, body)
     if message is None:
-        return {'result': NONE}
+        return _busy(status) or {'result': NONE}
     if message.get('ok') is not True:
         return _refusal(message)
     r = message.get('number_hash')
@@ -789,7 +799,7 @@ def read_state(status, body):
     end came in time; left out when the server does not give it (an older server)."""
     message = _message(status, body)
     if message is None:
-        return {'result': NONE}
+        return _busy(status) or {'result': NONE}
     if message.get('ok') is not True:
         return _refusal(message)
     if message.get('state') not in STATES:
