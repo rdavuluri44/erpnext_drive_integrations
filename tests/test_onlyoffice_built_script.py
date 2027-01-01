@@ -374,6 +374,13 @@ class StartCountTests(unittest.TestCase):
         self.assertEqual(self.trial.went(said), self.trial.MISSING, 'the third error counts too')
         self.assertEqual(self.trial.scripts_missed(said), ['common/a', 'common/a.js: net::ERR_ABORTED'])
 
+    def test_what_counts_as_broken_off_by_the_browser(self):
+        gone, missed = ['a.js: net::ERR_ABORTED, the page, after 0.8 s'], 'Script error for "a"'
+        for opened, errors, more, right in ((False, [missed], {'did not load': gone}, True), (True, [missed], {'did not load': gone}, False), (False, [missed], {}, False), (False, [], {'did not load': gone}, False),
+                                            (False, [missed, 'x.extend is not a function'], {'did not load': gone}, False), (False, ['Load timeout for modules: a'], {'did not load': gone}, False),
+                                            (False, [missed], {'did not load': gone + ['b.js: net::ERR_FAILED, the page, after 0.8 s']}, False)):
+            self.assertEqual(self.trial.broken_off({'opened': opened, 'errors': errors, **more}), right, (opened, errors, more))
+
     def test_both_faults_in_one_opening_are_told(self):
         t, gone, early, missed = self.trial, ['a.js: net::ERR_ABORTED'], 'x.extend is not a function', 'Script error for "a"'
         for opened, errors, more, both in ((False, [early, missed], {}, True), (False, [early], {'did not load': gone}, True), (False, [missed], {'did not load': gone}, False),

@@ -4,6 +4,10 @@
     start_trial.py [ROUNDS]     spreadsheet, text, presentation and PDF editor: every part others build on comes last once, then openings with some of the scripts in
                                 the cache of the editor's own service worker, as people have it, and the others over the network: three times all but one of those
                                 parts, and ROUNDS times (4) a chosen lot. Then what `others` does. Ends with 1 when a file did not open.
+                                One thing is told and asked again, not counted as wrong: just after the trial cleared Chrome's cache the browser broke scripts off
+                                (ERR_ABORTED, a known fault of the untouched editor too, OFFICE-37). The next opening must work, as for a person who opens the file
+                                again, and then the same case once more. Wrong: a second time in one case, more than OFTEN times in a run, or without clearing.
+                                One script of each editor is broken off on purpose first: is it seen as that, and does the next opening work?
     start_trial.py loads ROUNDS SEED
                                 how often a script does not load at all (OFFICE-37): only the openings with a cache, in three ways in turn: the browser's own
                                 cache cleared just before, cleared and five seconds waited, not cleared. Each line says the way, and why a script did not load.
@@ -44,6 +48,7 @@ MISSING, SILENT = 'a script did not load', 'no error told'
 CHOSEN, FILLING, OTHER = 'chosen', 'filling the cache', 'other'
 BOTH = 'with an error of another script as well'       # counted a second time: which of the two stopped the opening is not known
 ENOUGH = 100        # of each way and side, of 144 planned: a fault of 1 in 30, as it was seen just after clearing, would show in 97 of 100 counts
+OFTEN = 2           # broken off in one run of 64 cleared openings: 16 of 3,328 were (1 January 2027), so a third one is another fault in 99 of 100 runs
 COUNT = re.compile(r'^COUNT (.+?); (.+?); (.+?): (\d+)$', re.M)
 LATE = ('component/BaseView', 'component/Window', 'util/utils', 'controller/Desktop')       # what the files of the start build on without naming it
 STARTED = "()=>{const n=window.SSE||window.DE||window.PE||window.PDFE,m=n&&n.getController&&n.getController('LeftMenu');return !document.getElementById('loading-mask')&&!!(m&&m.api)}"
@@ -150,6 +155,12 @@ def went(said):
 def scripts_missed(said):
     """The scripts that did not load, whatever stopped the opening: those the editor named, and those the browser named with its reason."""
     return list(dict.fromkeys(re.findall(r'Script error for "([^"]+)"', ' '.join(said['errors'])) + said.get('did not load', [])))
+
+
+def broken_off(said):
+    """The browser itself broke scripts off while the file opened, and nothing else went wrong."""
+    return (not said['opened'] and bool(said['errors']) and all(e.startswith('Script error for') for e in said['errors'])
+            and bool(said.get('did not load')) and all(': net::ERR_ABORTED,' in one for one in said['did not load']))
 
 
 def two_faults(said):
@@ -354,7 +365,7 @@ def main(rounds, seed=SEED, count=False):
         v.SITE = v.Site()
         v.SITE.people()
         files = {'spreadsheet': ('xlsx', v.t.book()), 'text': ('docx', v.new_file('docx')), 'presentation': ('pptx', v.new_file('pptx')), 'pdf': ('pdf', PDF)}
-    chance, broke, tried, lost, kinds = random.Random(seed), [], 0, [], collections.Counter()
+    chance, broke, tried, lost, kinds, off = random.Random(seed), [], 0, [], collections.Counter(), []
     with sync_playwright() as play:
         if files:
             # the worker, and Chrome's cache, need a certificate Chrome trusts; here it trusts this one key
@@ -383,27 +394,44 @@ def main(rounds, seed=SEED, count=False):
                     lost.append(f'{editor}, {part} last')
                 judge(p, f'{editor}, {part} last', said)
                 p.context.close()
+            if not count:
+                p = person(v, Plain(browser))
+                p.page.route('**/app/controller/Viewport.js*', lambda route: route.abort('aborted'))
+                said = opened(p, ident)
+                p.page.unroute_all(behavior='ignoreErrors')
+                if not broken_off(said):
+                    lost.append(f'{editor}, a script broken off on purpose: not seen as that: {said}')
+                judge(p, f'{editor}, opened again after a script was broken off on purpose', opened(p, ident))
+                p.context.close()
             p = person(v, browser)
             cache = p.context.new_cdp_session(p.page)
             for index, (missing, number) in enumerate([(part, n) for part in LATE for n in (1, 2, 3)] + [(None, n) for n in range(1, rounds + 1)]):
                 name = f'{editor}, ' + (f'all in the cache but {missing} {number}' if missing else f'mixed cache {number}')
                 way = WAYS[index % 3] if count else JUST
-                try:
-                    names = filled(p, ident, lambda said, way: judge(p, name + ', before it', said, way, FILLING), missing, (lambda: cache.send('Network.clearBrowserCache')) if count else None)
-                    kept = frame(p).evaluate(CACHED, [n for n in names if f'/{missing}.js' not in n] if missing else chance.sample(names, chance.randint(11, 87)))
-                    if missing and kept != len(names) - 1:
-                        raise RuntimeError(f'{len(names) - kept} scripts taken out, not one')
-                    if way != KEPT:
-                        cache.send('Network.clearBrowserCache')
-                    if way == WAITED:
-                        p.rest(5)
-                except Exception as problem:
-                    lost.append(f'{name}: {str(problem)[:200]}')
-                    continue
-                said = opened(p, ident)
-                judge(p, name, {**said, 'in the cache before': kept}, way, CHOSEN)
-                if not missing and not 0 < kept < said['scripts'] and said['opened']:
-                    lost.append(name + ': the cache was not mixed')
+                for again in (False, True):
+                    try:
+                        names = filled(p, ident, lambda said, way: judge(p, name + (', opened again' if again else ', before it'), said, way, FILLING), missing,
+                                       (lambda: cache.send('Network.clearBrowserCache')) if count else None)
+                        kept = frame(p).evaluate(CACHED, [n for n in names if f'/{missing}.js' not in n] if missing else chance.sample(names, chance.randint(11, 87)))
+                        if missing and kept != len(names) - 1:
+                            raise RuntimeError(f'{len(names) - kept} scripts taken out, not one')
+                        if way != KEPT:
+                            cache.send('Network.clearBrowserCache')
+                        if way == WAITED:
+                            p.rest(5)
+                    except Exception as problem:
+                        lost.append(f'{name}: {str(problem)[:200]}')
+                        break
+                    said = opened(p, ident)
+                    if not count and not again and way != KEPT and len(off) < OFTEN and broken_off(said):
+                        off.append(name)
+                        p.page.screenshot(path=str(v.OUT / f'broken-off-{len(off)}.png'))
+                        print('AGAIN', name, {'Chrome\'s cache': way, **said}, flush=True)
+                        continue
+                    judge(p, name, {**said, 'in the cache before': kept}, way, CHOSEN)
+                    if not missing and not 0 < kept < said['scripts'] and said['opened']:
+                        lost.append(name + ': the cache was not mixed')
+                    break
             p.context.close()
         if not count:
             others(v, play, judge)
@@ -411,6 +439,8 @@ def main(rounds, seed=SEED, count=False):
         print('could not be tried: ' + '; '.join(lost))
     for (kind, way, what), number in sorted(kinds.items()):
         print(f'COUNT {kind}; {way}; {what}: {number}')
+    if off:
+        print(f'BROKEN OFF by the browser just after clearing, a known fault (OFFICE-37); then opened again and tried again: {len(off)}: ' + '; '.join(off))
     print(f'RESULT {len(broke)} of {tried} did not open' + (': ' + '; '.join(broke) if broke else ''))
     return (0 if tried else 1) if count else 1 if broke or lost else 0
 
