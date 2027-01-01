@@ -266,6 +266,15 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   of 20 before it shows the page, and the start page says "Connecting to <network>". The page moves on by itself
   as soon as any network is up. A saved network is written to the stick at once (synced), and each start leaves a
   short note (`wifi-start.log` on the stick's data partition) to find the cause next time.
+- **"Connect" is taken once until the answer comes** (1 January 2027, found in the code, never seen on a PC; noted on
+  30 December 2026). Before, a double click on "Connect" (or a second press, or Enter, while the first connect was
+  still running) sent the password a second time and started a second connect beside the first; when iwd refused that
+  second one, the program deleted the network's file while the first was still joining, so the first could fail to
+  keep the network. Now the page sends nothing more until the answer comes; a refusal, or "gives no way out", frees
+  the button again, and after "Connected" it stays taken while the page moves on. The Wi-Fi program also runs one
+  connect at a time (`CONNECTING` in `thinclient-wifi`): a connect that comes while another runs (another copy of the
+  page) gets the existing "Already connecting. Wait a moment." at once and changes nothing (no file written or
+  removed, nothing sent to iwd). No text was added or changed.
 - **The vault opens after the settings, before the Wi-Fi** (P203, 10 December 2026, from the owner's laptop's first
   support report). With a settings address, the private-network settings (`tailnet.json`) are written at start by
   `thinclient-settings.service`, not built into the image. The vault's start checked for that file before it was

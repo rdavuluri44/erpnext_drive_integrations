@@ -148,6 +148,54 @@ class WifiHelper(unittest.TestCase):
         self.assertEqual(os.listdir(self.folder), [])
         self.assertFalse(Path(self.vault, 'wifi').exists())
 
+    def test_a_second_connect_while_one_runs_is_answered_and_changes_nothing(self):
+        """A double click on "Connect" (1 January 2027, found in the code): the second connect ran beside the first,
+        and when iwd refused it, it deleted the network's file while the first was still joining."""
+        started, release, first = threading.Event(), threading.Event(), {}
+
+        def slow_bus(*args, **kwargs):
+            if 'Connect' in args:
+                started.set()
+                release.wait(5)
+            return True, None
+
+        with self.open_vault(), mock.patch.object(self.mod, 'card', return_value=self.ready), \
+                mock.patch.object(self.mod, 'network_path', return_value='/net/connman/iwd/0/3/x_psk'), \
+                mock.patch.object(self.mod, 'bus', side_effect=slow_bus) as call:
+            worker = threading.Thread(target=lambda: first.update(answer=self.mod.connect('Office', 'correct horse')))
+            worker.start()
+            self.assertTrue(started.wait(5))
+            self.assertEqual(self.mod.connect('Office', 'correct horse'),
+                             (self.mod.ERRORS['net.connman.iwd.InProgress'], False))
+            self.assertEqual(self.mod.connect('Other', 'longenough'),
+                             (self.mod.ERRORS['net.connman.iwd.InProgress'], False), 'another network waits too')
+            self.assertEqual(os.listdir(self.folder), ['Office.psk'], 'the first one\'s file is untouched')
+            release.set()
+            worker.join(5)
+            self.assertEqual(sum('Connect' in c.args for c in call.call_args_list), 1, 'iwd was asked once')
+            self.assertEqual(first['answer'], ('', True), 'the first connect finishes and keeps the network')
+            self.assertEqual(self.mod.connect('Other', 'longenough')[0], '', 'the next press works again')
+        self.assertTrue(Path(self.vault, 'wifi', 'Office.psk').exists())
+
+    def test_a_connect_that_breaks_does_not_block_the_next_one(self):
+        with mock.patch.object(self.mod, 'connect_once', side_effect=OSError('disk')):
+            with self.assertRaises(OSError):
+                self.mod.connect('Office', 'longenough')
+        self.assertEqual(self.connect('Office', 'longenough')[0][0], '')
+
+    def test_the_page_takes_one_press_until_the_answer_comes(self):
+        page = self.mod.PAGE
+        self.assertIn('let pick=null,gen=0,busy=false;', page)
+        start = "if(!pick||busy)return;busy=true;say('Connecting...');"
+        self.assertIn(start, page)
+        self.assertLess(page.index(start), page.index("fetch('/connect'"), 'taken before anything is sent')
+        self.assertIn("if(!r.ok){busy=false;return say(d.error||'Not accepted',true)}", page, 'a refusal frees it')
+        self.assertIn('catch(err){busy=false;throw err}', page, 'a broken answer frees it')
+        self.assertIn("busy=false;\n say('Connected to the network, but it gives no way out.", page)
+        self.assertEqual(page.count('busy=false'), 4,
+                         'the start value and those three only: after "Connected" it stays taken')
+        self.assertIn("try{d=await (await fetch('/status')).json()}catch(e){}if(d&&d.online)return go(d);", page)
+
     def test_an_accepted_network_is_kept_in_the_vault_and_put_back_at_the_next_start(self):
         with self.open_vault():
             (error, saved), _ = self.connect('Office Net', 'correct horse')

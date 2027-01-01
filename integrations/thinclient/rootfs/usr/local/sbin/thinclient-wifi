@@ -39,6 +39,11 @@ Without a vault (no stick data) the password stays in this PC's memory only, as 
 - Every network name is allowed (1 to 32 bytes, no control characters); the file name follows iwd's rule (plain for
   letters, digits, '-' and '_', else '=' and the name in hex), so names with spaces or dots work.
 - Talks to iwd over D-Bus (busctl), so the list and the reasons come from iwd itself.
+- One connect at a time (1 January 2027, found in the code: a double click on "Connect", or a second press while
+  the first was still running, sent the password a second time and ran a second connect beside the first; when iwd
+  refused that second one, it deleted the network's file while the first was still joining, and the first could then
+  fail to keep the network). The page takes one press until the answer comes, and the server answers a connect that
+  comes while another runs with the existing "Already connecting. Wait a moment." text, touching nothing.
 """
 import glob
 import json
@@ -48,6 +53,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -120,7 +126,7 @@ button{background:#1a56db;color:#fff;border:0;border-radius:6px;padding:.45em 1.
 <label id=pl>Password for <b id=chosen></b><input id=p type=password autocomplete=off></label>
 <button>Connect</button></form><p id=m></p>
 <script>
-const $=id=>document.getElementById(id),m=$('m');let pick=null,gen=0;
+const $=id=>document.getElementById(id),m=$('m');let pick=null,gen=0,busy=false;
 const RETRIES=@SCAN_RETRIES@,GAP=@SCAN_RETRY_SECONDS@*1000,WAIT=@ADAPTER_WAIT_SECONDS@*1000;
 // The padlock is drawn, not a character: the image's fonts (DejaVu, Liberation) have no padlock (P248 follow-up).
 const LOCK='<svg class=lock role=img aria-label=password width=14 height=16 viewBox="0 0 14 16">'+
@@ -148,14 +154,18 @@ async function scan(g,empty,since){let d=null;try{d=await (await fetch('/network
   li.querySelector('.lock').outerHTML=n.security==='open'?'':LOCK;
   li.onclick=()=>choose(n,li);li.onkeydown=e=>{if(e.key==='Enter')choose(n,li)};$('list').append(li)}
  if(d.preferred){const i=d.networks.findIndex(n=>n.name===d.preferred);if(i>=0)choose(d.networks[i],$('list').children[i])}}
-async function poll(n){const d=await (await fetch('/status')).json();if(d.online)return go(d);
- if(n>0)setTimeout(()=>poll(n-1),2000);else say('Connected to the network, but it gives no way out. Check the network.',true)}
+async function poll(n){let d=null;try{d=await (await fetch('/status')).json()}catch(e){}if(d&&d.online)return go(d);
+ if(n>0)return setTimeout(()=>poll(n-1),2000);busy=false;
+ say('Connected to the network, but it gives no way out. Check the network.',true)}
 $('again').onclick=look;$('other').onclick=()=>choose({name:'',security:'psk'},null);
-$('f').onsubmit=async e=>{e.preventDefault();if(!pick)return;say('Connecting...');
- const r=await fetch('/connect',{method:'POST',headers:{'Content-Type':'application/json'},
+// One press is taken until the answer comes (a double click sent the password a second time; 1 January 2027). After
+// "Connected" it stays taken while the page moves on; a refusal, or a network that gives no way out, frees it.
+$('f').onsubmit=async e=>{e.preventDefault();if(!pick||busy)return;busy=true;say('Connecting...');
+ try{const r=await fetch('/connect',{method:'POST',headers:{'Content-Type':'application/json'},
   body:JSON.stringify({ssid:pick.name||$('s').value,security:pick.security,password:$('p').value})});
- $('p').value='';const d=await r.json();if(!r.ok)return say(d.error||'Not accepted',true);
- say(d.saved?'Connected. This PC will connect by itself next time.':'Connected.');poll(15)};
+ $('p').value='';const d=await r.json();if(!r.ok){busy=false;return say(d.error||'Not accepted',true)}
+ say(d.saved?'Connected. This PC will connect by itself next time.':'Connected.');poll(15)}
+ catch(err){busy=false;throw err}};
 fetch('/status').then(r=>r.json()).then(d=>{if(d.online)go(d);else look()});
 // A saved network can connect while this page is up: move on by itself then (owner's HP, 9 December 2026).
 setInterval(async()=>{try{const d=await (await fetch('/status')).json();if(d.online)go(d)}catch(e){}},3000);
@@ -482,9 +492,22 @@ def desk_url():
 
 # ---- connecting ----
 
+CONNECTING = threading.Lock()   # one connect at a time: the page is served by one thread per request
+
+
 def connect(ssid, password, security='psk'):
     """Write iwd's file for this network (memory only), ask iwd to connect and wait for its answer. On success the
-    network is kept in the vault. Returns (error text or '', saved)."""
+    network is kept in the vault. Returns (error text or '', saved). A connect that comes while another one runs (a
+    double click) is answered at once and changes nothing: no file written or removed, nothing sent to iwd."""
+    if not CONNECTING.acquire(blocking=False):
+        return ERRORS[f'{IWD}.InProgress'], False
+    try:
+        return connect_once(ssid, password, security)
+    finally:
+        CONNECTING.release()
+
+
+def connect_once(ssid, password, security):
     if not valid_name(ssid):
         return 'The network name must be 1 to 32 characters.', False
     if security == '8021x':
@@ -676,7 +699,6 @@ def main(argv):
         print(tcnet.adapters_text())
         return 0
     if len(argv) == 2 and argv[1] == 'serve':
-        import threading
         unblock()
         restore()          # again, in case the early step ran before the vault opened (iwd also reads it later)
         server = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)   # listening before the kiosk is sent here
