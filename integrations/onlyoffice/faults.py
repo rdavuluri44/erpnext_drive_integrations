@@ -61,7 +61,9 @@ FAULTS = {
     'OFFICE-26': ("rows or columns deleted: a colleague's text lands in another row", ((FOLLOW, 'rows'), (FOLLOW, 'blocks')), ()),
 }
 # Faults we know and do not repair yet: always a line of the table, never tried here, no reason for a red round. When the repair joins, its line moves up to FAULTS.
-NOT_REPAIRED = {}
+NOT_REPAIRED = {
+    'OFFICE-41': "each lock of a colleague draws the whole selection again: with thousands of locks the page stands still for minutes",
+}
 # Repairs that no trial here can judge: the fault was never seen, so a green round proves nothing about them.
 NOT_TRIED = {
     'OFFICE-18': 'a redraw while a document is loaded again (found in the code, never reproduced)',
@@ -73,7 +75,7 @@ CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILT
          (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (UNDO, 'rule'): 51, (UNDO, 'sign'): 2, (UNDO, 'onto'): 10, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 46, (LOCK, 'asked'): 41, (LOCK, 'sources'): 56,
          (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 16, (COPY, 'renamed-old'): 2, (COPY, 'moved'): 7,
-         (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50, (ARRAY, 'arrays'): 72, (JOIN, 'joining'): 30}
+         (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50, (ARRAY, 'arrays'): 72, (JOIN, 'joining'): 32}
 # These judge ONLYOFFICE's own screens: our page would open a view of one's own at the first filter. The stress trial tries the same repairs with our page.
 BARE = (FOLLOW, UNDO, LOCK, COPY, HIDDEN, CUT, ARRAY, JOIN)
 LINE = re.compile(r'^(ok   |WRONG) (.+)$')

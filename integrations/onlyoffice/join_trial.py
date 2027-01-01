@@ -284,17 +284,63 @@ def still_held(do, can):
     return steps
 
 
+RULES = """()=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet)[0]||[]).map(r=>String(r.asc_getLocation()[1]).replace(/[$=]/g,'')+' | '+String(r.asc_getValue1()).replace(/^=/,'')).sort()"""
+ONE = "(w)=>(Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet)[0]||[]).find(r=>String(r.asc_getLocation()[1]).replace(/[$=]/g,'').startsWith(w))"
+
+
+def change(v, where, formula):
+    """One of the two rules, by the column it stands on, gets another formula."""
+    v.js("([w,f])=>{const r=(%s)(w);r.asc_setValue1('='+f);Asc.editor.asc_setCF([[r]],[])}" % ONE, [where, formula], wait=2500)
+    v.close_windows()
+    return any(x.startswith(where) and x.endswith('| ' + formula) for x in v.js(RULES, wait=50))
+
+
+def rule_moved(rows, do, then, looks):
+    """A moves the cells that a rule looks at, and its own, while B opens the file, and is done; C is still at the other rule. `looks`: the cell it looks at then."""
+    def steps():
+        book(two_rules=True)
+        a, c = Person('A'), Person('C')
+
+        def during():
+            a.at(rows, do)
+            a.p.wait_for_timeout(8000)
+            c.slow = True
+            change(c, 'B', '$A$2>901')
+            c.p.wait_for_timeout(3000)
+        b = Person('B', during)
+        lock = "(w)=>{const x=(%s)(w).asc_getIsLock();return !!x&&x!=='false'}" % ONE
+        held = {'first': [v.js(RULES, wait=50)[0] for v in (a, b)], 'marked': [b.js(lock, x, wait=50) for x in 'AB']}
+        held['B changes the first'] = change(b, 'A', looks + '>51')
+        held['B changes the other'] = change(b, 'B', '$A$2>902')
+        c.arrive()
+        b.p.wait_for_timeout(4000)
+        free = {'marked': b.js(lock, 'B', wait=50), 'B changes the other': change(b, 'B', '$A$2>903')}
+        b.p.wait_for_timeout(8000)
+        want = [then + ' | ' + looks + '>51', then.replace('A', 'B') + ' | $A$2>903']
+        now = {who: v.js(RULES, wait=50) for who, v in (('A', a), ('B', b), ('C', c))}
+        F.CLOSED.extend([a, b, c])
+        file = F.saved()
+        now['opened again'] = Person('D').js(RULES, wait=50) if file != 'not saved' else file
+        good = {'the rule went along': held['first'] == [then + ' | ' + looks + '>5'] * 2, 'only the other is marked': held['marked'] == [False, True],
+                'B may change the first at once': held['B changes the first'], 'and not the other': not held['B changes the other'],
+                'the other when C is done': free['B changes the other'] and not free['marked'], 'everybody, and the file': all(x == want for x in now.values())}
+        return {'at once': [all(good.values()), ''], 'right': good, 'while C is at it': held, 'when C is done': free, 'in the end': now, 'B heard': ' '.join(b.told)}
+    return steps
+
+
 def view(a): a.new_view()
 def cell(a): a.type('B3', 'theirs')
 def rule(a): set_rule(a, 77)
 def protected(a): set_range(a, 'theirs')
 
 
-def book():
-    """The trial's workbook with a coloured rule and a protected range in it."""
+def book(two_rules=False):
+    """The trial's workbook with a coloured rule and a protected range in it. `two_rules`: the rule looks at a cell further down, and there is a second one."""
     F.book()
     b = openpyxl.load_workbook(io.BytesIO(F.FILE['data']))
-    b.active.conditional_formatting.add('A2:A9', FormulaRule(formula=['$A2>5'], fill=PatternFill('solid', bgColor='FFFF00')))
+    b.active.conditional_formatting.add('A2:A9', FormulaRule(formula=['$A$9>5' if two_rules else '$A2>5'], fill=PatternFill('solid', bgColor='FFFF00')))
+    if two_rules:
+        b.active.conditional_formatting.add('B2:B9', FormulaRule(formula=['$A$2>900'], fill=PatternFill('solid', bgColor='00FF00')))
     raw, out = io.BytesIO(), io.BytesIO()
     b.save(raw)
     old = zipfile.ZipFile(raw)
@@ -314,6 +360,9 @@ CASES = {f'{what}: {when}': way(do, can) for what, do, can in (('a view', view, 
     ('what else frees B', freed_by_colleague))}
 CASES['the same cell: A saves after the release'] = saved_after_release(cell, a_cell)
 CASES['the same cell: A saves after the release, B leaves the cell alone'] = saved_after_release(cell, a_cell, types=False)
+
+CASES['a coloured rule: A puts in a row while B opens the file, C is at another rule'] = rule_moved('4:4', F.ROW, 'A2:A10', '$A$10')
+CASES['a coloured rule: A deletes two rows while B opens the file, C is at another rule'] = rule_moved('4:5', F.ENTIRE, 'A2:A7', '$A$7')
 
 
 def count():
