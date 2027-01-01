@@ -242,7 +242,7 @@ def make_accounts(count=40, sites=10, map_mb=5, keys_path=None):
 
 
 def _make(count, sites, map_mb, location, department, company, path, handle):
-    from frappe.utils.password import set_encrypted_password
+    from frappe.utils.password import set_api_secret
     with handle:
         before = _real_people_told()  # of this transaction's view: other people's later work is not in it
         keys, made = [], 0
@@ -257,7 +257,7 @@ def _make(count, sites, map_mb, location, department, company, path, handle):
                 frappe.db.set_value('User', user, 'enabled', 1, update_modified=False)
             api_key, api_secret = frappe.generate_hash(length=15), frappe.generate_hash(length=15)
             frappe.db.set_value('User', user, 'api_key', api_key, update_modified=False)
-            set_encrypted_password('User', user, api_secret, 'api_secret')
+            set_api_secret(user, api_secret)
             keys.append({'user': user, 'api_key': api_key, 'api_secret': api_secret})
         _drop_maps(_load_sites())
         names = [_load_site(n + 1, location, [k['user'] for k in keys[n::sites]], department) for n in range(sites)]

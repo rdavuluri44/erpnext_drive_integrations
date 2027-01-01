@@ -119,7 +119,9 @@ password.encrypt = lambda text: 'enc:' + base64.b64encode(text.encode()[::-1]).d
 password.decrypt = lambda text: base64.b64decode(text[4:]).decode()[::-1]
 password.get_encryption_key = lambda: 'site-key'
 SECRETS = {'reader@example.com': 'readersecret', 'other@example.com': 'othersecret'}
-password.get_decrypted_password = lambda doctype, name, field, raise_exception=True: SECRETS.get(name)
+# Frappe 16.69.1 keeps a hash of a user's secret: reading it back answers nothing, its own check compares
+password.get_decrypted_password = lambda doctype, name, field, raise_exception=True: None
+password.check_api_secret = lambda user, secret: bool(SECRETS.get(user)) and SECRETS[user] == secret
 utils.password = password
 limiter = types.ModuleType('frappe.rate_limiter')
 limiter.rate_limit = lambda **_: (lambda f: f)

@@ -131,15 +131,14 @@ def _sid_sent():
 def _token_sign_in(user):
     """Signed in by the account's own API key and secret in this request, checked here (Frappe skips the secret when a
     session already exists): no session ID sent anywhere, no impersonation."""
-    from frappe.utils.password import get_decrypted_password
+    from frappe.utils.password import check_api_secret
     match = TOKEN.fullmatch(str(_header('Authorization') or '').strip())
     if not match:
         return False
     key, secret = match.group(1), match.group(2)
     stored_key = frappe.db.get_value('User', user, 'api_key') or ''
-    stored_secret = get_decrypted_password('User', user, 'api_secret', raise_exception=False) or ''
-    if not stored_key or not stored_secret or not hmac.compare_digest(key.encode(), stored_key.encode()) \
-            or not hmac.compare_digest(secret.encode(), stored_secret.encode()):
+    # Frappe keeps a hash of a user's secret, never the secret: only its own check can compare.
+    if not stored_key or not hmac.compare_digest(key.encode(), stored_key.encode()) or not check_api_secret(user, secret):
         return False
     if _sid_sent():
         return False

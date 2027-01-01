@@ -115,10 +115,12 @@ def main():
     keys = site(f'''
 doc = frappe.get_doc("User", {A!r}); doc.api_key = "k" * 15; doc.api_secret = "s" * 15
 doc.flags.ignore_validate = True; doc.db_set("api_key", "k" * 15)
-from frappe.utils.password import set_encrypted_password
-set_encrypted_password("User", {A!r}, "s" * 15, "api_secret")
+from frappe.utils.password import set_api_secret
+set_api_secret({A!r}, "s" * 15)
 out = 1''')
     import requests
+    signed = requests.get(trial.WEB + '/api/method/frappe.auth.get_logged_user', headers={'Host': trial.SITE, 'Authorization': f'token {"k" * 15}:{"s" * 15}'}, timeout=60)
+    check('a key of the person signs in, so the next check says something', signed.status_code == 200 and signed.json().get('message') == A, (signed.status_code, signed.text[:200]))
     answer = requests.post(trial.WEB + CALL + 'newest', json={'live': []}, headers={'Host': trial.SITE, 'Authorization': f'token {"k" * 15}:{"s" * 15}'}, timeout=60)
     check('a key of the person opens nothing', '"lost": {' not in answer.text and '"key"' not in answer.text, (keys, answer.status_code, answer.text[:300]))
     site(f'''
