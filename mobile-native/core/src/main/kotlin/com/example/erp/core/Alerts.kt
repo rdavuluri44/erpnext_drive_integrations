@@ -400,7 +400,8 @@ object Alerts {
     /**
      * One signal in, the new state and what to do out. The server's kinds (the owner's shapes of 28 November 2026,
      * `v: 2`: a kind, `mark`, and `about` when the server has a code):
-     * `approval`, `verify` (something waits for a decision), `approve_on_phone` (P183: pressed on a computer, sent here;
+     * `approval`, `verify` (something waits for a decision), `hr_confirm` (a project manager's own day waits for HR: rings and
+     * leads to Inbox like an approval), `approve_on_phone` (P183: pressed on a computer, sent here;
      * fixed words, rings like an approval), `returned` (something came back to its sender, shown
      * as "rejected"), `given` and `overdue` (work for the person, under Tasks), `reminder`, `remove`. `message` and `mail` are for the chat and mail senders. `notice` is
      * not used: the owner said on 28 November 2026 that no notice signal comes from the server; a notice arrives
@@ -411,7 +412,7 @@ object Alerts {
     fun handle(data: Map<String, String>, state: AlertState): Pair<AlertState, AlertAction> {
         val kind = data["kind"] ?: chatPush(data)
         when (kind) {
-            "approval", "verify", "approve_on_phone" -> {
+            "approval", "verify", "hr_confirm", "approve_on_phone" -> {
                 // Several at once: its mark is no item's, so nothing is counted or opened by it.
                 if (kind == "approve_on_phone" && data["about"] == "approvals") {
                     val mark = mark(data)

@@ -56,7 +56,7 @@ Firebase Cloud Messaging (FCM) as data-only messages; the app writes every word 
 1. **Something waits** (any ERPNext Workflow Action, or an attendance entry to approve, verify or correct). The
    service writes one Notification Record per person and thing and, after the save commits, sends the phone a
    message with:
-   - the reason (`approval`, `verify`, `returned`);
+   - the reason (`approval`, `verify`, `returned`, `hr_confirm`: a project manager's own day, confirmed by the HR Head unless the admin chose otherwise);
    - `needs` and `sound`;
    - the sort (`about`);
    - a **mark**.
@@ -214,7 +214,7 @@ Firebase Cloud Messaging (FCM) as data-only messages; the app writes every word 
 | Upstream register | FRAPPE-29 |
 
 **Message fields** (each at most 32 characters; anything else is dropped): the kind (`approval`, `verify`,
-`returned`, `reminder`, `remove`), `needs` (`decide`, `work`, `inform`), `sound` (`ring`, `normal`, `silent`),
+`returned`, `hr_confirm`, `reminder`, `remove`), `needs` (`decide`, `work`, `inform`), `sound` (`ring`, `normal`, `silent`),
 `about` (`attendance`, `payment`, `purchase`, `leave`, `petty_cash`, `store`, `task`, `face` for a first face
 registration waiting for the people who may confirm it, P290: its alerts are run again on a move of the worker, a
 project manager joining or leaving the site, and hourly, so they follow who may decide; when the face is deleted

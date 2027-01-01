@@ -35,6 +35,26 @@ class AlertsTest {
         assertEquals(3, state.deciding.size)
     }
 
+    /** The server's kind for a project manager's own day that HR confirms: it rings, leads to Inbox and is counted once. */
+    @Test
+    fun aDayForHrRings() {
+        val day = signal("hr_confirm", "v" to "2", "needs" to "decide", "mark" to mark(30), "about" to "attendance")
+        val (state, actions) = run(day, day, approval(1), remove(1), remove(30))
+        assertEquals(AlertAction.Show(Slot.DECIDE, "Attendance waiting", Strength.RING, item = mark(30), about = About.ATTENDANCE), actions[0])
+        assertEquals("the same day again is still one", actions[0], actions[1])
+        assertEquals(AlertAction.Show(Slot.DECIDE, "2 approvals waiting", Strength.RING), actions[2])
+        assertEquals(AlertAction.Show(Slot.DECIDE, "Approval waiting", Strength.QUIET), actions[3])
+        assertEquals(AlertAction.Remove(Slot.DECIDE), actions[4])
+        assertEquals(AlertState(), state)
+        assertEquals(Lead.INBOX, Slot.DECIDE.lead)
+        // Without a usable mark it still rings, uncounted, as an approval does.
+        assertEquals(AlertState() to AlertAction.Show(Slot.DECIDE, "Approval waiting", Strength.RING), Alerts.handle(signal("hr_confirm"), AlertState()))
+        // `home_changed` is silent on purpose. `presence` is not taught yet: its records also go to people who may not decide it.
+        for (kind in listOf("home_changed", "presence")) {
+            assertEquals(kind, AlertState() to AlertAction.Ignore, Alerts.handle(signal(kind, "v" to "2", "mark" to mark(31), "about" to "attendance"), AlertState()))
+        }
+    }
+
     @Test
     fun removingTakesOneAwayQuietlyAndTheLastOneRemovesTheAlert() {
         val (state, actions) = run(
@@ -152,7 +172,7 @@ class AlertsTest {
         assertEquals(AlertState(), Alerts.handle(loaded + ("mark" to mark(171).uppercase()), AlertState()).first) // capitals are not the server's form
         // The opened thing is named by the mark, never by anything else the signal carries.
         assertEquals(mark(5), action.item)
-        for (kind in listOf("approval", "verify", "returned", "given", "overdue", "reminder", "message", "mail", "notice", "test")) {
+        for (kind in listOf("approval", "verify", "hr_confirm", "returned", "given", "overdue", "reminder", "message", "mail", "notice", "test")) {
             val words = (Alerts.handle(loaded + ("kind" to kind) + ("count" to "2"), AlertState()).second as AlertAction.Show).words
             assertFalse("$kind: $words", words.contains("Example") || words.contains("150000") || words.contains("1,50,000"))
         }

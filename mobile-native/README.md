@@ -1477,7 +1477,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
   The tests arrive through the phone's alarm service, so they also come when the app was closed. "Remind me" is in every
   build (P320); after the second reminder the full page and the banner offer "Stop" in its place (stop the ringing; the
   alert stays in the list). The server's own reminders come besides.
-  **Where each kind of signal leads (b11):** `approval`, `verify` and `returned` with one thing waiting open that item
+  **Where each kind of signal leads (b11):** `approval`, `verify`, `returned` and `hr_confirm` (a project manager's own day, confirmed by the HR Head unless the admin chose otherwise) with one thing waiting open that item
   in Inbox by its mark (an attendance entry opens on the phone, "Returned before 1 December" says HR closes
   it, other kinds say in plain words that they stay in the list until the app can open them; never the web, b114); several waiting, or a `reminder`: the Inbox list; `given` and `overdue` (work, a
   normal sound, its own phone switch "Tasks") lead to Tasks; mail to More, Mail; chat to Chat; a real build without

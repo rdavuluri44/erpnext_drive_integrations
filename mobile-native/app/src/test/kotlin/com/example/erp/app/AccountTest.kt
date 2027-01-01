@@ -2502,7 +2502,7 @@ class AccountTest {
         Thread.sleep(300)
         assertEquals(before + 1, server.asked.count { it == SignIn.BOOTSTRAP })
         server.gate = null
-        assertEquals(setOf("approval", "verify", "approve_on_phone", "returned", "given", "overdue"), AlertCenter.REGRANT_KINDS)
+        assertEquals(setOf("approval", "verify", "approve_on_phone", "returned", "hr_confirm", "given", "overdue"), AlertCenter.REGRANT_KINDS)
     }
 
     @Test

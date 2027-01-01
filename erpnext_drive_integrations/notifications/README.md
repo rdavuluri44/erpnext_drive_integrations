@@ -48,8 +48,8 @@ only when the tries end without reaching the phone (`not_reached`; by the hourly
 The record then says `mail, phone not reached` (or `workflow mail, phone not reached`) and the phone is still
 reminded. Before, the first failed send mailed at once and the record was never reminded.
 
-**What leaves the server** (owner, 28 November 2026): to the phone, a reason (`approval`, `verify`, `returned`),
-`needs` and `sound` (see the table above), a short code for the sort of thing (`about`: `attendance`, `payment`, `purchase`,
+**What leaves the server** (owner, 28 November 2026): to the phone, a reason (`approval`, `verify`, `returned`,
+`hr_confirm`), `needs` and `sound` (see the table above), a short code for the sort of thing (`about`: `attendance`, `payment`, `purchase`,
 `leave`, `petty_cash`, `store`, `task`, `signup` for a phone sign-up waiting for its identity check or approval, P82; `face` for a first face registration waiting for the project managers who may confirm it, P290 (closed when decided; `state_now` keeps it while it waits; removed with the registration when the face is deleted, since Frappe refuses to delete a record a Notification Record points to); none for other document types; a rejected attendance's exception, P156, is
 `attendance`) and a **mark**. The mark stands for the thing
 without saying what it is: only this server can compute it, and it is different for every person. A reminder

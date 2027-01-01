@@ -129,7 +129,7 @@ object AlertCenter {
     const val RING_MS = 30_000L
 
     /** The alerts of a decision or of work, on which `bootstrap` `granted` is read again (contract round 6). */
-    val REGRANT_KINDS = setOf("approval", "verify", "approve_on_phone", "returned", "given", "overdue")
+    val REGRANT_KINDS = setOf("approval", "verify", "approve_on_phone", "returned", "hr_confirm", "given", "overdue")
 
     /**
      * "Remind me later": the person cannot choose, and it rings at every hour of the day (the developer's decision of
