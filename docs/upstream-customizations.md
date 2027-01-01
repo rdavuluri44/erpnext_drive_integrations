@@ -183,8 +183,16 @@ Made against: frappe_docker `0ad1a11`, bench 5.31.1, Node 24.22.1, Yarn 1.22.22
   app's include hooks is missing. Reason: after a core upgrade, manifest entries
   pointed at files from the old image and Desk apps broke (`docs/retained.md`).
 - **How:** `tools/verify_erp_assets.py` (reads Frappe's manifest format).
+- **Islands (1 January 2027, read in Frappe 16.69.1):** a form may hold a field of the type Vue Component, which names an island: a piece of a
+  page that its app builds. Frappe knows an island only by its line in `assets.json`, which the build writes, and refuses every checked change to a
+  form that names one it does not know (Property Setter, Customize Form). Three fields have one today: two on ERPNext's Project, and Frappe HR's
+  profile on Employee, which was a page's island until 16.60.2. The image builds them: `bench init` runs `bench build` with each app's own build, and
+  stops when one fails. The check therefore also fails when such a field names an island that is not there, and when the cache still
+  holds the list of the image before (`frappe.utils.get_assets_json` reads the cache first, and old containers can fill it again during a migrate).
+  Our own setup is not stopped by such a list: it makes its property setters without that check, and `migrate_steps.own_fields` tries again without it.
 - **Upgrade:** **re-check:** run it after every upgrade; confirm it still finds the
   manifest (a changed format could make it pass falsely).
+- **Tests:** `tests/test_islands.py`.
 
 ### BUILD-7 Payment assets manifest merged at backend start
 
@@ -287,6 +295,8 @@ versions' source was compared, not that it was tried on a site.
   empty cache `get_installed_apps` no longer connects as Administrator (16.69.0), so a sign-in is not taken for the built-in account. "New site" asks the first
   two on a real site (`tools/new_site/records.py`); the third shows there as a refused sign-in. New functions read: a spreadsheet's preview, tags,
   icons and groups by assignee; each asks for a right to the record or shows none.
+- **Islands on the trial's bench:** it builds no pages, so `tools/new_site/islands.py` writes the lines of `assets.json` from the files the apps' builds read
+  (BUILD-6). **Loud** when an app writes its build file in another way. That the islands really build is seen only in a real image.
 
 ### FRAPPE-1 Sign-in callback replaced (high priority)
 
