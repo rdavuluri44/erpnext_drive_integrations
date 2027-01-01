@@ -414,6 +414,25 @@ window.fetch=async function(input,init){const file=shares(input,init);if(!file)r
  reword();
  return new Response(JSON.stringify({error:{code:'tooEarly',message:LATER}}),{status:425,headers:{'Content-Type':'application/json'}});};
 })();
+/* P61 (owner, 31 December 2026): "Version history" in the editor shows the file's versions in Drive, never in a new window
+   (a browser blocked it). The editor has saved by then and says only "versions"; which file it is comes from this page's
+   own address. Inside the Desk the Desk shows Drive's link to it in Drive's tab and the file stays open; without the
+   Desk (Drive in a tab of its own, a file in its own window) this page goes there itself. While Drive still checks the
+   file just written (the virus scan), it opens no versions for it, so this page waits for that, 30 seconds at most. */
+(()=>{if(window.__ufVersions)return;window.__ufVersions=true;
+const OFFICE='https://office.example.com',EDIT=/^\/(vault\/)?external(-[a-z0-9-]+)?\/./;
+const ASKED={'X-Requested-With':'XMLHttpRequest'};let going=0,count=0;
+const token=()=>{try{for(const s of[localStorage,sessionStorage]){const k=Object.keys(s).find(x=>x.startsWith('oc_oAuth.user:'));if(k)return JSON.parse(s.getItem(k)||'null')?.access_token||'';}}catch(_){}return'';};
+/* Drive answers 425 for the properties of a file it still checks: asked for 30 seconds at most, 5 for one answer. Refused or not reached: the link is opened all the same. */
+const checked=async(id,on)=>{const end=Date.now()+30000;while(on()&&Date.now()<end){try{const r=await fetch('/remote.php/dav/spaces/'+encodeURIComponent(id),{method:'PROPFIND',signal:AbortSignal.timeout(Math.min(end-Date.now(),5000)),headers:{...ASKED,Authorization:'Bearer '+token(),Depth:'0'}});if(r.status!==425&&!(r.status===207&&/HTTP\/1\.1 425/.test(await r.text())))return;}catch(e){if(e?.name!=='TimeoutError')return;}await new Promise(f=>setTimeout(f,500));}};
+const mine=w=>{const all=[...document.querySelectorAll('iframe')].map(f=>f.contentWindow);for(let i=0;w&&i<6;i++){if(all.includes(w))return true;let p=null;try{p=w.parent;}catch(_){return false;}if(!p||p===w)return false;w=p;}return false;};
+/* `typing` or `saving` while we wait: the person works on in the file and is not taken away from it; the next press works at once */
+addEventListener('message',e=>{if(e.origin!==OFFICE||e.data?.source!=='cloud-editor-ui'||!mine(e.source)||!EDIT.test(location.pathname))return;
+ if((e.data.type==='typing'||e.data.type==='saving')&&e.data.value===true)going=0;if(e.data.type!=='versions')return;
+ const id=new URLSearchParams(location.search).get('fileId')||'';if(!/^[\x21-\x7e]{1,300}$/.test(id))return;
+ const path='/f/'+encodeURIComponent(id)+'?details=versions',at=location.href;if(going)return;const turn=going=++count,on=()=>going===turn&&location.href===at;
+ void checked(id,on).then(()=>{if(on()&&!window.__ufOpenFile?.(path))location.assign(path);if(going===turn)going=0;});});
+})();
 /* P268 (owner, 20 December 2026: "we agreed on keeping recent files on left pane of the drive. i cant find it
    anywhere", then "need this, add now"): Drive's left pane lists "Recent": the ten files the person can reach in Drive
    that changed last, newest first, each with its name and time. The same source as P275's list in the editor's Open

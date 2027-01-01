@@ -1,16 +1,21 @@
 """Check portable graph, database isolation and native runtime generation."""
 import importlib.util
+import hashlib
 import json
+import lzma
 import re
+import shutil
 import yaml
 from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'tools'))
 from authentik_blueprint import retained
+import runtime_mounts
 from prepare_runtime import prepare
 from prepare_ingress import prepare as ingress
 from prepare_auth_bridge import prepare as auth_bridge
@@ -68,7 +73,21 @@ class Reconstruction(unittest.TestCase):
                 'network':'isolated-workspace','network_subnet':'10.44.0.0/24','editor_product':'onlyoffice',
                 'erp_image':'example/erp:test','mail_image':'example/mail:test','projects':['drive','editor'],
                 'settings':{'CI_MAIL_WEBMAIL_OAUTH_CLIENT_ID':'office-mail'}}
-            output=Path(folder)/'runtime';prepare(ROOT,output,profile)
+            # our build of the editor's script is kept in the repository only for a version meant for a site: a made-up one here
+            kit=Path(folder)/'kit';kit.mkdir()
+            image=json.loads((ROOT/'deployment/stacks/editor-onlyoffice.compose.json').read_text())['services']['onlyoffice']['image']
+            built={name:b'made-up '+name.encode() for name in ('sdk-all-min.js','sdk-all.js')}
+            for name,data in built.items():(kit/(name+'.xz')).write_bytes(lzma.compress(data))
+            record={'docker_image':image,'patches':{'10-filter-follows.patch':'made-up'},'ours':{name:hashlib.sha256(data).hexdigest() for name,data in built.items()}}
+            (kit/'build.json').write_text(json.dumps(record));(kit/'use.py').write_text('made-up')
+            shutil.copytree(ROOT/'integrations/onlyoffice/editor/start',kit/'start')     # the files of the editors' start are the real ones (OFFICE-37)
+            output=Path(folder)/'runtime'
+            with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':'docs'}),self.assertRaises(SystemExit):prepare(ROOT,Path(folder)/'r1',profile)
+            with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':str(kit)}):prepare(ROOT,output,profile)
+            self.assertEqual(json.loads((output/'mounts/editor_onlyoffice_2/build.json').read_text()),record)
+            start={p.relative_to(kit).as_posix():p.read_bytes() for p in (kit/'start').rglob('*') if p.is_file()}
+            self.assertEqual({p.relative_to(output/'mounts/editor_onlyoffice_2').as_posix():p.read_bytes() for p in (output/'mounts/editor_onlyoffice_2/start').rglob('*') if p.is_file()},start)
+            self.assertEqual(len(start),11)
             editor=json.loads((output/'compose/editor.json').read_text())['services']
             self.assertEqual(list(editor),['onlyoffice'])
             self.assertRegex(editor['onlyoffice']['image'],r'^onlyoffice/documentserver@sha256:[0-9a-f]{64}$')
@@ -97,7 +116,7 @@ class Reconstruction(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'retired'):prepare(ROOT,Path(folder)/'r3',dict(profile,editor_product='collabora'))
             # ONLYOFFICE is the default when a profile names no editor.
             plain={k:v for k,v in profile.items() if k!='editor_product'}
-            prepare(ROOT,Path(folder)/'r4',plain)
+            with patch.dict(runtime_mounts.editor_dirs,{'/opt/cloud/editor':str(kit)}):prepare(ROOT,Path(folder)/'r4',plain)
             self.assertEqual(list(json.loads((Path(folder)/'r4/compose/editor.json').read_text())['services']),['onlyoffice'])
             self.assertFalse((ROOT/'deployment/stacks/editor.compose.json').exists())
             self.assertFalse((ROOT/'integrations/collabora').exists())

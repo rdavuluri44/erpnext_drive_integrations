@@ -22,9 +22,13 @@ import table_trial as tables
 
 LINE = 'Your filter did not work just now. Try again.'
 # Runs in the editor's frame before any script of its own: what is painted in every frame, who asks for a redraw and when.
+# Our page looks into that frame early. When its document has not come yet, the browser runs this in the empty one before it, keeps the window for the
+# real one and does not run it again. So it waits for the right address, and begins once for each document.
 WATCH = r"""
-if (/spreadsheeteditor/.test(location.pathname)) {
-  const S = window.SEEN = {frames: [], early: 0, asked: 0, opened: 0, tipOffAt: '', tip: false, bar: [], errors: []}; let open = false, masked = false;
+(() => { const put = location.href.split('?')[0]; let seen = null; const begin = () => {
+  if (seen === document || !/spreadsheeteditor/.test(location.pathname)) return;
+  seen = document;
+  const S = window.SEEN = {frames: [], early: 0, asked: 0, opened: 0, tipOffAt: '', tip: false, bar: [], errors: [], put}; let open = false, masked = false;
   addEventListener('error', e => S.errors.push(String(e.message)));
   addEventListener('resize', e => { if (e.isTrusted) return; if (open) S.asked++; else S.early++; }, true);
   const wide = (q, side) => { const e = document.querySelector(q); return e ? Math.round(e.getBoundingClientRect()[side]) : -1; };
@@ -49,12 +53,12 @@ if (/spreadsheeteditor/.test(location.pathname)) {
     requestAnimationFrame(look);
   };
   requestAnimationFrame(look);
-}
+}; begin(); setInterval(begin, 2); })();
 """
 
 READ_ONLY = set()
 # Private views are left out at an opening only by the script part (register OFFICE-16); the two are released together.
-STARTS_CLEAN = 'CLEAN_OPEN' in (Path(__file__).parent / 'patch_sdkjs.py').read_text(encoding='utf-8')
+STARTS_CLEAN = (Path(__file__).parent / 'source/50-own-rules.patch').exists()
 STORED = ['Team %d' % n for n in range(1, 24)] + ['View3', 'Private - Person']
 
 
@@ -64,7 +68,7 @@ class Host(t.Host):
             body = json.dumps(dict(json.loads(body), UserCanWrite=False, ReadOnly=True)).encode()
         if b'"UserFriendlyName"' in body:        # "Tester~2" is another person (another id) with the same name
             said = json.loads(body)
-            body = json.dumps(dict(said, UserFriendlyName=said['UserFriendlyName'].split('~')[0])).encode()
+            body = json.dumps(dict(said, UserFriendlyName=said['UserFriendlyName'].split('~')[0], **({'IsAnonymousUser': True} if said['UserFriendlyName'].startswith('Guest') else {}))).encode()
         super().answer(code, body, kind, **heads)
 
 
@@ -76,11 +80,14 @@ class Watched:
     def new_page(self, **k):
         page = self.browser.new_page(**k, **self.more)
         page.add_init_script(WATCH)
+        page.loads = []                  # how often the editor's own page was asked for: once, or somebody waits twice
+        page.on('request', lambda r: r.is_navigation_request() and 'spreadsheeteditor' in r.url.split('?')[0] and page.loads.append(r.url))
         return page
 
 
 def seen(v):
-    return v.js('()=>({early:SEEN.early,asked:SEEN.asked,opened:SEEN.opened,frames:SEEN.frames,tipOffAt:SEEN.tipOffAt,tip:SEEN.tip,bar:SEEN.bar.filter(Boolean),errors:SEEN.errors})')
+    said = v.js('()=>({early:SEEN.early,asked:SEEN.asked,opened:SEEN.opened,frames:SEEN.frames,tipOffAt:SEEN.tipOffAt,tip:SEEN.tip,bar:SEEN.bar.filter(Boolean),errors:SEEN.errors,put:SEEN.put})')
+    return dict(said, loads=len(v.page.loads))
 
 
 def views_by_sheet(data):
@@ -193,7 +200,103 @@ def same_name(browser, name):
     b.rest(2)
     b.frame.locator('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').first.click()
     b.rest(8)
+    said['seconds'] = 8
+    while len(b.views()) < 2 and said['seconds'] < 30:       # ONLYOFFICE may still hold the first person's view; our page tries again after about 14 s
+        b.rest(2)
+        said['seconds'] += 2
+    b.rest(2)
     said.update(seen(b), first=t.rows(v), second=t.rows(b), views=b.views(), windows=v.window() + b.window())
+    b.picture(name)
+    b.page.close()
+    v.page.close()
+    return said
+
+
+def same_name_at_once(browser, name):
+    """Two people with the same full name filter at the very same moment, before the editor's list of people is complete: each one keeps their own view and rows, also at the next filter."""
+    v = t.Visit(browser, t.book())
+    b = t.Visit(browser, None, v.ident, who='Tester~2')
+    both = (v, 'D2', 'kh'), (b, 'F2', 'n0')
+    for x, cell, word in both:
+        x.js("()=>{const u=SSE.getCollection('Common.Collections.Users');u.filter=()=>[];setTimeout(()=>{delete u.filter},30000)}")
+        x.open_filter(cell)
+        x.frame.click('#id-sd-cell-search input')
+        x.page.keyboard.type(word, delay=80)
+        x.rest(2)
+    at = v.js('()=>Date.now()+1500')
+    for x, _, _ in both:
+        x.js("(at)=>{setTimeout(()=>{document.querySelector('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').click()},at-Date.now())}", at)
+    said, waited = {}, 0
+    active = lambda: [[n for n in x.views() if n.endswith(' *')] for x in (v, b)]
+    while waited < 40 and (t.rows(v) == t.ALL or t.rows(b) == t.ALL):          # one of the two may be refused at first; our page tries again
+        v.rest(2)
+        waited += 2
+    v.rest(3)
+    said.update(waited=waited, rows=[t.rows(v), t.rows(b)], **{'in': active()})
+    v.filter(word='khan')                                                      # the next filter: in the same own view
+    b.filter(cell='F2', word='n2')
+    said.update(seen(v), windows=v.window() + b.window(), **{'rows, next filter': [t.rows(v), t.rows(b)], 'in, next filter': active(), 'views': v.views(), "the second one's page": seen(b)['errors']})
+    b.picture(name)
+    b.page.close()
+    v.page.close()
+    return said
+
+
+def in_the_list(browser, name):
+    """Our page knows the list of people is there by the person's own entry. So everybody must find themselves in it, by the id our page has: signed in, a guest by a link, without the right to edit."""
+    look = '''()=>{const u=SSE.getController('Main').appOptions.user,l=SSE.getCollection('Common.Collections.Users').map(p=>String(p.get('idOriginal')));
+      return {id:String(u.id),name:u.fullname,anonymous:!!u.anonymous,guest:!!u.guest,list:l,own:l.includes(String(u.id))}}'''
+    said, open_ones = {}, []
+    v = t.Visit(browser, t.book())
+    open_ones.append(v)
+    said['signed in'] = v.js(look)
+    for kind, who in (('the same name', 'Tester~2'), ('a guest by a link', 'Guest'), ('without the right to edit', 'Second')):
+        if who == 'Second':
+            READ_ONLY.add(v.ident)
+        x = t.Visit(browser, None, v.ident, who=who)
+        open_ones.append(x)
+        said[kind] = x.js(look)
+    x.picture(name)
+    for kind, one in said.items():
+        print(f"      IN THE LIST {kind}: {'yes' if one['own'] else 'NO'}, id {one['id']}, list {one['list']}", flush=True)
+    for x in reversed(open_ones):
+        x.page.close()
+    return said
+
+
+# The editor's list of people, kept empty from the first moment on until `window.PEOPLE` says otherwise
+NO_LIST = """const hide=setInterval(()=>{let u;try{u=SSE.getCollection('Common.Collections.Users')}catch(e){}if(!u)return;clearInterval(hide);
+const real=u.filter;window.HID=0;u.filter=function(){if(window.PEOPLE)return real.apply(this,arguments);HID++;return []}},1)"""
+
+
+class Without:
+    """The browser with one more script in every page it opens."""
+    def __init__(self, browser, script):
+        self.browser, self.contexts, self.script = browser, browser.contexts, script
+
+    def new_page(self, **k):
+        page = self.browser.new_page(**k)
+        page.add_init_script(self.script)
+        return page
+
+
+def late_list(browser, name):
+    """The first person has filtered. A second one with the same full name joins and filters at once, and the page looks before the editor's list of people is there; it comes 4 seconds later."""
+    v = t.Visit(browser, t.book())
+    v.filter()
+    b = t.Visit(Without(browser, NO_LIST), None, v.ident, who='Tester~2')
+    active = lambda x: [n for n in x.views() if n.endswith(' *')]
+    said = {'looked while the list was not there': b.js('()=>HID>0'), 'the second starts with': t.rows(b), 'the second starts in': active(b)}
+    b.filter(cell='F2', word='n0', wait=4)
+    said['while it waits'] = [t.rows(v), active(b), len(b.views())]
+    b.js('()=>{window.PEOPLE=true}')
+    waited = 0
+    while t.rows(b) == t.ALL and waited < 30:
+        b.rest(2)
+        waited += 2
+    b.rest(3)
+    v.filter(word='khan')
+    said.update(seen(b), waited=waited, first=t.rows(v), second=t.rows(b), views=b.views(), windows=v.window() + b.window(), **{"the first one's page": seen(v)['errors'], 'the first one is in': active(v)})
     b.picture(name)
     b.page.close()
     v.page.close()
@@ -469,7 +572,7 @@ def may_not_edit(browser, name):
 
 
 with_sheet = lambda s: [f for f in s['frames'] if json.loads(f)['sheet'][0] >= 0]      # before it ONLYOFFICE shows an empty window
-quiet = lambda s: s['early'] == 0 and not s['tip'] and s['tipOffAt'] == 'while loading' and not s['errors']
+quiet = lambda s: s['loads'] == 1 and s['early'] == 0 and not s['tip'] and s['tipOffAt'] == 'while loading' and not s['errors']
 CASES = {
     'the opening': (opening, lambda s: quiet(s) and s['asked'] == 1 and len(with_sheet(s)) == 1 and s['side menu'] > 5 and not s['bar']),
     'the first filter of a visit': (first_filter, lambda s: quiet(s) and s['views'] == ['Private - Tester *'] and s['rows'] == [4, 6, 10, 12] and not s['bar'] and not s['windows']),
@@ -478,6 +581,15 @@ CASES = {
     'renamed by one of two people who filter it': (renamed, right_renamed),
     'two people with the same name': (same_name, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['the second starts with'] == [1, 2, 3, 4] and s['first'] == [4, 6, 10, 12]
                                        and s['second'] == [2, 6, 10, 14] and len(s['views']) == 2 and s['views'][0] == t.OWN and re.fullmatch(re.escape(t.OWN) + r' \([0-9a-z]{4}\) \*', s['views'][1])),
+    'two people with the same name filter at the same moment': (same_name_at_once, lambda s: not s['errors'] and not s["the second one's page"] and s['rows'] == [[4, 6, 10, 12], [2, 6, 10, 14]]
+                                                                and s['rows, next filter'] == [[6, 12, 18, 24], [4, 8, 12, 16]] and s['in'] == s['in, next filter'] and len(s['views']) == 2
+                                                                and len(s['in'][0]) == len(s['in'][1]) == 1 and s['in'][0] != s['in'][1]),
+    'everybody is in the list of people by the own id': (in_the_list, lambda s: len(s) == 4 and all(one['own'] for one in s.values()) and s['a guest by a link']['guest'] and not s['signed in']['guest']),
+    'a person of the same name joins, the list of people comes late': (late_list, lambda s: s['loads'] == 1 and not s['errors'] and not s["the first one's page"] and not s['windows'] and not s['bar']
+                                                                       and s['looked while the list was not there'] and s['the second starts with'] == t.ALL and s['the second starts in'] == []
+                                                                       and s['while it waits'] == [[4, 6, 10, 12], [], 1] and s['first'] == [6, 12, 18, 24] and s['second'] == [2, 6, 10, 14]
+                                                                       and s['the first one is in'] == [t.OWN + ' *'] and len(s['views']) == 2
+                                                                       and re.fullmatch(re.escape(t.OWN) + r' \([0-9a-z]{4}\) \*', s['views'][1])),
     'sheets put in, moved, copied, deleted': (sheets, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['file'] == {'Main': {}, 'Copy of Main': {}, 'Sheet1': {'Private - Tester': ['khaki', 'khan']}}),
     '25 views on the sheet': (many_views, lambda s: quiet(s) and s['stored'] == 25 - STARTS_CLEAN and s['rows'] == [4, 6, 10, 12] and s['theirs'] == [1, 2, 3, 4] and s['active'] == [t.OWN + ' *']
                               and s['views'] == s['stored'] + 1 and s['filter for everybody'] == [] and s['own in the file'] == ['khaki', 'khan']
@@ -554,6 +666,7 @@ def main():
                 failed.append(name)
     if t.in_log() != before:
         failed.append("the server's log has a changesError")
+    failed += t.refused_so_far()
     print('\n'.join(not_run(cases)))
     print('RESULT', 'wrong: ' + '; '.join(failed) if failed else 'all right')
     return 1 if failed else 0

@@ -1,0 +1,18 @@
+{
+  "version": "10.0.0",
+  "build": "169",
+  "source": {
+    "github": "ONLYOFFICE/sdkjs",
+    "tag": "v10.0.0.169",
+    "commit": "3679e0375a758d7dc59d31337a45461be3525ed8"
+  },
+  "compiler": {
+    "name": "google-closure-compiler-java",
+    "version": "20240317.0.0",
+    "url": "https://registry.npmjs.org/google-closure-compiler-java/-/google-closure-compiler-java-20240317.0.0.tgz",
+    "sha256": "cff3836ed826a326ca89e4d2be8422018ea499a813ae5bfc8d83ce8e5981afc2",
+    "jar_sha256": "91419c2fa4fc657cb3140b07ad758544aa12a4d6701bf59de6e93bb146a82153",
+    "licence": "Apache-2.0"
+  },
+  "changed": "31 December 2026"
+}
