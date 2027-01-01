@@ -1216,7 +1216,7 @@ class App {
         done(again);
       };
       const gone = () => end(false), wc = b.webContents;
-      this.silentSays = end;
+      this.silentSays = act => { const again = Silent.chose(act, up() - since); if (again !== null) end(again); };
       signal.addEventListener('abort', gone);
       wc.on('before-input-event', (e, input) => { if (!Silent.takes(input, up() - since)) { e.preventDefault(); if (input.key === 'F4') kept = up(); } });
       b.on('page-title-updated', e => e.preventDefault());
@@ -1235,7 +1235,7 @@ class App {
   silentSaid(name, args) {
     const call = core.parsePageCall('silent', name, args);
     if (!call) { this.log("bridge: a page's call was refused"); return; }
-    if (call.what === 'act') { this.silentSays(call.act === 'load_again'); return; }
+    if (call.what === 'act') { this.silentSays(call.act); return; }
     this.asks.webContents.send('wc', 'look', JSON.stringify(this.theme));
     this.asks.webContents.send('wc', 'state', '{}');
   }

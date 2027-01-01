@@ -2938,18 +2938,24 @@ def silent_desk(wc):
         desk(f"setTimeout(() => {{ const end = Date.now() + {seconds * 1000}; while (Date.now() < end); }}, 100); 0")
         time.sleep(0.5)
 
+    def at_button(words_):
+        """Where the page of the box has this button, on the screen."""
+        return main.run(f"""it.asks && it.asks.webContents.executeJavaScript(`(() => {{ const r = [...document.querySelectorAll('button')].find(b => b.innerText === '{words_}').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] }})()`).then(at => {{ const b = it.asks.getContentBounds(); return [Math.round(b.x + at[0]), Math.round(b.y + at[1])] }})""")
+
     def asked(name):
         """One press, and the seconds until the box."""
+        nonlocal shown_at
         at = time.monotonic()
         win.press("ctrl+grave")
         came = until(box, 12)
+        shown_at = time.monotonic()
         took = time.monotonic() - at
         print(f"measured: {name}: the box after {took:.1f} seconds", flush=True)
         check(f"{name}: one press, and the box comes after 6 seconds", came and 5.5 < took < 9, (took, seen()))
         check(f"{name}: it is in front", until(lambda: box() and front() == box()[0], 5), seen())
         return bool(came)
 
-    hangs = False
+    hangs, shown_at = False, 0
     pid = wc.process.pid
     fresh()
     win.press("ctrl+grave")
@@ -3001,17 +3007,31 @@ def silent_desk(wc):
         settled()
         win.press("escape")
         check("Esc is the same as Wait", until(lambda: not box(), 5) and "loads the Desk again" not in log(), seen())
+        asked("once more")
+        button = at_button("Wait")
+        if check("the button Wait is there", button, seen()):
+            win.click(*button)
+            early = time.monotonic() - shown_at
+            check(f"Wait takes the mouse at once, here after {early:.1f} seconds", until(lambda: not box(), 3) and "loads the Desk again" not in log(), (early, seen()))
 
     def loads_again(name):
         """From the box; the client, and what else is open in it, goes on."""
         nonlocal hangs
         load, at, kept = sites.loads.get("desk"), len(log()), crashes()
-        # Where the page of the box has its button; the click is the mouse's, and comes at once.
-        button = main.run("""it.asks && it.asks.webContents.executeJavaScript(`(() => { const r = [...document.querySelectorAll('button')].find(b => b.innerText === 'Load again').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2] })()`).then(at => { const b = it.asks.getContentBounds(); return [Math.round(b.x + at[0]), Math.round(b.y + at[1])] })""")
+        button = at_button("Load again")
         if not check(f"{name}: the button is there", button, seen()):
             return
-        begins = time.monotonic()
         win.click(*button)
+        early = time.monotonic() - shown_at
+        time.sleep(1.5)
+        if early < 0.9:
+            if not check(f"{name}: a click in the first second does nothing, and is not kept", box() and sites.loads.get("desk") == load, (early, seen())):
+                return
+        else:
+            print(f"not tried: {name}: a click in the first second, it came after {early:.1f} seconds", flush=True)
+        begins = time.monotonic()
+        if box():      # else that one counted already, as it should
+            win.click(*button)
         back_ = until(lambda: sites.loads.get("desk") != load and main.run(SETTLED + " && it.state.deskReady") is True, 40)
         print(f"measured: {name}: the Desk is there again after {time.monotonic() - begins:.1f} seconds", flush=True)
         check(f"{name}: the Desk is there again", back_, seen())

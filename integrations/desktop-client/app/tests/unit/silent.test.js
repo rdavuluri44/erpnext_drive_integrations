@@ -61,6 +61,11 @@ test('the open box takes no key for its first second, and never one that is held
   assert.equal(Silent.takes(key('Enter'), -Infinity), false, 'not in sight yet');
 });
 
+test('"Load again" counts only once the box has been there for a second, "Wait" at once', () => {
+  assert.deepEqual([-Infinity, 0, 500, 999, 1000, 1200].map(ms => Silent.chose('load_again', ms)), [null, null, null, null, true, true]);
+  assert.deepEqual([-Infinity, 200, 1200].map(ms => Silent.chose('wait', ms)), [false, false, false]);
+});
+
 test('with Shift the key has an id and brings no box', async () => {
   const it = make();
   it.silent.pressed('app-previous'); await wait(90);

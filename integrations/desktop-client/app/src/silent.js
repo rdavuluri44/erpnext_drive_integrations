@@ -6,7 +6,7 @@
 class Silent {
   static AFTER = 6000;     // ms without an answer. A big sheet keeps the Desk busy for some seconds: that is not worth a question
   static LATE = 1500;      // ms the clock may come late. Later: the PC slept or this program stood still, and the page had no time either
-  static QUIET = 1000;     // ms the open box takes no key: it can come up while the person types. The mouse works at once
+  static QUIET = 1000;     // ms the open box takes no key, and no click on "Load again": it can come up while the person types or clicks
   #mine = null; #last = 0;
   // there(): the Desk is in front; held(): another box holds our window, and so the page; may(): a person can see a box of ours now;
   // box(signal) -> Promise of whether to load again; load(); log(text); now()
@@ -42,6 +42,8 @@ class Silent {
     this.#mine = null;
     if (again) this.app.load();
   }
+  // What the box's page says: true loads again, null came too early to be meant. "Wait" counts at once.
+  static chose(act, open) { return act !== 'load_again' ? false : open >= Silent.QUIET ? true : null; }
   // Whether the open box takes this key, `open` ms after it came up. Never one that is held down, nor one with Ctrl, Alt or Win.
   static takes(input, open) { return input.type !== 'keyDown' || (open >= Silent.QUIET && !input.isAutoRepeat && !input.control && !input.alt && !input.meta); }
   // Another box of Windows has closed. It had stopped the page: the time begins anew.

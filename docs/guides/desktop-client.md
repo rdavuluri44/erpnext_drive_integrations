@@ -258,7 +258,7 @@ client's own small box. The person presses it once; 6 seconds without an answer 
 | Situation | Text | The person can |
 |:--|:--|:--|
 | The Desk answers within 6 seconds (a big sheet keeps it busy for some) | nothing | go on |
-| No answer for 6 seconds | "The Desk isn't answering.", under it "What isn't saved will be lost." | "Wait" (also Enter and Esc), "Load again"; keys only after the box has been there for 1 second, because it can come up while the person types, the mouse at once |
+| No answer for 6 seconds | "The Desk isn't answering.", under it "What isn't saved will be lost." | "Wait" (also Enter and Esc), "Load again"; in the box's first second no key counts, and no click on "Load again", because it can come up while the person types or clicks; "Wait" takes the mouse at once |
 | The Desk answers while the box is open | the box goes by itself, nothing was loaded | go on |
 | "Wait" | nothing; it comes again only after the key and another 6 seconds | wait, or press the key again |
 | "Load again" | our start page, then the Desk | sign in only if the sign-in has ended |
