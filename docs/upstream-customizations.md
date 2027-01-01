@@ -4002,8 +4002,15 @@ on the pinned image 26 November 2026).
 - **A colleague's validation or coloured rule, and cells that moved after it:** refused as well. What the editor receives of them is the object it goes on using, so its cells and its formula
   move along and no longer say where they were.
 - **Columns, and cells put in sideways,** also stay when a colleague has set any filter on that sheet since.
-- **A table that lost a column, or its last row,** is not made whole by an undo with others in the file: the undo is refused. Cells that come back widen a table only between its other rows; before this, the cells came back and the
-  table stayed one row or column short, or its column came back as "Column1". A row from the middle and rows above it come back. **Tests:** `copy_trial.py copies-undo` demands the refusal for a column and for the last row.
+- **The last records of a table are deleted:** they come back into it, with its filter, total row, rules, lists, names and formulas. Cells that come back widen a table only between its other rows, so the undo then makes the table longer by the
+  rows it lost at its end, with the step that the editor itself sends when a row is added to the end of a table: by the table's name and by one row, so an older page understands it and a colleague's rows above don't matter. **Refused**
+  when the table no longer has the size that the step has left it with (a colleague has put in or deleted one of its rows, made it longer or shorter, given it another name or turned the total row on), when its total row itself was
+  deleted, and for a filtered list that is no table: it has no name, and no step of the editor makes it longer. When two people each delete a last record, the second one's comes back and the first one's is refused, in either order: nothing
+  tells which of the two rows stood above the other. (`model_trial/table-end.js`, `copy_trial.py copies-undo`)
+- **A table that lost a column** is not made whole by an undo with others in the file: refused. Its column came back as "Column1". (`copy_trial.py copies-undo`)
+- **A colleague deletes a row with words in it** on a sheet where your step has changed a drop-down list: your undo goes through. It was refused, because the emptied cells stand between the list's note and the row in the record. The same when
+  he puts a row in and takes it back, and when you have deleted a row of a table and he puts a row in above it. (`model_trial/table-end.js`)
+- **A formula stands in a row that a colleague deletes and takes back,** and your step had changed what it adds: refused. It came back a row short without a word. (`model_trial/table-end.js`)
 - **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
 - **Time:** looking for the places of one step stops after 3 seconds and refuses with "Can't undo this."; the clock is looked at inside the formulas and lists that have to be written anew too. A step in which cells
   moving rewrote more than 20,000 formulas (each counted once for each block that rewrote it) is refused before any work. 50 blocks beside 100 formulas (about 1,200) and 100 blocks
