@@ -7355,8 +7355,17 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   fault reports; the ERP takes the person from it, never from the report. Nothing
   is sent while nobody is signed in to Work, or while Guest runs.
 - **Kept, and for whom.** In `TC_DATA/faults/error-reports.json` (in memory without a TC_DATA, lost with a restart),
-  root only: 5 at most (a sixth drops the oldest), 7 days. Each belongs to the person who pressed, kept as a SHA-256 of
-  the sign-in name (never the name or the ticket), and goes only with that person's ticket. The ERP's refusals:
+  root only: 5 at most (a sixth drops the oldest), 7 days. Each belongs to the person who pressed, kept as
+  HMAC-SHA-256 of the sign-in name in lower case with this PC's own key (never the name or the ticket, and no plain
+  hash, which could be guessed from a list of names; contract version 6), and goes only with that person's ticket.
+- **This PC's key** (`tcreport.report_key`): 32 random bytes, made once on the PC and kept root only (0600 in a 0700
+  folder) in its vault, `/run/thinclient-vault/error-reports/key`, which only this PC opens (sealed to its TPM, or bound
+  to its hardware), so a copy of the stick does not carry it. The key is in no report, no log and no queue; the queue
+  keeps only a keyed value of a fixed text (`key_id`), to know its key again. Without an open vault (a PC that keeps no
+  vault), a new key is made for this start only, in memory. **A new key** (none was kept, the vault is new, or the PC
+  started again with the key in memory) can't match the kept reports: they are dropped at once, with their log and
+  picture, and their state is `failed`. They are never sent with no owner binding: they would then go with whoever
+  signs in next, under that person's name. At most 5 reports are lost, and the person can press again. The ERP's refusals:
   `bad_request`, `too_big`, `id_taken`: given up (for a log or a picture: that part only, the case stays);
   `not_known`: it waits until the person signs in again; `off`: an hour; `too_many`: as long as `wait_s` says;
   anything else or no answer: after 1, 5 and 15 minutes, then every hour. A sent report is deleted at once. "Sent" is
@@ -7401,7 +7410,8 @@ The thin client draws nothing of its own in this step: its own pages get no butt
 
 **Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcreport.py`: `from_desk` (the Desk's message),
 `scrub` (the secrets), `Grey` (the grey rule), `known_names`, `names_in`, `grey_message` (the names), `journal_rows`, `fault_rows`, `log_text` (the log), `cover`,
-`words_in_box`, `png`, `covered_picture` and `capture` (the picture), `call`, `read_offer`, `button_shown`, `who`,
+`words_in_box`, `png`, `covered_picture` and `capture` (the picture), `call`, `read_offer`, `button_shown`,
+`report_key`, `key_id`, `who`,
 `Reports` (the queue and the ERP's answers). `thinclient-faults`: `work`, `journal_units`, `journal_lines`,
 `Service.report` (a press, on its own thread), `last_fault`, `report_log`, the words `report` and `report_state` on its
 socket (at most `WORD_MOST` bytes, 128 KB, for 200 names), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:

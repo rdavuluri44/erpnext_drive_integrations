@@ -12,8 +12,9 @@ to the ERP by itself, from the system side (thinclient-faults, root), as it send
 - **One report is one case:** its `id` is made once, when the person presses, and is the same at every try; the same
   `id` again sends nothing new.
 - **Kept** in TC_DATA/faults (in memory without it, lost with a restart): 5 at most, 7 days; each is bound to the
-  person who pressed (a hash of the sign-in name, never the name or the ticket) and goes only with that person's
-  ticket. A sent one is deleted at once.
+  person who pressed (an HMAC-SHA-256 of the sign-in name with this PC's own random key, never the name or the ticket;
+  report_key) and goes only with that person's ticket. A sent one is deleted at once. A new key (none was kept, or
+  another one) can't match the kept ones: they are dropped, never sent without their person.
 - **The log** (log_text): lines `YYYY-MM-DD HH:MM:SS place: text` in UTC, the newest last, at most LOG_MOST bytes (the
   older lines are cut). Passwords, keys, tokens and Wi-Fi passphrases are removed from every line (scrub), then the
   grey rule's `log`; the names this thin client knows (the signed-in person's, the Desk's `names`) are grey in it.
@@ -31,6 +32,7 @@ Written with AI assistance (Claude).
 """
 import base64
 import hashlib
+import hmac
 import importlib.machinery
 import importlib.util
 import inspect
@@ -38,6 +40,7 @@ import json
 import math
 import os
 import re
+import secrets
 import ssl
 import struct
 import threading
@@ -79,6 +82,9 @@ GIVE_UP = ('bad_request', 'too_big', 'id_taken')
 STORE = 'error-reports.json'
 PART_FILES = {'log': '.log.b64', 'picture': '.png.b64'}
 DONE_KEPT = 3600                     # how long a finished report's state can still be asked (seconds)
+VAULT = os.environ.get('THINCLIENT_VAULT', '/run/thinclient-vault')
+KEY_PATH = os.path.join(VAULT, 'error-reports', 'key')   # the key that binds a kept report to its person
+KEY_BYTES = 32
 # The server side's grey rule (erpnext_drive_integrations/error_reports/grey.json and grey.py), carried unchanged in
 # grey/ beside this file. Without them, Grey takes the safe side.
 GREY_FILE = os.environ.get('THINCLIENT_GREY_FILE', '/usr/local/lib/thinclient/grey/grey.json')
@@ -521,13 +527,58 @@ def button_shown(offer, signed_in):
     return bool(offer and offer['on'] and (signed_in or offer['sms']))
 
 
-def who(work):
-    """The person a report belongs to, as a hash (never the name or the ticket): the sign-in name, else the session."""
+def _mounted(folder):
+    try:
+        with open('/proc/mounts', encoding='utf-8') as handle:
+            return any(len(line.split()) > 1 and line.split()[1] == folder for line in handle)
+    except OSError:
+        return False
+
+
+def report_key(path=KEY_PATH, vault=VAULT, mounted=_mounted):
+    """(key, kept): the random key that binds a kept report to its person. Made once on this PC and kept, root only
+    (0600 in a 0700 folder), in its vault, which only this PC opens (sealed to its TPM, or bound to its hardware), so
+    a copy of the stick does not carry it. No vault open, or the key can't be written: a new key for this start only,
+    in memory (kept False); a key file of another length is replaced by a new key."""
+    if not mounted(vault):
+        return secrets.token_bytes(KEY_BYTES), False
+    try:
+        with open(path, 'rb') as handle:
+            key = handle.read(KEY_BYTES + 1)
+        if len(key) == KEY_BYTES:
+            return key, True
+    except OSError:
+        pass
+    key = secrets.token_bytes(KEY_BYTES)
+    try:
+        folder = os.path.dirname(path)
+        os.makedirs(folder, mode=0o700, exist_ok=True)
+        os.chmod(folder, 0o700)
+        fd = os.open(path + '.new', os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, 'wb') as handle:
+            handle.write(key)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(path + '.new', path)
+        return key, True
+    except OSError:
+        return key, False
+
+
+def key_id(key):
+    """What the queue keeps to know its key again: a keyed value of a fixed text, which tells nothing of the key."""
+    return hmac.new(key, b'thinclient error reports', hashlib.sha256).hexdigest()[:16]
+
+
+def who(work, key):
+    """The person a report belongs to, as HMAC-SHA-256 with this PC's key (never the name or the ticket, and not a
+    plain hash, which could be guessed from a list of names): the sign-in name in lower case (contract version 6),
+    else the session."""
     if not isinstance(work, dict) or not work.get('ticket'):
         return ''
-    user = work.get('user') if isinstance(work.get('user'), str) else ''
-    basis = 'user:' + user if user else 'session:' + str(work.get('session_id') or '')
-    return hashlib.sha256(basis.encode('utf-8')).hexdigest()
+    user = work.get('user').strip().lower() if isinstance(work.get('user'), str) else ''
+    basis = user if user else 'session:' + str(work.get('session_id') or '')
+    return hmac.new(key, basis.encode('utf-8'), hashlib.sha256).hexdigest()
 
 
 # ---------- the reports ----------
@@ -543,9 +594,13 @@ def _entry_ok(e):
 class Reports:
     """The reports of "Report error" that wait, in `folder` (TC_DATA/faults, or in memory without it). Every function
     given: origin() -> 'https://<site>' or ''; work() -> {ticket, device, user, session_id} of the open Work session,
-    or None; call(origin, name, body) -> (status, message)."""
+    or None; call(origin, name, body) -> (status, message). key: this PC's key (report_key when None).
 
-    def __init__(self, folder, version, origin, work, call_fn=None, clock=time.time, write=None, read=None):
+    Kept reports whose key is not this one (a new key: none was kept in the vault, the vault is new, or the key lives
+    in memory and the PC started again) can no longer be matched to their person; they are dropped at once, with their
+    parts, and never sent with no owner binding, which would let them go with whoever signs in next."""
+
+    def __init__(self, folder, version, origin, work, call_fn=None, clock=time.time, write=None, read=None, key=None):
         self.folder, self.origin, self.work = folder, origin, work
         self.version = version if isinstance(version, str) and tcfaults.VERSION.match(version) else 'unknown'
         self.call = call_fn or call
@@ -556,18 +611,29 @@ class Reports:
         self.wake = threading.Event()
         self.tries = 0
         self.done = {}            # id -> (state, case, at): finished here, still asked for a while
+        if isinstance(key, bytes) and len(key) >= 16:
+            self.key = key
+        else:
+            self.key, kept = report_key()
+            log('the key for kept reports is ' + ('in the vault' if kept else 'for this start only (no vault open)'))
+        self.key_id = key_id(self.key)
         try:
             kept = json.loads(self.read(self._path(STORE)) or '{}')
             self.queue = [e for e in (kept.get('queue') or []) if _entry_ok(e)][-KEPT:]
+            other_key = kept.get('key') != self.key_id
         except Exception:   # noqa: BLE001 any fault in the file: an empty start
-            self.queue = []
+            self.queue, other_key = [], False
+        if other_key and self.queue:
+            log(f'{len(self.queue)} kept report(s) dropped: this PC\'s key is new, they can\'t be matched to a person')
+            for entry in list(self.queue):
+                self._drop(entry, 'failed')
 
     def _path(self, name):
         return os.path.join(self.folder, name)
 
     def _keep(self):
         try:
-            self.write(self._path(STORE), json.dumps({'queue': self.queue}, separators=(',', ':')))
+            self.write(self._path(STORE), json.dumps({'key': self.key_id, 'queue': self.queue}, separators=(',', ':')))
         except OSError:
             pass
 
@@ -589,7 +655,7 @@ class Reports:
             if known:
                 return known[0]
             work = self.work()
-            person = who(work)
+            person = who(work, self.key)
             if not person or not tcfaults.NAME.match(str(work.get('device') or '')):
                 return 'failed'
             entry = {'id': request['id'], 'at': float(self.clock()), 'kind': request['kind'], 'page': request['page'],
@@ -659,7 +725,7 @@ class Reports:
             if not self.queue:
                 return HOUR
             work = self.work()
-            person, session = who(work), str((work or {}).get('session_id') or '')
+            person, session = who(work, self.key), str((work or {}).get('session_id') or '')
             if not person:
                 return HOUR           # nobody signed in: soon() at the next sign-in
             # this person's, not waiting out a limit, and not refused (not_known) with this same session's ticket

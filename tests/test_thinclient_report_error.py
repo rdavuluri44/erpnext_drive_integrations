@@ -8,9 +8,11 @@ in a temporary folder. Taking a real picture is not built (no capture program in
 (Claude)."""
 import base64
 import hashlib
+import hmac
 import importlib.machinery
 import importlib.util
 import json
+import os
 import shutil
 import struct
 import sys
@@ -460,6 +462,7 @@ class Network:
 
 
 WORK = {'ticket': 'T' * 40, 'device': NAME, 'user': 'person@example.org', 'session_id': 's1'}
+KEY = bytes(range(32))
 
 
 class Queue(unittest.TestCase):
@@ -469,10 +472,12 @@ class Queue(unittest.TestCase):
         self.clock = Clock()
         self.work = dict(WORK)
         self.net = Network()
+        self.key = KEY
 
     def reports(self):
         return tcreport.Reports(str(self.dir), '20270101-abc1234', lambda: ORIGIN,
-                                lambda: dict(self.work) if self.work else None, call_fn=self.net, clock=self.clock)
+                                lambda: dict(self.work) if self.work else None, call_fn=self.net, clock=self.clock,
+                                key=self.key)
 
     def press(self, r, rid=RID, log='2027-01-15 08:00:00 unit: line\n', picture=None):
         return r.take(tcreport.from_desk(desk(id=rid)), log, picture, fault='c' * 32)
@@ -536,6 +541,50 @@ class Queue(unittest.TestCase):
         self.assertEqual(r.send_one(), tcreport.HOUR)
         self.assertEqual(r.state(RID), ('failed', ''))
         self.assertEqual(self.net.calls, [])
+
+    def test_the_person_is_a_keyed_value(self):
+        r = self.reports()
+        self.press(r)
+        kept = json.loads((self.dir / 'error-reports.json').read_text(encoding='utf-8'))
+        entry = kept['queue'][0]
+        self.assertEqual(entry['who'], hmac.new(KEY, b'person@example.org', hashlib.sha256).hexdigest())
+        self.assertNotEqual(entry['who'], hashlib.sha256(b'person@example.org').hexdigest(), 'not a plain hash')
+        self.assertEqual(kept['key'], tcreport.key_id(KEY))
+        self.assertNotIn(KEY.hex(), json.dumps(kept), 'the key is never in the queue')
+        self.assertEqual(tcreport.who(dict(WORK, user=' Person@Example.org '), KEY), entry['who'], 'in lower case')
+        self.assertNotEqual(tcreport.who(WORK, b'k' * 32), entry['who'], 'another PC, another value')
+
+    def test_a_new_key_drops_the_kept_reports(self):
+        self.press(self.reports(), picture=b'\x89PNGpicture')
+        self.key = b'n' * 32
+        r = self.reports()
+        self.assertEqual(r.waiting, 0, 'they can no longer be matched to their person')
+        self.assertEqual(r.state(RID), ('failed', ''))
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ['error-reports.json'], 'the parts go too')
+        self.assertEqual(r.send_one(), tcreport.HOUR)
+        self.assertEqual(self.net.calls, [], 'never sent with no owner binding')
+        self.key = KEY
+        self.assertEqual(self.reports().waiting, 0, 'the old key back does not bring them back')
+
+    def test_the_key_of_this_pc(self):
+        path = self.dir / 'vault' / 'error-reports' / 'key'
+        vault = str(self.dir / 'vault')
+        key, kept = tcreport.report_key(str(path), vault, mounted=lambda folder: folder == vault)
+        self.assertTrue(kept)
+        self.assertEqual(len(key), 32)
+        self.assertEqual(path.read_bytes(), key)
+        if hasattr(os, 'getuid'):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(path.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(tcreport.report_key(str(path), vault, mounted=lambda folder: True), (key, True), 'made once')
+        path.write_bytes(b'short')
+        new, kept = tcreport.report_key(str(path), vault, mounted=lambda folder: True)
+        self.assertTrue(kept)
+        self.assertNotEqual(new, key, 'a key of another length is replaced')
+        other, kept = tcreport.report_key(str(self.dir / 'none' / 'key'), vault, mounted=lambda folder: False)
+        self.assertFalse(kept, 'no vault open: for this start only')
+        self.assertEqual(len(other), 32)
+        self.assertFalse((self.dir / 'none').exists(), 'nothing written without the vault')
 
     def test_only_with_the_same_persons_ticket(self):
         r = self.reports()
@@ -613,7 +662,7 @@ class FaultsService(unittest.TestCase):
         svc = self.script.Service.__new__(self.script.Service)
         svc.faults = mock.Mock(quiet=False, queue=[], last={}, lock=threading.RLock())
         svc.reports = tcreport.Reports(str(self.dir), '20270101-abc1234', lambda: ORIGIN, lambda: dict(WORK),
-                                       call_fn=Network(), clock=Clock())
+                                       call_fn=Network(), clock=Clock(), key=KEY)
         svc.grey, svc.units, svc.font = safe(), ['thinclient-wifi'], None
         self.svc = svc
 
