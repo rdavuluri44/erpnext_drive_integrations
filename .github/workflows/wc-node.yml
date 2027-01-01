@@ -42,6 +42,11 @@ jobs:
         env:
           WC_TEST_SOURCES: ${{ github.workspace }}
           WC_SUPPORT_CHROMIUM: 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+      # What Windows writes into must never lie on a stack, which Go moves
+      - run: |
+          go build -gcflags=-m ./nearby 2> escapes.txt
+          grep -q 'listen_windows.go.*new(\*object) escapes to heap' escapes.txt
+          if grep 'listen_windows.go.*new(.*does not escape' escapes.txt; then exit 1; fi
       # Its timers and threads in many orders
       - run: go test -race -count=30 -tags "$TAGS" -run TestPhone .
       # Where a flood of connections begins to keep new ones out, and its memory: numbers for the README, not a check

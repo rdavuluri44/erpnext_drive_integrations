@@ -142,6 +142,7 @@ test('two characters sign this browser in: F only after the typing, N and the no
   assert.equal(it.asked.length, 0, 'asking earlier would end the question of the page');
   assert.equal(it.phone.state.code, 'type');
   await it.types('K7');
+  assert.deepEqual(it.sent.at(-2), { t: 'phone_typing', id: ID }, 'without the characters');
   assert.deepEqual(it.sent.at(-1), { t: 'phone_typed', id: ID, characters: 'K7', browser: F });
   assert.equal(it.phone.state.code, 'busy');
   it.phone.said({ t: 'phone_note', id: ID, note: NOTE, number: N });

@@ -245,7 +245,7 @@ func (a *app) line(raw []byte) {
 		if a.fault != nil {
 			go a.faultSigned(m.Seq, m.SHA, a.fault) // the chip may take its time
 		}
-	case "phone", "phone_press", "phone_typed", "phone_end":
+	case "phone", "phone_press", "phone_typing", "phone_typed", "phone_end":
 		if m.T == "phone" {
 			a.phoneAt = m.At
 		}
@@ -258,6 +258,8 @@ func (a *app) line(raw []byte) {
 				p.where(m.At)
 			case "phone_press":
 				p.press()
+			case "phone_typing":
+				p.typing(m.ID)
 			case "phone_typed":
 				p.typed(m.ID, m.Typed, m.Browser)
 			case "phone_end":

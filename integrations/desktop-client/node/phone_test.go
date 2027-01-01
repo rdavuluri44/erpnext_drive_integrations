@@ -528,6 +528,22 @@ func TestPhoneStaysQuiet(t *testing.T) {
 		e.opens()
 		e.passes(16 * time.Second)
 	})
+	phoneTest(t, func(e *phoneERP) { // somebody typed, and the word with the characters came too late: that is no unused one
+		for b := byte(10); b < 14; b++ {
+			e.codes[hashOf(b)] = "K7"
+			e.hears(b, -60, time.Second)
+			id := e.opens()
+			e.say(func() { e.p.typing(id) })
+			e.passes(16 * time.Second)
+			e.say(func() { e.p.typed(id, "K7", phoneF) })
+			if l := e.last(); l.T != "phone_closed" {
+				t.Errorf("told %+v", l)
+			}
+		}
+		if len(e.quiet) != 0 {
+			t.Error("quiet though somebody typed each time")
+		}
+	})
 	phoneTest(t, func(e *phoneERP) { // by itself after five minutes
 		for b := byte(10); b < 13; b++ {
 			e.codes[hashOf(b)] = "K7"

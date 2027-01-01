@@ -87,6 +87,10 @@ func (o *object) free() { _ = o.call(release) }
 //go:uintptrescapes
 func (o *object) get(place int, args ...uintptr) (*object, error) {
 	out := new(*object)
+	// Inside append the line above the function does nothing for out: without the pin it could lie on the stack, which Go moves.
+	var pin runtime.Pinner
+	pin.Pin(out)
+	defer pin.Unpin()
 	if err := o.call(place, append(args, uintptr(unsafe.Pointer(out)))...); err != nil {
 		return nil, err
 	}

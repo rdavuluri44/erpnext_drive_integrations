@@ -74,6 +74,7 @@ func (s *phoneStart) hash() string {
 
 // phoneWindow is the field on the sign-in page: one for all phones that are near.
 type phoneWindow struct {
+	begun  bool // somebody typed here; the app is still asking for its browser's number
 	id     string
 	starts []*phoneStart
 	by     *phoneStart // after the typing: the start whose secret went along, then the one whose characters they were
@@ -198,6 +199,13 @@ func (p *phoneSignin) where(at string) {
 func (p *phoneSignin) press() {
 	if time.Now().Before(p.quiet) {
 		p.quiet, p.unused = time.Time{}, nil
+	}
+}
+
+// typing: both characters stand there. The word with them comes a moment later, maybe after the time.
+func (p *phoneSignin) typing(id string) {
+	if p.window != nil && p.window.id == id {
+		p.window.begun = true
 	}
 }
 
@@ -573,6 +581,10 @@ func (p *phoneSignin) state(w *phoneWindow, s *phoneStart, m phoneAnswer) {
 // unusedWindow: nobody typed anything anywhere. After some of them this PC stays quiet for a while, so that nobody can
 // keep its sign-in page busy from a phone.
 func (p *phoneSignin) unusedWindow(now time.Time) {
+	if p.window.begun {
+		p.closed()
+		return
+	}
 	p.unused = append(slices.DeleteFunc(p.unused, func(t time.Time) bool { return now.Sub(t) >= quietAfter }), now)
 	if len(p.unused) >= unusedMost {
 		p.unused, p.quiet = nil, now.Add(quietFor)

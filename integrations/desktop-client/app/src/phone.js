@@ -103,6 +103,7 @@ class Phone {
     const w = this.window;
     if (!this.shows || !w || w.typed || this.now() >= w.until || !CHARACTERS.test(text)) return;
     w.typed = true;
+    this.send({ t: 'phone_typing', id: w.id });      // the characters follow with F: until then this start must not count as unused
     this.page.used = true;      // the sign-in service knows one flow for each browser: the page's own question ends with ours
     this.refresh();
     const f = await this.#ask('GET').then(r => browserOf(...r), () => '');
