@@ -132,7 +132,9 @@ class Phone {
         this.text = '';
         this.refresh();
         break;
-      case 'phone_closed': if (ours) { this.window = null; this.refresh(); } break;
+      case 'phone_closed':      // who typed, but too late or beside another PC, hears that it did not work
+        if (ours && w.typed) this.#fails('failed'); else if (ours) { this.window = null; this.refresh(); }
+        break;
       case 'phone_refused':      // after the note it means that the time is over: the business system ends that sign-in, whatever still comes
         if (ours && w.noted) w.over = true; else if (ours) this.#fails(line.why === 'wrong_code' ? 'wrong' : 'failed');
         break;

@@ -255,6 +255,18 @@ test('every no and every error signs nobody in, and the page goes on', async t =
   }
 });
 
+test('the time ends without a word for who typed nothing, and with one for who typed', async t => {
+  const it = make(t);
+  it.ready(); it.field();
+  it.phone.said({ t: 'phone_closed', id: ID });
+  assert.equal(it.phone.state.code, 'rest');
+  await it.types('K7');
+  it.phone.said({ t: 'phone_closed', id: ID });
+  assert.deepEqual([it.phone.state.code, it.done], ['failed', 0]);
+  it.field();
+  assert.equal(it.phone.state.code, 'type', 'and the next start is as any other');
+});
+
 test('what the node says about a start: its own one only, and each once', async t => {
   const it = make(t);
   it.ready();
