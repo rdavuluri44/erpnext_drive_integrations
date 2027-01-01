@@ -1616,6 +1616,7 @@
         "tools/initialize_erp.py",
         "tools/migrate_asset_references.py",
         "tools/verify_erp_assets.py",
+        "tests/test_islands.py",
         "tools/check_repository.py",
         "tools/build_code_atlas.py",
         "tools/check_client_identity.py",

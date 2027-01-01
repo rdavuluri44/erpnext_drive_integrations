@@ -9,9 +9,10 @@ import secrets
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 import requests
+
+import islands
 
 SITE, WEB = 'new.localhost', 'http://127.0.0.1:8000'
 FIRST, SECOND, THIRD = 'first@example.com', 'second@example.com', 'third@example.com'
@@ -127,12 +128,11 @@ def wizard_args(email, password):
 
 
 def main():
-    # The trial builds no assets. Frappe reads their list whenever a form is customised, and wants every page part a form names in it.
+    # The trial builds no assets. Frappe reads their list whenever a form is customised, and wants every island a form names in it.
     os.makedirs('assets', exist_ok=True)
     if not os.path.exists('assets/assets.json'):
         with open('assets/assets.json', 'w') as out:
-            json.dump({f'{part.parts[2]}.page.{part.parent.name.replace("_", "-")}.island.js': f'/assets/frappe/dist/js/{part.name}'
-                       for part in Path('../apps').glob('*/*/*/page/*/*.island.js')}, out)
+            json.dump(islands.listed('../apps'), out)
     print('A new site')
     frappe_command('new-site', SITE, '--db-root-password', os.environ.get('DB_ROOT', 'throwaway'), '--admin-password', BUILT_IN,
                    '--mariadb-user-host-login-scope=%')
