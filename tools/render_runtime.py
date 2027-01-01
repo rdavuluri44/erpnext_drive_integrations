@@ -13,6 +13,38 @@ import shutil
 FAVICON_FILES = ("favicon.svg", "favicon-16.png", "favicon-32.png", "favicon-48.png",
                  "favicon-180.png", "favicon-192.png", "favicon-512.png")
 
+# The kinds of files that get the site's names. Of .txt files only the templates: the others are licences, lists and notes.
+RENDERED = {".py", ".mjs", ".js", ".tsx", ".ts", ".html", ".json", ".yaml", ".yml", ".css", ".toml", ".svg"}
+
+# What may keep the example domain in a rendered folder, and why. Anything else there stops the render (left_over).
+KEEPS_KIND = {".md": "documentation",
+              ".go": "the import paths and tests of our Go programs, which are built from the checkout", ".mod": "the same"}
+KEEPS_FILE = {
+    "integrations/authentik/identity-support/nginx.conf": "prepare_runtime.py puts the names in when it makes the mount",
+    "integrations/authentik/invite-recovery/nginx.conf": "the same",
+    "integrations/headscale/config.yaml.template": "a comment; integrations/headscale/render.py fills it in",
+    "integrations/thinclient/rootfs/usr/local/sbin/thinclient-enrol": "a comment",
+    "integrations/desktop-client/update/tests/e2e.ps1": "a test",
+    "integrations/desktop-client/update/tests/release.ps1": "a test",
+}
+EXAMPLE = re.compile(rb"example(?:\.|\[\.\]|\\\.)com")
+
+def is_rendered(path):
+    """`path`: relative to the folder."""
+    return path.suffix in RENDERED or path.suffix == ".txt" and "templates" in path.parts
+
+def left_over(folder):
+    """The files of a rendered folder that still name the example domain and have no reason to."""
+    found = []
+    for path in sorted(pathlib.Path(folder).rglob("*")):
+        name = path.relative_to(folder)
+        if not path.is_file() or name.suffix in KEEPS_KIND or name.as_posix() in KEEPS_FILE:
+            continue
+        content = path.read_bytes()
+        if EXAMPLE.search(content) and b"\0" not in content:
+            found.append(name.as_posix())
+    return found
+
 def public_mappings(values):
     """Include dotted-host regex forms as well as ordinary public literals."""
     result=dict(values)
@@ -57,7 +89,7 @@ def render(source, destination, config):
         else:
             shutil.copy2(src, dst)
     for p in destination.rglob("*"):
-        if not p.is_file() or p.suffix not in {".py", ".mjs", ".js", ".tsx", ".ts", ".html", ".json", ".yaml", ".yml", ".css", ".toml", ".svg"}:
+        if not p.is_file() or not is_rendered(p.relative_to(destination)):
             continue
         text = p.read_text()
         # Longer public identifiers win over their containing base domain.
@@ -76,6 +108,10 @@ def render(source, destination, config):
         if version and p.name == "index.html" and p.parent.parts[-2:] == ("invite-recovery", "public"):
             text = text.replace('href="./style.css"', f'href="./style.css?v={version}"')
         p.write_text(text)
+    if "example.com" not in domain:
+        found = left_over(destination)
+        if found:
+            raise ValueError("still the example domain after rendering: " + ", ".join(found))
     if version:
         # The tested commit the image is built from, for bootstrap's `version` (P158; custom_hr/handshake.py). It
         # is written after the replacements above, so nothing in it is rewritten.

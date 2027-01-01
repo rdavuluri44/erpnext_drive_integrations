@@ -48,4 +48,32 @@ class Invitations(unittest.TestCase):
    self.assertIn('style.css?v=abcdef1',page)
    self.assertIn('invite-mode.mjs?v=abcdef1',(r/'public/page.mjs').read_text())
    self.assertIn('admin-navigation.mjs?v=abcdef1',(r/'templates/if/admin.html').read_text())
+ def test_the_plain_text_of_the_mails_names_the_site(self):
+  with tempfile.TemporaryDirectory() as d:
+   out=m.render(ROOT,Path(d)/'build',{'domain':'example.net'})
+   self.assertEqual(m.left_over(out),[])
+   mails=sorted((out/'integrations/authentik/invite-recovery/templates/email').glob('cloud-*-invitation*.txt'))
+   self.assertEqual(len(mails),4)
+   for mail in mails:self.assertIn('sso.example.net',mail.read_text(encoding='utf-8'),mail.name)
+   others=[p for p in out.rglob('*.txt') if 'templates' not in p.relative_to(out).parts]
+   self.assertTrue([p for p in others if 'LICENSE' in p.name])
+   for p in others:self.assertEqual(p.read_bytes(),(ROOT/p.relative_to(out)).read_bytes(),'licences, lists and notes stay as they are: '+p.name)
+ def test_a_file_that_still_names_the_example_domain_stops_the_render(self):
+  import shutil
+  with tempfile.TemporaryDirectory() as d:
+   source=Path(d)/'source'
+   for name in ['erpnext_drive_integrations/a.py','integrations/a.py','pyproject.toml','MANIFEST.in','tools/fetch_face_models.py','deployment/face-models.json']:
+    (source/name).parent.mkdir(parents=True,exist_ok=True);(source/name).write_text('# sso.example.com\n')
+   (source/'integrations/README.md').write_text('sso.example.com')
+   with self.assertRaisesRegex(ValueError,'still the example domain after rendering: MANIFEST.in$'):
+    m.render(source,Path(d)/'one',{'domain':'example.net'})
+   (source/'MANIFEST.in').write_text('')
+   m.render(source,Path(d)/'two',{'domain':'example.net'})
+   for text in ['server_name sso.example.com;','~ sso\\.example\\.com','~ sso[.]example[.]com']:
+    (source/'integrations/new.conf').write_text(text)
+    with self.assertRaisesRegex(ValueError,'integrations/new.conf'):m.render(source,Path(d)/'three',{'domain':'example.net'})
+    shutil.rmtree(Path(d)/'three')
+   m.render(source,Path(d)/'four',{'domain':'example.com'})
+ def test_every_exception_of_the_render_is_still_needed(self):
+  for name in m.KEEPS_FILE:self.assertRegex((ROOT/name).read_bytes(),m.EXAMPLE,name)
 if __name__=='__main__':unittest.main()

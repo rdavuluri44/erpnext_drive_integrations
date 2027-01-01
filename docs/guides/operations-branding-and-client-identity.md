@@ -83,7 +83,7 @@ GitHub private address.
 | Part | Where |
 |:--|:--|
 | Brand files | `branding/unformat/` (`logo.svg`, favicons, `brand.json`: name, colours navy `#1F3A5F` and orange `#E8731A`, the app's name and ID); build copies in `erpnext_drive_integrations/public/company-*` |
-| Rendering | `tools/prepare_runtime.py`, `tools/render_runtime.py` |
+| Rendering | `tools/prepare_runtime.py`, `tools/render_runtime.py` (also the plain text of mail templates; it stops when a rendered file still names the example domain, except those it lists with a reason) |
 | Identity check | `tools/check_client_identity.py` (`--make`, `--text`, `--commits`), `.client-identity-fingerprints` (`<length>:<sha256>` of each lower-cased identifier with a fixed prefix), `.github/workflows/check.yml` |
 | Tests | `tests/test_branding.py`, `tests/test_brand_assets.py`, `tests/test_client_identity.py`, `tests/test_portal_site_look.py` |
 
