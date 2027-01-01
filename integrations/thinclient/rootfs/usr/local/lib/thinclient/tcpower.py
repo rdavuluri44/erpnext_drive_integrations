@@ -42,6 +42,8 @@ BUSY_PROGRAMS = ('thinclient-stick', 'thinclient-install', 'thinclient-erase-ins
 # an install onto this PC's disk. An update goes into the idle slot and new boot files fall back by themselves.
 NO_SECOND_COPY_UNITS = ('thinclient-stick-install.service', 'thinclient-install.service')
 NO_SECOND_COPY_PROGRAMS = ('thinclient-install', 'thinclient-erase-install')
+# thinclient-stick also writes updates and boot files: only its `install` (the install drive) counts
+STICK_PROGRAM, STICK_INSTALL = 'thinclient-stick', b'install'
 # P279 and P251 (owner, 21 December 2026: "suspend is set to off on systems with buildvm enabled. only screen off."):
 # while the build VM is offered on this PC (thinclient-buildvm check writes this mark when every condition but the
 # VM's own system holds, and deletes it otherwise), the PC never powers itself off, so the admin can reach it at any
@@ -155,9 +157,32 @@ def busy_reason(systemctl, proc='/proc', buildvm_on=None):
 
 
 def no_second_copy(systemctl, proc='/proc'):
-    """While busy_reason says 'busy': whether the write is one with no second copy (NO_SECOND_COPY_UNITS or
-    _PROGRAMS), which a forced restart or power-off would leave broken. Not known counts as yes."""
-    return bool(systemctl(NO_SECOND_COPY_UNITS)) or writing_program(proc, NO_SECOND_COPY_PROGRAMS)
+    """Whether a write with no second copy runs, which a forced restart or power-off would leave broken: one of
+    NO_SECOND_COPY_UNITS working (systemctl(units): the caller counts "activating" too, as a oneshot unit is while it
+    works), one of NO_SECOND_COPY_PROGRAMS running, or `thinclient-stick install`. Not known counts as yes."""
+    return bool(systemctl(NO_SECOND_COPY_UNITS)) or writing_program(proc, NO_SECOND_COPY_PROGRAMS) or \
+        stick_installing(proc)
+
+
+def stick_installing(proc='/proc'):
+    """True while `thinclient-stick install` runs (its program under its interpreter, with or without the
+    interpreter's own options), or the process list cannot be read; thinclient-stick with any other word: False."""
+    try:
+        pids = [p for p in os.listdir(proc) if p.isdigit()]
+    except OSError:
+        return True
+    for pid in pids:
+        try:
+            with open(os.path.join(proc, pid, 'cmdline'), 'rb') as handle:
+                args = handle.read().split(b'\0')[:6]
+        except OSError:
+            continue
+        names = [os.path.basename(a.decode('utf-8', 'replace')) for a in args]
+        if STICK_PROGRAM in names:
+            at = names.index(STICK_PROGRAM)
+            if at + 1 < len(args) and args[at + 1] == STICK_INSTALL:
+                return True
+    return False
 
 
 class SwitchOff:

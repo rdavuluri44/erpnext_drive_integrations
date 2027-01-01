@@ -5870,7 +5870,9 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   reported (`kiosk_not_started`) and the PC restarts. While the PC is switching off, nothing is started again and
   no restart is asked; a kiosk that holds the switch-off up gets the power forced off after 3 minutes, never a
   restart (a restart only when the PC is restarting, or it is the lock's own restart). Nothing is forced while the
-  stick's install drive or an install onto this PC's disk is being written: that is waited for, at most 10 minutes.
+  stick's install drive or an install onto this PC's disk is being written (its service at work, also while it is
+  still starting, or the program `thinclient-install`, `thinclient-erase-install` or `thinclient-stick install`
+  running): that is waited for, at most 10 minutes. An update is not waited for: it goes into the idle slot.
   A failure in any step of the end or the restart is logged and the
   rest goes on. A kiosk
   that has not stopped after two minutes is killed;

@@ -131,6 +131,7 @@ PROFILE_ASK_SECONDS = 10    # presence and status asked of thinclient-profile-ct
 KIOSK_START_AGAIN_SECONDS = 2   # a kiosk start that was refused is asked once more after this
 WRITE_WAIT_SECONDS = 600    # a write with no second copy (tcpower.no_second_copy) is waited for this long, at most,
 WRITE_LOOK_SECONDS = 5      # looked at this often, before anything is forced (the cover stays on)
+WORKING_STATES = ('active', 'activating', 'deactivating', 'reloading')    # a unit still at its work
 SCOPE_KILL_SECONDS = 5     # the old kiosk's session scope emptied (cgroup.kill) before the cover goes off, at most
 LEFT_NAMES_MOST = 10       # names of programs still in that scope, logged, at most
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
@@ -686,16 +687,22 @@ class System:
             tclock.log('lock: the step at once was refused too; the screens stay covered')
 
     def unrepeatable_write(self):
-        """tcpower.busy_reason says 'busy' and the write is one with no second copy (the stick's install drive, an
-        install onto this PC's disk): a forced step now would leave it broken."""
-        def active(units):
+        """tcpower.busy_reason says the PC should stay on ('busy'; or 'kept-on', which the build VM's mark answers
+        first and would hide a write) and the write is one with no second copy (tcpower.no_second_copy: the stick's
+        install drive, an install onto this PC's disk): a forced step now would leave it broken. A unit counts while
+        its ActiveState is active, activating, deactivating or reloading (a oneshot unit is "activating" while it
+        works, and is-active says no then)."""
+        def working(units):
             try:
-                return subprocess.run(['systemctl', 'is-active', '--quiet', *units], capture_output=True,
-                                      timeout=10).returncode == 0
+                done = subprocess.run(['systemctl', 'show', '-p', 'ActiveState', '--value', *units],
+                                      capture_output=True, text=True, timeout=10)
             except (OSError, subprocess.SubprocessError):
                 return True                         # not known: waited for
+            if done.returncode != 0 or not isinstance(done.stdout, str):
+                return True
+            return any(state in WORKING_STATES for state in done.stdout.split())
         try:
-            return tcpower.busy_reason(active) == 'busy' and tcpower.no_second_copy(active)
+            return tcpower.busy_reason(working, PROC) in ('busy', 'kept-on') and tcpower.no_second_copy(working, PROC)
         except Exception:                           # noqa: BLE001 - not known: waited for (up to its limit)
             return True
 

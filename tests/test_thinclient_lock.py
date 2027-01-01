@@ -2018,8 +2018,8 @@ class LockerTest(unittest.TestCase):
 
     def test_only_a_write_with_no_second_copy_holds_the_forced_step(self):
         system = object.__new__(lockd.System)
-        for reason, unrepeatable, want in (('busy', True, True), ('busy', False, False), ('kept-on', True, False),
-                                           (None, True, False)):
+        for reason, unrepeatable, want in (('busy', True, True), ('busy', False, False), ('kept-on', True, True),
+                                           ('kept-on', False, False), (None, True, False)):
             with mock.patch.object(lockd.tcpower, 'busy_reason', return_value=reason), \
                     mock.patch.object(lockd.tcpower, 'no_second_copy', return_value=unrepeatable):
                 self.assertEqual(system.unrepeatable_write(), want, (reason, unrepeatable))
@@ -2034,6 +2034,46 @@ class LockerTest(unittest.TestCase):
             self.assertTrue(lockd.tcpower.no_second_copy(lambda units: 'thinclient-install.service' in units, tmp))
             Path(tmp, '9', 'cmdline').write_bytes(b'python3\0/usr/local/sbin/thinclient-erase-install\0')
             self.assertTrue(lockd.tcpower.no_second_copy(lambda units: False, tmp))
+            # thinclient-stick: only its `install` (the install drive); its updates and boot files have a second copy
+            for cmdline, want in ((b'/usr/bin/python3\0/usr/local/sbin/thinclient-stick\0install\0', True),
+                                  (b'/usr/bin/python3\0-I\0/usr/local/sbin/thinclient-stick\0install\0', True),
+                                  (b'/usr/local/sbin/thinclient-stick\0install\0', True),
+                                  (b'/usr/bin/python3\0/usr/local/sbin/thinclient-stick\0update\0', False),
+                                  (b'/usr/bin/python3\0/usr/local/sbin/thinclient-stick\0boot\0', False),
+                                  (b'/usr/bin/python3\0/usr/local/sbin/thinclient-stick\0good\0install\0', False)):
+                Path(tmp, '9', 'cmdline').write_bytes(cmdline)
+                self.assertEqual(lockd.tcpower.no_second_copy(lambda units: False, tmp), want, cmdline)
+
+    def test_a_oneshot_unit_at_its_work_holds_the_forced_step(self):
+        # second reading, 1 January 2027: thinclient-stick-install.service is a oneshot, "activating" while it works
+        # (is-active says no then): its ActiveState is read
+        system = object.__new__(lockd.System)
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = os.path.join(tmp, 'proc')
+            os.makedirs(proc)                                   # no program of any write runs
+            for states, want in (({'thinclient-stick-install.service': 'activating'}, True),
+                                 ({'thinclient-install.service': 'activating'}, True),
+                                 ({'thinclient-install.service': 'active'}, True),
+                                 ({'thinclient-stick-install.service': 'deactivating'}, True),
+                                 ({'thinclient-stick-update.service': 'activating'}, False),    # an update: no wait
+                                 ({}, False)):
+                def run(command, **kw):
+                    self.assertEqual(command[:5], ['systemctl', 'show', '-p', 'ActiveState', '--value'])
+                    return mock.Mock(returncode=0, stdout=''.join(states.get(u, 'inactive') + '\n'
+                                                                  for u in command[5:]))
+                with mock.patch.object(lockd, 'PROC', proc), mock.patch.object(lockd.subprocess, 'run', run), \
+                        mock.patch.object(lockd.tcpower, 'BUILDVM_ON_FILE', os.path.join(tmp, 'no-mark')):
+                    self.assertEqual(system.unrepeatable_write(), want, states)
+            # the program alone (its unit not known to be at work): the wait comes too
+            os.makedirs(os.path.join(proc, '9'))
+            Path(proc, '9', 'cmdline').write_bytes(b'/usr/bin/python3\0/usr/local/sbin/thinclient-stick\0install\0')
+            idle = mock.Mock(returncode=0, stdout='inactive\n')
+            with mock.patch.object(lockd, 'PROC', proc), \
+                    mock.patch.object(lockd.subprocess, 'run', return_value=idle), \
+                    mock.patch.object(lockd.tcpower, 'BUILDVM_ON_FILE', os.path.join(tmp, 'no-mark')):
+                self.assertTrue(system.unrepeatable_write())
+                Path(proc, '9', 'cmdline').write_bytes(b'/usr/bin/python3\0/usr/local/sbin/thinclient-stick\0update\0')
+                self.assertFalse(system.unrepeatable_write(), 'an update has its second copy: no wait')
 
     def test_no_second_kiosk_start_while_the_pc_goes_down(self):
         system = object.__new__(lockd.System)

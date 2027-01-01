@@ -16573,7 +16573,10 @@ check themselves in keep their existing workflows.
   the power goes off (an update's restart that hangs just then is not left switched off when it says so). Before
   anything is forced, a write with no second copy (the stick's install drive, an install onto this PC's disk:
   `tcpower.no_second_copy`, asked only when `busy_reason` says `busy`) is waited for, up to 10 minutes in all, the
-  cover on. An update's write is not waited for: its idle slot is a second copy.
+  cover on. An update's write is not waited for: its idle slot is a second copy. **Tenth reading:** the units' state is
+  read with `systemctl show -p ActiveState` (active, activating, deactivating, reloading count; the install drive's
+  oneshot unit is "activating" while it works, and `is-active` said no), and `thinclient-stick install` counts by its
+  command line; `busy_reason`'s `kept-on` no longer hides such a write.
 - **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
   what the person would have to do. A report not yet sent goes after the restart from the queue, once.
 - **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",

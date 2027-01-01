@@ -1171,9 +1171,14 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   but, after `RESTART_FORCE_SECONDS`, forces the power off (`poweroff --force`, then `--force --force`), as a restart
   only when systemd runs one (a `reboot.target` job): a Switch off never becomes a restart. When `list-jobs` fails or
   names neither (`unknown`): after the lock's own accepted restart it is a restart; otherwise it is asked once more
-  after the wait, then the power goes off. Before each forced step, a write with no second copy (`tcpower.busy_reason`
-  says `busy` and `tcpower.no_second_copy`: the stick's install drive, an install onto this PC's disk; not an update,
-  which has its idle slot) is waited for, at most `WRITE_WAIT_SECONDS` (600) for the whole restart, the cover on.
+  after the wait, then the power goes off. Before each forced step, a write with no second copy is waited for, at most
+  `WRITE_WAIT_SECONDS` (600) for the whole restart, looked at every `WRITE_LOOK_SECONDS` (5), the cover on. It counts
+  when `tcpower.busy_reason` says `busy` or `kept-on` and `tcpower.no_second_copy` says yes: the ActiveState of
+  `thinclient-stick-install.service` or `thinclient-install.service` is active, activating, deactivating or reloading
+  (`systemctl show -p ActiveState`; a oneshot unit is "activating" while it works, when `is-active` says no), or a
+  process runs `thinclient-install` or `thinclient-erase-install`, or `thinclient-stick` with `install` as its next
+  argument (in the first six of its command line). `thinclient-stick` with any other word (an update into the idle
+  slot, the boot files) is not waited for. Not known counts as a write.
   No answer in time
   (`tcweb.Unanswered`) is "not known", never "nobody": the Desk's
   `/session/status` answers 503 (asked again), LocalSend's round fails and keeps what it had, the update notice's
