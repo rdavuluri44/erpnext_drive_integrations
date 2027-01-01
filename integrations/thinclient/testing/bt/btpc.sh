@@ -7,7 +7,16 @@
 #   btpc.sh bt                       the PC's Bluetooth as BlueZ and the kernel see it (controllers, radio switches)
 #   btpc.sh vhci                     a virtual controller: the kernel's hci_vhci and BlueZ's btvirt (one controller)
 #   btpc.sh poweroff | poweron       BlueZ powers the controller off or on (the radio switch untouched)
-#   btpc.sh block | unblock          the controller's radio switch blocked or lifted in software (rfkill)
+#   btpc.sh block | unblock          the controller's radio switch blocked or lifted in software (rfkill). block holds
+#                                    it (1 January 2027): the image's step that switches it on again
+#                                    (thinclient-bluetooth-on@rfkillN) is masked for this boot first, as for a switch
+#                                    the step leaves blocked; unblock takes the mask away again
+#   btpc.sh relift LABEL             Bluetooth switched off during use comes back by itself (1 January 2027): every
+#                                    Bluetooth radio switch blocked in software, read every 0.2 s until the image's
+#                                    step has lifted it (at most BT_RELIFT_WAIT s, default 5); then blocked again at
+#                                    once, which the step must leave (no fight: still blocked 3 s later, and "left
+#                                    blocked" in its journal within 15 s); then lifted by hand. One CHECK line; no
+#                                    switch: NOT RUN. For the unit test: BT_RFKILL (default /sys/class/rfkill)
 #   btpc.sh caps PORT MATCH          PublicKeyCredential.getClientCapabilities() in that page
 #   btpc.sh make PORT MATCH          navigator.credentials.create for a passkey (not awaited: the prompt stays up)
 #   btpc.sh use PORT MATCH           navigator.credentials.get with no listed credential (a passkey sign-in)
@@ -99,6 +108,17 @@ rd() {   # rd ADAPTER PROPERTY: true, false or unreadable
   local x; x=$(busctl get-property org.bluez /org/bluez/$1 org.bluez.Adapter1 "$2" 2>/dev/null | awk '$1 == "b" {print $2}')
   case "$x" in true|false) echo "$x" ;; *) echo unreadable ;; esac
 }
+bt_switches() {   # the Bluetooth radio switches (rfkill) by name
+  local r
+  for r in "${BT_RFKILL:-/sys/class/rfkill}"/rfkill*; do
+    [ "$(cat "$r/type" 2>/dev/null)" = bluetooth ] && basename "$r"
+  done
+}
+soft_all() {   # the soft state of every Bluetooth radio switch: 0 or 1 when all agree, else mixed
+  local r v=""
+  for r in $(bt_switches); do v="$v$(cat "${BT_RFKILL:-/sys/class/rfkill}/$r/soft")"; done
+  case "$v" in *0*1*|*1*0*) echo mixed ;; *) echo "${v:0:1}" ;; esac
+}
 bt_state() {
   echo "bluetooth.service $(systemctl is-active bluetooth 2>&1)"
   echo "controllers (kernel): $(ls /sys/class/bluetooth 2>/dev/null | tr '\n' ' ')"
@@ -175,10 +195,38 @@ poweroff|poweron)
   ;;
 block|unblock)
   v=$([ "$1" = block ] && echo 1 || echo 0)
-  for r in /sys/class/rfkill/rfkill*; do
-    [ "$(cat "$r/type" 2>/dev/null)" = bluetooth ] && echo $v > "$r/soft" && echo "$(basename "$r"): soft=$(cat "$r/soft")"
+  for r in $(bt_switches); do
+    [ "$1" = block ] && systemctl mask --runtime --quiet "thinclient-bluetooth-on@$r.service"
+    echo $v > /sys/class/rfkill/$r/soft && echo "$r: soft=$(cat /sys/class/rfkill/$r/soft)"
+    [ "$1" = unblock ] && systemctl unmask --runtime --quiet "thinclient-bluetooth-on@$r.service"
   done
   sleep 2; bt_state
+  ;;
+relift)
+  label=${2:-} R=${BT_RFKILL:-/sys/class/rfkill}
+  sw=$(bt_switches | tr '\n' ' ')
+  [ -n "$sw" ] || { echo "CHECK relift $label: no Bluetooth radio switch: NOT RUN"; exit 0; }
+  since=$(date '+%Y-%m-%d %H:%M:%S')
+  for r in $sw; do echo 1 > $R/$r/soft; done
+  t0=$(date +%s%N) lifted=no ms=0
+  while [ "$ms" -lt $(( ${BT_RELIFT_WAIT:-5} * 1000 )) ]; do
+    [ "$(soft_all)" = 0 ] && { lifted=yes; break; }
+    sleep 0.2; ms=$(( ($(date +%s%N) - t0) / 1000000 ))
+  done
+  for r in $sw; do echo 1 > $R/$r/soft; done
+  sleep 3
+  [ "$(soft_all)" = 1 ] && left=yes || left=no
+  said=0
+  for i in $(seq 1 12); do
+    said=$(journalctl -q --no-pager -o cat --since "$since" -u 'thinclient-bluetooth-on@*' 2>/dev/null | grep -c 'left blocked')
+    [ "$said" -ge 1 ] && break; sleep 1
+  done
+  for r in $sw; do echo 0 > $R/$r/soft; done
+  sleep 2
+  pw=$(bluetoothctl --timeout 3 show 2>&1 | grep -m1 -o -E 'Powered: (yes|no)')
+  [ $lifted = yes ] && [ $left = yes ] && [ "$said" -ge 1 ] && v=PASS || v=FAIL
+  echo "CHECK relift $label: switches ${sw% }; lifted by itself: $lifted after $ms ms; blocked again at once:" \
+       "left blocked $left, said in the journal $said; lifted by hand, then ${pw:-Powered: unreadable}: $v"
   ;;
 caps)
   $P evalp "$2" "$3" "$JS_CAPS"
@@ -302,5 +350,5 @@ conftry)
   echo "the image's settings file back: $(grep -c '^Pairable' /etc/bluetooth/main.conf) Pairable lines"
   bash "$0" pairable | head -2
   ;;
-*) sed -n 2,48p "$0" ;;
+*) sed -n 2,57p "$0" ;;
 esac

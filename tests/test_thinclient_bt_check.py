@@ -1,6 +1,7 @@
 """The Bluetooth test run's check (integrations/thinclient/testing/bt/btpc.sh check, 31 December 2026): it reads the
 adapter's Pairable, Discoverable and Connectable over D-Bus and its paired devices, and prints one CHECK line. And the
-pairing window's check (btpc.sh pairtimeout, 1 January 2027): Pairable turned on must read off again within a limit.
+pairing window's check (btpc.sh pairtimeout, 1 January 2027): Pairable turned on must read off again within a limit;
+the check that Bluetooth switched off during use comes back (btpc.sh relift) needs a real switch: only its NOT RUN here.
 Here busctl and bluetoothctl are small stand-ins on PATH and the adapter list is a temporary folder (BT_SYS)."""
 import os
 import shutil
@@ -89,6 +90,15 @@ class BtCheck(unittest.TestCase):
     def test_pairing_window_without_an_adapter_is_not_run(self):
         (self.sys / 'hci0').rmdir()
         self.assertEqual(self.pairtimeout(off_after=0), 'CHECK pairtimeout unit: no adapter: NOT RUN')
+
+    def test_relift_without_a_bluetooth_switch_is_not_run(self):
+        rfkill = self.dir / 'rfkill'
+        (rfkill / 'rfkill0').mkdir(parents=True)
+        (rfkill / 'rfkill0' / 'type').write_text('wlan\n', encoding='utf-8')   # Wi-Fi only: not this check's
+        out = subprocess.run(['bash', str(BTPC), 'relift', 'unit'], env=self.env(BT_RFKILL=str(rfkill)),
+                             capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        self.assertEqual(out.stdout.strip(), 'CHECK relift unit: no Bluetooth radio switch: NOT RUN')
 
     def test_restart_needs_all_three_false(self):
         self.assertTrue(self.check('restart').endswith(': PASS'))
