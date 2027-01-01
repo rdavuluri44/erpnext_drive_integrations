@@ -1,0 +1,73 @@
+{
+ "doctype": "DocType",
+ "name": "Unfinished Paper Type",
+ "module": "Day Closing",
+ "engine": "InnoDB",
+ "creation": "2027-01-01 12:00:00.000000",
+ "modified": "2027-01-01 12:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "autoname": "field:paper_type",
+ "in_create": 1,
+ "track_changes": 1,
+ "description": "Which unfinished papers are listed in the morning, and who sees them.",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "report": 1
+  }
+ ],
+ "field_order": [
+  "paper_type",
+  "seen",
+  "listed",
+  "seen_by",
+  "department"
+ ],
+ "fields": [
+  {
+   "fieldname": "paper_type",
+   "fieldtype": "Link",
+   "label": "Type",
+   "options": "DocType",
+   "reqd": 1,
+   "unique": 1,
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "seen",
+   "fieldtype": "Data",
+   "label": "Who sees it",
+   "in_list_view": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "listed",
+   "fieldtype": "Check",
+   "label": "List the unfinished ones every morning",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "seen_by",
+   "fieldtype": "Table MultiSelect",
+   "label": "Roles that see them",
+   "options": "Unfinished Paper Role",
+   "description": "Empty: nobody sees them and nobody is told. Each person sees only papers they may open."
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Department",
+   "in_list_view": 1,
+   "description": "These papers carry no department of their own; a leave has the person's."
+  }
+ ]
+}

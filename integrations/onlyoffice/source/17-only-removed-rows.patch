@@ -1,0 +1,142 @@
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index 18ef9ef..aa1fccd 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -8436,6 +8436,19 @@
+ 			t.setColsCount(Math.max(t.nColsCount, newNCol + 1));
+ 		});
+ 	};
++	// Changed by Unformat, 2026-12-31
++	/**
++	 * Notes own rows or columns that were put in or taken out and are not sent yet; changes of others that arrive until then, and
++	 * the numbers sent along for them, are counted by it. Called where the change is recorded, once for each block that really
++	 * moved, so menus and macros, hidden rows that stay and several blocks chosen are all counted as they are. Undo and redo
++	 * note for themselves (UndoRedoWoorksheet), and changes of others are not noted.
++	 */
++	Worksheet.prototype._noteOwnShift = function (type, range) {
++		var wb = this.workbook;
++		if (AscCommon.History.Is_On() && !wb.bUndoChanges && !wb.bRedoChanges && wb.handlers) {
++			wb.handlers.trigger("undoRedoAddRemoveRowCols", this.getId(), type, range, false);
++		}
++	};
+ 	Worksheet.prototype._removeRows=function(start, stop){
+ 		var t = this;
+ 		this.workbook.dependencyFormulas.lockRecal();
+@@ -8509,6 +8522,7 @@
+ 		//notifyChanged after move cells to get new locations(for intersect ranges)
+ 		this.workbook.dependencyFormulas.notifyChanged(renameRes && renameRes.changed);
+ 		AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_RemoveRows, this.getId(), new Asc.Range(0, start, gc_nMaxCol0, gc_nMaxRow0), new UndoRedoData_FromToRowCol(true, start, stop));
++		this._noteOwnShift(AscCH.historyitem_Worksheet_RemoveRows, new Asc.Range(0, start, gc_nMaxCol0, stop));
+ 
+ 		this.autoFilters.redrawStylesTables(redrawTablesArr);
+ 
+@@ -8608,6 +8622,7 @@
+ 		//notifyChanged after move cells to get new locations(for intersect ranges)
+ 		this.workbook.dependencyFormulas.notifyChanged(renameRes.changed);
+ 		AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_AddRows, this.getId(), new Asc.Range(0, index, gc_nMaxCol0, gc_nMaxRow0), new UndoRedoData_FromToRowCol(true, index, index + count - 1));
++		this._noteOwnShift(AscCH.historyitem_Worksheet_AddRows, new Asc.Range(0, index, gc_nMaxCol0, index + count - 1));
+ 
+ 		this.autoFilters.redrawStylesTables(redrawTablesArr);
+ 		if (this.workbook.handlers) {
+@@ -8705,6 +8720,7 @@
+ 		//notifyChanged after move cells to get new locations(for intersect ranges)
+ 		this.workbook.dependencyFormulas.notifyChanged(renameRes.changed);
+ 		AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_RemoveCols, this.getId(), new Asc.Range(start, 0, gc_nMaxCol0, gc_nMaxRow0), new UndoRedoData_FromToRowCol(false, start, stop));
++		this._noteOwnShift(AscCH.historyitem_Worksheet_RemoveCols, new Asc.Range(start, 0, stop, gc_nMaxRow0));
+ 
+ 		this.autoFilters.redrawStylesTables(redrawTablesArr);
+ 		if (this.workbook.handlers) {
+@@ -8808,6 +8824,7 @@
+ 		//notifyChanged after move cells to get new locations(for intersect ranges)
+ 		this.workbook.dependencyFormulas.notifyChanged(renameRes.changed);
+ 		AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_AddCols, this.getId(), new Asc.Range(index, 0, gc_nMaxCol0, gc_nMaxRow0), new UndoRedoData_FromToRowCol(false, index, index + count - 1));
++		this._noteOwnShift(AscCH.historyitem_Worksheet_AddCols, new Asc.Range(index, 0, index + count - 1, gc_nMaxRow0));
+ 
+ 		this.autoFilters.redrawStylesTables(redrawTablesArr);
+ 		if (this.workbook.handlers) {
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index d9c6ea8..7a7e92f 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -18288,8 +18288,6 @@ function isAllowPasteLink(pastedWb) {
+     WorksheetView.prototype._isLockedCells = function (range, subType, callback) {
+         var sheetId = this.model.getId();
+         var isIntersection = false;
+-        var newCallback = callback;
+-        var t = this;
+ 
+         this.collaborativeEditing.onStartCheckLock();
+         var isArrayRange = Array.isArray(range);
+@@ -18311,57 +18309,12 @@ function isAllowPasteLink(pastedWb) {
+ 				arrLocks.push(this.collaborativeEditing.getLockInfo(c_oAscLockTypeElem.Range, subType, sheetId,
+ 					new AscCommonExcel.asc_CCollaborativeRange(ar.c1, ar.r1, ar.c2, ar.r2)));
+ 
+-				if (c_oAscLockTypeElemSubType.InsertColumns === subType) {
+-					newCallback = function (isSuccess) {
+-						if (isSuccess) {
+-							t.collaborativeEditing.addColsRange(sheetId, ar.clone(true));
+-							t.collaborativeEditing.addCols(sheetId, ar.c1, ar.c2 - ar.c1 + 1);
+-						}
+-						callback(isSuccess);
+-					};
+-				} else if (c_oAscLockTypeElemSubType.InsertRows === subType) {
+-					newCallback = function (isSuccess) {
+-						if (isSuccess) {
+-							t.collaborativeEditing.addRowsRange(sheetId, ar.clone(true));
+-							t.collaborativeEditing.addRows(sheetId, ar.r1, ar.r2 - ar.r1 + 1);
+-						}
+-						callback(isSuccess);
+-					};
+-				} else if (c_oAscLockTypeElemSubType.DeleteColumns === subType) {
+-					newCallback = function (isSuccess) {
+-						if (isSuccess) {
+-							t.collaborativeEditing.removeColsRange(sheetId, ar.clone(true));
+-							t.collaborativeEditing.removeCols(sheetId, ar.c1, ar.c2 - ar.c1 + 1);
+-						}
+-						callback(isSuccess);
+-					};
+-				} else if (c_oAscLockTypeElemSubType.DeleteRows === subType) {
+-					newCallback = function (isSuccess) {
+-						if (isSuccess) {
+-							t.collaborativeEditing.removeRowsRange(sheetId, ar.clone(true));
+-							t.collaborativeEditing.removeRows(sheetId, ar.r1, ar.r2 - ar.r1 + 1);
+-						}
+-						callback(isSuccess);
+-					};
+-				}
+-            } else {
+-                if (c_oAscLockTypeElemSubType.InsertColumns === subType) {
+-                    t.collaborativeEditing.addColsRange(sheetId, ar.clone(true));
+-                    t.collaborativeEditing.addCols(sheetId, ar.c1, ar.c2 - ar.c1 + 1);
+-                } else if (c_oAscLockTypeElemSubType.InsertRows === subType) {
+-                    t.collaborativeEditing.addRowsRange(sheetId, ar.clone(true));
+-                    t.collaborativeEditing.addRows(sheetId, ar.r1, ar.r2 - ar.r1 + 1);
+-                } else if (c_oAscLockTypeElemSubType.DeleteColumns === subType) {
+-                    t.collaborativeEditing.removeColsRange(sheetId, ar.clone(true));
+-                    t.collaborativeEditing.removeCols(sheetId, ar.c1, ar.c2 - ar.c1 + 1);
+-                } else if (c_oAscLockTypeElemSubType.DeleteRows === subType) {
+-                    t.collaborativeEditing.removeRowsRange(sheetId, ar.clone(true));
+-                    t.collaborativeEditing.removeRows(sheetId, ar.r1, ar.r2 - ar.r1 + 1);
+-                }
++				// Changed by Unformat, 2026-12-31: rows and columns put in or taken out are noted where the change is recorded
++				// (Worksheet._noteOwnShift), not here by what was chosen
+             }
+         }
+ 
+-		return this.collaborativeEditing.lock(arrLocks, newCallback);
++		return this.collaborativeEditing.lock(arrLocks, callback);
+     };
+ 
+     WorksheetView.prototype._onChangeSheetViewSettings = function (type) {
+@@ -19265,9 +19218,9 @@ function isAllowPasteLink(pastedWb) {
+ 							History.EndTransaction();
+ 						};
+ 
+-						arrChangedRanges.push(lockRange);
+ 						_checkFreezePaneOffset(val, lockRange, function () {
+-							t._isLockedCells(lockRange, c_oAscLockTypeElemSubType.DeleteRows,
++							// Changed by Unformat, 2026-12-31: every block chosen is locked, as with columns; it was only the last one
++							t._isLockedCells(arrChangedRanges, c_oAscLockTypeElemSubType.DeleteRows,
+ 								onChangeWorksheetCallback);
+ 						});
+ 						break;

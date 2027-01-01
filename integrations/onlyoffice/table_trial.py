@@ -1,17 +1,14 @@
 #!/usr/bin/env python3
 """Tables in the real editor we pin, with made-up workbooks (P61): the heading row a file spells out (register OFFICE-20) and a table renamed
-while sheet views filter it (OFFICE-21). GitHub runs it with filter_trial.py (`.github/workflows/editor-filter-trial.yml`); nothing of ours is reached.
+while sheet views filter it (OFFICE-21). GitHub runs it with filter_trial.py (`.github/workflows/editor-source-trial.yml`); nothing of ours is reached.
 
-    table_trial.py heading | rename               the editor with every correction
-    table_trial.py heading-fault | rename-fault   the same with these two taken out again: the faults must show, and only where expected
-    table_trial.py uncorrect <sdk-all.js>         inside the container, before the start: takes OFFICE-20 and OFFICE-21 out
+    table_trial.py heading | rename    judged by what is right; the untouched image must go wrong (faults.py runs both)
 """
 import io
 import json
 import re
 import sys
 import zipfile
-from pathlib import Path
 
 import filter_trial as t
 
@@ -244,7 +241,6 @@ def whole(seen):
 
 
 GOOD = lambda s: whole(s['left out']) and s['left out'] == s['spelled out'] and s['spelled out'].get('file says') is None
-SHOWS = lambda s: whole(s['left out']) and s['left out'] != s['spelled out']
 
 
 def no_heading(browser, name):
@@ -320,8 +316,11 @@ RIGHT = lambda s: whole(s)
 
 # ---- a table renamed (OFFICE-21) ------------------------------------------------------------------------------------------------
 
-STATE = """()=>{const s=Object.values(Asc.editor.getJsApi().GetActiveSheet()).find(x=>x&&typeof x==='object'&&Array.isArray(x.$e)&&'gf' in x);
-  if(!s)return 'no sheet found';return {tables:s.$e.map(t=>t.Cp),views:Object.fromEntries((s.SQ||[]).map(v=>[v.name,(v.vT||[]).map(f=>f.Vp+': '+(f.wB||[]).length)]))}}"""
+# What the views of the sheet hold. The names inside the editor change with every build, so they are found by what they are: a view has one list (its
+# filters), a filter has one list (its columns) and, beside its own number in braces, one text: the table's name.
+INSIDE = """const list=o=>Object.keys(o).find(k=>Array.isArray(o[k])),table=f=>Object.keys(f).find(k=>typeof f[k]==='string'&&f[k][0]!=='{');"""
+STATE = "()=>{" + INSIDE + """const e=Asc.editor,t=e.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.All).filter(n=>n.asc_getType()===Asc.c_oAscDefNameType.table);
+  return {tables:t.map(n=>n.asc_getName()).sort(),views:Object.fromEntries(e.asc_getNamedSheetViews().map(v=>[v.asc_getName(),v[list(v)].map(f=>f[table(f)]+': '+f[list(f)].length)]))}}"""
 WINDOW = """()=>{const d=document.querySelector('.filter-dlg.autofilter');if(!d)return 'no window';
   const words=[...document.querySelectorAll('#id-dlg-filter-values .item')].map(e=>e.innerText.trim().split('\\n')[0]).filter(Boolean).slice(1);
   const clear=[...d.querySelectorAll('li a')].filter(e=>/^clear/i.test(e.textContent.trim())).map(e=>e.className+' '+e.parentElement.className);
@@ -473,8 +472,7 @@ def leftover(browser, name):
     v.go('J104')
     v.js('()=>{Asc.editor.asc_changeDisplayNameTable(Asc.editor.asc_getCellInfo().asc_getFormatTableInfo().asc_getTableName(),"Other")}', wait=4)
     v.filter()
-    v.js("""()=>{const s=Object.values(Asc.editor.getJsApi().GetActiveSheet()).find(x=>x&&typeof x==='object'&&Array.isArray(x.$e)&&'gf' in x);
-      for(const w of s.SQ){const f=w.vT.find(f=>f.Vp==='Data').clone();f.Vp='Old';w.vT.unshift(f)}}""")
+    v.js("()=>{" + INSIDE + """for(const w of Asc.editor.asc_getNamedSheetViews()){const all=w[list(w)],f=all.find(f=>f[table(f)]==='Data').clone();f[table(f)]='Old';all.unshift(f)}}""")
     v.js('(n)=>{Asc.editor.asc_changeDisplayNameTable("Data",n)}', 'Other', wait=4)      # a live table's name: ONLYOFFICE refuses
     seen['a name in use'] = [v.js(STATE), v.window()]
     v.js('()=>{Asc.editor.asc_changeDisplayNameTable("Other","Old")}', wait=4)
@@ -566,32 +564,7 @@ CASES = {
         'other changes with filters on': (others, lambda s: all(x[:2] == [True, True] and x[2][0] == 1 for x in s.values())),
     },
 }
-CASES['heading-fault'] = {
-    **{name: (heading(name), SHOWS) for name in BOTH if name != 'the table copied beside itself'},      # a copy was right before too
-    'a total row': (heading('', total=True), SHOWS),
-    'a table without a heading row': CASES['heading']['a table without a heading row'],
-    'a file damaged twice': (damaged(2), lambda s: True), 'a file damaged once': (damaged(1), lambda s: True)}
-STUCK = lambda x: x[1] == [2, False]                         # only the words still shown, "Clear" grey
-CASES['rename-fault'] = {
-    'two people': (two_people(0, only_look=True), lambda s: all(STUCK(x) for x in s['renamed'])),
-    'one person, undo and redo': (one_person, lambda s: STUCK(s['renamed'])),
-    'a kept view, saved and opened again': (kept, lambda s: s['Tester'] == [t.ALL, [6, False]])}
-
-
-def uncorrect(path):
-    import patch_sdkjs
-    script = Path(path)
-    text = script.read_text(encoding='utf-8', errors='surrogateescape')
-    for old, new in patch_sdkjs.HEADING_CHANGES + patch_sdkjs.RENAME_CHANGES:
-        assert text.count(new) == 1, 'the correction is not in the script'
-        text = text.replace(new, old)
-    script.chmod(0o644)
-    script.write_text(text, encoding='utf-8', errors='surrogateescape')
-    patch_sdkjs.refresh_gzip(script, script.read_bytes())
-    for suffix in ('.bin', '.cache'):
-        script.with_suffix(suffix).unlink(missing_ok=True)
-    print('OFFICE-20 and 21 taken out again')
 
 
 if __name__ == '__main__':
-    uncorrect(sys.argv[2]) if sys.argv[1] == 'uncorrect' else sys.exit(t.main(sys.argv[1], CASES[sys.argv[1]]))
+    sys.exit(t.main(sys.argv[1], CASES[sys.argv[1]]))

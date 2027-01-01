@@ -26,10 +26,11 @@ function on(name, fn) {
 let helper = null, locks = [];
 // Whether the Desk's own part has the keyboard after a key of the switcher or the command box (KeyHold in core.js).
 const field = () => { const a = document.activeElement; return !!a && a.tagName === 'INPUT' && !!a.closest('dialog:modal'); };
-const held = ({n, box, key, text}) => {
+const taken = (id) => { if (id) say('keyTaken', id); };
+const held = ({n, box, key, text, id}) => {
   // Not here (the engine's own print window), or a question or the box itself is open: nothing will open now.
   const free = !document.hasFocus() || (box && key && !!document.querySelector('dialog:modal'));
-  if (key && document.hasFocus()) fire('key', key);
+  if (key) { if (document.hasFocus()) fire('key', id ? freeze({key, id}) : key); else taken(id); }
   if (free) return say('held', n, 'free');
   if (!box) { const a = document.activeElement; return say('held', n, a && a.tagName === 'IFRAME' ? 'page' : 'desk'); }
   const until = performance.now() + 1500;
@@ -47,7 +48,8 @@ const take = (name, value) => {
   if (name === 'helper') { helper = value ? freeze(value) : null; value = undefined; }
   if (name === 'update') last.update = value;
   if (name === 'hold') { held(value); return; }
-  if (name === 'key' && !document.hasFocus() && value !== 'ctrl-up' && value !== 'cancel') return;      // the engine's own print window or picker has the keyboard
+  // The engine's own print window or picker has the keyboard: the Desk does not get it, and the page does not hang.
+  if (name === 'key' && !document.hasFocus() && value !== 'ctrl-up' && value !== 'cancel') return taken(value && value.id);
   if (name === 'locked') { const done = locks.shift(); if (done) done(freeze(value)); return; }
   if (fire(name, value)) return;
   if (waits(name)) last[name] = value; else if (name === 'download') files.push(value);
@@ -115,6 +117,13 @@ const api = {
   lock: () => new P((done) => { locks.push(done); say('lock'); }),
 };
 defineProperty(window, 'desktopClient', {value: freeze(api), enumerable: true, writable: false, configurable: false});
+// What the Desk's own page says to its client: that it answers a key with an id, and each answer (CONTRACT.md 9). Never a frame: its window is another one.
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window || e.origin !== location.origin || !d || d.source !== 'desk') return;
+  if (d.type === 'hello' && isArray(d.can) && d.can.includes('key-taken')) say('takesKeys');
+  if (d.type === 'key-taken' && typeof d.id === 'string') taken(d.id);
+});
 say('hello');
 return (name, json, bytes) => {
   const value = parse(json);

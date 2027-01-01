@@ -103,6 +103,11 @@ def _file_archive():
     return service.settings()
 
 
+def _purchase_dates():
+    from erpnext_drive_integrations.purchase_dates import service
+    return service.settings()
+
+
 # Each settings page and what applies on it now, {field: value}.
 PAGES = {
     'Phone App Settings': _phone_app,
@@ -119,6 +124,7 @@ PAGES = {
     'Desk File Tab Settings': _file_tabs,
     'Thin Client Web Sites': _websites,
     'File Archive Settings': _file_archive,
+    'Purchase Date Settings': _purchase_dates,
 }
 
 

@@ -33,7 +33,8 @@ _BY_TOPIC = {
         boundary_corner_min_stood drawn_max_area_m2'''},
     'attendance': {'app': '''attendance_unapproved_shown_as hr_attendance_on_phone exception_record_day_on_phone
         late_save_max_days late_signature_kinds send_wake_after_minutes attendance_closing
-        attendance_closing_hours attendance_closing_from_hour attendance_closing_head_hour attendance_closing_on_phone''',
+        attendance_closing_hours attendance_closing_from_hour attendance_closing_head_hour attendance_closing_on_phone
+        attendance_closing_hr_until day_closing closing_next_working_day''',
                    'exceptions': 'reminder_days no_location_review_count'},
     'approvals': {'app': '''leave_apply payslips leave_allocation_second_approver_days phone_request_keep_hours
         decision_resend_hours decision_resend_hours_attendance decision_resend_hours_team_marks
@@ -83,6 +84,7 @@ _BY_TOPIC = {
 # The server reads the setting each time it uses it, and the app keeps no copy that it uses.
 _NOW = {
     'app': '''attendance_closing attendance_closing_hours attendance_closing_from_hour attendance_closing_head_hour attendance_closing_on_phone
+        attendance_closing_hr_until day_closing closing_next_working_day
         exception_record_day_on_phone leave_allocation_second_approver_days hr_link_trusted_users
         send_wake_after_minutes trace_visible_to latest_app_version latest_app_sha256 app_download_per_hour
         check_in_grace_minutes presence_day_start_hour check_in_cue_seconds second_device_idle_minutes

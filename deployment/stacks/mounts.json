@@ -213,8 +213,8 @@
     "stack": "editor",
     "service": "onlyoffice",
     "path": "editor_onlyoffice_2",
-    "target": "/opt/cloud/patch_sdkjs.py",
-    "source_kind": "file"
+    "target": "/opt/cloud/editor",
+    "source_kind": "directory"
   },
   {
     "stack": "editor",

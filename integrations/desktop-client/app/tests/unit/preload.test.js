@@ -7,11 +7,11 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 function desk(turn = 0, kept = new Map(), more = {}) {
-  const sent = [], heard = {}, left = [];
+  const sent = [], heard = {}, left = [], posts = [];
   class RTC { setConfiguration() {} getConfiguration() {} get signalingState() { return ''; } }
   class Look { observe() {} unobserve() {} }
   const page = { Blob, performance, setTimeout, URL, atob, console, process: { argv: ['--wc=' + btoa(JSON.stringify({ desk: 'https://erp.example.com', chat: '', version: '1.2.3', ...more }))], isMainFrame: true },
-    HTMLVideoElement: class {}, Document: class {}, RTCPeerConnection: RTC, ResizeObserver: Look, addEventListener: (name, fn) => { if (name === 'pagehide') left.push(fn); }, setInterval() {}, origin: 'https://erp.example.com',
+    HTMLVideoElement: class {}, Document: class {}, RTCPeerConnection: RTC, ResizeObserver: Look, addEventListener: (name, fn) => { if (name === 'pagehide') left.push(fn); if (name === 'message') posts.push(fn); }, location: { origin: 'https://erp.example.com' }, setInterval() {}, origin: 'https://erp.example.com',
     navigator: { credentials: { get: async o => o, create: async o => o } },
     document: { hasFocus: () => true, getElementById: () => null, querySelector: () => null }, open() {}, drawn: [], requestAnimationFrame(f) { this.drawn.push(f); } };
   page.sessionStorage = { getItem: k => (kept.has(k) ? kept.get(k) : null), setItem: (k, v) => { kept.set(k, String(v)); }, clear: () => kept.clear() };
@@ -22,7 +22,7 @@ function desk(turn = 0, kept = new Map(), more = {}) {
   };
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../../src/preload-desk.js'), 'utf8'), page);
   const settle = () => new Promise(done => setTimeout(done, 20));
-  return { page, api: page.desktopClient, sent, tell: (name, value, bytes) => heard.wc(null, name, JSON.stringify(value), bytes), settle, leave: () => left.forEach(f => f()) };
+  return { page, api: page.desktopClient, sent, tell: (name, value, bytes) => heard.wc(null, name, JSON.stringify(value), bytes), settle, leave: () => left.forEach(f => f()), post: (data, more) => posts.forEach(f => f({ source: vm.runInContext('window', page), origin: 'https://erp.example.com', data, ...more })) };
 }
 const plain = x => JSON.parse(JSON.stringify(x));
 
@@ -126,6 +126,27 @@ test('what ends a popup is heard without the keyboard too, other words are not',
   assert.deepEqual(got, ['ctrl-up', 'cancel']);
   assert.deepEqual(plain(d.api.can), ['lock', 'keys-1225', 'web', 'support', 'over-web', 'put-away', 'report']);
   assert.equal(d.api.rights, undefined);
+});
+
+test("a key with an id: the answer of the Desk's own page goes to the app, and nobody else's", () => {
+  const d = desk(), got = [], said = () => plain(d.sent).filter(x => /^(takesKeys|keyTaken)$/.test(x[1])).map(x => [x[1], ...JSON.parse(x[2])]);
+  d.api.on('key', k => got.push(k));
+  for (const more of [{ source: {} }, { origin: 'https://app.example.com' }]) { d.post({ source: 'desk', type: 'hello', can: ['key-taken'] }, more); d.post({ source: 'desk', type: 'key-taken', id: 'k1' }, more); }
+  for (const bad of [null, 'text', {}, { source: 'thinclient', type: 'key-taken', id: 'k1' }, { source: 'desk', type: 'hello' }, { source: 'desk', type: 'key-taken' }, { source: 'desk', type: 'key-taken', id: 1 }]) d.post(bad);
+  assert.deepEqual(said(), []);
+  d.post({ source: 'desk', type: 'hello', can: ['key-taken'] });
+  d.tell('key', { key: 'app-next', id: 'k1' });
+  d.tell('hold', { n: '1', box: false, key: 'app-previous', id: 'k2' });
+  d.tell('hold', { n: '2', box: false, key: 'app-next' });
+  assert.deepEqual(plain(got), [{ key: 'app-next', id: 'k1' }, { key: 'app-previous', id: 'k2' }, 'app-next']);
+  assert.deepEqual(said(), [['takesKeys']], 'the Desk answers, not its getting there');
+  d.post({ source: 'desk', type: 'key-taken', id: 'k1' });
+  assert.deepEqual(said(), [['takesKeys'], ['keyTaken', 'k1']]);
+  d.page.document.hasFocus = () => false;      // a print window or picker of the engine has the keyboard: the Desk gets nothing, and the page does not hang
+  d.tell('key', { key: 'app-next', id: 'k3' });
+  d.tell('hold', { n: '3', box: false, key: 'app-next', id: 'k4' });
+  d.tell('key', 'app-next');
+  assert.deepEqual([got.length, said().slice(2)], [3, [['keyTaken', 'k3'], ['keyTaken', 'k4']]]);
 });
 
 test('full rights: only where the program has a sign-in service, and no address goes with it', async () => {

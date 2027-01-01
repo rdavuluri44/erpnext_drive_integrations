@@ -93,7 +93,8 @@ workers are registered is day one**.
      a mobile hotspot, then tap Check again."
    - Nothing is registered offline, and nothing is kept on the phone to send later.
    - Attendance itself works offline.
-3. **Check the worker's original identity document** against the person and the employee record.
+3. **Check the worker's original identity document** against the person and the employee record, the date of birth too:
+   nobody under 18 gets a face ([nobody under 18](nobody-under-18.md)).
 4. **Tell the worker, yourself, in a language they understand:**
    - what face attendance is;
    - what is kept: encrypted face numbers, no photographs. They are kept on the company's server, and, locked, on

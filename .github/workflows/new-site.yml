@@ -8,7 +8,7 @@ on:
     paths: &paths ['tools/new_site/**', 'erpnext_drive_integrations/thinclient_sessions/guest_box.py', '.github/workflows/new-site.yml', 'deployment/upstream-lock.json', 'deployment/build-lock.json',
                    'erpnext_drive_integrations/hooks.py', 'erpnext_drive_integrations/**/hooks.py', 'erpnext_drive_integrations/**/setup.py',
                    'erpnext_drive_integrations/bootstrap.py', 'erpnext_drive_integrations/migrate_steps.py', 'erpnext_drive_integrations/settings_fill.py', 'erpnext_drive_integrations/patches.txt', 'erpnext_drive_integrations/admin_record/**',
-                   'erpnext_drive_integrations/custom_hr/**', 'erpnext_drive_integrations/notifications/**', 'erpnext_drive_integrations/file_links/**', 'erpnext_drive_integrations/outside_access/**', 'tests/test_outside_access.py', 'tests/test_file_cards.py', 'erpnext_drive_integrations/portal/s*.py', 'erpnext_drive_integrations/phone_app/test_reports.py',
+                   'erpnext_drive_integrations/custom_hr/**', 'erpnext_drive_integrations/day_closing/**', 'erpnext_drive_integrations/notifications/**', 'erpnext_drive_integrations/file_links/**', 'erpnext_drive_integrations/purchase_dates/**', 'erpnext_drive_integrations/outside_access/**', 'tests/test_outside_access.py', 'tests/test_file_cards.py', 'erpnext_drive_integrations/portal/s*.py', 'erpnext_drive_integrations/phone_app/test_reports.py',
                    'erpnext_drive_integrations/**/doctype/*settings/**', 'erpnext_drive_integrations/www/signed_out.py']
   pull_request:
     paths: *paths
@@ -49,6 +49,8 @@ jobs:
           if grep "skipped" cards.txt; then echo "Nothing may be skipped here"; exit 1; fi
       - name: Install, migrate, wizard, migrate, and the ways around
         run: docker exec -w /bench/sites erp /bench/env/bin/python -u /src/tools/new_site/trial.py
+      - name: The four dates of a purchase (P418)
+        run: docker exec -w /bench/sites -e PYTHONPATH=/src/tools/new_site erp /bench/env/bin/python -u /src/tools/new_site/purchase_dates.py
       - name: What the server wrote
         if: failure()
         run: docker exec erp bash -c 'grep -v "Form Dict" /bench/logs/web.txt | tail -n 150' || true

@@ -381,6 +381,58 @@ window.open=function(url){try{const u=new URL(String(url),location.href),p=u.pat
 const toldFrames=new WeakSet();const tellEditors=()=>{if(!keysOn)return;for(const f of document.querySelectorAll('iframe')){const tell=()=>{try{f.contentWindow?.postMessage({source:'cloud-desk-tabs',keys:true},OFFICE);if(linksOn)f.contentWindow?.postMessage({source:'cloud-desk-tabs',links:true},OFFICE);}catch(_){}};if(!toldFrames.has(f)){toldFrames.add(f);f.addEventListener?.('load',tell);}tell();}};
 let queued=false;new MutationObserver(()=>{if(!queued){queued=true;requestAnimationFrame(()=>{queued=false;report();tellEditors();});}}).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['disabled','class']});addEventListener('popstate',()=>report());report();
 })();
+/* Sharing waits (owner, 31 December 2026): Drive's page sends a sharing when the file is ready. Until then it says
+   "Checking the file… Keep this page open."; after 30 seconds it stops and says so. A file is ready when HEAD no longer answers 425. Register DRIVE-12. */
+(()=>{'use strict';if(window.__ufShareWait)return;window.__ufShareWait=true;
+const LIMIT=30000,EVERY=1000,ANSWER=10000,SLOW=1000,AGAIN=5000,CHECKING='Checking the file… Keep this page open.',LATER='Not shared yet. Try again in a minute.',THEIRS='Failed to add share',MESSAGE='.oc-notification-message-danger',TITLE='.oc-notification-message-title';
+const send=window.fetch.bind(window),pause=ms=>new Promise(r=>setTimeout(r,ms)),waiting=new Map(),stopped=new Map();let shown=0,note=null,refused=0,watch=null,timer=0;
+/* The file a call shares, or null: POST …/drives/<space>/items/<file>/invite on this address. */
+function shares(input,init){if(String(init?.method||'GET').toUpperCase()!=='POST'||input instanceof Request)return null;
+ try{const url=new URL(String(input),location.href),m=url.origin===location.origin&&/^\/graph\/v1beta1\/drives\/[^/]+\/items\/([^/]+)\/invite$/.exec(url.pathname);
+  return m?'/dav/spaces/'+encodeURIComponent(decodeURIComponent(m[1])):null;}catch(_){return null;}}
+function say(on){shown+=on?1:-1;if(shown>0&&!note){note=document.createElement('div');note.id='uf-share-wait';note.setAttribute('role','status');note.textContent=CHECKING;
+  note.style.cssText='position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:10000;padding:10px 16px;border-radius:6px;background:var(--oc-color-background-default,#fff);color:var(--oc-color-text-default,#222);box-shadow:0 2px 10px rgba(0,0,0,.3)';document.body.append(note);}
+ else if(shown<=0&&note){note.remove();note=null;}}
+/* True once the file is ready, false after 30 seconds. Any other answer, or none within 10 seconds, lets the call go on; but once Drive has said
+   that it checks the file, only an answer ends the wait. Our words stand from then on, or when the first answer takes longer than a second. */
+async function free(file,headers){const until=Date.now()+LIMIT;let told=false,on=false;const show=()=>{if(!on){on=true;say(true);}},slow=setTimeout(show,SLOW);try{for(;;){let st=0;try{st=(await send(file,{method:'HEAD',headers,cache:'no-store',signal:AbortSignal.timeout(ANSWER)})).status;}catch(_){}
+  if(st!==425&&(st||!told))return true;if(Date.now()>=until)return false;told=true;show();await pause(EVERY);}}finally{clearTimeout(slow);if(on)say(false);}}
+/* Several people at once: one question for the file, one end for all. The page sends a few at a time; those that follow within 5 seconds of
+   the end have the same end, without another 30 seconds. */
+function ready(file,headers){if(Date.now()<(stopped.get(file)??-1))return Promise.resolve(false);
+ let job=waiting.get(file);if(!job){job=free(file,headers).then(ok=>{if(ok)stopped.delete(file);else stopped.set(file,Date.now()+AGAIN);return ok;}).finally(()=>waiting.delete(file));waiting.set(file,job);}return job;}
+/* Drive's page shows its own message for each sharing that was not sent; it gets our words. Only as many as were held back here, only that
+   message, and none is hidden: whatever else the page has to say stays as it is. */
+function reword(){refused++;clearTimeout(timer);timer=setTimeout(end,60000);if(watch)return;const seen=new Set(document.querySelectorAll(MESSAGE));
+ watch=new MutationObserver(()=>{for(const box of document.querySelectorAll(MESSAGE)){if(seen.has(box))continue;seen.add(box);const title=box.querySelector(TITLE);
+  if(refused>0&&title&&title.textContent.trim().startsWith(THEIRS)){title.textContent=LATER;refused--;}}if(refused<1)end();});
+ watch.observe(document.documentElement,{childList:true,subtree:true});}
+function end(){watch?.disconnect();watch=null;refused=0;clearTimeout(timer);}
+window.fetch=async function(input,init){const file=shares(input,init);if(!file)return send(input,init);
+ const sign=new Headers(init.headers||{}).get('Authorization'),headers={'X-Requested-With':'XMLHttpRequest',...(sign?{Authorization:sign}:{})};
+ if(await ready(file,headers))return send(input,init);
+ reword();
+ return new Response(JSON.stringify({error:{code:'tooEarly',message:LATER}}),{status:425,headers:{'Content-Type':'application/json'}});};
+})();
+/* P61 (owner, 31 December 2026): "Version history" in the editor shows the file's versions in Drive, never in a new window
+   (a browser blocked it). The editor has saved by then and says only "versions"; which file it is comes from this page's
+   own address. Inside the Desk the Desk shows Drive's link to it in Drive's tab and the file stays open; without the
+   Desk (Drive in a tab of its own, a file in its own window) this page goes there itself. While Drive still checks the
+   file just written (the virus scan), it opens no versions for it, so this page waits for that, 30 seconds at most. */
+(()=>{if(window.__ufVersions)return;window.__ufVersions=true;
+const OFFICE='https://office.example.com',EDIT=/^\/(vault\/)?external(-[a-z0-9-]+)?\/./;
+const ASKED={'X-Requested-With':'XMLHttpRequest'};let going=0,count=0;
+const token=()=>{try{for(const s of[localStorage,sessionStorage]){const k=Object.keys(s).find(x=>x.startsWith('oc_oAuth.user:'));if(k)return JSON.parse(s.getItem(k)||'null')?.access_token||'';}}catch(_){}return'';};
+/* Drive answers 425 for the properties of a file it still checks: asked for 30 seconds at most, 5 for one answer. Refused or not reached: the link is opened all the same. */
+const checked=async(id,on)=>{const end=Date.now()+30000;while(on()&&Date.now()<end){try{const r=await fetch('/remote.php/dav/spaces/'+encodeURIComponent(id),{method:'PROPFIND',signal:AbortSignal.timeout(Math.min(end-Date.now(),5000)),headers:{...ASKED,Authorization:'Bearer '+token(),Depth:'0'}});if(r.status!==425&&!(r.status===207&&/HTTP\/1\.1 425/.test(await r.text())))return;}catch(e){if(e?.name!=='TimeoutError')return;}await new Promise(f=>setTimeout(f,500));}};
+const mine=w=>{const all=[...document.querySelectorAll('iframe')].map(f=>f.contentWindow);for(let i=0;w&&i<6;i++){if(all.includes(w))return true;let p=null;try{p=w.parent;}catch(_){return false;}if(!p||p===w)return false;w=p;}return false;};
+/* `typing` or `saving` while we wait: the person works on in the file and is not taken away from it; the next press works at once */
+addEventListener('message',e=>{if(e.origin!==OFFICE||e.data?.source!=='cloud-editor-ui'||!mine(e.source)||!EDIT.test(location.pathname))return;
+ if((e.data.type==='typing'||e.data.type==='saving')&&e.data.value===true)going=0;if(e.data.type!=='versions')return;
+ const id=new URLSearchParams(location.search).get('fileId')||'';if(!/^[\x21-\x7e]{1,300}$/.test(id))return;
+ const path='/f/'+encodeURIComponent(id)+'?details=versions',at=location.href;if(going)return;const turn=going=++count,on=()=>going===turn&&location.href===at;
+ void checked(id,on).then(()=>{if(on()&&!window.__ufOpenFile?.(path))location.assign(path);if(going===turn)going=0;});});
+})();
 /* P268 (owner, 20 December 2026: "we agreed on keeping recent files on left pane of the drive. i cant find it
    anywhere", then "need this, add now"): Drive's left pane lists "Recent": the ten files the person can reach in Drive
    that changed last, newest first, each with its name and time. The same source as P275's list in the editor's Open

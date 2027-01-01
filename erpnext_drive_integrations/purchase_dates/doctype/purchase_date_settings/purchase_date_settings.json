@@ -1,0 +1,72 @@
+{
+ "doctype": "DocType",
+ "name": "Purchase Date Settings",
+ "engine": "InnoDB",
+ "creation": "2027-01-01 10:00:00.000000",
+ "modified": "2027-01-01 10:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "module": "Purchase Dates",
+ "issingle": 1,
+ "track_changes": 1,
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1
+  }
+ ],
+ "description": "The four dates of a purchase (P418). Every change is kept in the versions.",
+ "field_order": [
+  "steps_section",
+  "two_steps",
+  "gate_pass",
+  "weight",
+  "rights_section",
+  "rights"
+ ],
+ "fields": [
+  {
+   "fieldname": "steps_section",
+   "fieldtype": "Section Break",
+   "label": "At the gate"
+  },
+  {
+   "fieldname": "two_steps",
+   "fieldtype": "Check",
+   "label": "Material is entered at the gate and accepted after the check",
+   "default": "1",
+   "description": "Off: a receipt is one step again, and a purchase invoice may book material into stock."
+  },
+  {
+   "fieldname": "gate_pass",
+   "fieldtype": "Check",
+   "label": "Ask for the gate pass",
+   "default": "1",
+   "description": "Not asked at a warehouse ticked \"No gate pass here\"."
+  },
+  {
+   "fieldname": "weight",
+   "fieldtype": "Check",
+   "label": "Ask for the weight",
+   "default": "1",
+   "description": "Only for items bought or kept by weight. Not asked at a warehouse ticked \"No weighbridge here\"."
+  },
+  {
+   "fieldname": "rights_section",
+   "fieldtype": "Section Break",
+   "label": "Who may"
+  },
+  {
+   "fieldname": "rights",
+   "fieldtype": "Table",
+   "label": "Roles",
+   "options": "Purchase Date Right",
+   "description": "Nobody named for the first two: ERPNext's own rights decide. Nobody named for the last two: closed."
+  }
+ ]
+}

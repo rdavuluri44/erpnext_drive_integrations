@@ -5,6 +5,7 @@ GitHub runs it (`.github/workflows/editor-stress-trial.yml`); nothing of ours is
 are those of filter_trial.py.
 
     stress_trial.py fixed                 the scripts below, one for each kind of fault met before
+    stress_trial.py shift                 rows deleted under a filter: does a colleague's text stay in its row?
     stress_trial.py random SEED MINUTES   rounds of random steps; every failure is played again until its list of steps is short
     stress_trial.py play '{"views": [...], "steps": [...]}'    a list that a failure printed, once more; or several in [ ]
 
@@ -27,8 +28,7 @@ from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 
 import filter_trial
-import patch_sdkjs
-from filter_trial import ERROR, FILES, OUT, SAVES, Host, Visit, guid, server_log
+from filter_trial import ERROR, FILES, OUT, SAVES, Host, Visit, faults_in, guid, server_log
 
 PEOPLE = ['A', 'B']                         # their own views are "Private - A" and "Private - B"
 WORDS = {letter: [letter + word for word in ('khaki', 'blue', 'khan', 'green', 'red', 'white')] for letter in 'abcd'}
@@ -39,7 +39,7 @@ PRIVATE = {'filter', 'date', 'clearcol', 'clear', 'view', 'resize'}         # ne
 KEEPS = PRIVATE | {'sort', 'buttons', 'wide', 'insrow', 'inscol', 'rename', 'torange', 'totable', 'copysheet', 'addsheet', 'movesheet', 'reopen'}     # loses no cell
 
 PLAIN = os.environ.get('GROUND') == 'untouched'  # ONLYOFFICE's own page and script, nothing of ours: no own views, so no rule about them
-CLEAN = not PLAIN and 'start-clean' in getattr(patch_sdkjs, 'REGISTER', ())   # the rules of OFFICE-16 hold: an opening has no private view and shows every row
+CLEAN = not PLAIN                               # the rules of OFFICE-16 hold: an opening has no private view and shows every row
 OWN, MADE = 'Private - ', re.compile(r'(View|Temporary View )\d+')           # MADE: the editor's own names; our page gives another at once
 
 
@@ -341,7 +341,7 @@ def act(v, step):
         if not at:
             return 'skip'
         # 'wide': the row of headings selected across the table and the cells beside it
-        v.go(f'A{at[0]}:N{at[0]}' if kind == 'wide' else cell(at[0] + (0 if kind in ('totable', 'buttons') else 2), at[1]))
+        v.go(f'A{at[0]}:N{at[0]}' if kind == 'wide' else cell(at[0] + (0 if kind in ('totable', 'buttons') else a[2] if len(a) > 2 and kind in ('tablerow', 'deltablerow') else 2), at[1]))
         info = js('()=>ST.info()')
         if kind == 'clear':
             js('()=>{Asc.editor.asc_clearFilter()}')
@@ -454,7 +454,7 @@ class Room:
 
     def __init__(self, browser, views, shake=False):
         self.browser, self.views, self.shake, self.log, self.changed = browser, views, shake, stops(), False
-        self.refused, self.done = collections.Counter(), collections.Counter()
+        self.refused, self.done, self.apart = collections.Counter(), collections.Counter(), set()
         self.people, self.tell, self.by_hand, self.past = {}, False, set(), None
         a = self.enter('A', data=book(views), shake=shake)
         self.ident = a.ident
@@ -552,6 +552,8 @@ class Room:
             self.done.update(one[1] for one, s in zip(step[1:], said) if s != 'skip')
             return
         who, kind = step[:2]
+        if kind == 'rows':
+            return self.rows(step[2])
         if kind == 'look':                                                 # for a person who reads the log
             now = {w: v.read() for w, v in self.people.items()}
             print('\n'.join(f'  SCREEN {w} (view {now[w]["view"]!r}): {top(now[w], step[2] + ":")} there in {now[w]["sheets"][step[2]]["view"]!r}, hidden {now[w]["sheets"][step[2]]["hidden"]}' for w in now), flush=True)
@@ -580,6 +582,9 @@ class Room:
             if got == 'skip':                                              # Alt+Down on a heading without a button brings a message: a person answers it
                 v.rest(.5)
                 self.told()
+                # The person may have come to another sheet for it, and our page opens the own view there: read again, or the next step is blamed (1 January 2027).
+                had, self.seen = self.seen, self.agree()
+                self.apart_from(who, other, kind, had, self.seen)
                 return
             v.rest(.7)
             said, had = self.told(), self.seen
@@ -597,27 +602,48 @@ class Room:
                 raise Failure(f'cells lost by {kind}', str(lost))
             if kind in KEEPS and (lost := {h for h in headings(had[who]) - headings(now[who]) if h[0] in now[who]['sheets']}):
                 raise Failure(f'headings gone after {kind}', f'{sorted(lost)}\n' + '\n'.join(f'{w}: {top(now[w], sorted(lost)[0][0] + ":")}' for w in PEOPLE))
-            if kind in PRIVATE and other in now:
-                for name in had[other]['sheets']:
-                    if name not in now[other]['sheets'] or name not in had[who]['sheets']:
-                        continue
-                    was, own = ([x[w]['sheets'][name]['view'] for w in (who, other)] for x in (had, now))      # two people in one view share its rows
-                    if any(one == two and (one or PLAIN) for one, two in (was, own)) or PLAIN and not all(own):
-                        continue
-                    before, after = (x[other]['sheets'][name]['hidden'] for x in (had, now))
-                    if before != after:
-                        raise Failure(f"one person's {kind} changed the other's rows", f'{name}: {before} -> {after}; views there {own[0]!r} and {own[1]!r}')
+            if kind in PRIVATE:
+                self.apart_from(who, other, kind, had, now)
             if 'filtered' in got and not said and not now[who]['view']:
                 raise Failure('a filter landed in Default', f'{who} on {now[who]["active"]}, views {now[who]["views"]}')
             for name, one in now[who]['sheets'].items():
                 two = now.get(other, now[who])['sheets'].get(name, one)
                 if one['view'] and one['view'] == two['view'] and one['hidden'] != two['hidden']:
+                    # Who comes into a view later gets the rows its filter gives; a row put in empty before still shows for who was there, until the filter is given again.
+                    late = sorted(set(one['hidden']) - set(two['hidden']))
+                    if kind == 'view' and not set(two['hidden']) - set(one['hidden']) and not any(one['cells'].get(f'{r},{c}', '').strip() for r in late for c in range(1, 7)):
+                        print(f'      NOTE {who} comes into {name}, {one["view"]}: the empty rows {late} show for {other} only', flush=True)
+                        self.apart.add((name, one['view']))
+                    if (name, one['view']) in self.apart:
+                        continue
+                    self.rows(name)
                     raise Failure('the same view shows two people other rows', f'{name}, {one["view"]}: {one["hidden"]} / {two["hidden"]}')
             self.seen, self.changed = now, not got.get('pressed') and (self.changed or kind != 'resize')      # all taken back: nothing to save
             if kind in ('filter', 'clear', 'copysheet', 'movesheet', 'delsheet', 'addsheet'):
                 self.strays()
         self.told()
         self.done[kind] += 1
+
+    def apart_from(self, who, other, kind, had, now):
+        """What one person did for themselves leaves the other's rows alone."""
+        for name in had[other]['sheets'] if other in now and other in had else ():
+            if name not in now[other]['sheets'] or name not in had[who]['sheets']:
+                continue
+            was, own = ([x[w]['sheets'][name]['view'] for w in (who, other)] for x in (had, now))      # two people in one view share its rows
+            if any(one == two and (one or PLAIN) for one, two in (was, own)) or PLAIN and not all(own):
+                continue
+            before, after = (x[other]['sheets'][name]['hidden'] for x in (had, now))
+            if before != after:
+                raise Failure(f"one person's {kind} changed the other's rows", f'{name}: {before} -> {after}; views there {own[0]!r} and {own[1]!r}, before {was[0]!r} and {was[1]!r}')
+
+    def rows(self, name):
+        """Every row of a sheet as both have it, for a person who reads the log: x is hidden."""
+        now = {w: v.read()['sheets'].get(name) for w, v in self.people.items()}
+        print('  ROWS', name, {w: s and s['view'] for w, s in now.items()})
+        for r in range(2, 62):
+            line = [('x' if r in s['hidden'] else '.') + ' ' + ' '.join(s['cells'].get(f'{r},{c}', '-') for c in range(1, 7)) for s in now.values() if s]
+            if any(re.search(r'\w', x[1:]) for x in line):
+                print(f'  {r:3} ' + '   |   '.join([line[0]] + ([x if x[1:] != line[0][1:] else x[0] for x in line[1:]])), flush=True)
 
     def took(self, v, sheet, at, said, refused):
         """The filter works: no row with a value that was left out is seen. The first one on a sheet waits for the own view."""
@@ -656,6 +682,11 @@ class Room:
             b = openpyxl.load_workbook(io.BytesIO(FILES[self.ident]))
         except Exception as error:
             raise Failure('the saved file does not open', repr(error)[:400])
+        refused, untidy = faults_in(FILES[self.ident])
+        if refused:
+            raise Failure('Excel refuses the saved file', refused[:900])
+        if untidy:
+            raise Failure('the saved file is not as it should be (Excel opens it)', untidy[:900])
         if self.tell:
             for s in b:
                 rows = ' | '.join(' '.join(str(s.cell(r, c).value) for c in range(1, 8)) for r in range(2, 6))
@@ -722,23 +753,6 @@ def play(browser, spec):
     finally:
         for context in list(browser.contexts):
             context.close()
-
-
-SAME_VIEW = 'the same view shows two people other rows'
-
-
-def view_known(failure, spec):
-    """ONLYOFFICE's own, for two people in one view: a row just put in is seen only by who put it in."""
-    if failure.kind != SAME_VIEW or not spec['steps']:
-        return False
-    steps = [step[1:] if step[0] == 'both' else [step] for step in spec['steps'] if step[0] == 'both' or step[1] != 'resize']      # a window's size changes no rows
-    lists = [set(json.loads(x)) for x in re.findall(r'\[[\d, ]*\]', failure.more)[-2:]]
-    for one in steps[-1] if steps and len(lists) == 2 else []:
-        if one[1] == 'insrow':
-            rows = [int(n) for n in re.findall(r'\d+', one[3])]
-            if lists[0] ^ lists[1] <= set(range(rows[0], rows[-1] + 1)):
-                return True
-    return False
 
 
 # ---- at random --------------------------------------------------------------------------------------------------------------
@@ -871,9 +885,6 @@ def at_random(browser, seed, minutes):
         print(f'round {seed}/{number}: {len(steps)} steps, ' + (f'FAILED: {failure.kind}' if failure else 'all right'), flush=True)
         if not failure:
             continue
-        if view_known(failure, {**spec, 'steps': steps}):
-            print('      known: two people in one view, after a new row: ' + failure.more[:300], flush=True)
-            continue
         known = found.setdefault(failure.kind, {'times': 0, 'more': failure.more, 'spec': spec, 'again': None})
         known['times'] += 1
         if known['times'] == 1:
@@ -895,6 +906,9 @@ def at_random(browser, seed, minutes):
 
 NAME, PLACE, DAY = ['Work', 'Name a'], ['Work', 'Place a'], ['Work', 'Date a']
 FIXED = {
+    'back on a sheet with the own filter, by a step that cannot be done': (['no view', 'no view', 'range'], [
+        ['B', 'date', 'List', 'Date d', 'day', 28], ['B', 'view', 'List', 'View1'], ['B', 'type', 'Work', 'H14', 'qB0001z'], ['B', 'date', 'List', 'Nothing d', 'day', 1],
+        ['A', 'resize', 1067, 863]]),
     'filter buttons off and on again, then filters': (['whole', 'whole', 'whole'], [
         ['A', 'filter', *NAME, [0, 2]], ['A', 'clear', *NAME], ['A', 'buttons', *NAME], ['A', 'buttons', *NAME], ['A', 'filter', *NAME, [1]], ['B', 'filter', *PLACE, [1]]]),
     'filter buttons off, then on with a selection wider than the table': (['whole', 'whole', 'whole'], [
@@ -923,6 +937,13 @@ FIXED = {
         ['A', 'newview', 'Work'], ['B', 'newview', 'Work'], ['A', 'filter', *NAME, [0]], ['B', 'filter', *PLACE, [1]]]),
     'a row put in while a colleague looks into the same view': (['none', 'none', 'none'], [
         ['A', 'filter', 'List', 'Note c', [0]], ['B', 'view', 'List', 'Private - A'], ['A', 'insrow', 'List', 'A25:B25']]),
+    'a table row deleted by a colleague, then both in the view (OFFICE-22)': (['none', 'no view', 'none'], [
+        ['B', 'filter', *NAME, [1]], ['A', 'deltablerow', *NAME, 7], ['A', 'view', 'Work', 'Private - B']]),
+    'table rows added and deleted, both in the view (OFFICE-22)': (['none', 'no view', 'none'], [
+        ['B', 'filter', *NAME, [1]], ['A', 'view', 'Work', 'Private - B'], ['B', 'deltablerow', *NAME, 7], ['A', 'tablerow', *NAME, 5], ['A', 'deltablerow', *NAME, 9],
+        ['B', 'clearcol', *NAME]]),
+    'a filter and a table row deleted at the same moment (OFFICE-22)': (['none', 'no view', 'none'], [
+        ['B', 'filter', *NAME, [1]], ['both', ['A', 'filter', *PLACE, [1]], ['B', 'deltablerow', *NAME, 7]], ['A', 'view', 'Work', 'Private - B']]),
     'a table renamed, then a colleague opens the view': (['none', 'none', 'none'], [
         ['A', 'filter', *NAME, [0]], ['A', 'rename', *NAME, 'New1'], ['B', 'view', 'Work', 'Private - A']]),
     'the stored views do not know the table': (['none', 'range', 'none'], [['A', 'filter', *NAME, [0]], ['B', 'filter', *NAME, [1]]]),
@@ -945,10 +966,7 @@ FIXED = {
         ['A', 'filter', *NAME, [0]], ['A', 'copysheet', 'Work', 'Copy1'], ['A', 'filter', 'Copy1', 'Name a', [1]], ['B', 'delsheet', 'Work'], ['B', 'filter', 'Copy1', 'Name a', [0]]]),
 }
 # ONLYOFFICE's own, the same on their untouched editor (10.0.0 build 169, 30 December 2026). When an update changes it, the case fails and says so.
-KNOWN = {
-    'a sort taken back with the undo button, two people': 'undo did not take the step back',
-    'a row put in while a colleague looks into the same view': SAME_VIEW,
-}
+KNOWN = {}
 assert KNOWN.keys() <= FIXED.keys()
 SHAKEN = [{'views': ['whole', 'whole', 'whole'], 'steps': [], 'shake': True}] * 4
 
@@ -972,6 +990,28 @@ def fixed(browser):
     return 1 if failed else 0
 
 
+HIDES = ['A', 'filter', 'List', 'Note c', [0]]                              # shows rows 5, 8, 11, ...; 9 and 10 are hidden
+WORD = ['B', 'type', 'List', 'K43', 'qB0001z']
+SHIFT = {
+    'rows deleted without a filter, then the colleague types': [['A', 'delrow', 'List', 'A9:B10'], WORD],
+    'all chosen rows hidden, then the colleague types': [HIDES, ['A', 'delrow', 'List', 'A9:B10'], WORD],
+    'some chosen rows hidden, then the colleague types': [HIDES, ['A', 'delrow', 'List', 'A8:B11'], WORD],
+    'some chosen rows hidden, the colleague types meanwhile': [HIDES, ['both', ['A', 'delrow', 'List', 'A8:B11'], WORD]],
+}
+
+
+def shift(browser):
+    failed = []
+    for name, steps in SHIFT.items():
+        failure, made, room = play(browser, {'views': ['none', 'none', 'none'], 'steps': steps})
+        print(('WRONG ' if failure else 'ok    ') + name + (f'\n      step {made} of {len(steps)}: {failure.kind}\n      {failure.more[:900]}' if failure else '')
+              + f'\n      done {dict(room.done) if room else None}, the editor said {dict(room.refused) if room else None}', flush=True)
+        if failure:
+            failed.append(name)
+    print('RESULT shift', 'wrong: ' + '; '.join(failed) if failed else 'all right')
+    return 1 if failed else 0
+
+
 def main(which, *more):
     from playwright.sync_api import sync_playwright
     OUT.mkdir(exist_ok=True)
@@ -980,6 +1020,8 @@ def main(which, *more):
         browser = p.chromium.launch()
         if which == 'fixed':
             return fixed(browser)
+        if which == 'shift':
+            return shift(browser)
         if which == 'random':
             return at_random(browser, more[0], float(more[1]))
         given, failed = json.loads(more[0]), 0
