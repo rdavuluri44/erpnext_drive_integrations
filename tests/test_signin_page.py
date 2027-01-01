@@ -50,7 +50,7 @@ def rule(source, query='', agent='Mozilla/5.0', site='same-origin', method='GET'
         def build(self):
             return ns(result=ns(passing=self.step.says, messages=['its text']))
     logins = ns(objects=ns(filter=lambda pk: ns(exists=lambda: pk == 'login'), values=lambda *names: []))
-    request = ns(http_request=http, context={'flow_plan': ns(context={} if plan is None else plan, bindings=bindings, markers=markers), **({'pending_user': ns(pk=proven)} if proven else {})})
+    request = ns(http_request=http, context={'flow_plan': ns(context={} if plan is None else plan, bindings=bindings, markers=markers), **({'pending_user': ns(pk=proven, is_active=proven != 'off')} if proven else {})})
     scope = {'request': request, 'ak_message': lambda text: session.__setitem__('said', text)}
     olds = ns(objects=ns(filter=lambda **asked: [ns(stage_id='login', says=says) for says in old]))
     with mock.patch.dict('sys.modules', {'authentik': ns(), 'authentik.policies': ns(), 'authentik.policies.engine': ns(PolicyEngine=Engine), 'authentik.stages': ns(),
@@ -93,11 +93,16 @@ class Rules(unittest.TestCase):
         one = lambda pk: ns(pk=pk)
         rules, behind = {k: one(k) for k in page.RULES}, {'key': [], 'before': [{'stage': None, 'rules': []}], 'login': [{'stage': 'login', 'rules': []}]}
         old = page._wanted('page', one('key'), one('lead'), one('refused'), rules, behind)
-        new = page._wanted('page', one('key'), one('lead'), one('refused'), rules, behind, (one('theirs'), one('proven')))
+        new = page._wanted('page', one('key'), one('lead'), one('refused'), rules, behind, (one('theirs'), one('proven'), one('phones'), one('answer')))
         self.assertEqual([s['stage'] for s in old], ['lead', 'key', 'refused', 'refused', 'login'])
-        self.assertEqual([s['stage'] for s in new], ['theirs', 'lead', 'key', 'theirs', 'refused', 'refused', 'login'])
-        self.assertEqual([s for i, s in enumerate(new) if i not in (0, 3)], old, 'every step for the staff is as it was')
-        for step, policy in ((new[0], 'reader'), (new[3], 'proven')):
+        self.assertEqual([s['stage'] for s in new], ['theirs', 'lead', 'key', 'phones', 'theirs', 'refused', 'refused', 'login'])
+        staff = [s for i, s in enumerate(new) if i not in (0, 3, 4)]
+        self.assertEqual([s for s in staff if s['stage'] != 'key'], [s for s in old if s['stage'] != 'key'], 'every other step for the staff is as it was')
+        said = lambda step: [(r['policy'], r['negate'], r['failure_result']) for r in step['rules']]
+        self.assertEqual(said(new[2]), [*said(old[1]), ('answer', True, True)], 'the staff\'s step is left out for the answer of a reader\'s phone only, and stays on an error')
+        self.assertEqual(said(new[3]), [('begin', False, True), ('answer', False, False)], 'the readers\' step takes that answer only, and nothing on an error')
+        self.assertEqual((new[2]['invalid_response_action'], new[3]['invalid_response_action']), ('retry', 'restart'))
+        for step, policy in ((new[0], 'reader'), (new[4], 'proven')):
             self.assertEqual([(r['policy'], r['negate'], r['failure_result']) for r in step['rules']], [(policy, False, False)], 'on an error the step is left out')
 
     def test_opening_the_page_ends_no_login(self):
@@ -130,6 +135,10 @@ class Rules(unittest.TestCase):
             self.assertEqual((said, 'kept' in session, 'said' in session), (refused, True, text), steps)
         self.assertFalse(rule(page.ROOM, '/a', proven='ben', steps=(('block', True), ('login', True)))[0], 'nobody is signed in: the step in between speaks for itself')
         self.assertTrue(rule(page.ROOM, '/a', proven='ben', steps=(('login', False),))[0], 'the no of the login step refuses always')
+        session = {'plan': 'mine'}
+        said, http, _ = rule(page.ROOM, '/a', user='ann', proven='off', session=session)
+        self.assertTrue(said, 'an account that is switched off is refused here')
+        self.assertTrue(http.user.is_authenticated, 'and ends nobody\'s login')
         for old in ((False,), (True, False), ()):
             session = {'kept': 1}
             self.assertTrue(rule(page.ROOM, '/a', user='ann', proven='ben', session=session, old=old)[0], 'the old flow says no, or lets nobody in any more')

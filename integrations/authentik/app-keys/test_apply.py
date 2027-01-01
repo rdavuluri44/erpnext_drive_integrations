@@ -287,7 +287,7 @@ def everything_here():
           "the session gate in the unlock is named as too much")
     wrong.target.delete()
 
-    with_the_page(plain, staff, reader_call, laptop)
+    with_the_page(plain, staff, reader_call, laptop, theirs)
 
     # ---------- the ERP's calls, over HTTP ----------
     way_in = Flow.objects.create(slug="trial-open", name="o", title="x", designation="authentication")
@@ -393,7 +393,159 @@ def everything_here():
     check(kept(), "app passwords and API tokens stay also then")
 
 
-def with_the_page(plain, staff, reader_call, laptop):
+def an_android_phone(plain, other, hers, lena, android, browser, start, theirs, page, wanted, trial, to, anew):
+    """P414: a guest's Google passkey on our computers, scanned on the page for everybody, whose list does not know it."""
+    from django.db import transaction
+    ours, PAGE, STEP = {"REMOTE_ADDR": GATE}, "cloud-signin", "outside-reader-use-phone-passkey"
+    plainly, marked_ = urlencode({"next": to}), lambda: User.objects.get(username=lena)
+    WRONG, texts = "Invalid device type", module["TEXTS"]
+    check(types("cloud-signin-passkey") == {UNKNOWN, *APPLES} and GOOGLE in types(STEP),
+          "the page's own list is the staff's, without Google; the readers' step has theirs")
+    used = android.count
+    said, ended, at = start(browser(**ours), android)
+    check(who(at) == lena and ended == "outside-reader-signin" and android.count == used + 1 and android.offered == [],
+          f"a guest's Google passkey signs in on our computer with one scan, without a name {told(said)}")
+    check(opens(at, "erp")[0] and not opens(at, "mail")[0], "the ERP opens and nothing else")
+    for again in (False, True):
+        held = browser(**ours)
+        start(held, hers)
+        opens(held, "erp")
+        if again:
+            held.get(anew)
+        said, _, _ = start(held, android, urlencode({"next": anew if again else to}))
+        check(who(held) == lena and not AuthenticatedSession.objects.filter(user=other).exists(),
+              f"also with one of the staff still signed in there, asked anew {again} {told(said)}")
+    said, _, at = start(browser(), android)
+    check(who(at) is None and WRONG in json.dumps(said), f"in a browser outside it opens nothing {told(said)}")
+
+    old = Passkey(GOOGLE)
+    row = old.kept_for(plain)
+
+    def staff_refused(name):
+        for where in ({}, ours):
+            held = browser(**where)
+            start(held, hers)
+            check(who(held) == other.username, "one of the staff is signed in")
+            said, _, _ = start(held, old)
+            check(who(held) == other.username and WRONG in json.dumps(said),
+                  f"{name}: a staff Google passkey is refused, and the login held there goes on {told(said)}")
+            said, _, at = start(browser(**where), old)
+            check(who(at) is None, f"{name}: nor does it open anything in a fresh browser {told(said)}")
+    staff_refused("with our gate")
+
+    # One sign-in, several answers.
+    def question(client):
+        return step(client, PAGE, query=plainly)["device_challenges"][0]["challenge"]["challenge"]
+
+    def send(client, answer):
+        return step(client, PAGE, {"component": "ak-stage-authenticator-validate", "webauthn": answer}, plainly)
+
+    def spoilt(asked):
+        return {**Passkey(GOOGLE).answer(asked), "id": b64(android.id), "rawId": b64(android.id)}
+    at = browser(**ours)
+    first = question(at)
+    said = send(at, spoilt(first))
+    check(said.get("component") == "ak-stage-authenticator-validate" and who(at) is None,
+          f"the guest's key with a wrong signature: the page asks again {told(said)}")
+    fresh = said["device_challenges"][0]["challenge"]["challenge"]
+    check(fresh != first, "with a new question")
+    said = send(at, old.answer(fresh))
+    check(who(at) is None and WRONG in json.dumps(said), f"and a staff Google passkey is refused there as before {told(said)}")
+    said = send(at, spoilt(question(at)))
+    check(who(at) is None, f"the other way round too {told(said)}")
+    said = send(at, android.answer(first))
+    check(who(at) is None, f"an answer to the question before counts for nothing {told(said)}")
+    said, _, _ = start(at, android)
+    check(who(at) == lena, f"and the right answer signs in {told(said)}")
+    at, second = browser(**ours), browser(**ours)
+    good = android.answer(question(at))
+    question(second)
+    send(second, good)
+    check(who(second) is None, "an answer made in another browser opens nothing")
+    at.defaults["REMOTE_ADDR"] = "203.0.113.9"
+    said = send(at, good)
+    check(who(at) is None and WRONG in json.dumps(said), f"asked through a gate and answered from outside: refused {told(said)}")
+
+    was = marked_().attributes
+    over = {**was, "unformat_outside": {**was["unformat_outside"], "ends": int(time.time()) - 5}}
+    User.objects.filter(username=lena).update(attributes=over)
+    said, _, at = start(browser(**ours), android)
+    check(who(at) is None and texts["outside_ended"] in json.dumps(said), f"a guest whose period is over is refused {told(said)}")
+    User.objects.filter(username=lena).update(attributes=was)
+
+    # Something breaks.
+    def broken(name, then):
+        rule = ExpressionPolicy.objects.get(name=name)
+        kept_ = rule.expression
+        rule.expression = "raise ValueError('trial')"
+        rule.save()
+        then()
+        rule.expression = kept_
+        rule.save()
+
+    def no_answer_rule():
+        said, _, at = start(browser(**ours), android)
+        check(who(at) is None and WRONG in json.dumps(said), f"the rule that knows the answer breaks: the guest is refused {told(said)}")
+        said, _, at = start(browser(**ours), hers)
+        check(who(at) == other.username, f"and the staff sign in as before {told(said)}")
+
+    def no_lead(name):
+        held = browser(**ours)
+        start(held, hers)
+        said, _, _ = start(held, android)
+        check(who(held) == other.username, f"{name}, and the rule that leads on breaks: nobody new is in, the held login goes on {told(said)}")
+        said, _, at = start(browser(**ours), android)
+        check(who(at) is None, f"{name}, nor in a fresh browser {told(said)}")
+    broken("outside-reader-answer", no_answer_rule)
+    broken("outside-reader-proven", lambda: no_lead("with our gate"))
+    FlowStageBinding.objects.filter(target__slug=PAGE, stage__name="app-keys-deny-signin").delete()
+    module["_forget_plans"]()
+    staff_refused("without our gate")
+    broken("outside-reader-proven", lambda: no_lead("without our gate"))
+    said, _, at = start(browser(**ours), android)
+    check(who(at) == lena, f"without our gate the guest signs in too {told(said)}")
+
+    # Our tool knows this step by its rule, and only by it.
+    order = lambda: [b.stage.name for b in FlowStageBinding.objects.filter(target__slug=PAGE).order_by("order")]
+    for turn in ("first", "second"):
+        _, error = tool("apply", **trial)
+        now = order()
+        check(error is None and GOOGLE in types(STEP) and types("cloud-signin-passkey") == {UNKNOWN, *APPLES}
+              and now.count("app-keys-deny-signin") == 1 and now.index("cloud-signin-passkey") < now.index(STEP)
+              < now.index("app-keys-deny-signin"), f"the {turn} apply keeps both lists and its gate behind both steps {error or ''} {now}")
+        check([name for name in (s.name for s in AuthenticatorValidateStage.objects.all()) if GOOGLE in types(name)] == [STEP],
+              "no other passkey step takes a Google passkey")
+    module["_forget_plans"]()
+    lines, _ = tool("check", **trial)
+    check(not [text for text in lines if PAGE in text and "NOT" in text] and page["check"](wanted) == []
+          and module["_look"](module["checked"](theirs)) == ([], []), "and all three tools find everything in place")
+    place = FlowStageBinding.objects.get(target__slug=PAGE, stage__name=STEP)
+    rule = PolicyBinding.objects.filter(target=place, policy__name="outside-reader-answer")
+
+    def elsewhere():
+        bare = Flow.objects.create(slug="trial-bare", name="b", title="x", designation="authentication")
+        FlowStageBinding.objects.create(target=bare, stage=place.stage, order=10)
+        FlowStageBinding.objects.create(target=bare, stage=UserLoginStage.objects.get(name="ordinary-login"), order=100)
+    for name, change in (("is switched off", lambda: rule.update(enabled=False)), ("is turned round", lambda: rule.update(negate=True)),
+                         ("lets in on an error", lambda: rule.update(failure_result=True)), ("is gone", lambda: rule.delete()),
+                         ("is asked only once", lambda: FlowStageBinding.objects.filter(pk=place.pk).update(re_evaluate_policies=False)),
+                         ("is one of several that are enough", lambda: FlowStageBinding.objects.filter(pk=place.pk).update(policy_engine_mode="any")),
+                         ("is missing in another flow", elsewhere)):
+        with transaction.atomic():
+            change()
+            _, error = tool("apply", **trial)
+            now = order()
+            beside = name == "is missing in another flow" or now[now.index("cloud-signin-passkey") + 1] == "app-keys-deny-signin"
+            check(error is None and types(STEP) == {UNKNOWN, *APPLES} and beside,
+                  f"the step's rule {name}: it is a passkey step like any other, with the staff's list and the gate {error or ''} {now}")
+            transaction.set_rollback(True)
+    module["_forget_plans"]()
+    said, _, at = start(browser(**ours), android)
+    check(who(at) == lena and GOOGLE in types(STEP), f"undone, the guest signs in {told(said)}")
+    row.delete()
+
+
+def with_the_page(plain, staff, reader_call, laptop, theirs):
     """The page that asks for the passkey at once (../signin-page) beside this tool and the outside readers': an
     outside reader goes on into the own flow before our gate, everybody else meets it, and a login that ends just
     before the new one, or is asked anew (prompt=login), leaves no mark behind. An Apple passkey stands for a phone's
@@ -522,10 +674,10 @@ def with_the_page(plain, staff, reader_call, laptop):
     reader_call("invite", lena, ("office",))
     walk(Client(REMOTE_ADDR=GATE), "outside-reader-passkey", key=android,
          query=f"itoken={Invitation.objects.get(name=mark()['link']).pk}")
-    said, _, at = start(browser(REMOTE_ADDR=GATE), android)
-    named, _ = walk(browser(REMOTE_ADDR=GATE), "ordinary", lena, android)
-    print("FACT  an outside reader's Google passkey on our computer: made", bool(mark()["phone"]), "| scanned on the page for everybody:",
-          "signs in" if who(at) else "refused", told(said), "| after typing the name:", told(named))
+    at = browser(REMOTE_ADDR=GATE)
+    named, _ = walk(at, "ordinary", lena, android)
+    check(bool(mark()["phone"]) and who(at) == lena, f"a guest's Google passkey is made, and signs in after the name {told(named)}")
+    an_android_phone(plain, other, hers, lena, android, browser, start, theirs, page, wanted, trial, to, anew)
 
     # Everything of this part goes again.
     reader_call("dismiss", lena)

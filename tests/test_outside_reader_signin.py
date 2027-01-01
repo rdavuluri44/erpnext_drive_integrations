@@ -427,6 +427,34 @@ class WithoutAName(Authentik):
             request = types.SimpleNamespace(user=None, http_request=self.http(), context={'flow_plan': types.SimpleNamespace(context=context)}, obj=None)
             self.assertFalse(self.evaluate(text, request)[0], context)
 
+    def test_which_answers_the_readers_step_on_the_page_takes(self):
+        """The staff's list does not know a Google passkey. This rule alone sends an answer past it, to the readers' own list: the one phone passkey of a reader, on our computers."""
+        laptop, phone = self.both()
+        second, staffs = self.t.Device_.create(user=phone.user, aaguid=GOOGLE), self.t.Device_.create(user=self.staff, aaguid=GOOGLE)
+        for name, key in (('laptop', laptop), ('phone', phone), ('second', second), ('staff', staffs)):
+            key.credential_id = name
+        asked = {'goauthentik.io/stages/authenticator_validate/device_challenges': [{}]}
+
+        def takes(said, address=signin.THIN, method='POST', context=asked):
+            http = self.http(address)
+            http.method, http.data = method, said
+            request = types.SimpleNamespace(user=None, http_request=http, context={'flow_plan': types.SimpleNamespace(context=dict(context))}, obj=None)
+            return self.evaluate(tool.expression(tool.checked(PROFILE), 'answer'), request)[0]
+        mine = {'webauthn': {'id': 'phone'}}
+        self.assertTrue(takes(mine) and takes(mine, signin.DESKTOP))
+        self.assertFalse(takes(mine, signin.OUTSIDE), 'not in a browser outside')
+        self.assertFalse(takes(mine, method='GET') or takes(mine, context={}), 'only an answer, and only to a question')
+        for name in ('laptop', 'second', 'staff', 'nobody'):
+            self.assertFalse(takes({'webauthn': {'id': name}}), name)
+        for said in (None, [], 'x', {}, {'webauthn': None}, {'webauthn': []}, {'webauthn': {}}, {'webauthn': {'id': None}}, {'webauthn': {'id': ['phone']}}):
+            self.assertFalse(takes(said), said)
+        phone.aaguid = HELLO
+        self.assertFalse(takes(mine), 'not a kind of a phone')
+        phone.aaguid = GOOGLE
+        self.now[0] += 14 * DAY
+        self.assertTrue(takes(mine), 'when the period is over the own flow says so, as with any phone')
+        self.assertEqual(self.page(phone, signin.THIN), (None, 'outside_ended'))
+
     def test_only_in_the_period(self):
         laptop, phone = self.both()
         self.now[0] += 14 * DAY

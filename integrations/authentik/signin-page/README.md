@@ -25,6 +25,8 @@ on 28 December 2026 ("A it is"), and took two lines off every page of the sign-i
 - **Outside readers** (`outside_readers`) type no name either, and go on in the flow of their own tool ([outside-reader](../outside-reader/README.md)), which alone asks everything about them:
   - on their own laptop the business system marks the browser at the first sign-in (`way=email`, the word is older than this); "sign in" there asks for the laptop's own passkey at once;
   - on our own computers they scan the same QR as the staff. Right behind the key one rule of their tool knows it as an outside reader's and leads on, without a second scan;
+  - their phone may be an Android phone, whose Google passkey the staff may not use. So two passkey steps stand one behind the other, each with its own list, and the page asks once. The answer of a guest's phone on a computer
+    of ours is checked by the second (the readers' own), every other answer by the first. The staff's list grows by nothing;
   - the list of the kinds of passkey on this page stays the staff's: Windows Hello opens nothing here. So in a browser without the mark the laptop's own Windows Hello is refused, and "Use email instead" leads on;
   - on an error in one of the two rules the step is left out: the marked browser gets the page with the name, and the scanned key meets the refusals of the staff.
   Without the setting a marked browser gets the page with the name, as before.

@@ -99,7 +99,9 @@ What it applies (`apply`):
    are outside only when they have no sign-in or passkey step, or are listed. Passkey steps that no gate follows
    admit Apple Passwords only, never "Unknown devices".
    A step that only leads on into a flow with its own rule (the sign-in page's for outside readers) stays between the
-   passkey and our gate: who is not led away meets the gate behind it.
+   passkey and our gate: who is not led away meets the gate behind it. So does the outside readers' own passkey step there,
+   which takes only the answer of a guest's phone: it keeps its own list (Google Password Manager too) as long as exactly its
+   rule `outside-reader-answer` stands on it. Without that rule it gets the staff's list and a gate like any passkey step.
 3. **Sign-ins made before the rule:** unless the profile sets `end_existing_sign_ins` to false, every sign-in made before the rule ends (sessions, people's OAuth tokens, flow
    tokens). App passwords and API tokens stay at every apply, everybody's; `check` counts them. Their rule is
    `../app-passwords/` (P360). `intercept_header_auth` is turned off on every proxy provider; in authentik 2026.8.7 that decides only
