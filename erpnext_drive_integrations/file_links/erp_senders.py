@@ -66,8 +66,9 @@ class OwnData:
         frappe.db.set_value('File', file.name, 'owner', self.user)
         self.db_set('owner', self.user)
         title = frappe._('Download Your Data')
-        frappe.sendmail(recipients=self.user, subject=title, template='download_data', header=[title, 'green'], args={
-            'user': self.user, 'user_name': self.user_name, 'link': get_url(file.file_url), 'host_name': frappe.local.site})
+        # an account's name need not be its mail address
+        frappe.sendmail(recipients=frappe.utils.get_email_address(self.user), subject=title, template='download_data', header=[title, 'green'], args={
+            'user': frappe.utils.get_user_display_id(self.user), 'user_name': self.user_name, 'link': get_url(file.file_url), 'host_name': frappe.local.site})
         return None
 
 
