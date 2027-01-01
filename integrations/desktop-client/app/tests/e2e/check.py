@@ -4604,14 +4604,19 @@ def phone_sign_in(wc):
       ...Object.getOwnPropertyNames(window).map((k) => { try { return typeof window[k] === 'string' ? window[k] : ''; } catch (e) { return ''; } })].join('\\n')"""
 
     opened = len(sites.opened)
-    for n, no, end in (("another.note", number, "failed"), (note, "0102030405060709", "failed"), (note, number, "signed_in")):
+    for n, no, end in (("another.note", number, "failed"), (note, "0102030405060709", "failed"), ("lost.note", number, "failed"), (note, number, "signed_in")):
         sites.flows.clear()
+        sites.garbles = n == "lost.note"
         typed = types("k7")
         sites.jobs.pop("desk", None)
         node.say(t="phone_note", id=window, note=n, number=no)
         ended = until(lambda: node.said("phone_end"), 15)
         check(f"{n} with {no}: {end}", typed and ended and ended[0]["end"] == end, (typed, ended, log()[-300:]))
         check("the number and the note only in the body of one request", [f[0] for f in sites.flows] == ["GET", "POST"] and not any(x in str(f[:3]) for f in sites.flows for x in (n, no)), [f[:3] for f in sites.flows])
+        if sites.garbles:
+            left = main.run("it.session.cookies.get({ domain: 'sso.example.com' }).then(all => all.length)")
+            check("its answer was lost and nobody is in: nothing of the sign-in service is left in this window", left == 0, left)
+            sites.garbles = False
         if end == "failed":
             read = sites.run(page, readable)
             browser = typed[0]["browser"] if typed else "-"
@@ -4621,6 +4626,14 @@ def phone_sign_in(wc):
     check("signed in: the Desk comes by its ordinary way", until(lambda: "desk" in sites.jobs, 30), log()[-400:])
     check("our part has gone", until(lambda: not wc.named("Show QR"), 10), win.names(wc.window))
     check("the node no longer listens", until(lambda: node.said("phone") and node.said("phone")[-1]["at"] == "", 10), node.said("phone"))
+    goes()
+    sites.garbles = True
+    typed = types("k7")
+    sites.jobs.pop("desk", None)
+    node.say(t="phone_note", id=window, note=note, number=number)
+    ended = until(lambda: node.said("phone_end"), 15)
+    check("its answer was lost, but the person is in: signed in, and the Desk comes", typed and ended and ended[0]["end"] == "signed_in" and until(lambda: "desk" in sites.jobs, 30), (typed, ended, log()[-300:]))
+    sites.garbles = False
     told = main.run("it.told")
     check("and the app told no page any of them", told and not any(x in t for t in told for x in ("another.note", note, number, "0102030405060709", "K7", *sites.flow.values())), told)
     secrets = ("K7", "k7", "9Z", number, note, *sites.flow.values())

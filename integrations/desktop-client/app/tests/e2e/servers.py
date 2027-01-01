@@ -7,6 +7,7 @@ import http.server
 import itertools
 import json
 import queue
+import re
 import socket
 import ssl
 import struct
@@ -110,6 +111,7 @@ class Sites:
         self.out, self.outs = True, []      # whether the sign-out reaches the server; the Cookie header of each that did or tried
         self.next, self.nexts, self.next_up = "", [], True      # where the sign-out leads: the sign-in service's own; the Cookie header of each; whether it answers
         self.signs_in = False      # the Desk's address leads to the sign-in
+        self.signed, self.garbles = set(), False      # browsers the sign-in service has signed in; its answer to the note is lost on the way
         self.flow, self.flows = {}, []      # the sign-in with the phone's characters: F of each browser, and what came: (method, address, headers, body)
         sites = self
 
@@ -153,11 +155,19 @@ class Sites:
                     fields = [{"field_key": "browser", "initial_value": sites.flow[mine]}, {"field_key": "note"}, {"field_key": "number"}]
                     return self.give(200, json.dumps({"component": "ak-stage-prompt", "fields": fields}).encode(), "application/json", Set_Cookie=f"authentik_session={mine}; Path=/; Secure; HttpOnly; SameSite=Lax")
                 right = {"component": "ak-stage-prompt", "browser": sites.flow.get(mine), "note": "the.note", "number": "0102030405060708"}
+                if json.loads(body) == right:
+                    sites.signed.add(mine)
+                if sites.garbles:
+                    return self.give(502, b"<html>bad gateway")
                 self.give(200, json.dumps({"component": "xak-flow-redirect" if json.loads(body) == right else "ak-stage-access-denied", "to": "/"}).encode(), "application/json")
 
             def do_GET(self):
                 if self.path.startswith("/api/v3/flows/executor/"):
                     return self.computer()
+                if self.path == "/api/v3/core/users/me/":
+                    mine = re.search(r"authentik_session=([^;]+)", self.headers.get("Cookie") or "")
+                    inside = bool(mine) and mine[1] in sites.signed
+                    return self.give(200 if inside else 403, json.dumps({"user": {"username": "a.person"}} if inside else {}).encode(), "application/json")
                 sites.cookies.setdefault(self.headers.get("Host", "").split(":")[0], set()).add(self.headers.get("Cookie") or "")
                 url = urllib.parse.urlsplit(self.path)
                 ask = dict(urllib.parse.parse_qsl(url.query))

@@ -5,13 +5,13 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const { Phone, browserOf, signedIn, KEPT, FRESH } = require('../../src/phone.js'), core = require('../../src/core.js');
 const SITE = 'https://sso.example.com', F = '0123456789abcdef0123456789abcdef', N = '0102030405060708', NOTE = 'the.note', ID = 'aabbccddeeff0011';
 const step = (more = {}) => JSON.stringify({ component: 'ak-stage-prompt', fields: [{ field_key: 'browser', initial_value: F }, { field_key: 'note' }, { field_key: 'number' }], ...more });
-const turn = () => new Promise(done => setImmediate(done));
+const turn = async () => { for (let i = 0; i < 12; i++) await new Promise(done => setImmediate(done)); };
 
 function make(t, more = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const it = { sent: [], log: [], passed: 0, reloads: 0, drawn: 0, done: 0, near: true, there: true, open: 0, at: 1000, asked: [], cookies: [], get: () => [200, step()], post: () => [200, '{"component":"xak-flow-redirect","to":"/"}'] };
-  const fetch = async (url, o) => { it.asked.push({ url, ...o }); const [status, text] = (o.method === 'GET' ? it.get : it.post)(); return { status, text: async () => text }; };
-  it.phone = new Phone({ config: { hasNode: true, sign_in_site: SITE, deskOrigin: 'https://desk.example.com', ...more }, now: () => it.at, log: x => it.log.push(x), session: () => ({ fetch, cookies: { get: async () => it.cookies } }),
+  const it = { sent: [], log: [], passed: 0, reloads: 0, drawn: 0, done: 0, near: true, there: true, open: 0, at: 1000, asked: [], cookies: [], removed: [], me: () => [403, '{}'], get: () => [200, step()], post: () => [200, '{"component":"xak-flow-redirect","to":"/"}'] };
+  const fetch = async (url, o) => { it.asked.push({ url, ...o }); const [status, text] = (url.endsWith('/users/me/') ? it.me : o.method === 'GET' ? it.get : it.post)(); return { status, text: async () => text }; };
+  it.phone = new Phone({ config: { hasNode: true, sign_in_site: SITE, deskOrigin: 'https://desk.example.com', ...more }, now: () => it.at, log: x => it.log.push(x), session: () => ({ fetch, cookies: { get: async () => it.cookies, remove: async (url, name) => { it.removed.push([url, name]); } } }),
     send: m => it.sent.push(m), refresh: () => { it.drawn++; it.phone.look(); }, pass: () => it.passed++, reload: () => it.reloads++, done: () => it.done++, near: () => it.near, there: () => it.there, passkeys: () => it.open });
   it.way = (on, known = true) => it.phone.said({ t: 'phone_way', on, known });
   it.passes = ms => { it.at += ms; t.mock.timers.tick(ms); };
@@ -135,6 +135,50 @@ test('two characters sign this browser in: F only after the typing, N and the no
   assert.deepEqual([post.headers.origin, post.headers['x-authentik-csrf']], [SITE, 'token']);
   for (const secret of [N, NOTE, F, 'K7']) for (const part of [get.url, post.url, JSON.stringify(get.headers), JSON.stringify(post.headers), it.log.join()]) assert.ok(!part.includes(secret));
   assert.deepEqual([it.done, it.sent.filter(m => m.t === 'phone_end'), it.phone.shows], [1, [{ t: 'phone_end', id: ID, end: 'signed_in' }], false]);
+});
+
+const lostAnswers = { 'no connection': () => { throw new Error('net::ERR_FAILED'); }, 'a time-out': () => { throw new DOMException('over', 'TimeoutError'); }, 'a page': () => [200, '<html>'], 'a proxy': () => [502, 'bad'], 'no step': () => [200, '{}'] };
+
+test('the answer is lost, but the sign-in service says that the person is in: signed in', async t => {
+  for (const [name, post] of Object.entries(lostAnswers)) {
+    const it = make(t);
+    it.post = post; it.me = () => [200, '{"user":{"username":"a.person"}}']; it.cookies = [{ name: 'authentik_session', value: 's', path: '/' }];
+    it.ready(); await it.types('K7');
+    it.phone.said({ t: 'phone_note', id: ID, note: NOTE, number: N });
+    await turn();
+    assert.deepEqual([it.done, it.removed, it.sent.filter(m => m.t === 'phone_end').map(m => m.end)], [1, [], ['signed_in']], name);
+    assert.equal(it.asked.filter(a => a.url === SITE + '/api/v3/core/users/me/').length, 1, 'asked once');
+    t.mock.timers.reset();
+  }
+});
+
+test('the answer is lost and nobody is in, or nobody can say: the service\'s cookies go first, then "Not signed in"', async t => {
+  for (const [name, post] of Object.entries(lostAnswers)) for (const me of [() => [403, '{}'], () => [200, '{"user":{}}'], () => [200, '<html>'], lostAnswers['no connection']]) {
+    const it = make(t), order = [];
+    it.post = post; it.me = me; it.cookies = [{ name: 'authentik_session', value: 's', path: '/' }, { name: 'other', value: 's', path: '/if/' }];
+    const send = it.phone.send; it.phone.send = m => { if (m.t === 'phone_end') order.push(it.removed.length, it.phone.state.code); send(m); };
+    it.ready(); await it.types('K7');
+    it.phone.said({ t: 'phone_note', id: ID, note: NOTE, number: N });
+    await turn();
+    assert.deepEqual([it.done, it.phone.state.code, order], [0, 'failed', [2, 'busy']], name);
+    assert.deepEqual(it.removed, [[SITE + '/', 'authentik_session'], [SITE + '/if/', 'other']]);
+    assert.deepEqual(it.sent.filter(m => m.t === 'phone_end').map(m => m.end), ['failed']);
+    t.mock.timers.reset();
+  }
+});
+
+test('the time ran out, or the node ended, while the sign-in service was asked: that login goes too', async t => {
+  for (const ends of [it => it.phone.said({ t: 'phone_refused', id: ID, why: 'failed' }), it => it.phone.lost()]) {
+    const it = make(t);
+    it.cookies = [{ name: 'authentik_session', value: 's', path: '/' }];
+    it.ready(); await it.types('K7');
+    it.phone.said({ t: 'phone_note', id: ID, note: NOTE, number: N });
+    ends(it);
+    assert.equal(it.phone.state.code, 'busy', 'no word before it is true');
+    await turn();
+    assert.deepEqual([it.done, it.phone.state.code, it.removed.length], [0, 'failed', 1]);
+    t.mock.timers.reset();
+  }
 });
 
 test('a page is told only what it shows: never the note, the number, the characters or F', async t => {

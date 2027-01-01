@@ -10,7 +10,8 @@ const WAIT = 3000;                // a passkey question waits so long for the fi
 const FRESH = 4 * 60000;          // an older question may have run out at the sign-in service: the page is loaded again for a new one
 const AFTER = 2500;               // after a passkey window closed: the page may be on its way
 const ANSWER = 10000;             // for one request
-const FLOW = '/api/v3/flows/executor/computer-signin/';
+const WHO = 5000;                 // for the question who is signed in, after an answer that was lost
+const FLOW = '/api/v3/flows/executor/computer-signin/', ME = '/api/v3/core/users/me/';
 const CHARACTERS = /^[2-9A-HJKMNP-Z]{2}$/, STAGE = 'ak-stage-prompt';
 
 const readJson = text => { try { const j = JSON.parse(text); return j && typeof j === 'object' ? j : {}; } catch { return {}; } };
@@ -21,6 +22,9 @@ function browserOf(status, text) {
   return status === 200 && j.component === STAGE && f && named('note') && named('number') && /^[0-9a-f]{32}$/.test(f.initial_value) ? f.initial_value : '';
 }
 const signedIn = (status, text) => status === 200 && readJson(text).component === 'xak-flow-redirect';
+// Any other step of the service is a clear no. What is no step at all says nothing: the browser may be signed in.
+const unclear = (status, text) => status !== 200 || typeof readJson(text).component !== 'string';
+const somebody = (status, text) => { const u = readJson(text).user; return status === 200 && !!u && typeof u.username === 'string' && u.username !== ''; };
 
 // What it needs: config; now(); send(message) to the node; log(text); session() for the requests; refresh() draws; pass() lets the page's own passkey
 // question go; reload() the sign-in page; done() goes on to the Desk; near() nobody is signed in, or the sign-in page is about to come; there() that page is
@@ -123,7 +127,9 @@ class Phone {
         this.refresh();
         break;
       case 'phone_closed': if (ours) { this.window = null; this.refresh(); } break;
-      case 'phone_refused': if (ours && !w.noted) this.#fails(line.why === 'wrong_code' ? 'wrong' : 'failed'); break;
+      case 'phone_refused':      // after the note it means that the time is over: the business system ends that sign-in, whatever still comes
+        if (ours && w.noted) w.over = true; else if (ours) this.#fails(line.why === 'wrong_code' ? 'wrong' : 'failed');
+        break;
       case 'phone_note': if (ours && w.typed && w.browser && !w.noted) this.#signIn(w, line); break;
     }
   }
@@ -132,12 +138,18 @@ class Phone {
     this.#at = '';
     this.hears = false;
     const w = this.window;
-    if (w && w.typed && !w.noted) this.#fails('failed'); else if (w && !w.typed) this.window = null;
+    if (w && w.noted) w.over = true;      // nobody can tell the business system that it went well: it ends that sign-in
+    else if (w && w.typed) this.#fails('failed'); else if (w) this.window = null;
   }
 
   async #signIn(w, { note, number }) {
     w.noted = true;
-    const ok = await this.#ask('POST', { component: STAGE, browser: w.browser, note, number }).then(r => signedIn(...r), () => false);
+    // null: no answer, or none that says anything. Then the service is asked once who is signed in here; nobody was before.
+    let ok = await this.#ask('POST', { component: STAGE, browser: w.browser, note, number }).then(r => signedIn(...r) || (unclear(...r) ? null : false), () => null);
+    const lost = ok === null;
+    if (lost) ok = await this.#ask('GET', null, ME, WHO).then(r => somebody(...r), () => false);
+    // "Not signed in" never stands before a login: what this browser holds of one goes first.
+    if (w.over || (lost && !ok)) { await this.#forget(); ok = false; }
     this.send({ t: 'phone_end', id: w.id, end: ok ? 'signed_in' : 'failed' });
     if (this.window !== w) return;
     if (!ok) return this.#fails('failed');
@@ -155,11 +167,17 @@ class Phone {
   }
 
   // One request to the flow, as this browser: with its cookies and through its own way out. The engine's errors may name what was sent: nobody gets them.
-  async #ask(method, body) {
+  async #ask(method, body, path = FLOW, wait = ANSWER) {
     const site = this.config.sign_in_site, session = this.session(), csrf = (await session.cookies.get({ url: site, name: 'authentik_csrf' }))[0];
     const headers = { accept: 'application/json', origin: site, ...(body && { 'content-type': 'application/json' }), ...(csrf && { 'x-authentik-csrf': csrf.value }) };
-    const r = await session.fetch(site + FLOW, { method, headers, credentials: 'include', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(ANSWER), ...(body && { body: JSON.stringify(body) }) });
+    const r = await session.fetch(site + path, { method, headers, credentials: 'include', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(wait), ...(body && { body: JSON.stringify(body) }) });
     return [r.status, (await r.text()).slice(0, 256 * 1024)];
+  }
+
+  // The sign-in service's own cookies of this window.
+  async #forget() {
+    const { cookies } = this.session(), host = new URL(this.config.sign_in_site).hostname;
+    for (const c of await cookies.get({ domain: host }).catch(() => [])) await cookies.remove(`https://${host}${c.path || '/'}`, c.name).catch(() => {});
   }
 
   // ---- where the person is -----------------------------------------------------------------------------------------------

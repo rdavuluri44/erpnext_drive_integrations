@@ -104,6 +104,7 @@ type phoneSignin struct {
 	quiet      time.Time
 	window     *phoneWindow
 	stateNext  time.Time
+	tried      time.Time // the last typing
 }
 
 func newPhoneSignin(ctx context.Context, calls viewCalls, get getter, send func(any), lit, nobody func() bool) *phoneSignin {
@@ -190,6 +191,7 @@ func (p *phoneSignin) typed(id, characters, browser string) {
 	if w == nil || w.id != id || w.by != nil {
 		return
 	}
+	p.tried = time.Now()
 	characters = strings.ToUpper(characters)
 	if !charactersForm.MatchString(characters) { // no code has such a character
 		p.refused("wrong_code")
@@ -393,7 +395,8 @@ func (p *phoneSignin) near(n nearby.Number, dBm int) {
 }
 
 func (p *phoneSignin) ask(n nearby.Number) {
-	p.asks = append(p.asks, time.Now())
+	at := time.Now()
+	p.asks = append(p.asks, at)
 	s := &phoneStart{n: n}
 	p.later(func() (json.RawMessage, error) {
 		return p.signed("heard", map[string]string{"number_hash": s.hash(), "place": "out"}, "wc-heard-v1", s.hash(), "out")
@@ -403,7 +406,8 @@ func (p *phoneSignin) ask(n nearby.Number) {
 			return
 		}
 		s.secret, s.until = m.Secret, time.Now().Add(time.Duration(m.Seconds)*time.Second)
-		if !p.waits() || (p.window != nil && p.window.by != nil) { // the person went another way in the meantime
+		// The person went another way in the meantime, or has typed: a try counts for every start this PC had told of, so this one has none left.
+		if !p.waits() || (p.window != nil && p.window.by != nil) || at.Before(p.tried) {
 			p.end(s.secret, "other_way")
 			return
 		}

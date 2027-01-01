@@ -643,6 +643,27 @@ func TestPhoneBusy(t *testing.T) {
 	})
 }
 
+// One try for each PC: a start that was asked about before the typing, and answered after it, opens no second field.
+func TestPhoneOneTry(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.hears(1, -60, 0)
+		id := e.opens()
+		e.lost = 1 // the word on the second phone comes a second late
+		e.hears(2, -60, 0)
+		e.passes(100 * time.Millisecond)
+		e.say(func() { e.p.typed(id, "99", phoneF) })
+		if l := e.last(); l.T != "phone_refused" || l.Why != "wrong_code" {
+			t.Fatalf("told %+v", l)
+		}
+		n := len(e.lines)
+		e.say(func() { e.p.typed(id, "K7", phoneF) })
+		e.hears(1, -60, 3*time.Second)
+		if len(e.lines) != n || e.open() || e.count("typed K7") != 0 || e.ends[secretOf(hashOf(2))] != "other_way" {
+			t.Errorf("another try: %+v, asked %v, ends %v", e.lines[n:], e.asked, e.ends)
+		}
+	})
+}
+
 // How it ended is said again until it is answered, and then no more.
 func TestPhoneEndIsSaidUntilAnswered(t *testing.T) {
 	phoneTest(t, func(e *phoneERP) {
