@@ -2009,7 +2009,7 @@ class RecordDay(Base):
         self.patch(guards, 'eligible_supervisor', lambda site, supervisor: False)
 
         def save(**values):
-            doc = Row(name='NEW', is_new=lambda: True, flags=Row(), custom_field_attendance_required=0, **values)
+            doc = Row(name='NEW', is_new=lambda: True, flags=Row(), custom_field_attendance_required=0, date_of_birth='1990-01-02', **values)
             guards.validate_employee(doc)
             return doc['custom_field_attendance_required']
         self.assertEqual(save(status='Inactive', user_id=None), 0)

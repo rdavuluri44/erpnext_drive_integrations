@@ -89,6 +89,7 @@ location answers `mock_location` too (P136):
 | `already_marked` | `save_capture`: another supervisor recorded this worker for the shift first (P159) |
 | `shift_moves_off` | `move` with `This shift`: workers are not moved for one shift any more (P159) |
 | `no_department`, `same_team`, `supervisor_needed`, `request_pending`, `other_site`, `company_mismatch`, `site_disabled`, `already_assigned`, `own_request`, `approver_unknown`, `version_needed` | team requests (P159, see `team_request`) |
+| `under_18`, `birth_date_missing` | nobody under 18 (P421, 417): saving an employee record, `face_enrol`, `face_registration_decide` (Confirm), `face_reregistration_request`, `team_request_decide` (Approve, first team), `save_site` (a member who joins), the phone sign-up's `confirm_identity` and `approve`; `team_request` (first team) only for a web page or an app from `mobile_age_codes_from_version` on. Never a check-in, a check-out or a mark |
 | `self_added` | `save_site` (and the Field Site form): the person saving adds themselves to the member list; another admin does it (P159) |
 | `not_for_hr`, `already_decided` | `hr_confirm`: the check-in needs no HR confirmation; it was decided already |
 | `pm_also_marks` | `save_site` (and the Field Site form): one person is the site's project manager and also a supervisor, engineer or HR Exec (owner, 1 December 2026; HR Exec since P159) |
@@ -1053,6 +1054,12 @@ change of team (`Change`) is a **request** by the project's **HR Exec**, the **H
 whom the approval screen names; never by the person who asked. Until then nothing changes. Teams never cross
 departments: the new supervisor must mark for the worker's department at the site.
 
+### `age_list.people` (GET, `erpnext_drive_integrations.custom_hr.age_list.people`; P421)
+
+The people on record (every status but Left) who are under 18 or have no date of birth, made once a day. Answers `day`, `count` and, for the HR Head, `people[]`
+(`employee`, `employee_name`, `reason`: `under_18` or `birth_date_missing`); never a date of birth. An administrator gets `day` and `count` while there is no HR Head, and is refused
+(403) otherwise, as is everybody else. The phone app does not call it.
+
 ### `team_request` (POST)
 
 Takes `payload`: `site`, `supervisor` (the new team's lead: a supervisor or, since the owner's decision of
@@ -1525,6 +1532,7 @@ Refusals of the three calls:
 | `nobody_else` (403) | the same, and no other HR person may enter it either: an HR person has to be named |
 | `not_active` | the person did not work here that day |
 | `payroll_done` | a submitted salary slip covers the day |
+| `too_old_to_enter` | only while `attendance_closing_hr_until` is `limit`: the day is longer ago than `late_save_max_days` |
 | `attendance_exists` | a draft for the day lies in the Attendance list |
 | `you_are_their_approver` | `On Leave`: the person entering it is the worker's only leave approver; another HR person asks |
 | `nothing_to_do` | there is no late mark to see |

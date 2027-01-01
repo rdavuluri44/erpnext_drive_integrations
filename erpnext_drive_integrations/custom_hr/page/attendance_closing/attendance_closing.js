@@ -11,7 +11,7 @@ frappe.pages['attendance-closing'].on_page_load = function (wrapper) {
   const WHY = {
     own_record: __('Another HR person enters this'), nobody_else: __('Nobody else in HR can enter this'),
     payroll_done: __('Payroll is done'), not_active: __('Did not work here'),
-    computer_only: __('Enter this on a computer'),
+    computer_only: __('Enter this on a computer'), too_old_to_enter: __('Too long ago'),
   };
   const text = (value) => frappe.utils.escape_html(value === null || value === undefined ? '' : String(value));
   const when = (value) => (value ? text(frappe.datetime.str_to_user(String(value).slice(0, 19))) : '');

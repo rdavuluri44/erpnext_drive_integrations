@@ -75,6 +75,7 @@ A start that is refused (4), or that hands over to the running copy, does not wr
 | `src/main.js` | what is settled before the first window: arguments, folders, settings, the engine's switches, one copy only |
 | `src/app.js` | the window, the Desk, our pages, the icon beside the clock, calls, help, updates, the end |
 | `src/boxes.js` | boxes of Windows over our window: one at a time, and in front whenever the window would be |
+| `src/silent.js` | the box about a Desk that does not answer Ctrl + the key above Tab: when it comes, when it goes, its texts |
 | `src/files.js`, `src/outside.js`, `src/rights.js` | files without the disk; the outside websites; full rights in the sign-in service |
 | `src/node.js`, `src/win.js` | the node's process; what is asked of Windows' own programs, and the log |
 | `src/preload-*.js` | what runs in the pages before their own scripts, in a world of its own |

@@ -8,7 +8,7 @@ class Boxes {
   static GIVEN = 1000;    // ms from that sign to our window taking part again; it was a tenth of a second
   static NO_MORE = 'Prevent this app from creating additional dialogs';      // the engine's own words
   #line = Promise.resolve(); #passing = false; #given = -Infinity;
-  // window(), log(text)
+  // window(), log(text); own(): an open box that is a window of ours, or null
   constructor(app) { this.app = app; this.shown = false; }
   get open() { const w = this.app.window(); return !!w && !w.isDestroyed() && !w.isEnabled(); }
 
@@ -56,11 +56,23 @@ class Boxes {
     this.#passing = true;
     setTimeout(() => { this.#passing = false; }, 100);      // our window gets the front for a moment on the way: that is not one more wish
     if (w.isMinimized()) { w.restore(); return; }
+    const own = this.app.own && this.app.own();
+    if (own && !own.isDestroyed()) { own.focus(); return; }
     try {
       const { x, y } = w.getBounds(), passing = new BaseWindow({ parent: w, x, y, width: 1, height: 1, frame: false, show: false, skipTaskbar: true, opacity: 0 });
       passing.show();
       passing.destroy();
     } catch { /* the window ended meanwhile */ }
+  }
+
+  // The same for a person's own act: a second start, the icon, a clicked notification. With another program in front our window asks for the front first, which Windows
+  // allows after such an act: the passing window alone had it for some thousandths of a second, and as it went Windows gave the front back to that program (measured
+  // on 1 January 2027). Without such an act Windows refuses, and that program keeps the front. front() does not ask at all: a page can cause it by itself.
+  bring() {
+    const w = this.app.window();
+    if (!this.open || this.#passing) return;
+    if (!w.isMinimized()) w.focus();
+    this.front();
   }
 
   // A box that has the front and closes gives it to our window (WM_ACTIVATE, with the box as the window before). A file window does so while our window still takes

@@ -58,11 +58,11 @@ copy_dirs = {'/opt/cloud-extension': 'integrations/dms',
 editor_files = {
     '/etc/onlyoffice/documentserver/local-production-linux.json': 'deployment/config/onlyoffice-local-production-linux.json',
     '/var/www/onlyoffice/documentserver/web-apps/apps/api/wopi/editor-wopi.ejs': 'integrations/onlyoffice/editor-wopi.ejs',
-    '/opt/cloud/patch_sdkjs.py': 'integrations/onlyoffice/patch_sdkjs.py',
 }
-# Mount target -> repository folder, copied unchanged (office editor plugins; P253).
+# Mount target -> repository folder, copied unchanged (office editor: plugins, P253; our build of its spreadsheet script, P61).
 editor_dirs = {
     '/var/www/onlyoffice/documentserver/sdkjs-plugins/visiblecells': 'integrations/onlyoffice/plugins/visiblecells',
+    '/opt/cloud/editor': 'integrations/onlyoffice/editor',
 }
 
 RECORD = 'mount-record.json'

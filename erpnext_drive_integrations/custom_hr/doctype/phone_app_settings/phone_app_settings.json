@@ -55,6 +55,9 @@
   "attendance_closing_from_hour",
   "attendance_closing_head_hour",
   "attendance_closing_on_phone",
+  "attendance_closing_hr_until",
+  "day_closing",
+  "closing_next_working_day",
   "leave_allocation_second_approver_days",
   "hr_link_trusted_users",
   "hr_link_stamp_since",
@@ -451,10 +454,10 @@
   },
   {
    "fieldname": "late_save_max_days",
-   "label": "Days a paper made on the phone may still be sent",
+   "label": "Days a late paper may still be entered or sent from the phone",
    "fieldtype": "Int",
    "default": "5",
-   "description": "Default 5; allowed 1 to 30. Also tasks and site times. Counted from when it was made. An older one is refused. Decisions have their own, shorter limits."
+   "description": "Default 5; allowed 1 to 30. Also tasks and site times; an older one is refused; decisions have their own, shorter limits; leave, journal entries, till bills, subcontracting receipts and stock reconciliations have no limit."
   },
   {
    "fieldname": "face_approve_on_phone",
@@ -518,6 +521,30 @@
    "fieldtype": "Select",
    "default": "no",
    "description": "Default no; allowed yes or no. Owner only. While no, HR enters it on the computer and the phone shows the list only.",
+   "options": "yes\nno"
+  },
+  {
+   "fieldname": "attendance_closing_hr_until",
+   "label": "HR may enter a missing day",
+   "fieldtype": "Select",
+   "default": "payroll",
+   "description": "Default payroll; allowed payroll, limit. Payroll: until payroll is done; limit: only within the days for a late paper.",
+   "options": "payroll\nlimit"
+  },
+  {
+   "fieldname": "day_closing",
+   "label": "List the unfinished papers every morning",
+   "fieldtype": "Select",
+   "default": "yes",
+   "description": "Default yes; allowed yes or no. At the morning hour above; who sees them is chosen in Unfinished Paper Type, and until then nobody does.",
+   "options": "yes\nno"
+  },
+  {
+   "fieldname": "closing_next_working_day",
+   "label": "The noon of the next day waits for a working day",
+   "fieldtype": "Select",
+   "default": "no",
+   "description": "Default no; allowed yes or no. No: always the very next day; yes: by the company's holiday list, for attendance and papers.",
    "options": "yes\nno"
   },
   {

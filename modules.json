@@ -433,6 +433,7 @@
         "tests/test_custom_hr_approver_role.py",
         "tests/test_approval_routes.py",
         "tests/test_attendance_closing.py",
+        "tests/test_nobody_under_18.py",
         "tests/test_custom_hr_hr_writes.py",
         "tests/test_custom_hr_roles_and_moves.py",
         "tests/test_custom_hr_pm_everywhere.py",
@@ -500,6 +501,7 @@
         "tests/test_custom_hr_approver_role.py",
         "tests/test_approval_routes.py",
         "tests/test_attendance_closing.py",
+        "tests/test_nobody_under_18.py",
         "tests/test_custom_hr_hr_writes.py",
         "tests/test_custom_hr_roles_and_moves.py",
         "tests/test_custom_hr_pm_everywhere.py",
@@ -638,6 +640,19 @@
       "tests": ["tests/test_file_archive.py", "tests/test_file_archive_links.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"}
+      ]
+    },
+    {
+      "id": "purchase-dates",
+      "title": "The four dates of a purchase",
+      "summary": "Goods are entered at the gate and accepted after the check, and a vendor's bill is due counted from the arrival (P418). With ERPNext's own receipt, quality inspection, rejected warehouse and payment terms.",
+      "readme": "erpnext_drive_integrations/purchase_dates/README.md",
+      "paths": ["erpnext_drive_integrations/purchase_dates/**", "tests/test_purchase_dates.py"],
+      "depends_on": ["erp-addon-shell", "day-closing"],
+      "tests": ["tests/test_purchase_dates.py"],
+      "upstream": [
+        {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
+        {"name": "ERPNext", "license": "GPL-3.0", "url": "https://github.com/frappe/erpnext"}
       ]
     },
     {
@@ -884,7 +899,8 @@
         "tests/test_downloads_to_drive.py",
         "tests/test_drive_file_rule.py",
         "tests/test_drive_open_dialog.py",
-        "tests/test_drive_recent.py"
+        "tests/test_drive_recent.py",
+        "tests/test_drive_share_wait.py"
       ],
       "depends_on": [
         "authentik-identity"
@@ -895,7 +911,8 @@
         "tests/test_downloads_to_drive.py",
         "tests/test_drive_file_rule.py",
         "tests/test_drive_open_dialog.py",
-        "tests/test_drive_recent.py"
+        "tests/test_drive_recent.py",
+        "tests/test_drive_share_wait.py"
       ],
       "upstream": [
         {
@@ -1261,6 +1278,35 @@
           "name": "Frappe Framework",
           "license": "MIT",
           "url": "https://github.com/frappe/frappe"
+        }
+      ]
+    },
+    {
+      "id": "day-closing",
+      "title": "The day closing of papers",
+      "summary": "Every morning the unfinished papers of the day before are listed, to be settled by noon; a paper that is too old is not taken, and one that comes late is marked (P417).",
+      "readme": "erpnext_drive_integrations/day_closing/README.md",
+      "paths": [
+        "erpnext_drive_integrations/day_closing/**",
+        "tests/test_day_closing.py"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "custom-hr"
+      ],
+      "tests": [
+        "tests/test_day_closing.py"
+      ],
+      "upstream": [
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
+        },
+        {
+          "name": "ERPNext",
+          "license": "GPL-3.0",
+          "url": "https://github.com/frappe/erpnext"
         }
       ]
     },
@@ -1752,6 +1798,7 @@
         "integrations/onlyoffice/**",
         "tests/test_editor_own_process.py",
         "tests/test_onlyoffice_editor.py",
+        "tests/test_editor_versions.py",
         "deployment/config/onlyoffice-local-production-linux.json",
         "tests/test_onlyoffice_private_views.py",
         "tests/test_onlyoffice_sheetview_filter.py",
@@ -1760,8 +1807,10 @@
         "tests/test_refresh_editor_original.py",
         "tests/test_editor_safety.py",
         "tools/onlyoffice_filter_check.py",
-        "tests/test_onlyoffice_sdk_correction.py",
+        "tests/test_onlyoffice_source_patches.py",
         "tests/test_onlyoffice_filter_check.py",
+        "tests/test_onlyoffice_built_script.py",
+        "tests/test_onlyoffice_faults.py",
         "tests/fixtures/onlyoffice/**",
         "tests/test_onlyoffice_visiblecells.py",
         "tests/onlyoffice_visiblecells.test.js"
@@ -1769,12 +1818,15 @@
       "tests": [
         "tests/test_editor_own_process.py",
         "tests/test_onlyoffice_editor.py",
+        "tests/test_editor_versions.py",
         "tests/test_onlyoffice_private_views.py",
         "tests/test_onlyoffice_sheetview_filter.py",
         "tests/test_editor_safety.py",
         "tests/test_refresh_editor_original.py",
         "tests/test_onlyoffice_filter_check.py",
-        "tests/test_onlyoffice_sdk_correction.py",
+        "tests/test_onlyoffice_built_script.py",
+        "tests/test_onlyoffice_faults.py",
+        "tests/test_onlyoffice_source_patches.py",
         "tests/test_onlyoffice_visiblecells.py"
       ],
       "depends_on": [
@@ -1785,6 +1837,11 @@
           "name": "ONLYOFFICE Docs",
           "license": "AGPL-3.0-only with additional terms",
           "url": "https://github.com/ONLYOFFICE/DocumentServer"
+        },
+        {
+          "name": "Closure Compiler",
+          "license": "Apache-2.0",
+          "url": "https://github.com/google/closure-compiler"
         }
       ]
     },

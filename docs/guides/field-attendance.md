@@ -86,6 +86,34 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
    re-registered by the HR Exec and confirmed by the project manager; a face goes only when the employee is set to
    Left ([leavers](../sop/leaver-offboarding.md)).
 
+### Nobody under 18 (P421)
+
+Decided by the owner on 31 December 2026: nobody under 18 is registered, gets a face or is approved. SOP: [nobody under 18](../sop/nobody-under-18.md).
+
+| Where | Under 18 (`under_18`) | No date of birth (`birth_date_missing`) |
+|:--|:--|:--|
+| The employee record: a new one in any status, an import, a changed date of birth, back to Active from any other status | refused | refused |
+| A face: adding, adding again, asking for a new one; confirming one that waits | refused | refused |
+| Approval: the phone sign-up (identity check, approval, the first administrator's way on the server), the first team, joining a site's member list | refused | refused |
+
+- **18 is reached on the 18th birthday;** who was born on 29 February is 18 on 1 March. The server's day in the site's time zone counts, the day of the action,
+  never the phone's day or the joining date. 18 is fixed in the code; no setting lowers it.
+- **The date is read from the record at each step,** never from the request. Rejecting stays possible everywhere.
+- **People already on record:** nothing is switched off. Their record can still be saved for other things, and set to Left. Their attendance goes on, so neither
+  code ever answers a check-in, a check-out or a mark (a test holds that). Moving to another supervisor of the same site and a new phone for somebody who had one go on too.
+- **The list** of people on record (every status but Left) who are under 18 or have no date of birth is made once a day, without the date. The **HR Head** sees the
+  names. An administrator never does, because administrators do not see personnel records (owner, 27 December 2026); while there is no HR Head they get the
+  number only. Nobody is alerted. There is a call, no page yet.
+- **A first team for several people:** the whole selection is refused, and the message names everybody it is about whose record the asker may open, and counts the rest. The others
+  are not let through by themselves, because the answer has no place for a refused person and the phone would show all as asked for.
+- **The phone's request for a first team** is refused when it is made only if the app knows the two codes: the app repeats a request after a code it does not know. Until
+  the site config `mobile_age_codes_from_version` names the first version that does, the request is taken and refused at the decision.
+- **We keep nothing about a refusal:** no note, no count, and the phone's request list says `http_417` instead of the code. Frappe's own Data Import does keep the
+  file the person uploaded, and for a refused row its number and our sentence; the sentence has no name and no date. Delete the import afterwards.
+- **Not covered:** somebody without an active employee record has no date of birth here. Their phone sign-up, or their place on a site's member list, is not refused for
+  their age, and nothing is logged about it. So are vendors' people and outside readers, and job applicants until they become employees. A wrong date typed on purpose is
+  found only by the look at the document.
+
 ### The daily attendance closing (P416)
 
 Owner, 29 December 2026: "build a daily attendance closure routine", so that no worker stays without attendance.
@@ -315,7 +343,7 @@ the online face checks went, by day and site or one failed check at a time:
   6 December 2026: "go with recommendation 1 to 5", item 3, on the developer's OUT-1 on #225; decision "Late saves
   from the phone"). The phone keeps the correction of a returned own check-in (`self_correct`) and sends it later
   with the time it was made (`made_at`, its own clock, and `clock_offset_s`); the server takes it up to
-  `late_save_max_days` after it was made (admin setting "Days a paper made on the phone may still be sent", 5 by default, 1 to 30) and refuses it after that
+  `late_save_max_days` after it was made (admin setting "Days a late paper may still be entered or sent from the phone", 5 by default, 1 to 30) and refuses it after that
   (`too_old_to_save`): the person corrects it again. Its location must be fresh at the time it was made, not at its
   arrival. Approving, rejecting, verifying and paying are never kept for later. Why: a person in the field often has
   no signal; the write should not be lost, and its real time is kept beside its arrival. Replaces: a correction had
@@ -408,7 +436,7 @@ the online face checks went, by day and site or one failed check at a time:
 
 - **Module:** `erpnext_drive_integrations/custom_hr/` (`api.py`, `service.py`, `domain.py`, `access.py`,
   `approval_rules.py`, `teams.py`, `face_service.py`, `face_offline.py`, `face_sync.py`, `face_queue.py`,
-  `face_phone.py`, `attendance_exception.py`, `exception_rules.py`, `face_settings.py`, `guards.py`). Every call, its
+  `face_phone.py`, `attendance_exception.py`, `exception_rules.py`, `face_settings.py`, `guards.py`, `age_rules.py`, `age_list.py`). Every call, its
   answer and its codes: `custom_hr/API.md`; the module's settings: `custom_hr/README.md`.
 - **Records:** Field Site (and Member), Field Worker Assignment, Field Team Request, Field Assignment Event, Field
   Attendance Entry, Field Face Enrolment, Biometric Consent, Field Face Capture, Field Face Attempt, Field Face Phone,
@@ -445,7 +473,7 @@ the online face checks went, by day and site or one failed check at a time:
   `attendance_closing_late_seen`; the Desk page `attendance-closing`; the late mark in `service.submit_entry`, `self_capture`, `wfh_check_in` and the two corrections;
   the fields on Attendance in `setup.py`, kept by `guards.before_validate_attendance`. Refusal codes `waits_for_decision`, `already_settled`,
   `computer_only`, `own_record`, `nobody_else`, `status_unknown`, `leave_type_needed`, `leave_type_not_used`, `reason_needed`, `reason_too_long`, `not_active`, `payroll_done`,
-  `attendance_exists`, `you_are_their_approver`, `nothing_to_do`, `day_invalid`, `state_unknown`, `paging_invalid`.
+  `attendance_exists`, `you_are_their_approver`, `too_old_to_enter`, `nothing_to_do`, `day_invalid`, `state_unknown`, `paging_invalid`.
 - **Refusal codes** (the full tables are API.md's "How a call refuses" and "Face refusal codes"): `not_allowed`,
   `own_record`, `own_request`, `no_team`, `other_department`, `already_marked`, `shift_moves_off`, `pm_also_marks`,
   `self_added`, `face_not_registered`, `face_needed`, `mark_by_hand_not_open`, `match_not_confirmed`,
@@ -478,6 +506,9 @@ the online face checks went, by day and site or one failed check at a time:
 | Phone App Settings | `attendance_closing_from_hour` (the list, next morning) | 9 | 5 to 11 |
 | Phone App Settings | `attendance_closing_head_hour` (the HR Head is told, next day) | 12 | 12 to 23 |
 | Phone App Settings | `attendance_closing_on_phone` (owner; HR may enter a missing day on the key phone) | no | yes, no |
+| Phone App Settings | `attendance_closing_hr_until` (how long HR may enter a missing day; the default is a proposal) | payroll | payroll, limit |
+| Phone App Settings | `closing_next_working_day` (noon waits for the next working day) | no | yes, no |
+| Site config | `mobile_age_codes_from_version` (P421: the first app version that knows `under_18` and `birth_date_missing`) | none | `number.number.number`; anything else counts as none |
 | Field Attendance Exception Settings | `reminder_days` | 3 | 1 to 14 |
 | Field Attendance Exception Settings | `no_location_review_count` | 3 | 1 to 7 |
 | Field Face Settings | `match_line` (owner) | 0.45 | 0.38 to 0.70 |
@@ -502,7 +533,7 @@ the online face checks went, by day and site or one failed check at a time:
 - SOPs: [field project setup](../sop/field-project-setup.md), [field roles](../sop/field-roles.md),
   [teams](../sop/field-teams.md), [team capture](../sop/team-capture.md), [own check-in](../sop/own-check-in.md),
   [attendance approval](../sop/attendance-approval.md), [exception review](../sop/attendance-exception-review.md),
-  [the daily attendance closing](../sop/daily-attendance-closing.md),
+  [the daily attendance closing](../sop/daily-attendance-closing.md), [nobody under 18](../sop/nobody-under-18.md),
   [face registration and consent](../sop/field-face-enrolment-and-consent.md) (the developer's, being rewritten on
   #212), [face attendance agreement](../sop/face-attendance-agreement.md),
   [onboarding](../sop/onboarding-identity-and-biometrics.md), [leavers](../sop/leaver-offboarding.md),

@@ -48,6 +48,7 @@ a page there and a guide disagree, the guide holds.
 |:--|:--|
 | [Field attendance](field-attendance.md) | Own check-in, team marking, faces, teams, approvals and exceptions |
 | [Site boundaries](site-boundary.md) | The site's area for check-ins: walking its edge, zones, corner points, drawing on the map, and who approves it (P177, P215, P298, P302) |
+| [The day closing of papers](day-closing.md) | Every morning the unfinished papers of yesterday, settled by noon; how long a late paper is taken (P417: built, not released) |
 | [The phone app](phone-app.md) | Sign-in, the start answer, settings, alerts, the outbox and downloads |
 | [Reports from phones](test-phone-reports.md) | The app's log and screen picture for the agents, without a cable (P331) |
 
@@ -69,6 +70,7 @@ a page there and a guide disagree, the guide holds.
 | [Notifications and phone alerts](notifications-and-phone-alerts.md) | What rings, reminders, notice mail and push |
 | [The admin's alert inbox](admin-alerts.md) | Alerts from every check, and who gets them |
 | [Fault reports from our PCs](fault-logs.md) | Thin clients and Windows clients report a freeze or crash by themselves; the administrators see it grouped (P198) |
+| [The four dates of a purchase](purchase-dates.md) | Goods entered at the gate and accepted after the check; the due date counted from the arrival (P418: built, not released) |
 | [Cameras](cameras.md) | Recording and watching through the business system |
 | [Insights and the front page](insights-and-website.md) | Reports and the company front page |
 | [Thin clients](thin-clients.md) | Diskless office PCs that start from the network into one full-screen browser |

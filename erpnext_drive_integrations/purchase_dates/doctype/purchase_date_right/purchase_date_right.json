@@ -1,0 +1,39 @@
+{
+ "doctype": "DocType",
+ "name": "Purchase Date Right",
+ "engine": "InnoDB",
+ "creation": "2027-01-01 10:00:00.000000",
+ "modified": "2027-01-01 10:00:00.000000",
+ "modified_by": "Administrator",
+ "owner": "Administrator",
+ "states": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "module": "Purchase Dates",
+ "istable": 1,
+ "editable_grid": 1,
+ "track_changes": 0,
+ "permissions": [],
+ "field_order": [
+  "what",
+  "role"
+ ],
+ "fields": [
+  {
+   "fieldname": "what",
+   "fieldtype": "Select",
+   "label": "May",
+   "options": "Enter at the gate\nAccept material\nCorrect the gate entry\nSee the figures of each person",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "role",
+   "fieldtype": "Link",
+   "label": "Role",
+   "options": "Role",
+   "reqd": 1,
+   "in_list_view": 1
+  }
+ ]
+}

@@ -1,0 +1,105 @@
+diff --git a/cell/model/FormulaObjects/parserFormula.js b/cell/model/FormulaObjects/parserFormula.js
+index c0a7e23..4ce951e 100644
+--- a/cell/model/FormulaObjects/parserFormula.js
++++ b/cell/model/FormulaObjects/parserFormula.js
+@@ -12007,6 +12007,8 @@ function parserFormula( formula, parent, _ws ) {
+ 					this.wb.dependencyFormulas.startListeningDefName(ref.tableName, this, null, ref);
+ 				} else {
+ 					this._buildDependenciesRef(refAreaRange.worksheet.getId(), refAreaRange.getBBox0(), null, /*isStart*/true);
++					// Changed by Unformat, 2026-12-31: heard by the table's name too, when the table becomes longer or shorter
++					this.wb.dependencyFormulas.startListeningTable(ref.tableName, this);
+ 				}
+ 			} else if (ref.type === cElementType.name) {
+ 				this.wb.dependencyFormulas.startListeningDefName(ref.value, this);
+@@ -12104,6 +12106,7 @@ function parserFormula( formula, parent, _ws ) {
+ 				} else {
+ 					this._buildDependenciesRef(refAreaRange.worksheet.getId(), refAreaRange.getBBox0(), null, /*isStart*/false);
+ 				}
++				this.wb.dependencyFormulas.endListeningTable(ref.tableName, this);	// Changed by Unformat, 2026-12-31
+ 			} else if (ref.type === cElementType.name) {
+ 				this.wb.dependencyFormulas.endListeningDefName(ref.value, this);
+ 			} else if (ref.type === cElementType.name3D) {
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index 2120f97..ea0574b 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -627,6 +627,7 @@
+ 		this.sheetListeners = {};
+ 		this.volatileListeners = {};
+ 		this.defNameListeners = {};
++		this.tableListeners = new Map();	// Changed by Unformat, 2026-12-31: by table name, the formulas that name the table, see changeTableRef
+ 		this.tempGetByCells = [];
+ 		this.volatileArrays = {};	// contains all daf formulas on the sheet that could not be expanded (vm="1")
+ 		//set dirty
+@@ -813,6 +814,23 @@
+ 				sheetContainer.defName3d[listenerId] = listener;
+ 			}
+ 		},
++		// Changed by Unformat, 2026-12-31
++		startListeningTable: function(name, listener) {
++			let nameIndex = getDefNameIndex(name);
++			let listeners = this.tableListeners.get(nameIndex);
++			if (!listeners) {
++				listeners = new Map();
++				this.tableListeners.set(nameIndex, listeners);
++			}
++			listeners.set(listener.getListenerId(), listener);
++		},
++		endListeningTable: function(name, listener) {
++			let nameIndex = getDefNameIndex(name);
++			let listeners = this.tableListeners.get(nameIndex);
++			if (listeners && listeners.delete(listener.getListenerId()) && 0 === listeners.size) {
++				this.tableListeners.delete(nameIndex);
++			}
++		},
+ 		isListeningDefName: function(name) {
+ 			return null != this.defNameListeners[getDefNameIndex(name)];
+ 		},
+@@ -1941,6 +1959,17 @@
+ 			}
+ 
+ 			let isDefnameTable = defNameObj && defNameObj.type === Asc.c_oAscDefNameType.table;
++			// Changed by Unformat, 2026-12-31: a table that only became longer or shorter concerns the formulas that name it. Every
++			// formula that points at one of its cells was rebuilt and calculated again, for each block of rows put in or taken out.
++			if (isDefnameTable && notifyData.type === c_oNotifyType.ChangeDefName && notifyData.to && notifyData.from.name === notifyData.to.name) {
++				let named = this.tableListeners.get(nameIndex);
++				if (named) {
++					Array.from(named.values()).forEach(function (listener) {
++						listener.notify(notifyData);
++					});
++				}
++				return;
++			}
+ 			// go through  all intersected listeners only if we do not change the cell inside the table
+ 			if (isDefnameTable && notifyData.type !== c_oNotifyType.Dirty) {
+ 				// we are getting table info and notify all range listeners that intersects with the table ref
+diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
+index 61741a1..571c021 100644
+--- a/cell/view/WorksheetView.js
++++ b/cell/view/WorksheetView.js
+@@ -23438,9 +23438,23 @@ function isAllowPasteLink(pastedWb) {
+ 					range = t.model.getRange3(arn.r1, arn.c1, arn.r2, arn.c2);
+                     res = range.deleteCellsShiftLeft(preDeleteAction);
+                 } else {
+-					arn = t.model.autoFilters.checkDeleteAllRowsFormatTable(arn, true);
++					// Changed by Unformat, 2026-12-31: rows that a filter hides stay, as when sheet rows are deleted (removeRows)
++					var shownRows = [{start: arn.r1, stop: arn.r2}];
++					if (!activeRange && t.model.autoFilters.bIsExcludeHiddenRows(arn, t.model.selectionRange.activeCell)) {
++						shownRows = t.model._getNoHiddenRowsArr(arn.r1, arn.r2);
++					}
++					if (1 === shownRows.length && shownRows[0].start === arn.r1 && shownRows[0].stop === arn.r2) {
++						arn = t.model.autoFilters.checkDeleteAllRowsFormatTable(arn, true);
++						shownRows = [{start: arn.r1, stop: arn.r2}];
++					}
++					var chosenRange = arn;
++					for (var i = shownRows.length - 1; i >= 0; i--) {
++						arn = new asc_Range(chosenRange.c1, shownRows[i].start, chosenRange.c2, shownRows[i].stop);
++						range = t.model.getRange3(arn.r1, arn.c1, arn.r2, arn.c2);
++						res = range.deleteCellsShiftUp(preDeleteAction) || res;
++					}
++					arn = chosenRange;
+ 					range = t.model.getRange3(arn.r1, arn.c1, arn.r2, arn.c2);
+-                    res = range.deleteCellsShiftUp(preDeleteAction);
+                 }
+ 
+ 				History.EndTransaction();

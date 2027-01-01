@@ -31,6 +31,8 @@ def _stand_in_frappe():
     utils = sys.modules.setdefault('frappe.utils', types.ModuleType('frappe.utils'))
     if not hasattr(utils, 'now_datetime'):
         utils.now_datetime = lambda: None
+    if not hasattr(utils, 'nowdate'):
+        utils.nowdate = lambda: '2026-12-01'
     password = sys.modules.setdefault('frappe.utils.password', types.ModuleType('frappe.utils.password'))
     for name in ('encrypt', 'decrypt'):
         if not hasattr(password, name):
@@ -405,6 +407,8 @@ class LookAlike(Base):
         face_service.now_datetime = lambda: 'NOW'
 
         def get_value(doctype, name, fields=None, as_dict=False):
+            if fields == 'date_of_birth':
+                return '1990-01-02'
             if doctype == 'Employee' and as_dict:
                 return types.SimpleNamespace(name='EMP-NEW', employee_name='New', status='Active')
             return 'Twin Other'

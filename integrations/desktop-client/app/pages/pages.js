@@ -10,7 +10,8 @@
   // Only a real click or key of the person counts, and one press acts once until the app says something new.
   // Allow waits: the question can come up under a mouse that is already clicking. For its first second in sight, and again
   // when it changes, neither mouse nor key can allow; Decline always works. The app checks the same.
-  const allow = document.querySelector('[data-act=allow]'), WAIT = 1000;
+  // So does "Load again", which loses what is not saved.
+  const allow = document.querySelector('[data-act=allow],[data-act=load_again]'), WAIT = 1000;
   let seen = Infinity, shows = 0, down = 0;
   addEventListener('pointerdown', () => { down = performance.now(); }, true);
   const early = (since) => !(since >= seen + WAIT);

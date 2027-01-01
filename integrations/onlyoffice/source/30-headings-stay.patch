@@ -1,0 +1,43 @@
+diff --git a/cell/fromToJSON.js b/cell/fromToJSON.js
+index 57a2c3f..1fa6d77 100644
+--- a/cell/fromToJSON.js
++++ b/cell/fromToJSON.js
+@@ -4816,7 +4816,7 @@
+ 		if (oParsed["ref"] != null)
+ 			oTable.Ref = AscCommonExcel.g_oRangeCache.getAscRange(oParsed["ref"]);
+ 		if (oParsed["headerRowCount"] != null)
+-			oTable.HeaderRowCount = oParsed["headerRowCount"];
++			oTable.setHeaderRowCount(oParsed["headerRowCount"]);
+ 		if (oParsed["totalsRowCount"] != null)
+ 			oTable.TotalsRowCount = oParsed["totalsRowCount"];
+ 		if (oParsed["displayName"] != null)
+diff --git a/cell/model/Serialize.js b/cell/model/Serialize.js
+index 572598b..819cf88 100644
+--- a/cell/model/Serialize.js
++++ b/cell/model/Serialize.js
+@@ -8037,7 +8037,7 @@
+             if ( c_oSer_TablePart.Ref == type )
+                 oTable.Ref = AscCommonExcel.g_oRangeCache.getAscRange(this.stream.GetString2LE(length));
+             else if ( c_oSer_TablePart.HeaderRowCount == type )
+-                oTable.HeaderRowCount = this.stream.GetULongLE();
++                oTable.setHeaderRowCount(this.stream.GetULongLE());
+             else if ( c_oSer_TablePart.TotalsRowCount == type )
+                 oTable.TotalsRowCount = this.stream.GetULongLE();
+             else if ( c_oSer_TablePart.DisplayName == type )
+diff --git a/cell/model/WorkbookElems.js b/cell/model/WorkbookElems.js
+index 6221305..fab0c6f 100644
+--- a/cell/model/WorkbookElems.js
++++ b/cell/model/WorkbookElems.js
+@@ -9087,6 +9087,12 @@ function RangeDataManagerElem(bbox, data)
+ 		return autoFilter;
+ 	};
+ 
++	// Changed 31 December 2026 (OFFICE-20): inside the editor null means one heading row and 0 means none. A file may spell the 1 out, and
++	// what asks "=== null" (a sort, the ribbon) then took the headings for a record. Every reader sets the count here.
++	TablePart.prototype.setHeaderRowCount = function (val) {
++		this.HeaderRowCount = 0 === val ? 0 : null;
++	};
++
+ 	TablePart.prototype.isHeaderRow = function () {
+ 		return null === this.HeaderRowCount || this.HeaderRowCount > 0;
+ 	};

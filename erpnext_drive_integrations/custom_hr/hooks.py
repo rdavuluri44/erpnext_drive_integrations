@@ -89,6 +89,8 @@ scheduler_events = {"cron": {"* * * * *": ["erpnext_drive_integrations.custom_hr
                     "daily": ["erpnext_drive_integrations.custom_hr.face_queue.purge_rejected",
                               # P291: the approver's role, again in full (a change missed by the background sync)
                               "erpnext_drive_integrations.custom_hr.approver_role.sync",
+                              # P421: who is on record under 18 or without a date of birth
+                              "erpnext_drive_integrations.custom_hr.age_list.make",
                               "erpnext_drive_integrations.custom_hr.request_log.purge",
                               # P364: changes started on a computer that were never confirmed
                               "erpnext_drive_integrations.custom_hr.computer_changes.purge",

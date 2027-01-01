@@ -216,6 +216,7 @@ def code_defaults():
     from erpnext_drive_integrations.outside_chat import rules as outside_rules
     from erpnext_drive_integrations.phone_app import crash_rules, signup_rules
     from erpnext_drive_integrations.portal import file_tabs, trace, web_app
+    from erpnext_drive_integrations.purchase_dates import rules as purchase_rules
     from erpnext_drive_integrations.thinclient_sessions import rules as thin_rules
     timing = {f.name: getattr(notice_rules.DEFAULT, f.name) for f in notice_rules.dataclasses.fields(notice_rules.DEFAULT)}
     return {
@@ -227,6 +228,7 @@ def code_defaults():
         'File Archive Settings': {s['key']: s['default'] for s in (*archive_rules.SETTINGS, *archive_rules.SWITCHES)},
         'File Link Settings': dict(file_rules.DEFAULTS),
         'File Rule': dict(rule_table.FIELDS),
+        'Purchase Date Settings': dict(purchase_rules.SETTINGS),
         'Phone Sign-up Settings': dict(signup_rules.DEFAULTS),
         'Outside Chat Settings': {k: s['default'] for k, s in outside_rules.SETTING.items()},
         'Notification Service Settings': {**{k: v for k, v in timing.items() if isinstance(v, (bool, int, float))},

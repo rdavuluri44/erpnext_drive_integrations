@@ -109,9 +109,9 @@ class Base(unittest.TestCase):
         cls.frappe = fake_frappe()
         for name in [m for m in sys.modules if m.startswith('erpnext_drive_integrations.custom_hr')]:
             del sys.modules[name]
-        from erpnext_drive_integrations.custom_hr import (domain, face_attempts, face_offline, face_service,
+        from erpnext_drive_integrations.custom_hr import (age_rules, domain, face_attempts, face_offline, face_service,
                                                           face_settings, face_sync, service)
-        cls.m = types.SimpleNamespace(domain=domain, attempts=face_attempts, offline=face_offline, fs=face_service,
+        cls.m = types.SimpleNamespace(age=age_rules, domain=domain, attempts=face_attempts, offline=face_offline, fs=face_service,
                                       settings=face_settings, sync=face_sync, service=service)
 
     @classmethod
@@ -132,6 +132,7 @@ class Base(unittest.TestCase):
         f.conf.clear()
         f.roles = {}
         self.patched = []
+        self.patch(self.m.age, 'problem', lambda date_of_birth: None)  # the people of these tests are adults (P421)
         f.db = types.SimpleNamespace(get_value=lambda *a, **k: None, exists=lambda *a, **k: False,
                                      set_value=lambda *a, **k: f.set_values.append(a), savepoint=lambda name: None,
                                      rollback=lambda **k: None, commit=lambda: f.commits.append(1),

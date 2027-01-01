@@ -581,7 +581,7 @@ class DeskGlue(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_the_spreadsheet_says_when_a_cell_is_being_typed_in(self):
-        part = EDITOR[EDITOR.index('        var cloudCellTyping = function () {'):EDITOR.index('        /* SHEET-VIEW-FILTER-GUARD-BEGIN */')]
+        part = EDITOR[EDITOR.index('        var cloudCellTyping = function () {'):EDITOR.index('        var sendEditNotification = function () {')]
         run = lambda states: node("const sent=[],parent={postMessage:m=>sent.push(m.type+' '+m.value)};const window={parent};let cb=null,tick=null,stopped=0;"
                                   "const asc={};const document={querySelector:()=>({contentWindow:{Asc:asc}})},setInterval=f=>{tick=f;return 1;},clearInterval=()=>{stopped++;};"
                                   + part + "cloudCellTyping();tick();asc.editor={asc_registerCallback:(n,f)=>{if(n==='asc_onEditCell')cb=f;}};"
@@ -602,13 +602,13 @@ class DeskGlue(unittest.TestCase):
         self.assertIn('if (!fileInfo.EditNotificationPostMessage) return;', EDITOR)
 
     def test_the_editors_send_the_keys_to_the_desk(self):
-        body = EDITOR[EDITOR.index('var cloudFileTabKeys = function () {'):EDITOR.index('/* SHEET-VIEW-FILTER-GUARD-BEGIN */')]
-        self.assertIn('cloudInstallViewFilterGuard();\n            cloudFileTabKeys();', EDITOR)
+        body = EDITOR[EDITOR.index('var cloudFileTabKeys = function () {'):EDITOR.index('        var sendEditNotification = function () {')]
+        self.assertIn('innerAlert("App ready");\n            cloudFileTabKeys();', EDITOR)
         self.assertNotIn('spreadsheeteditor', body, 'every editor')
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')
     def test_editor_keys_only_where_the_desk_has_them(self):
-        part = EDITOR[EDITOR.index('/* DESK-KEYS-BEGIN */'):EDITOR.index('/* SHEET-VIEW-FILTER-GUARD-BEGIN */')]
+        part = EDITOR[EDITOR.index('/* DESK-KEYS-BEGIN */'):EDITOR.index('        var sendEditNotification = function () {')]
         code = r"""
 const out={},mine={},parentWin={};const window={addEventListener:(t,f)=>{mine[t]=f;},parent:parentWin};
 const ls={keydown:[],keyup:[]};let posted=[];const w={document:{body:{}},top:{postMessage:m=>posted.push(m)},addEventListener:(t,f)=>ls[t]?.push(f)};

@@ -27,6 +27,7 @@ REVIEWED = {
     'POS Invoice': 'payment_schedule.base_payment_amount', 'Purchase Invoice': 'payment_schedule.base_payment_amount',
     'Purchase Order': 'payment_schedule.base_payment_amount', 'Quotation': 'items.gross_profit payment_schedule.base_payment_amount',
     'Sales Order': 'items.gross_profit payment_schedule.base_payment_amount', 'Packing Slip': 'gross_weight_pkg gross_weight_uom',
+    'Purchase Receipt': 'gate_gross_weight',   # P418: the full truck on the weighbridge
     'Payroll Settings': 'payroll_based_on daily_wages_fraction_for_half_day esic_registration_number tds_api_key tds_api_secret tds_api_version '
                         'tds_access_token tds_token_expiry company_payroll_settings.esic_registration_number',
     'Phone App Settings': 'payslips apple_pay_limit pay_resend_after_rollback', 'Project': 'gross_margin per_gross_margin', 'RQ Worker': 'birth_date',
