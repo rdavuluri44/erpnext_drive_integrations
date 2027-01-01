@@ -4444,8 +4444,9 @@ Only the last one is reported to ONLYOFFICE.
   exactly as often. By the rule above this is "not decided" for the broken-off scripts. What is clear: fewer files stay shut with ours.
   Seen the same on both sides: all scripts concerned are broken off at one instant, by the browser itself (`net::ERR_ABORTED`, cancelled), 0.1 to 0.4 seconds after the editor's page began; the worker was active before, and the
   editor's page was not loaded a second time. **The cause is not known.**
-- **How a person gets past a broken-off start:** the editor stays empty and did not open by itself within 40 more seconds in any of the 15. Our page does not try again. The person loads the page again or opens the file again; in the round
-  before (GitHub run 53055201612) the next opening worked each time, in this count it was not written down. Nothing was typed yet, so nothing is lost.
+- **What a person sees after a broken-off start, and what to do:** the editor stays empty. It did not open by itself within 40 more seconds in any of the 15. **Open the file again:** in the round before (GitHub run 53055201612) the next
+  opening worked each time; in this count it was not written down. Nothing was typed yet, so nothing is lost.
+- **Not built:** our page does not try again by itself. That would be a repair of its own, for both faults of this entry; it is not decided.
 - **How:** `integrations/onlyoffice/editor/start/` holds our copies of those ten files, for the spreadsheet, text, presentation and PDF editors. Each is the image's own with two additions: the missing names at the end of its list, and one line that
   says it was changed (AGPL v3). `source/start_files.py` has the list, makes them (`make`) and proves that there is nothing else in them (`proves`, also in the tests); `start/files.json` has the checksums.
 - **Taken into use** by the same `use.py`, after the spreadsheet script: all ten or none, with the packed copies for browsers. The image's own stay beside them. A stop half-way is put right at the next start. If one of the
