@@ -182,7 +182,7 @@ jobs:
         run: |
           docker exec server ak shell -c "exec(open('/app-keys/test_apply.py').read())" > apply.txt 2>&1 || true
           grep -v '^{' apply.txt | cut -c1-900; grep -q '^NATIVE_OK' apply.txt
-      - name: After the apply the gateway no longer reads the header
+      - name: After the apply, the same program at the gateway
         run: |
           docker restart server
           for _ in $(seq 60); do docker exec server ak healthcheck >/dev/null 2>&1 && break; sleep 5; done

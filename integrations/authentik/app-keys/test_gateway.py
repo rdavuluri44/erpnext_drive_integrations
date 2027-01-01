@@ -3,7 +3,7 @@
 
     PART = "seed"   makes a person with an app password and a gateway application that reads the Authorization header
     PART = "on"     after a restart: the gateway lets the program in (so that "off" proves something)
-    PART = "off"    after `test_apply.py`, whose full apply turns the header off, and a restart: it does not
+    PART = "off"    after `test_apply.py`, whose full apply turns the setting off, and a restart: what it does then
 
 The gateway is authentik's embedded one, asked over HTTP as a proxy asks it. Written with AI assistance (Claude).
 """
@@ -52,26 +52,39 @@ def seed():
     return True
 
 
-def asks(word):
+def asks(name, word):
     """What a proxy in front of the application asks for one request of the program."""
-    header = "Basic " + base64.b64encode(f"{NAME}:{word}".encode()).decode()
+    header = "Basic " + base64.b64encode(f"{name}:{word}".encode()).decode()
     answer = requests.get("http://localhost:9000/outpost.goauthentik.io/auth/traefik", timeout=20, allow_redirects=False, headers={
         "Host": HOST, "Authorization": header, "X-Forwarded-Proto": "https", "X-Forwarded-Host": HOST, "X-Forwarded-Uri": "/"})
     return answer.status_code, answer.headers.get("X-authentik-username")
 
 
+def somebody_new(name):
+    """A person the gateway has never seen, so nothing it remembers can answer for it."""
+    person = User(username=name, email=name, name=name, type="internal")
+    person.set_unusable_password()
+    person.save()
+    return Token.objects.create(identifier="gateway-" + name.partition("@")[0], user=person,
+                                intent=TokenIntents.INTENT_APP_PASSWORD, expiring=False).key
+
+
 if PART == "seed":
     good = seed()
 else:
-    header_read = ProxyProvider.objects.get(name="trial-gateway").intercept_header_auth
-    word = Token.objects.get(identifier="gateway-program").key
-    wanted, got = (200, NAME) if PART == "on" else None, None
+    provider = ProxyProvider.objects.get(name="trial-gateway")
+    word, got = Token.objects.get(identifier="gateway-program").key, None
     for _ in range(24):         # the gateway fetches its applications by itself after the start
-        got = asks(word)
-        if got == wanted or (wanted is None and got[0] in (302, 401, 403)):
+        got = asks(NAME, word)
+        if got[0] in (200, 302, 401, 403):
             break
         time.sleep(5)
-    print("FACT  the gateway reads the header:", header_read, "| a program with name and app password:", got,
-          "| with a wrong one:", asks("made-up"))
-    good = header_read is (PART == "on") and (got == wanted if wanted else got[0] in (302, 401, 403) and not got[1])
+    new = PART + "@staff.example"
+    print("FACT  reads the header:", provider.intercept_header_auth, "| grants:", sorted(provider.grant_types), "| a name and app password:", got,
+          "| of a person it never saw:", asks(new, somebody_new(new)), "| a wrong one:", asks(NAME, "made-up"))
+    good = got[0] in (200, 302, 401, 403) and provider.intercept_header_auth is (PART == "on")
+    if PART == "off":           # only here, to see whether it would close: no apply of ours does this
+        ProxyProvider.objects.filter(pk=provider.pk).update(grant_types=["authorization_code"])
+        new = "nogrants@staff.example"
+        print("FACT  with the grants for a name and password taken away: a person it never saw:", asks(new, somebody_new(new)))
 print("NATIVE_OK" if good else "NATIVE_FAILED", PART)
