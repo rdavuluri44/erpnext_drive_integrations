@@ -1047,10 +1047,10 @@ index 14c0f5e..f67f5ae 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..0e4a7d3
+index 0000000..e322473
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,3505 @@
+@@ -0,0 +1,3513 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -2764,17 +2764,25 @@ index 0000000..0e4a7d3
 +			return isRow ? box.r1 <= area.r1 && area.r2 <= box.r2 && (box.c1 <= area.c1 || area.c2 <= box.c2) :
 +				box.c1 <= area.c1 && area.c2 <= box.c2 && (box.r1 <= area.r1 || area.r2 <= box.r2);
 +		};
-+		// a formula of the block itself; one shared by many cells is known by its first one
-+		let isWithin = function (listener) {
++		// a formula that stands in its own area, once the cut cells are at home again: they still stand in the other place now
++		let isWithin = function (listener, area) {
 +			let parent = listener.getParent && listener.getParent(), at = listener.shared ? listener.shared.ref : null;
 +			at = at || (parent && undefined !== parent.nRow ? new Asc.Range(parent.nCol, parent.nRow, parent.nCol, parent.nRow) : null);
-+			return !!at && !!parent.ws && parent.ws.getId() === within.s && at.isIntersect(new Asc.Range(within.c1, within.r1, within.c2, within.r2));
++			if (!at || !parent.ws || parent.ws.getId() !== sheet)
++				return false;
++			if (within.c1 <= at.c1 && at.c2 <= within.c2 && within.r1 <= at.r1 && at.r2 <= within.r2) {
++				let dr = box.r1 - within.r1, dc = box.c1 - within.c1;
++				at = new Asc.Range(at.c1 + dc, at.r1 + dr, at.c2 + dc, at.r2 + dr);
++			}
++			return at.isIntersect(area);
 +		};
 +		let isFound = false;
 +		let areas = graph ? Object.values(graph.areaMap) : [];
 +		for (let i = 0; i < areas.length; ++i) {
 +			let elem = areas[i];
-+			if (!isCut(elem.bbox, true) || (within && !Object.values(elem.listeners).some(isWithin)))
++			if (!isCut(elem.bbox, true) || (within && !Object.values(elem.listeners).some(function (listener) {
++				return isWithin(listener, elem.bbox);
++			})))
 +				continue;
 +			// a formula shared by many cells listens to all of their areas at once
 +			if (isCut(elem.bbox, false) || Object.values(elem.listeners).some(function (listener) {
@@ -2889,7 +2897,7 @@ index 0000000..0e4a7d3
 +					return null;
 +				if (from.s !== to.s && this.IsCutOff(to.s, to, null, seq))
 +					return null;
-+				// a sum over its own cell comes home over a part of its own area
++				// a sum over its own cell: its area is cut off when the cells come home over an end of it
 +				if (from.s === to.s && this.IsCutOff(to.s, to, null, seq, from))
 +					return null;
 +				let range = from.s === to.s ? {r1: Math.min(from.r1, to.r1), c1: Math.min(from.c1, to.c1), r2: Math.max(from.r2, to.r2), c2: Math.max(from.c2, to.c2)} : from;
