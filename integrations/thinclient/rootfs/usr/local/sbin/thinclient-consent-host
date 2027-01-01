@@ -75,6 +75,12 @@ TYPED_MAX printable characters; "" when none); the text is never written to a lo
 When the Web app is off there is no such socket: it tries again every
 KEYS_RETRY_SECONDS. "tc-info"'s "can" has "keys-1228" (this
 image tells the Desk these keys, and ctrl-up and the arrow words of its own window, ctrl-words.js).
+A Desk that does not answer (owner, 1 January 2027; tcfrozen.py; CONTRACT section 9): "app-next" and "app-previous"
+come with an id and where they were pressed, {"type": "key", "key", "id", "front"}, and go to the extension as
+{"type": "desk-key", "key", "id", "front"} (both checked again). The extension's {"type": "key-taken", "id"} (the Desk's
+answer) and {"type": "desk-keys", "taken", "support"} go to thinclient-web-ctl at once and in order, never behind a
+slower request. thinclient-web-ctl's {"type": "desk-reload"} ("Load again") goes to the extension unchanged, which
+loads only the Desk's tab again (background.js, deskReload); nothing is ended here.
 
 "Get help" (owner, 26 December 2026; CONTRACT section 17). The question and the strip are drawn by our extension, with
 the ERP's helper name; the Desk's page never draws them. Beside the answer and "End now", the extension passes three
@@ -104,6 +110,7 @@ sys.dont_write_bytecode = True
 import tcabove  # noqa: E402  the Desk's popups over the Web window
 import tcbox  # noqa: E402  28 December 2026: a box in the Desk
 import tcfaults  # noqa: E402  P198: fault reports (the words thinclient-faults takes)
+import tcfrozen  # noqa: E402  1 January 2027: a Desk that does not answer Ctrl+`
 import tclook  # noqa: E402  P198: the person's colour for the Web window
 import tcshort  # noqa: E402  the short number (tc_version)
 import tcweb  # noqa: E402  P258: thinclient-profile-ctl's socket
@@ -153,7 +160,7 @@ MAX_COORD = 100000
 CAN = ('lock', 'switch-off', 'keys-1225', 'support', 'keys-1228')
 WEB_SOCK = os.environ.get('THINCLIENT_WEB_SOCK', '/run/thinclient/web-ctl.sock')   # thinclient-web-ctl (28 December 2026)
 KEYS_RETRY_SECONDS = 5
-CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home')
+CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home', 'app-previous')
 TYPED_MAX = 100     # 28 December 2026: the most letters typed after Alt+Space handed to the Desk's box
 # 28 December 2026: the Desk's popups over the Web window without the flip (tcabove.py)
 CAN = CAN + (tcabove.CAPABILITY,)
@@ -530,7 +537,13 @@ def desk_key(line):
     except (UnicodeDecodeError, ValueError):
         return None
     if isinstance(msg, dict) and msg.get('type') == 'key' and msg.get('key') in CTRL_WORDS:
+        if msg['key'] in tcfrozen.KEY_WORDS and tcfrozen.id_ok(msg.get('id')) and msg.get('front') in tcfrozen.FRONTS:
+            return {'type': 'desk-key', 'key': msg['key'], 'id': msg['id'], 'front': msg['front']}
+        if msg['key'] == 'app-previous':
+            return None             # only with an id (a Desk that answers key-taken)
         return {'type': 'desk-key', 'key': msg['key']}
+    if isinstance(msg, dict) and msg.get('type') == 'desk-reload':
+        return {'type': 'desk-reload'}
     if isinstance(msg, dict) and msg.get('type') == 'typed' and typed_ok(msg.get('text')):
         return {'type': 'desk-typed', 'text': msg['text']}
     return None
@@ -541,8 +554,34 @@ def typed_ok(text):
     return isinstance(text, str) and len(text) <= TYPED_MAX and text.isprintable()
 
 
-def keys_from_web(send, path=None, retry=KEYS_RETRY_SECONDS, rounds=None):
-    """28 December 2026: listen to thinclient-web-ctl's "keys" for as long as this helper runs (rounds: the tests)."""
+def frozen_tell(msg, call=None):
+    """1 January 2027: the Desk's answer ("key-taken" {id}), "desk-keys" {taken, support} or "desk-reload-failed", to
+    thinclient-web-ctl. True when it took it."""
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a))
+    if msg.get('type') == 'key-taken':
+        if not tcfrozen.id_ok(msg.get('id')):
+            return False
+        verb, args = 'key-taken', {'id': msg['id']}
+    elif msg.get('type') == 'desk-keys':
+        verb, args = 'desk-keys', {'taken': msg.get('taken') is True, 'support': msg.get('support') is True}
+    elif msg.get('type') == 'desk-reload-failed':     # "Load again" did not work: the box again
+        verb, args = 'desk-reload-failed', {}
+    else:
+        return False
+    try:
+        call(verb, args)
+    except (tcweb.CtlError, OSError, ValueError):
+        return False
+    return True
+
+
+FROZEN_TYPES = ('key-taken', 'desk-keys', 'desk-reload-failed')
+
+
+def keys_from_web(send, path=None, retry=KEYS_RETRY_SECONDS, rounds=None, joined=None):
+    """28 December 2026: listen to thinclient-web-ctl's "keys" for as long as this helper runs (rounds: the tests).
+    1 January 2027: joined() each time thinclient-web-ctl took the request (it may have started again and forgotten
+    what the Desk's page answers: the last "desk-keys" goes to it again)."""
     n = 0
     while rounds is None or n < rounds:
         n += 1
@@ -554,6 +593,8 @@ def keys_from_web(send, path=None, retry=KEYS_RETRY_SECONDS, rounds=None):
                     first = stream.readline(4096)
                     if not first or not json.loads(first.decode('utf-8')).get('ok'):
                         raise OSError('refused')
+                    if joined is not None:
+                        joined()
                     for line in stream:
                         msg = desk_key(line)
                         if msg:
@@ -594,8 +635,22 @@ def main():
                     pass
 
     threading.Thread(target=from_gate, daemon=True).start()
-    threading.Thread(target=keys_from_web, args=(lambda msg: write_native(out, msg, lock),), daemon=True).start()
     work = queue.Queue()
+    frozen = queue.Queue()      # 1 January 2027: the Desk's answers, in order, beside the slower requests
+    told = {}                   # 1 January 2027: the last "desk-keys" from the extension
+
+    def keys_joined():
+        if 'desk-keys' in told:
+            frozen.put(told['desk-keys'])
+
+    threading.Thread(target=keys_from_web, args=(lambda msg: write_native(out, msg, lock),),
+                     kwargs={'joined': keys_joined}, daemon=True).start()
+
+    def to_web_ctl():
+        while True:
+            frozen_tell(frozen.get())
+
+    threading.Thread(target=to_web_ctl, daemon=True).start()
 
     def from_extension():
         # P198: the fault watch's words (its beat every 5 seconds among them) go on at once, from this thread, never
@@ -604,6 +659,11 @@ def main():
             msg = read_native(sys.stdin.buffer)
             if isinstance(msg, dict) and msg.get('type') == 'fault':
                 fault_tell(msg)
+                continue
+            if isinstance(msg, dict) and msg.get('type') in FROZEN_TYPES:
+                if msg.get('type') == 'desk-keys':
+                    told['desk-keys'] = msg
+                frozen.put(msg)
                 continue
             work.put(msg)
             if msg is None:

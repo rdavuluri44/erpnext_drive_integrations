@@ -3,6 +3,13 @@
 // the person sees; their answer comes back only from a real click in the prompt (content.js checks isTrusted).
 let port = null;
 let last = null;   // the latest request or banner, so a page opened meanwhile shows it too
+// 1 January 2027 (a Desk that does not answer; below, at deskTaken): up here, as connect() uses them while loading
+const DESK_ID = /^[A-Za-z0-9-]{1,64}$/;
+const DESK_FRONTS = ['desk', 'browser'];
+const DESK_RELOAD_MAX_MS = 10000;  // "Load again": our page did not come in the Desk's tab by then: it did not work
+const deskReloads = new Map();     // the Desk's tab on its way through our page -> {timer, asked}
+const deskKeys = {tab: null, taken: false, told: null, ctrlDown: 0, ctrlUp: 0, edges: 0, upAt: 0};
+const DESK_UP_MS = 2000;           // a Ctrl release seen before its press came round counts only this long
 const tokenWaiters = [];   // P219: Desk pages waiting for the Web app's token
 const infoWaiters = [];    // 20 December 2026: Desk pages waiting for tc_desk and tc_version (their user menu)
 // P258: the update notice ("An update is ready. Restart to finish it."): its state from thinclient-profile-ctl, asked
@@ -65,6 +72,7 @@ chrome.runtime.onConnect.addListener((line) => {
       if (gone || !msg || typeof msg.open !== 'boolean' || !BOX_KINDS.includes(msg.kind)) return;
       if (msg.open) {
         const mark = {kind: msg.kind, place: boxPlace(line.sender)};
+        if (msg.kind === 'leave' && line.sender.tab) deskReloadAsked(line.sender.tab.id);   // 1 January 2027
         boxFrames.set(line, mark);
         boxTell(true, mark);
       } else if (boxFrames.delete(line) && !boxFrames.size && !netTold) {
@@ -282,7 +290,8 @@ function connect() {
       if (msg.ok) askUpdate();
       return;
     }
-    if (msg && msg.type === 'desk-key') { deskKeyFromWeb(msg.key); return; }   // 28 December 2026: the Web window's keys
+    if (msg && msg.type === 'desk-key') { deskKeyFromWeb(msg.key, msg.id, msg.front); return; }   // 28 December 2026: the Web window's keys
+    if (msg && msg.type === 'desk-reload') { deskReload(); return; }   // 1 January 2027: "Load again" (below)
     if (msg && msg.type === 'desk-typed') { deskTypedFromWeb(msg.text); return; }   // and the letters after Alt+Space
     if (msg && DESK_ONLY.includes(msg.type)) { toDeskPage(msg); return; }   // Get help: the Desk's page only
     if (!msg || !SCREEN.includes(msg.type)) return;   // nothing else reaches a page
@@ -294,6 +303,7 @@ function connect() {
       const busy = supportBusy();
       last = (msg.type === 'ended' || msg.type === 'withdrawn') ? null : msg;
       if (busy && !supportBusy()) boxAgain();   // 28 December 2026 (tcbox.py): a box waiting for the question's end
+      if (busy !== supportBusy()) deskKeysTell();   // 1 January 2027: no box for a Desk not answering meanwhile
     }
     tellTabs(msg);
   });
@@ -312,6 +322,8 @@ function connect() {
     setTimeout(connect, 5000);
   });
   if (lastLook) port.postMessage(lastLook.look);   // P198: a look that came while the helper was away
+  deskKeys.told = null;
+  deskKeysTell(true);   // 1 January 2027: whether the Desk answers key-taken, always (also "not": a worker started anew)
   boxAgain();   // 28 December 2026 (tcbox.py): a box still open in the Desk while the helper was away
 }
 
@@ -399,6 +411,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       port.postMessage(msg.on ? {type: 'over', on: true, box} : {type: 'over', on: false});
     });
     return true;   // the answer comes later
+  }
+  if (msg && (msg.type === 'desk-taken' || msg.type === 'key-taken')) {
+    // 1 January 2027 (CONTRACT section 9): desk-link.js, from the Desk's own page and its top frame only
+    let origin = sender.origin || '';
+    try { origin = origin || new URL(sender.url).origin; } catch (e) { origin = ''; }
+    deskReady.then(() => {
+      if (!deskOrigin || origin !== deskOrigin || sender.frameId !== 0 || !sender.tab) return;
+      if (msg.type === 'desk-taken') deskTaken(sender.tab.id, msg.taken === true, sender.url || '');
+      else if (deskKeys.tab === sender.tab.id && typeof msg.id === 'string' && DESK_ID.test(msg.id) && port) {
+        port.postMessage({type: 'key-taken', id: msg.id});
+      }
+    });
+    return;
   }
   if (msg && msg.type === 'desk-over') {
     // 28 December 2026 (tcabove.py): the Desk's hello named "over-1228" or not (desk-link.js), from the Desk's own page
@@ -516,6 +541,7 @@ chrome.webNavigation.onCommitted.addListener((e) => {
   if (e.frameId === 0) overGone(e.tabId);      // 28 December 2026: a popup over the Web window ends with its page
   if (e.frameId === 0 && lastLook && lastLook.tab === e.tabId) lastLook = null;   // P198
   if (e.frameId === 0) ctrlWordsTabsGone(e.tabId);   // P369: the Desk's tab loads another page (below)
+  if (e.frameId === 0) deskKeysGone(e.tabId);        // 1 January 2027: the new document says key-taken again
   if (e.frameId !== 0 || !/^https?:/.test(e.url || '')) return;
   shown.delete(e.tabId);
   shown.add(e.tabId);
@@ -530,7 +556,7 @@ function overGone(tabId) {
   overWaiters.push(() => {});
   port.postMessage({type: 'over', on: false});
 }
-chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; faultTabGone(tabId); supportGone(tabId); overGone(tabId); ctrlWordsTabsGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; faultTabGone(tabId); supportGone(tabId); overGone(tabId); ctrlWordsTabsGone(tabId); deskKeysGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
 // later windows are windows the Desk opened.
@@ -832,7 +858,8 @@ const CTRL_WORDS_ARMED_MS = 10000;
 const DESK_KEY_WORDS = ['left', 'right', 'up', 'down', 'enter', 'cancel'];
 const ctrlWords = {armed: false, words: false, timer: 0, tabsTab: null};
 function ctrlWordsTell() {
-  const msg = (t) => ({type: 'ctrl-words-armed', on: ctrlWords.armed, words: ctrlWords.words, tabs: t.id === ctrlWords.tabsTab});
+  const msg = (t) => Object.assign({type: 'ctrl-words-armed', on: ctrlWords.armed, words: ctrlWords.words,
+                                    tabs: t.id === ctrlWords.tabsTab}, deskKeys.taken && t.id === deskKeys.tab ? {taken: true} : {});
   chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => chrome.tabs.sendMessage(t.id, msg(t), () => void chrome.runtime.lastError)));
 }
 // The tab that took the tab keys loads another page or closes (the listeners above, onCommitted and onRemoved).
@@ -859,13 +886,15 @@ deskReady.then(() => {
                             () => void chrome.runtime.lastError);
   }));
 });
-// To the Desk's own page (its top frame); desk-link.js posts it to the page as {source: 'thinclient', type: 'key', key}.
-function deskKeyToDesk(key) {
+// To the Desk's own page (its top frame); desk-link.js posts it to the page as {source: 'thinclient', type: 'key', key}
+// (1 January 2027: with its id and front, when `extra` has them).
+function deskKeyToDesk(key, extra) {
   deskReady.then(() => {
     if (!deskOrigin) return;
     chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
       if (!(t.url || '').startsWith(deskOrigin + '/') && t.url !== deskOrigin) return;
-      chrome.tabs.sendMessage(t.id, {type: 'desk-key', origin: deskOrigin, key}, {frameId: 0}, () => void chrome.runtime.lastError);
+      chrome.tabs.sendMessage(t.id, Object.assign({type: 'desk-key', origin: deskOrigin, key}, extra || {}), {frameId: 0},
+                              () => void chrome.runtime.lastError);
     }));
   });
 }
@@ -874,11 +903,140 @@ function deskKeyUp() {
   ctrlWordsArm(false);
   deskKeyToDesk('ctrl-up');
 }
-function deskKeyFromWeb(key) {
-  if (key === 'app-next') { ctrlWordsArm(true); deskKeyToDesk('app-next'); }
+function deskKeyFromWeb(key, id, front) {
+  const withId = (key === 'app-next' || key === 'app-previous') && typeof id === 'string' && DESK_ID.test(id) &&
+    DESK_FRONTS.includes(front);
+  if (withId) {
+    // 1 January 2027 (CONTRACT section 9): taken by sway (front "desk") or in the Web window ("browser"), with an id
+    ctrlWordsArm(true);
+    deskKeyToDesk(key, {id, front});
+    // Ctrl let go in the Desk's window before this press came round (the frames saw it first): ctrl-up at once, after
+    // it; that release counts once, and only when it is recent (not one from before, say after Ctrl+C)
+    if (front === 'desk' && deskKeys.ctrlUp > deskKeys.ctrlDown && Date.now() - deskKeys.upAt <= DESK_UP_MS) {
+      deskKeys.ctrlUp = 0;
+      deskKeyUp();
+    }
+  } else if (key === 'app-next') { ctrlWordsArm(true); deskKeyToDesk('app-next'); }
   else if (key === 'commands' || key === 'home') deskKeyToDesk(key);   // Alt+Space, Alt+Home in the Web window
   else if (key === 'ctrl-up') deskKeyUp();
 }
+
+// A Desk that does not answer (owner, 1 January 2027: "yes, show the frozen-Desk box after 6 seconds"; tcfrozen.py;
+// CONTRACT section 9). While the Desk's own page (its top frame, in its tab) names "key-taken" in its hello, the helper
+// and so thinclient-web-ctl are told ({type: 'desk-keys', taken, support}); sway then takes Ctrl+` in the Desk's window
+// and the keys come back here with an id. Forgotten at each new document in that tab and when it closes; not on the
+// Desk's own sign-in page. "support": a Get help question or view is on (no box then). The Desk's answer, key-taken
+// {id}, goes to the helper as it comes. ctrl-up after a key taken by sway: the frames of the Desk's tab tell when Ctrl
+// goes down and up (ctrl-words.js, only while "taken"), so a release that came before the press's round trip still gives
+// ctrl-up once, after it.
+// "Load again" (deskReload) loads only the Desk again, in its own tab: no new tab, no tab closed (the Desk's window may
+// be an app window, which takes no second tab: review of 922bf69e9). The tab goes first to our own page
+// (loading.html, allowed by the kiosk's policy), which has a page process of its own, and once that page has committed
+// the Desk's start address loads there. Chromium runs the old page's "beforeunload" first; a page that stands still
+// does not answer it, and Chromium goes on after its own short time. A page that woke meanwhile may ask "Leave site?":
+// the person decides (box-main.js marks it); after "Stay" the Desk stays and nothing more is asked. Nothing else is
+// touched: a print view or popup the Desk opened stays. One small case: such a popup of the Desk's own site shares its
+// page process, which then stays as it was. When it does not work (no Desk tab, our page refused or not there within
+// DESK_RELOAD_MAX_MS, the Desk's address refused), the helper is told ({type: 'desk-reload-failed'}), and the thin
+// client writes it to its journal and shows its box again.
+// Our page never stays: whenever it comes in a tab's top frame, the Desk's start address loads there, whether a press
+// is remembered or not (it came late, after "Leave site?" answered after the time; the person went back to it in the
+// tab's history; this worker started anew meanwhile), and when this worker starts, in every tab already on it. No page
+// can open it (no web_accessible_resources): only this extension sends a tab there (review of 17334ea84).
+function deskKeysTell(always) {
+  // only while the Desk answers key-taken, or when that ends: nothing new for a Desk that does not name it; `always`
+  // (the helper connected): what is known now, also "not taken", so nothing of an earlier worker stays on
+  const now = {taken: deskKeys.taken, support: supportBusy()};
+  const before = deskKeys.told;
+  if (!port) return;
+  if (always === true) { deskKeys.told = now; port.postMessage(Object.assign({type: 'desk-keys'}, now)); return; }
+  if (!now.taken && !(before && before.taken)) { deskKeys.told = now; return; }
+  if (before && before.taken === now.taken && before.support === now.support) return;
+  deskKeys.told = now;
+  port.postMessage(Object.assign({type: 'desk-keys'}, now));
+}
+function deskSignIn(url) {
+  try { return /^\/login(\/|$)/.test(new URL(url).pathname); } catch (e) { return true; }
+}
+function deskTaken(tabId, taken, url) {
+  chrome.tabs.get(tabId, (tab) => {
+    if (chrome.runtime.lastError || !tab) return;
+    // the hello's address and the tab's present one (a hello just before the move to the sign-in page)
+    const signIn = deskSignIn(url) || (typeof tab.url === 'string' && tab.url !== '' && deskSignIn(tab.url));
+    chrome.windows.getAll({}, (all) => {
+      const win = kioskWindow(all || []);
+      const own = !!win && win.id === tab.windowId;   // the Desk's own window, never a window it opened
+      if (!own) return;
+      deskKeys.tab = tabId;
+      deskKeys.taken = taken && !signIn;
+      deskKeysTell();
+      ctrlWordsTell();
+    });
+  });
+}
+function deskKeysGone(tabId) {
+  if (deskKeys.tab === null || tabId !== deskKeys.tab) return;
+  deskKeys.tab = null;
+  if (!deskKeys.taken) return;
+  deskKeys.taken = false;
+  deskKeysTell();
+  ctrlWordsTell();
+}
+function deskCtrlEdge(down) {
+  deskKeys.edges += 1;
+  if (down) deskKeys.ctrlDown = deskKeys.edges;
+  else { deskKeys.ctrlUp = deskKeys.edges; deskKeys.upAt = Date.now(); }
+}
+function deskReloadFailed() {
+  if (port) port.postMessage({type: 'desk-reload-failed'});
+}
+function deskReload() {
+  const page = chrome.runtime.getURL('loading.html');
+  deskReady.then(() => chrome.windows.getAll({populate: true}, (all) => {
+    if (chrome.runtime.lastError) { deskReloadFailed(); return; }
+    const win = kioskWindow(all || []);
+    const tab = win && ((win.tabs || []).find((t) => t.id === deskKeys.tab) || deskTabOf(win));
+    if (!tab) { deskReloadFailed(); return; }
+    if (deskReloads.has(tab.id)) return;              // on its way already
+    const entry = {timer: null, asked: false};
+    entry.timer = setTimeout(() => {
+      if (deskReloads.get(tab.id) !== entry) return;
+      deskReloads.delete(tab.id);
+      if (!entry.asked) deskReloadFailed();            // after "Leave site?" the person decided
+    }, DESK_RELOAD_MAX_MS);
+    deskReloads.set(tab.id, entry);
+    chrome.tabs.update(tab.id, {url: page}, () => {
+      if (!chrome.runtime.lastError) return;
+      clearTimeout(entry.timer);
+      deskReloads.delete(tab.id);
+      deskReloadFailed();
+    });
+  }));
+}
+function deskReloadCommitted(e) {
+  if (e.frameId !== 0 || !(e.url || '').startsWith(chrome.runtime.getURL('loading.html'))) return;
+  const entry = deskReloads.get(e.tabId);
+  if (entry) { clearTimeout(entry.timer); deskReloads.delete(e.tabId); }
+  deskReloadDesk(e.tabId);
+}
+function deskReloadDesk(tabId) {
+  deskReady.then(() => chrome.tabs.update(tabId, {url: desk || deskOrigin + '/'}, () => {
+    if (chrome.runtime.lastError) deskReloadFailed();
+  }));
+}
+// this worker starts: a tab left on our page (the worker ended before it arrived) goes on to the Desk
+deskReady.then(() => chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
+  if ((t.url || '').startsWith(chrome.runtime.getURL('loading.html'))) deskReloadDesk(t.id);
+})));
+function deskReloadAsked(tabId) {
+  const entry = deskReloads.get(tabId);
+  if (entry) entry.asked = true;
+}
+chrome.webNavigation.onCommitted.addListener((e) => deskReloadCommitted(e));
+chrome.tabs.onRemoved.addListener((tabId) => {
+  const entry = deskReloads.get(tabId);
+  if (entry) { clearTimeout(entry.timer); deskReloads.delete(tabId); }
+});
 // 28 December 2026 (CONTRACT section 9, "Between the key and the box"): the letters typed in the Web window after
 // Alt+Space before the Desk's box had the keyboard, to the Desk's own page (its top frame), for its command box;
 // desk-link.js posts them as {source: 'thinclient', type: 'typed', text}. 0 to TYPED_MAX characters without control
@@ -904,10 +1062,17 @@ function deskTypedFromWeb(text) {
 function ctrlWordsMessage(msg, sender, reply) {
   if (msg.type === 'ctrl-words') {
     const own = !!sender.tab && ctrlWords.tabsTab !== null && sender.tab.id === ctrlWords.tabsTab;
-    if (msg.what === 'hello') reply({on: ctrlWords.armed, words: ctrlWords.words, tabs: own});
+    if (msg.what === 'hello') {
+      const taken = deskKeys.taken && !!sender.tab && sender.tab.id === deskKeys.tab;
+      reply(Object.assign({on: ctrlWords.armed, words: ctrlWords.words, tabs: own}, taken ? {taken} : {}));
+    }
     else if (msg.what === 'press') ctrlWordsArm(true);
     else if (msg.what === 'tab' && own) { ctrlWordsArm(true); deskKeyToDesk(msg.back === true ? 'tab-previous' : 'tab-next'); }
     else if (msg.what === 'up') deskKeyUp();
+    else if (msg.what === 'ctrl' && sender.tab && sender.tab.id === deskKeys.tab && deskKeys.taken) {
+      deskCtrlEdge(msg.down === true);   // 1 January 2027: Ctrl down or up in the Desk's tab (above)
+      if (msg.down !== true) deskKeyUp();
+    }
     else if (msg.what === 'word' && ctrlWords.armed && ctrlWords.words && DESK_KEY_WORDS.includes(msg.word)) deskKeyToDesk(msg.word);
     return true;
   }

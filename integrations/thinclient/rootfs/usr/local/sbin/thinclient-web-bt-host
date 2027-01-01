@@ -104,7 +104,10 @@ def look(folder=None):
     folder = runtime(folder)
     got = tclook.read(folder) or {'colour': '', 'dark': False}
     # 28 December 2026: with it, whether the Desk takes the keys of 28 December (one helper start for both)
-    return {'type': 'look', 'colour': got['colour'], 'dark': got['dark'], 'keys': tclook.read_desk(folder)}
+    answer = {'type': 'look', 'colour': got['colour'], 'dark': got['dark'], 'keys': tclook.read_desk(folder)}
+    if tclook.read_desk_taken(folder):
+        answer['taken'] = True      # 1 January 2027: the Desk answers key-taken (Ctrl+Shift+` in the Browser)
+    return answer
 
 
 def fault(msg, folder=None):

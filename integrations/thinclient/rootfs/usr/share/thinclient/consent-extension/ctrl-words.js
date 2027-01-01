@@ -18,6 +18,10 @@
 //   are swallowed, not told: one press, one step). Then the release and the words as after any other press. Without
 //   "tab-keys-1228", or in any other tab (a window the Desk opened), they stay the page's as before. The Browser window
 //   and the Personal profile are browsers of their own without this extension: their Ctrl+Tab is their own tabs'.
+// - A Desk that does not answer (1 January 2027; tcfrozen.py): while the Desk's page answers "key-taken", sway takes
+//   Ctrl+` in the Desk's window before any page sees it; in the Desk's own tab ("taken", from the background) this
+//   script then tells when Ctrl goes down and when it is let go, so the Desk's "ctrl-up" still comes once, after that
+//   press, also when Ctrl was let go before the press had come round.
 // Only real key presses count (isTrusted). The background tells every frame when a press elsewhere armed it, and when
 // it is over, and whether this frame's tab is the Desk's that takes the tab keys. Written with AI assistance (Claude).
 (() => {
@@ -25,10 +29,12 @@
   let armed = false;      // a press of Ctrl+` or Ctrl+Tab is waiting for Ctrl to be let go
   let words = false;      // the Desk takes the words
   let tabKeys = false;    // this frame is in the Desk's own tab and the Desk takes Ctrl+Tab ("tab-keys-1228")
+  let taken = false;      // 1 January 2027: this frame is in the Desk's own tab and the Desk answers "key-taken"
   const tell = (msg) => { try { chrome.runtime.sendMessage(Object.assign({type: 'ctrl-words'}, msg), () => void chrome.runtime.lastError); } catch (e) { /* reloaded */ } };
 
   window.addEventListener('keydown', (e) => {
     if (!e.isTrusted) return;
+    if (taken && e.key === 'Control' && !e.repeat) tell({what: 'ctrl', down: true});
     if (tabKeys && e.ctrlKey && !e.altKey && !e.metaKey && e.key === 'Tab') {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -49,7 +55,13 @@
   }, true);
 
   window.addEventListener('keyup', (e) => {
-    if (!e.isTrusted || !armed) return;
+    if (!e.isTrusted) return;
+    if (taken && e.key === 'Control') {
+      armed = false;
+      tell({what: 'ctrl', down: false});   // the background sends ctrl-up once, after the press
+      return;
+    }
+    if (!armed) return;
     if (e.key === 'Control' || !e.ctrlKey) {
       armed = false;
       tell({what: 'up'});
@@ -61,10 +73,13 @@
     armed = msg.on === true;
     words = msg.words === true;
     tabKeys = msg.tabs === true;
+    taken = msg.taken === true;
     return false;
   });
   chrome.runtime.sendMessage({type: 'ctrl-words', what: 'hello'}, (a) => {
     void chrome.runtime.lastError;
-    if (a && typeof a === 'object') { words = a.words === true; tabKeys = a.tabs === true; armed = armed || a.on === true; }
+    if (a && typeof a === 'object') {
+      words = a.words === true; tabKeys = a.tabs === true; taken = a.taken === true; armed = armed || a.on === true;
+    }
   });
 })();

@@ -22,6 +22,7 @@ from tests import test_thinclient_web_over as base
 tcwindow = base.tcwindow
 tcsettings = base.tcsettings
 import tcbox  # noqa: E402  (the lib folder is on the path through the module above)
+import tcfrozen  # noqa: E402
 
 EXTENSION = base.EXTENSION
 SWAY_CONFIG = base.RFS / 'usr/share/thinclient/sway/config'
@@ -327,6 +328,10 @@ class SwaySide(unittest.TestCase):
             self.assertIn(DEAF_INCLUDE, text, 'the switch and the include go together')
             return
         code = '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('#'))
+        # 1 January 2027 (tcfrozen.py): Ctrl+` is sway's only in the mode "thinclient-keys", never as sway's way back
+        keys = re.search(r'mode "%s" \{(.*?)\n\}' % tcfrozen.KEYS_MODE, code, re.S)
+        self.assertIsNotNone(keys)
+        code = code.replace(keys.group(0), '')
         self.assertNotIn('grave', code)
         self.assertNotIn(tcbox.DEAF_MODE, code)
         self.assertNotIn('deaf-mode.conf', code)

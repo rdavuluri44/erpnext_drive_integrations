@@ -44,12 +44,25 @@
 //       and the words as after "app-next". A Desk without it keeps its Ctrl+Tab in the pages as before. When the
 //       background starts again it asks for {source: 'thinclient', type: 'hello'} once more (desk-hello-again), so the
 //       Desk's hello tells it anew; until then no page takes the key.
+// A Desk that does not answer (owner, 1 January 2027; tcfrozen.py; CONTRACT section 9): when the Desk's hello names
+//   "key-taken", "app-next" and "app-previous" go with an id and where they were pressed: {source: 'thinclient', type:
+//   'key', key, id, front}, front "desk" or "browser". The Desk answers each id with {source: 'desk', type: 'key-taken',
+//   id} from its own page (this window, its origin; this script runs in the top frame only), which goes to the
+//   background only for an id sent from here (the last SENT_MAX). Without "key-taken", no id is sent, as before, and
+//   "app-previous" is not told.
 // A message counts only when it comes from this window (event.source) and from the Desk's origin (event.origin).
 // Written with AI assistance (Claude).
 (() => {
   const OPEN_LINK_MS = 2000;   // how long the Desk has to answer an open-link
   // 28 December 2026 (commands, home: Alt+Space, Alt+Home in the Web window)
-  const CTRL_WORDS = ['app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel', 'commands', 'home'];
+  const CTRL_WORDS = ['app-next', 'ctrl-up', 'left', 'right', 'up', 'down', 'enter', 'cancel', 'commands', 'home',
+                      'app-previous'];
+  // 1 January 2027: the keys that go with an id, and the ids sent and not yet answered (oldest first)
+  const KEY_WORDS = ['app-next', 'app-previous'];
+  const FRONTS = ['desk', 'browser'];
+  const ID = /^[A-Za-z0-9-]{1,64}$/;
+  const SENT_MAX = 64;
+  const sent = [];
   const TAB_WORDS = ['tab-next', 'tab-previous'];   // P369: only while the Desk's can has "tab-keys-1228"
   const TYPED_MAX = 100;       // 28 December 2026: the letters typed after Alt+Space in the Web window
   const typedOk = (text) => typeof text === 'string' && text.length <= TYPED_MAX &&
@@ -79,6 +92,11 @@
                                  () => void chrome.runtime.lastError);
       chrome.runtime.sendMessage({type: 'desk-over', on: can.includes('over-1228'), keys: can.includes('keys-1228')},
                                  () => void chrome.runtime.lastError);
+      chrome.runtime.sendMessage({type: 'desk-taken', taken: can.includes('key-taken')},
+                                 () => void chrome.runtime.lastError);
+    } else if (d.type === 'key-taken' && typeof d.id === 'string' && sent.includes(d.id)) {
+      sent.splice(sent.indexOf(d.id), 1);
+      chrome.runtime.sendMessage({type: 'key-taken', id: d.id}, () => void chrome.runtime.lastError);
     } else if (d.type === 'open-link' && typeof d.ok === 'boolean') {
       const answer = waiting.shift();
       if (answer) answer(d.ok, true);
@@ -114,7 +132,15 @@
       return true;   // the answer comes later
     }
     if (msg.type === 'desk-key') {
-      if (can && can.includes('keys-1228') && CTRL_WORDS.includes(msg.key)) post({type: 'key', key: msg.key});
+      const taken = !!can && can.includes('key-taken');
+      if (taken && KEY_WORDS.includes(msg.key) && typeof msg.id === 'string' && ID.test(msg.id) &&
+          (msg.front === undefined || FRONTS.includes(msg.front))) {
+        sent.push(msg.id);
+        if (sent.length > SENT_MAX) sent.shift();
+        post({type: 'key', key: msg.key, id: msg.id, front: msg.front || 'browser'});
+      } else if (msg.key === 'app-previous') {
+        // only with an id, to a Desk that answers key-taken
+      } else if (can && can.includes('keys-1228') && CTRL_WORDS.includes(msg.key)) post({type: 'key', key: msg.key});
       else if (can && can.includes('tab-keys-1228') && TAB_WORDS.includes(msg.key)) post({type: 'key', key: msg.key});
       return false;
     }

@@ -471,13 +471,22 @@ function askBluetooth(ask, sender, reply) {
 // not of that shape changes nothing.
 // 28 December 2026: the same answer says whether the Desk's page takes Alt+Space and Alt+Home (desk.json, its hello
 // named "keys-1228"); keys.js asks for it ({cmd: 'desk-words'}) when a page loads and at every focus.
+// 1 January 2027 (tcfrozen.py): and whether the Desk answers key-taken ("taken"): only then keys.js takes Ctrl+Shift+`;
+// read again when keys.js asks and the last read is older than DESK_FRESH_MS (a new Desk page, the sign-in, a
+// reconnect: thinclient-web-ctl writes desk.json at each change), the answer after the read.
 const LOOK_SECONDS = 60;
+const DESK_FRESH_MS = 5000;
 let lookText = '';
 let deskWords = false;
-function readLook() {
+let deskTaken = false;
+let lookAt = 0;
+function readLook(done) {
+  lookAt = Date.now();
   chrome.runtime.sendNativeMessage('in.unformat.thinclient_webbt', {type: 'look'}, (a) => {
     void chrome.runtime.lastError;
     if (a && a.type === 'look') deskWords = a.keys === true;   // 28 December 2026: the Desk takes Alt+Space, Alt+Home
+    if (a && a.type === 'look') deskTaken = a.taken === true;  // 1 January 2027: the Desk answers key-taken
+    if (typeof done === 'function') done();
     if (!a || a.type !== 'look' || typeof a.colour !== 'string' || !/^[a-z]{0,20}$/.test(a.colour) ||
         typeof a.dark !== 'boolean') return;
     const look = {colour: a.colour, dark: a.dark};
@@ -512,7 +521,11 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     return false;
   }
   if (msg.cmd === 'desk-words') {  // 28 December 2026: keys.js, in any frame: whether to take Alt+Space and Alt+Home
-    reply({on: deskWords});
+    if (Date.now() - lookAt > DESK_FRESH_MS) {   // 1 January 2027: read anew first (above)
+      readLook(() => reply(deskTaken ? {on: deskWords, taken: true} : {on: deskWords}));
+      return true;
+    }
+    reply(deskTaken ? {on: deskWords, taken: true} : {on: deskWords});
     return false;
   }
   if (msg.cmd === 'ask') {        // 27 December 2026: "Ask admin to allow" on our page (blocked.js)
@@ -530,7 +543,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+Shift+Tab / Ctrl+Tab
     else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+`: to the Desk (thinclient-web-ctl)
     else if (msg.cmd === 'ctrl-up') { st.up = (st.up || 0) + 1; save(); }   // Ctrl let go after Ctrl+` (28 Dec 2026)
-    else if (msg.cmd === 'desk-word' && deskWords && (msg.word === 'commands' || msg.word === 'home')) {
+    else if (msg.cmd === 'desk-word' && (msg.word === 'app-previous' ? deskTaken :      // Ctrl+Shift+` (1 Jan 2027)
+             deskWords && (msg.word === 'commands' || msg.word === 'home'))) {
       st.word = {seq: ((st.word && st.word.seq) || 0) + 1, word: msg.word}; save();   // Alt+Space, Alt+Home (28 Dec)
     }
     else if (msg.cmd === 'typed' && deskWords && typedOk(msg.text)) deskTyped(msg.text);   // after Alt+Space (28 Dec)

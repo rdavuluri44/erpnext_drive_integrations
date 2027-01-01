@@ -139,6 +139,9 @@ END_PROGRAM = '/usr/local/lib/thinclient/tcpersonal-end'    # Personal's red End
 # The still picture (the logo and "Locked. One moment.") on every covered monitor until the lock window is there (owner,
 # 1 January 2027: "a"); drawn on sway's background layer by its own program, as the kiosk user.
 PICTURE_PROGRAM = '/usr/local/lib/thinclient/tclock-wait'
+# 1 January 2027 (tcfrozen.py): the thin client's box for a Desk that does not answer, as thinclient-web-ctl starts it;
+# ended at the lock as End is, so nothing of ours stays drawn over or beside the lock window
+FROZEN_PROGRAM = '/usr/local/sbin/thinclient-desk-box'
 END_GONE_SECONDS = 1.0  # at the lock: the longest wait for End to be gone after it was killed
 
 
@@ -275,8 +278,9 @@ class System:
 
     def end_programs(self, proc='/proc'):
         """The pids of Personal's red End: the kiosk user's processes whose program (or the script its interpreter
-        runs) is END_PROGRAM. Never sway's loop that starts it (a shell whose command line only names it)."""
-        pids, want = [], END_PROGRAM.encode()
+        runs) is END_PROGRAM. Never sway's loop that starts it (a shell whose command line only names it). 1 January
+        2027: the box for a Desk that does not answer (FROZEN_PROGRAM) too."""
+        pids, wants = [], (END_PROGRAM.encode(), FROZEN_PROGRAM.encode())
         for name in os.listdir(proc):
             if not name.isdigit():
                 continue
@@ -289,7 +293,7 @@ class System:
                     state = handle.read().rsplit(b')', 1)[1].split()[0]
             except (OSError, IndexError):
                 continue                    # gone meanwhile
-            if state != b'Z' and want in argv[:2]:
+            if state != b'Z' and any(want in argv[:2] for want in wants):
                 pids.append(int(name))
         return pids
 

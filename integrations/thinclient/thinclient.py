@@ -833,6 +833,9 @@ def leave_out_defaults(out):
     # the file.
     if out.get('offline_hours') == tcsettings.DEFAULTS['offline_hours']:
         del out['offline_hours']
+    # 1 January 2027 (tcfrozen.py): the Desk's time to answer Ctrl+` only when not the default, for the same reason.
+    if out.get('desk_answer_seconds') == tcsettings.DEFAULTS['desk_answer_seconds']:
+        del out['desk_answer_seconds']
     # The Web app (P219, 10 December 2026): only the keys that are not at their defaults, and no group at all while
     # every key holds its default (no sites: the Web app is off), so images built before it still take the file.
     if 'web' in out:
