@@ -129,7 +129,6 @@ class Reports {
     const report = { v: 1, id: call.id, client: 'windows', name: this.name, version: this.version, kind: call.kind, page: call.page, ...(call.code ? { code: call.code } : {}), ...(message ? { message } : {}) };
     const r = { at: this.now(), whose: this.#whose(person.user), case: '', report, parts };
     this.#waiting.push(r);
-    while (this.#waiting.length > KEPT) { this.log('report: too many wait, the oldest goes'); this.#drop(this.#waiting[0]); }
     this.#keep(r);
     this.log('report: taken');
     this.soon();

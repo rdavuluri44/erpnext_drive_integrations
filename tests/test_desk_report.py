@@ -219,7 +219,7 @@ class InTheDesk(shared.Browser):
         self.answers('error_reports.api.open', {'ok': True, 'case': 'D-1042'})
 
     def go(self, page, app, ms=3000):
-        page.evaluate("s=>document.querySelector(s).click()", '[data-status="mail"]' if app == 'mail' else '[data-app-id="%s"]' % app)
+        page.evaluate("s=>document.querySelector(s).click()", '[data-status="%s"]' % app if app in ('mail', 'chat') else '[data-app-id="%s"]' % app)
         self.run_on(page, ms)
 
     def stands(self, page):
@@ -327,11 +327,9 @@ class InTheDesk(shared.Browser):
             self.assertEqual(chat.input_value('#message'), 'hello')
 
     def signs_out(self, page):
-        """What the question says, or '' when there is none; the person stays."""
+        """What the question says; the person stays."""
         page.evaluate("document.getElementById('ph-signout').click()")
         self.run_on(page, 3000)
-        if not page.evaluate("document.getElementById('ph-leave').open"):
-            return ''
         said = page.inner_text('#ph-leave-title') + ': ' + page.inner_text('#ph-leave-text')
         page.click('#ph-leave button[value=stay]')
         return said
@@ -345,7 +343,9 @@ class InTheDesk(shared.Browser):
         page.evaluate("ON.report({id:'a'.repeat(32),state:'sent',case:'W-7'})")
         self.run_on(page, 1000)
         self.assertEqual(self.notice(page), 'Report sent. Case W-7.')
-        self.assertEqual(self.signs_out(page), '')
+        page.evaluate("document.getElementById('ph-signout').click()")
+        self.run_on(page, 3000)
+        self.assertEqual(len(self.out), 1, 'nothing waits, so the sign-out asks nothing')
 
     def test_in_a_browser_it_says_to_keep_the_page_open(self):
         self.answers('error_reports.api.open', 'nothing of this form')
