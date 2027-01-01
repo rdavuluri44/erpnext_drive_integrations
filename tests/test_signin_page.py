@@ -130,7 +130,7 @@ class Rules(unittest.TestCase):
             session = {'kept': 1}
             self.assertTrue(rule(page.ROOM, '/a', user='ann', proven='ben', session=session, old=old)[0], 'the old flow says no, or lets nobody in any more')
             self.assertIn('kept', session)
-        self.assertIn('target__slug="acme-login"', page._sources(PROFILE)['room'])
+        self.assertIn('target__slug="acme-login"', page._sources(page.checked(PROFILE))['room'])
         session = {'kept': 1}
         self.assertFalse(rule(page.ROOM, '/a', user='ann', proven='ben', session=session, steps=(('block', False), ('login', True)))[0])
         self.assertNotIn('kept', session, 'a step between that does not come')
