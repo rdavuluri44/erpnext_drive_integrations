@@ -1099,6 +1099,15 @@ class MobileNativeTests(unittest.TestCase):
         self.assertIn('drawnLock = account,', main)
         # P298: a second finger lets a held corner go, and the map gets the first finger too (needs a running map to be seen).
         fence_map = (KOTLIN / 'MapLibreFenceMap.kt').read_text(encoding='utf-8')
+        self.assertIn('''getSourceAs<GeoJsonSource>("mark")?.setGeoJson(shape(marked?.outline.orEmpty()))''', fence_map)
+        # Every tilt goes through `turn` (none glides when the phone removes animations); a style being replaced is left alone.
+        self.assertNotIn('animateCamera(CameraUpdateFactory.tiltTo', fence_map)
+        self.assertIn('if (!s.isFullyLoaded) return@collect', fence_map)
+        # The tilted blocks reach the engine, and the flat first picture does not wait for them; the agreed sentence word for word.
+        self.assertIn('"blocks" to all?.buildings, "blocks-apart" to all?.blocks)', fence_map)
+        self.assertIn('waits = shapes.keys - "blocks-apart"', fence_map)
+        self.assertIn('HEIGHT_GUESSED = "Where no height is known, it is guessed from the size of the building. It is not measured."',
+                      (KOTLIN / 'DrawFenceScreen.kt').read_text(encoding='utf-8'))
         second = fence_map.split('MotionEvent.ACTION_POINTER_DOWN -> {')[1].split('MotionEvent.ACTION_CANCEL')[0]
         self.assertIn('if (touch.second()) handOver(v, e)', second)
         self.assertIn('view.onTouchEvent(first)', fence_map.split('internal fun handOver(')[1].split('\n    }\n')[0])
