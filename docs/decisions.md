@@ -4,6 +4,16 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### A Desk that hangs: after 6 seconds the client asks (P198; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** when the Desk does not answer the key above Tab (with Ctrl) for 6 seconds, both clients show a box: "The Desk isn't answering.", "What isn't saved will be lost.", with "Wait" and "Load again".
+- **Why:** the key goes to the Desk, so a Desk that hangs left the person without a way out. **It replaces,** for this case only, the line of 25 December 2026 that the key is only the Desk's.
+- **How:** the key reaches the Desk with a number, and the Desk's own page answers it. The box goes by itself when the Desk answers; nothing loads again by itself. A Desk that never said it answers does not bring the box.
+- **In its first second** the box takes no key, and "Load again" no click, because it can come up while the person types or clicks. "Wait" takes the mouse at once.
+- **On the Windows client it is a small window of our own.** Alternative: Windows' own message box; it cannot hold keys back.
+- **The 6 seconds and the 1 second are constants,** the same on both clients, no setting.
+- **Where:** `integrations/desktop-client/CONTRACT.md` section 9; guide `docs/guides/desktop-client.md`. AI-assisted by Claude Code.
+
 ### One table says which files nobody can send, attach or keep (P17; owner, 1 January 2027)
 
 - **Decided (owner, 1 January 2027):** programs never; Office files with macros if the scan is clean; locked files refused ("Locked files are not allowed. Unlock it and attach it again."); locked PDFs let in;
