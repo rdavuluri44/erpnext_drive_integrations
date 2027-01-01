@@ -1366,16 +1366,20 @@ def rulespeed():
             a.js(BUSY)
             for what in ('done', 'undone'):
                 a.js('()=>{window.BUSY=[0,0]}')
-                began = time.time()
+                last = "()=>String(Asc.editor.getJsApi().GetActiveSheet().GetRange('A%d').GetValue())" % (5002 if 'put in' in title else 5001)
+                before, began, seen = a.js(last), time.time(), None
                 act(a) if what == 'done' else a.undo()
                 took, was = time.time() - began, None
                 for _ in range(90):
-                    now = a.js('()=>window.BUSY')
-                    if now == was:
+                    a.p.wait_for_timeout(200)
+                    if seen is None and a.js(last) != before:      # the last record has moved
+                        seen = time.time() - began
+                    now = a.js('()=>new Promise(r=>setTimeout(()=>r(window.BUSY),300))')      # the browser tells of a long task only after it
+                    if seen is not None and now == was:
                         break
                     was = now
-                    a.p.wait_for_timeout(4000)
-                print('      %s, %s, %s: %.1f s; at work %.1f s, longest standstill %.1f s' % (title, '1,000 rules' if rules else 'no rule', what, took, now[0] / 1000, now[1] / 1000), flush=True)
+                    a.p.wait_for_timeout(500 if seen is None else 2500)
+                print('      %s, %s, %s: %.1f s, seen after %s; at work %.1f s, longest standstill %.1f s' % (title, '1,000 rules' if rules else 'no rule', what, took, 'NEVER: it was not done, said: %s' % a.said if seen is None else '%.1f s' % seen, now[0] / 1000, now[1] / 1000), flush=True)
             a.close()
     return []
 
