@@ -209,10 +209,30 @@ def get_profile(employee=None):
     return profile
 
 
+def _refuse_left_out(page, values, employee):
+    values = frappe.parse_json(values)
+    page.can_manage_employee(employee)   # first whether they may change this record at all
+    if not values or not isinstance(values, dict):
+        return   # Frappe HR's call says what is wrong
+    meta, readable = frappe.get_meta('Employee'), frappe.get_doc('Employee', employee).get_permlevel_access('read')
+    masked = {df.fieldname for df in meta.get_masked_fields()}
+    fields = [df for df in map(meta.get_field, sorted(values)) if df]
+    left_out = [df.label or df.fieldname for df in fields if df.fieldname in masked or df.permlevel and df.permlevel not in readable]
+    if left_out:
+        frappe.throw(frappe._('You cannot change {0} here').format(', '.join(left_out)), frappe.PermissionError)
+
+
 @frappe.whitelist(methods=['POST'])
 def save_details(values, employee=None):
+    """Frappe HR's call. A person corrects their own personal details (personal_data.OwnRecord); a value it would leave out without
+    a word, because whoever sends it may not read the field, is refused in its own words, and nothing is saved."""
     page = _profile_page()
-    answer = page.save_details(values, employee)
+    before, frappe.flags.own_details = frappe.flags.get('own_details'), True
+    try:
+        _refuse_left_out(page, values, employee or page.get_user_employee())
+        answer = page.save_details(values, employee)
+    finally:
+        frappe.flags.own_details = before
     if isinstance(answer, dict) and 'private' in answer:
         answer['private'] = strip_bank(answer['private'], employee or page.get_user_employee())
     return answer

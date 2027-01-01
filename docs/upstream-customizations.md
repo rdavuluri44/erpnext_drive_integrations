@@ -1593,6 +1593,10 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   **Checked against Frappe HR 16.62.1** (1 January 2027): yearly pay stays with the HR Head, and bank details stay at their level.
   `personal_data.setup` makes sure of both after every migrate (`_pay_level_closed`): only the HR Head, Owner Records and the window for pay have rights
   there. `tools/new_site/pay_levels.py` signs in as an HR Exec, a manager and an employee and looks.
+  Frappe HR's page with the profile now keeps to the levels for the person too: a person sees their own record whole there (`OwnRecord`) and corrects their own
+  personal details (`pay_privacy.save_details`: while it runs, `OwnRecord.get_permlevel_access` adds the personal level for reading one's own record, never the
+  pay level). A value that page would leave out is refused in words. Relies on `save_details` asking `doc.get_permlevel_access("read")`, `can_manage_employee` and
+  `get_user_employee`. **Silent** if it asks another way: the corrected value is missing; `pay_levels.own_page` stops there.
   Since P403 also India Payroll (`TAX_PAPERS`, its rows of System Manager become Owner Records and the HR Head gets read, report, export and print; five fields on Employee), the roles of
   payment_integration_utils and razorpayx_integration (`PAYING`), and Frappe's `Access Log.page` on level 2 (`frappe.utils.print_format.report_to_pdf` keeps the whole report there). "New site"
   asks a real site with all our apps for every record type with such a field that an administrator reads, and stops at one nobody has looked at (`tools/new_site/records.py`, `REVIEWED`).

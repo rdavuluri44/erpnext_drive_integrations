@@ -6,6 +6,7 @@ import secrets
 HEAD, EXEC, MANAGER, WORKER = 'head.pay@example.com', 'exec.pay@example.com', 'manager.pay@example.com', 'worker.pay@example.com'
 NOW = {'ctc': '7654321', 'bank_ac_no': '50100987654321', 'iban': 'GB33BUKB20201555555555'}
 BEFORE = {'ctc': '7111222', 'bank_ac_no': '50100111222333'}   # what the history holds
+ADDRESS = {'manager': '11 Managers Lane', 'worker': '22 Workers Lane', 'colleague': '33 Colleagues Lane'}   # personal details
 KEPT = ['HR Manager', 'Owner Records', 'Records Window Pay']
 
 BEGIN = '''
@@ -33,7 +34,7 @@ for user, roles in PEOPLE.items():
 common = dict(doctype="Employee", company=company, gender="Female", date_of_birth="1990-01-02", date_of_joining="2020-01-02", status="Active", salary_mode="Bank")
 made = {}
 for name, user, above in (("manager", MANAGER, None), ("worker", WORKER, "manager"), ("colleague", None, "manager")):
-    made[name] = make(first_name="Pay " + name, employee_name="Pay " + name, user_id=user, reports_to=made.get(above), **common, **NOW)
+    made[name] = make(first_name="Pay " + name, employee_name="Pay " + name, user_id=user, reports_to=made.get(above), current_address=ADDRESS[name], marital_status="Single", **common, **NOW)
     make(doctype="Version", ref_doctype="Employee", docname=made[name], data=json.dumps({"changed": [[field, BEFORE[field], NOW[field]] for field in BEFORE]}))
 put_back(); out(made)
 '''
@@ -59,7 +60,7 @@ out(holders())
 def tried(check, in_the_site, browser):
     password = secrets.token_hex(12) + 'Aa!'
     people = {HEAD: ['HR Manager'], EXEC: ['HR User', 'Employee'], MANAGER: ['Employee', 'Leave Approver'], WORKER: ['Employee']}
-    known = ''.join(f'{name} = {value!r}\n' for name, value in dict(PASSWORD=password, PEOPLE=people, MANAGER=MANAGER, WORKER=WORKER, NOW=NOW, BEFORE=BEFORE).items())
+    known = ''.join(f'{name} = {value!r}\n' for name, value in dict(PASSWORD=password, PEOPLE=people, MANAGER=MANAGER, WORKER=WORKER, NOW=NOW, BEFORE=BEFORE, ADDRESS=ADDRESS).items())
     made = in_the_site(BEGIN + known + RIGHTS + MAKE)
     head, hr, manager, worker = (browser(user, password) for user in (HEAD, EXEC, MANAGER, WORKER))
     hidden = [*NOW.values(), *BEFORE.values()]
@@ -108,8 +109,38 @@ def tried(check, in_the_site, browser):
     check('an employee sees the own bank account', answer.status_code == 200 and NOW['bank_ac_no'] in answer.text, (answer.status_code, answer.text[-300:]))
     stored = in_the_site(BEGIN + f'd = frappe.db.get_value("Employee", {made["worker"]!r}, {list(NOW)!r}); out([str(d[0]).split(".")[0], *d[1:]])')
     check('and they are stored as before', stored == list(NOW.values()), stored)
+    own_page(check, in_the_site, hr, worker, made)
     left = in_the_site(BEGIN + known + f'MADE = {made!r}\n' + END)
     check('only the HR Head, the owner and a window for pay have rights on that level', left == KEPT, left)
+
+
+def own_page(check, in_the_site, hr, worker, made):
+    """Frappe HR's page with the profile: everybody's own is whole and can be corrected, a colleague's stays closed."""
+    page = '/api/method/hrms.hr.page.employee_profile.employee_profile.'
+    stored = lambda name: in_the_site(BEGIN + f'd = frappe.db.get_value("Employee", {made[name]!r}, ["current_address", "marital_status", "bank_ac_no"]); out(list(d))')
+    told = lambda answer: (answer.status_code, answer.text[-400:])
+    for who, sent in (('without a name', {}), ('by name', {'employee': made['worker']})):
+        answer = worker.post(page + 'get_profile', **sent)
+        mine = answer.json().get('message', {}).get('private', {}) if answer.status_code == 200 else {}
+        check(f'the own page, {who}: the address', mine.get('contact', {}).get('current_address') == ADDRESS['worker'], told(answer))
+        check(f'the own page, {who}: marital status and birth date', mine.get('personal', {}).get('marital_status') == 'Single'
+              and mine['personal'].get('date_of_birth') == '1990-01-02', told(answer))
+        check(f'the own page, {who}: the end of the bank account', str(mine.get('bank', {}).get('bank_ac_no')).endswith(NOW['bank_ac_no'][-4:]), told(answer))
+    answer = worker.post(page + 'get_bank_number', employee=made['worker'])
+    check('the own bank account in full', NOW['bank_ac_no'] in answer.text, told(answer))
+    answer = worker.post(page + 'save_details', values=json.dumps({'current_address': '44 New Lane', 'marital_status': 'Married'}))
+    check('the own details corrected, and the page shows them', answer.status_code == 200 and '44 New Lane' in answer.text, told(answer))
+    check('and they are stored, the bank account as before', stored('worker') == ['44 New Lane', 'Married', NOW['bank_ac_no']], stored('worker'))
+    answer = worker.post(page + 'save_details', values=json.dumps({'bank_ac_no': '1'}))
+    check('the own bank account is not changed this way, and it says so', answer.status_code >= 400 and 'cannot change' in answer.text, told(answer))
+    answer = worker.post(page + 'get_profile', employee=made['colleague'])
+    check("a colleague's page: no personal details", ADDRESS['colleague'] not in answer.text and '"private"' not in answer.text, told(answer))
+    for call, sent in (('save_details', {'values': json.dumps({'current_address': '55 Other Lane'})}), ('get_bank_number', {})):
+        answer = worker.post(page + call, employee=made['colleague'], **sent)
+        check(f"a colleague's, {call}: refused", answer.status_code == 403, told(answer))
+    answer = hr.post(page + 'save_details', employee=made['colleague'], values=json.dumps({'bank_ac_no': '1'}))
+    check('an HR Exec changes no bank account this way, and it says so', answer.status_code == 403 and 'cannot change' in answer.text, told(answer))
+    check("the colleague's are as before", stored('colleague') == [ADDRESS['colleague'], 'Single', NOW['bank_ac_no']], stored('colleague'))
 
 
 def put_rights(in_the_site):

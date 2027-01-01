@@ -217,9 +217,20 @@ class OwnRecord:
     """Mixed into Employee and User: a person's own birth date, address, papers and pay details stay on their own record, though the
     levels take them off for everybody else (Frappe knows levels by role only, and everybody holds the role Employee)."""
 
-    def apply_fieldlevel_read_permissions(self):
-        mine = frappe.session.user not in ('Guest', 'Administrator') and frappe.session.user == (
+    def _mine(self):
+        return frappe.session.user not in ('Guest', 'Administrator') and frappe.session.user == (
             self.get('name') if self.get('doctype') == 'User' else self.get('user_id'))
+
+    def get_permlevel_access(self, permission_type='write'):
+        """While somebody corrects their own details on the Employee Profile page (pay_privacy.save_details), Frappe HR asks here
+        which levels they read: their own personal ones too. Never the pay level, never to write, never on another record."""
+        levels = super().get_permlevel_access(permission_type)
+        if permission_type == 'read' and frappe.flags.get('own_details') and self.get('doctype') == 'Employee' and self._mine():
+            levels = [*levels, rules.PERSONAL_LEVEL]
+        return levels
+
+    def apply_fieldlevel_read_permissions(self):
+        mine = self._mine()
         fields = ('birth_date',) if self.get('doctype') == 'User' else tuple(rules.EMPLOYEE_LEVELS)
         kept = {field: self.get(field) for field in fields if self.get(field) is not None} if mine else {}
         super().apply_fieldlevel_read_permissions()
