@@ -13,8 +13,11 @@ OLD_PAGE, OLD = 'File Link Settings', 'chat_refused_types'
 
 def execute():
     rows = dict(frappe.db.sql('SELECT field, value FROM `tabSingles` WHERE doctype=%s', (OLD_PAGE,)))
-    added = [one for one in rule_table.endings(rows.get(OLD)) if one not in programs.KINDS and one.isalnum()
-             and len(one) <= rule_table.MORE_LONGEST][:rule_table.MORE_MOST]
+    added = [one for one in rule_table.endings(rows.get(OLD)) if one not in programs.KINDS]
+    fits = [one for one in added if rule_table.ending(one) and len(one) <= rule_table.MORE_LONGEST]
+    added, left = fits[:rule_table.MORE_MOST], [one for one in added if one not in fits[:rule_table.MORE_MOST]]
+    if left:
+        print(f'{rule_table.PAGE}: not carried over from {OLD}, because no file name can end so or there are too many: {left}')
     if added:
         settings_defaults.set_decided([[rule_table.PAGE, rule_table.MORE, '\n'.join(added), ['']]],
                                       'endings that were refused in chat, now in the table for all files')

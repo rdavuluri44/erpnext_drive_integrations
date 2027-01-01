@@ -391,11 +391,12 @@ class TheFileRuleAtTheRelease(unittest.TestCase):
         import contextlib
         import io
         from erpnext_drive_integrations.operations.patches import file_rule
-        for stored, after in (({}, {}), ({file_rule.OLD: 'exe\nmsi\n.DWG\nscr\niso'}, {'more_programs': 'dwg\niso'}), ({file_rule.OLD: 'exe\nbad ending'}, {})):
-            with fake_site({file_rule.OLD_PAGE: dict(stored)}) as site, contextlib.redirect_stdout(io.StringIO()):
+        for stored, after in (({}, {}), ({file_rule.OLD: 'exe\nmsi\n.DWG\nscr\niso'}, {'more_programs': 'dwg\niso'}), ({file_rule.OLD: 'exe\nbad ending'}, {}), ({file_rule.OLD: 'pl\nrun\nx-y'}, {'more_programs': 'x-y'})):
+            with fake_site({file_rule.OLD_PAGE: dict(stored)}) as site, contextlib.redirect_stdout(io.StringIO()) as said:
                 file_rule.execute()
                 file_rule.execute()
                 self.assertEqual(site.values.get('File Rule', {}), after)
+                self.assertEqual('not carried over' in said.getvalue(), 'bad ending' in stored.get(file_rule.OLD, ''))
 
     def test_it_runs_in_the_migrate(self):
         text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')

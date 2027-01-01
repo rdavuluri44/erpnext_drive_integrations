@@ -234,7 +234,7 @@ class Files(Mails):
         mail_files.start('a.pdf', 5, self.request())
         self.assertEqual(self.code(mail_files.start, 'b.pdf', 5, self.request()), 'rate_limited')
         limits = mail_sending.for_start()
-        self.assertEqual((limits['file_mb'], 'exe' in limits['refused_types'], 'com' in limits['refused_types']), (1, True, False))
+        self.assertEqual((limits['file_mb'], 'exe' in limits['refused_types'], 'com' in limits['refused_types']), (1, True, True))
         self.settings(mail_put_links=0)
         self.assertIsNone(mail_sending.for_start())
         base.TABLES['User']['shop@customer.example'] = {'name': 'shop@customer.example', 'enabled': 1, 'user_type': 'Website User'}
@@ -259,6 +259,11 @@ class Files(Mails):
         token = self.token(self.hand_over(found, [ANNA]))
         self.assertEqual(self.opened(token), PDF, 'the version of then')
         self.assertEqual(self.code(mail_files.from_drive, 'PROJ-1', 'Elsewhere/secret.pdf', request_id=self.request()), 'no_access')
+
+    def test_a_program_in_drive_is_not_taken_under_another_name(self):
+        for content in (b'MZ program', b'#!/bin/sh made up', b'\x7fELF made up'):
+            self.drive.put(drives.SPACE, links.PLAN, content)
+            self.assertEqual(self.code(mail_files.from_drive, 'PROJ-1', links.PLAN, request_id=self.request()), 'type_refused', content)
 
     def test_drives_own_chooser_names_the_space(self):
         self.drive.put(drives.SPACE, links.PLAN, PDF)

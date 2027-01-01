@@ -49,6 +49,13 @@
     "source_kind": "directory"
   },
   {
+    "stack": "processing",
+    "service": "document-worker",
+    "path": "processing_document_worker_3",
+    "target": "/cloud-file-rule",
+    "source_kind": "directory"
+  },
+  {
     "stack": "erp",
     "service": "configurator",
     "path": "erp_configurator_1",
@@ -196,6 +203,13 @@
     "source_kind": "directory"
   },
   {
+    "stack": "dms",
+    "service": "paperless",
+    "path": "dms_paperless_5",
+    "target": "/cloud-file-rule",
+    "source_kind": "directory"
+  },
+  {
     "stack": "editor",
     "service": "onlyoffice",
     "path": "editor_onlyoffice_0",
@@ -285,6 +299,13 @@
     "path": "chat_alerts_filter_0",
     "target": "/alerts_filter.py",
     "source_kind": "file"
+  },
+  {
+    "stack": "chat",
+    "service": "synapse",
+    "path": "chat_synapse_0",
+    "target": "/cloud-file-rule",
+    "source_kind": "directory"
   },
   {
     "stack": "scanner",

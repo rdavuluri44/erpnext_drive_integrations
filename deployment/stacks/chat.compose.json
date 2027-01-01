@@ -154,7 +154,9 @@
       "environment": {
         "SYNAPSE_CONFIG_PATH": "/config/homeserver.yaml",
         "PYTHONPATH": "/config",
-        "PYTHONDONTWRITEBYTECODE": "1"
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "CLOUD_ERP_SITE": "${CI_ERP_BACKEND_NETBIRD_AUTH_SITE:?Set CI_ERP_BACKEND_NETBIRD_AUTH_SITE}",
+        "CLOUD_FILE_RULE_STATE": "/data/file-rule.json"
       },
       "depends_on": {
         "configure": {
@@ -169,7 +171,8 @@
       },
       "volumes": [
         "synapse-config:/config:ro",
-        "synapse-data:/data"
+        "synapse-data:/data",
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/chat_synapse_0:/cloud-file-rule:ro"
       ],
       "healthcheck": {
         "test": [

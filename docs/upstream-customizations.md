@@ -2320,6 +2320,8 @@ clean upload 200, the EICAR test file 400).
 
 ### CHAT-14 Every upload scanned through Synapse's media spam-check callback (P273; made against Synapse 1.166.0)
 
+- **The file rule too (P17, 1 January 2027):** the same callback, and `check_event_allowed` for the names, run `/cloud-file-rule/file_check.py` with Synapse's own Python. **Upgrade: re-check** with both. Test: `tests/test_virus_scanning.py`, `tests/test_file_check.py`.
+
 - **What:** our rules module (`company_rules.py`, written by `integrations/chat/configure.py`) registers
   `check_media_file_for_spam` when its configuration has `virus_scan` (setting `VIRUS_SCAN`, default `on`). It streams
   the stored upload (`ReadableFileWrapper.path`) to the shared scanner (`clamav:3310`, clamd's `INSTREAM`) in a worker
@@ -4607,6 +4609,10 @@ Made against: 3.4.2.
 - **Upgrade:** **re-check.** **Silent:** CSP directives Paperless adds are dropped by ours.
 
 ### DMS-6 A pre-consume script refuses an infected document (P273; made against Paperless-ngx 3.4.2)
+
+- **The file rule too (P17, 1 January 2027):** the same script refuses what the table refuses (exit 3), and our middleware (DMS-1) answers an upload of a signed-in person at once with 400
+  `{"document": [sentence]}`, which Paperless's page shows. It reads `request.FILES` before Django REST framework does. **Upgrade: re-check** both, and that an ordinary upload still arrives. The document
+  worker knows a refusal by "exit status 1" or "3" in the task's text. Test: `tests/test_file_check.py`.
 
 - **What:** `PAPERLESS_PRE_CONSUME_SCRIPT=/opt/cloud-extension/virus_scan.py` (`integrations/dms/virus_scan.py`, an
   executable file in the mounted folder of DMS-1). It streams `DOCUMENT_WORKING_PATH` to the shared scanner

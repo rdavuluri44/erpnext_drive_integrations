@@ -117,12 +117,17 @@ class Fixture(unittest.TestCase):
         return path
 
 
+FILE_CHECK = str(ROOT / 'integrations/mail/filter/file_check.py')
+NO_ERP = {'CLOUD_ERP': 'http://127.0.0.1:9', 'CLOUD_FILE_RULE_STATE': ''}
+
+
 class DocumentsScript(Fixture):
     """Paperless runs integrations/dms/virus_scan.py before it reads a document."""
 
     def run_script(self, path, port=None):
         env = {'DOCUMENT_WORKING_PATH': str(path)}
         with mock.patch.object(virus_scan, 'SCANNER_HOST', '127.0.0.1'), \
+                mock.patch.dict('os.environ', NO_ERP), \
                 mock.patch.object(virus_scan, 'SCANNER_PORT', port or self.clamd.port):
             with mock.patch('sys.stdout', new=__import__('io').StringIO()) as stdout, \
                     mock.patch('sys.stderr', new=__import__('io').StringIO()) as stderr:
@@ -150,6 +155,18 @@ class DocumentsScript(Fixture):
         code, text = self.run_script(self.file(b'x' * 100000))
         self.assertEqual(code, virus_scan.UNAVAILABLE)
         self.assertIn('size limit', text)
+
+    def test_a_refused_file_ends_with_its_sentence_and_an_unchecked_one_is_not_imported(self):
+        for script, code, words in (('import json;print(json.dumps({"kind":"locked_archive","text":"Locked files are not allowed."}))', virus_scan.REFUSED, 'Locked files are not allowed.'),
+                                    ('import json;print(json.dumps({"kind":None,"text":None}))', 0, 'clean'), ('raise SystemExit(1)', virus_scan.UNAVAILABLE, 'could not be checked'),
+                                    ('print("x")', virus_scan.UNAVAILABLE, 'could not be checked')):
+            with mock.patch.object(virus_scan, 'FILE_CHECK', str(self.file(script.encode(), 'check.py'))):
+                found, text = self.run_script(self.file(b'a document'))
+            self.assertEqual(found, code, script)
+            self.assertIn(words, text)
+        with mock.patch.object(virus_scan, 'FILE_CHECK', FILE_CHECK):
+            self.assertEqual(self.run_script(self.file(b'-----BEGIN PGP MESSAGE-----'))[0], virus_scan.REFUSED)
+            self.assertEqual(self.run_script(self.file(b'%PDF-1.4'))[0], 0)
 
     def test_no_document(self):
         self.assertEqual(virus_scan.main({}), virus_scan.UNAVAILABLE)
@@ -221,6 +238,65 @@ class ChatModule(Fixture):
                 self.assertEqual(said(picture), 'NOT_SPAM', picture)
             for other in (b'%PDF-1.7', b'OggS', b'RIFF....WAVE..', b'<svg>', b''):
                 self.assertEqual(said(other), 'M_FORBIDDEN', other)
+
+    def test_a_file_the_table_refuses_is_refused_and_so_is_its_message(self):
+        self.module.FILE_CHECK = FILE_CHECK
+        info = types.SimpleNamespace(thumbnail=None, server_name=None)
+        with mock.patch.dict('os.environ', NO_ERP):
+            rules = self.rules({'file_rule': True})
+            said = lambda content: asyncio.run(rules['check_media_file_for_spam'](types.SimpleNamespace(path=str(self.file(content))), info))  # noqa: E731
+            self.assertEqual([said(b'Salted__12345678'), said(b'MZ' + bytes(80)), said(b'%PDF-1.7')], ['M_FORBIDDEN', 'M_FORBIDDEN', 'NOT_SPAM'])
+            event = lambda **content: types.SimpleNamespace(type='m.room.message', content=content)  # noqa: E731
+            sent = lambda one: asyncio.run(rules['check_event_allowed'](one, {}))[0]  # noqa: E731
+            self.assertFalse(sent(event(msgtype='m.file', url='mxc://x/y', body='setup.exe')))
+            self.assertFalse(sent(event(msgtype='m.file', url='mxc://x/y', body='see this', filename='run.bat')))
+            self.assertFalse(sent(event(body='x', **{'m.new_content': {'url': 'mxc://x/y', 'body': 'a.ps1'}})))
+            for passes in (event(msgtype='m.file', url='mxc://x/y', body='plan.pdf'), event(msgtype='m.text', body='setup.exe')):
+                self.assertTrue(sent(passes))
+            for name in ('www.example.com', 'x.pl', 'x.run'):
+                self.assertFalse(sent(event(msgtype='m.image', url='mxc://x/y', body=name)), name)
+            self.module.FILE_CHECK = str(self.file(b'raise SystemExit(1)', 'check.py'))
+            self.assertEqual(said(b'hello'), 'M_FORBIDDEN', 'not checked is not let in')
+
+    def test_ten_slow_uploads_hold_up_nobody_else(self):
+        """The chat server has ten threads for everything: two look at files, the others stay free while eight uploads wait."""
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        go, lock, seen = threading.Event(), threading.Lock(), {'now': 0, 'most': 0, 'all': 0}
+
+        def slow(path, *names):
+            with lock:
+                seen['now'] += 1
+                seen['all'] += 1
+                seen['most'] = max(seen['most'], seen['now'])
+            go.wait(20)
+            with lock:
+                seen['now'] -= 1
+            return ''
+        rules = self.module.CompanyRules.__new__(self.module.CompanyRules)
+        self.module.file_rule = slow
+
+        async def day():
+            loop = asyncio.get_running_loop()
+            with ThreadPoolExecutor(10) as threads:
+                rules.api = types.SimpleNamespace(defer_to_thread=lambda call, *words: loop.run_in_executor(threads, call, *words), sleep=lambda seconds: asyncio.sleep(0.01))
+                uploads = [asyncio.ensure_future(rules.ruled(f'file-{n}')) for n in range(10)]
+                while seen['now'] < 2:
+                    await asyncio.sleep(0.01)
+                others = await asyncio.wait_for(asyncio.gather(*(loop.run_in_executor(threads, lambda: 'a message') for _ in range(8))), 5)
+                waiting = sum(not one.done() for one in uploads)
+                go.set()
+                return others, waiting, await asyncio.wait_for(asyncio.gather(*uploads), 20)
+        self.assertEqual(asyncio.run(day()), (['a message'] * 8, 10, [''] * 10))
+        self.assertEqual(seen, {'now': 0, 'most': 2, 'all': 10})
+
+    def test_a_turn_that_never_comes_refuses(self):
+        rules = self.module.CompanyRules.__new__(self.module.CompanyRules)
+        rules.api = types.SimpleNamespace(sleep=lambda seconds: asyncio.sleep(0))
+        self.module.TURNS.acquire()
+        self.module.TURNS.acquire()
+        self.assertEqual(asyncio.run(rules.ruled('a')), 'error:busy')
+        self.module.TURNS.release(2)
 
     def test_the_switch(self):
         self.assertEqual(configure.VIRUS_SCAN_VALUES, ('on', 'off'))

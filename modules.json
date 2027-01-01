@@ -1944,10 +1944,12 @@
       "paths": [
         "integrations/scanner/**",
         "deployment/stacks/scanner.compose.json",
+        "tests/test_file_check.py",
         "tests/test_virus_scanning.py"
       ],
       "depends_on": [],
       "tests": [
+        "tests/test_file_check.py",
         "tests/test_virus_scanning.py"
       ],
       "upstream": [

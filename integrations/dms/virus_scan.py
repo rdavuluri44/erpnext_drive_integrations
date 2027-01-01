@@ -8,21 +8,25 @@ the task as failed with the line printed here, keeps nothing of the document, an
 the failed task (docs/guides/virus-scanning.md).
 
 - infected: exit 1, "Virus found: <name>. The document was not imported."
+- a file the table "File Rule" of the ERP refuses, a program or a locked file (P17): exit 3, with the sentence.
 - the scanner cannot be asked (down, timeout, file above its limit): exit 2, the import fails too and can be
   retried once the scanner is back (fail closed: an unscanned file is never imported).
 
 Standard library only (runs with the Python inside the Paperless image).
 """
+import json
 import os
 import socket
 import struct
+import subprocess
 import sys
 
 SCANNER_HOST = os.environ.get('CLOUD_SCANNER_HOST', 'clamav')
 SCANNER_PORT = int(os.environ.get('CLOUD_SCANNER_PORT', '3310'))
 TIMEOUT = 120
 CHUNK = 1 << 16
-INFECTED, UNAVAILABLE = 1, 2
+INFECTED, UNAVAILABLE, REFUSED = 1, 2, 3
+FILE_CHECK = '/cloud-file-rule/file_check.py'
 
 
 def scan(path, host=None, port=None, timeout=TIMEOUT):
@@ -67,6 +71,15 @@ def parse(reply):
     return 'error', text[:120] or 'no answer from the scanner'
 
 
+def file_rule(path, name):
+    """The sentence when the table refuses this file, '' when it may pass, or None when that could not be found out (P17)."""
+    try:
+        done = subprocess.run([sys.executable, '-B', FILE_CHECK, 'documents', path, name], capture_output=True, timeout=TIMEOUT)
+        return (json.loads(done.stdout)['text'] or '') if done.returncode == 0 else None
+    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
+        return None
+
+
 def main(environ=os.environ):
     path = environ.get('DOCUMENT_WORKING_PATH') or environ.get('DOCUMENT_SOURCE_PATH')
     if not path or not os.path.isfile(path):
@@ -74,6 +87,13 @@ def main(environ=os.environ):
         return UNAVAILABLE
     outcome, detail = scan(path)
     if outcome == 'clean':
+        refused = file_rule(path, os.path.basename(environ.get('DOCUMENT_SOURCE_PATH') or path))
+        if refused:
+            print(refused, file=sys.stderr)
+            return REFUSED
+        if refused is None:
+            print('The file could not be checked. The document was not imported; try again later.', file=sys.stderr)
+            return UNAVAILABLE
         print('Virus check: clean')
         return 0
     if outcome == 'infected':

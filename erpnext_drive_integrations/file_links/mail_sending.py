@@ -232,7 +232,7 @@ def finish(file=None, sha256=None):
                 _refuse('not_ready')
             kinds.remember_file(found[0], path)
             with open(path, 'rb') as stream:
-                no = rule_table.look('mail', stream, doc.file_name)
+                no = rule_table.look('mail', stream, doc.file_name, sending=True)
             if no:
                 kept_files.remove(path)
                 doc.state = mails.GONE
@@ -297,7 +297,7 @@ def from_drive(project=None, path=None, attachment=None, space_id=None, request_
                 found['sha256'], found['size'] = service.proof(found, values, into=spool)
             if not found['size']:
                 _refuse('file_empty')
-            rule_table.check('mail', spool, found['name'])
+            rule_table.check('mail', spool, found['name'], sending=True)
         return _answer(_used(frappe.get_doc({
             'doctype': FILE, 'user': user, 'state': mails.READY, 'sent': 0, 'project': home, 'attachment': attachment or None,
             'source': mails.FROM_RECORD if attachment else mails.FROM_DRIVE, 'file_name': rules.file_name(found['name']),

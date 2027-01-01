@@ -12,6 +12,8 @@ import io
 import mmap
 import re
 import struct
+import sys
+from array import array
 from collections import namedtuple
 
 try:
@@ -36,6 +38,8 @@ MACRO_ENDINGS = tuple('docm dotm xlsm xltm xlam xlsb pptm potm ppsm ppam sldm xl
 SMALL_FILE = 1 << 20        # of a list of contents in an Office file
 LIST_MAX = 16 << 20         # of a 7z's own list
 BLOCKS_MAX = 20000          # of one RAR file
+ENTRIES_MAX = 50000         # streams and folders of one older Office file
+LINES_MAX = 1000000         # before the sheets' names end, in an older Excel file
 _PDF_LOCK = re.compile(rb'/Encrypt\s{0,20}(?:\d{1,10}\s{1,20}\d{1,5}\s{1,20}R|<<)')
 _AES = b'\x24\x06\xf1\x07\x01'         # how a 7z names the way it is locked
 _MACRO_FOLDERS = {'macros', 'vba', '_vba_project', '_vba_project_cur'}
@@ -50,8 +54,44 @@ def text(kind):
     return PROGRAM_TEXT if kind == PROGRAM else MACRO_TEXT if kind == MACRO else LOCKED_TEXT if kind in LOCKED else None
 
 
+class _Stream:
+    """One stream of an OLE file, read where it is needed and never held as a whole: `sectors` names its pieces in the file."""
+
+    def __init__(self, file, sectors, length, inner=None):
+        self.file, self.sectors, self.length, self.inner = file, sectors, length, inner       # inner: the stream that holds the small ones
+        self.size = 64 if inner else file.size
+
+    def read(self, at, count):
+        found, end = b'', min(at + count, self.length)
+        while at < end:
+            turn, skip = divmod(at, self.size)
+            if turn >= len(self.sectors):
+                break
+            most = min(end - at, self.size - skip)
+            number = self.sectors[turn]
+            part = self.inner.read(number * 64 + skip, most) if self.inner else self.file._sector(number)[skip:skip + most]
+            if not part:
+                break
+            found += part
+            at += len(part)
+        return found
+
+    def holds(self, pattern, overlap=32):
+        """Whether the pattern stands in it; a match is never longer than `overlap`."""
+        last = b''
+        for at in range(0, self.length, self.size):
+            part = self.read(at, self.size)
+            if not part:
+                return False
+            if pattern.search(last + part):
+                return True
+            last = (last + part)[-overlap:]
+        return False
+
+
 class Ole:
-    """The directory and the streams of an OLE file ([MS-CFB]). Raises ValueError or struct.error for a broken one."""
+    """The directory and the streams of an OLE file ([MS-CFB]). Raises ValueError or struct.error for a broken one, and for one that names
+    more than `ENTRIES_MAX` streams or more lines than `LINES_MAX`. It holds the file's tables, about a hundredth of its size, not its contents."""
 
     def __init__(self, data):
         self.data, shift = data, struct.unpack('<H', data[30:32])[0]
@@ -59,26 +99,44 @@ class Ole:
             raise ValueError('sector size')
         self.size = 1 << shift
         folder, self.cutoff, small, more = (struct.unpack('<I', data[at:at + 4])[0] for at in (48, 56, 60, 68))
-        tables, room = list(struct.unpack('<109I', data[76:512])), len(data) // self.size + 1
+        room = len(data) // self.size + 1
+        most = 2 * (room * 4 // self.size + 1) + 109        # twice what a table of every sector needs
+        tables, steps = [n for n in struct.unpack('<109I', data[76:512]) if n < 0xFFFFFFFA], 0
         while more < 0xFFFFFFFA:
             block = struct.unpack(f'<{self.size // 4}I', self._sector(more))
-            tables, more = tables + list(block[:-1]), block[-1]
-            if len(tables) > room + 2 * self.size:
+            tables += [n for n in block[:-1] if n < 0xFFFFFFFA]
+            more, steps = block[-1], steps + 1
+            if len(tables) > most or steps > most:
                 raise ValueError('a loop')
-        self.table = self._numbers(b''.join(self._sector(n) for n in tables if n < 0xFFFFFFFA))
-        raw = b''.join(map(self._sector, self._chain(folder, self.table)))
-        self.entries = []
-        for at in range(0, len(raw) - 127, 128):
-            length, kind = struct.unpack('<HB', raw[at + 64:at + 67])
-            if kind in (1, 2, 5):
+        self.table = self._numbers(tables)
+        self.entries, self.names, count = [], set(), 0
+        for number in self._chain(folder, self.table):
+            raw = bytes(self._sector(number))
+            for at in range(0, len(raw) - 127, 128):
+                length, kind = struct.unpack('<HB', raw[at + 64:at + 67])
+                if kind not in (1, 2, 5):
+                    continue
+                count += 1
+                if count > ENTRIES_MAX:
+                    raise ValueError('too many streams')
                 name = raw[at:at + max(0, min(length, 64) - 2)].decode('utf-16-le', 'replace').lower()
                 self.entries.append((name, kind, *struct.unpack('<II', raw[at + 116:at + 124])))
-        self.names = {name for name, kind, *_ in self.entries if kind != 5}
-        self.small = self._numbers(b''.join(map(self._sector, self._chain(small, self.table))))
+                if kind != 5:
+                    self.names.add(name)
+        self.inner = None
+        short = self._chain(small, self.table)
+        if len(short) > 2 * (len(data) // 16 // self.size + 1):     # twice what a table of every small piece needs
+            raise ValueError('a table too long')
+        self.small = self._numbers(short)
 
-    @staticmethod
-    def _numbers(raw):
-        return struct.unpack(f'<{len(raw) // 4}I', raw[:len(raw) // 4 * 4])
+    def _numbers(self, sectors):
+        found = array('I')
+        for number in sectors:
+            part = bytes(self._sector(number))
+            found.frombytes(part[:len(part) // 4 * 4])
+        if sys.byteorder == 'big':
+            found.byteswap()
+        return found
 
     def _sector(self, number):
         block = self.data[(number + 1) * self.size:(number + 2) * self.size]
@@ -88,7 +146,7 @@ class Ole:
 
     @staticmethod
     def _chain(number, table):
-        found = []
+        found = array('I')
         while number < 0xFFFFFFFA:
             if number >= len(table) or len(found) > len(table):
                 raise ValueError('a broken chain')
@@ -101,28 +159,33 @@ class Ole:
             if found != name or kind != 2:
                 continue
             if length >= self.cutoff:
-                return b''.join(map(self._sector, self._chain(start, self.table)))[:length]
-            root = next(entry for entry in self.entries if entry[1] == 5)
-            whole = b''.join(map(self._sector, self._chain(root[2], self.table))) if length else b''
-            return b''.join(whole[n * 64:n * 64 + 64] for n in (self._chain(start, self.small) if length else ()))[:length]
-        return b''
+                return _Stream(self, self._chain(start, self.table), length)
+            if not length:
+                break
+            if not self.inner:
+                root = next(entry for entry in self.entries if entry[1] == 5)
+                self.inner = _Stream(self, self._chain(root[2], self.table), len(self.data))
+            return _Stream(self, self._chain(start, self.small), length, self.inner)
+        return _Stream(self, (), 0)
 
     def book(self):
         """(has the macro sheets of the oldest Excel, is locked), from the lines that stand before the sheets' names end."""
         sheets = locked = False
         for name in ('workbook', 'book'):
-            stream, at = self.stream(name), 0
-            while at + 4 <= len(stream):
-                kind, length = struct.unpack('<HH', stream[at:at + 4])
-                sheets |= kind == 0x85 and stream[at + 9:at + 10] in (b'\1', b'\6')
+            stream, at, lines = self.stream(name), 0, 0
+            while len(head := stream.read(at, 10)) >= 4:
+                kind, length = struct.unpack('<HH', head[:4])
+                sheets |= kind == 0x85 and head[9:10] in (b'\1', b'\6')
                 locked |= kind == 0x2F
                 if kind == 0x0A or not (kind or length):
                     break
-                at += 4 + length
+                at, lines = at + 4 + length, lines + 1
+                if lines > LINES_MAX:
+                    raise ValueError('too many lines')
         return sheets, locked
 
     def macros(self):
-        return bool(self.names & _MACRO_FOLDERS or _DECK_MACROS.search(self.stream('powerpoint document')))
+        return bool(self.names & _MACRO_FOLDERS) or self.stream('powerpoint document').holds(_DECK_MACROS)
 
 
 def _older(data, refused):
@@ -132,10 +195,10 @@ def _older(data, refused):
     if OFFICE in refused:
         if 'encryptedpackage' in file.names or book:
             return Found(OFFICE, 'office')
-        word = file.stream('worddocument')[:12]
+        word = file.stream('worddocument').read(0, 12)
         if len(word) == 12 and word[:2] in (b'\xec\xa5', b'\xdc\xa5') and word[11] & 1:
             return Found(OFFICE, 'office')
-        if file.stream('current user')[12:16] == b'\xdf\xc4\xd1\xf3':
+        if file.stream('current user').read(12, 4) == b'\xdf\xc4\xd1\xf3':
             return Found(OFFICE, 'office')
     return Found(MACRO, 'macros') if MACRO in refused and (sheets or file.macros()) else None
 

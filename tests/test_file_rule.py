@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
 from test_file_requests import Files as Made  # noqa: E402
 
-from erpnext_drive_integrations.file_links import file_rule, programs, rule_table  # noqa: E402
+from erpnext_drive_integrations.file_links import file_rule, incoming, kinds, programs, rule_table  # noqa: E402
 
 office, zipped = Made.office, Made.zipped
 del Made
@@ -198,11 +198,11 @@ class TheTable(unittest.TestCase):
         with mock.patch.object(rule_table, 'settings', lambda: values):
             self.assertEqual(rule_table.names_refused('chat'), [])
             names = rule_table.names_refused('mail')
-        self.assertTrue({'exe', 'dwg'} <= set(names) and not {'com', 'pl', 'run'} & set(names))
+        self.assertTrue({'exe', 'dwg', *programs.KINDS} <= set(names))
 
     def test_what_the_page_refuses(self):
         self.assertEqual(rule_table.checked({})['program_mail'], 'Refused')
-        for wrong in ({'program_mail': 'Maybe'}, {'more_programs': 'a b'}, {'more_programs': 'x' * 13}, {'more_programs': '\n'.join(f'e{n}' for n in range(101))}):
+        for wrong in ({'program_mail': 'Maybe'}, {'more_programs': 'a b'}, {'more_programs': 'tar.gz'}, {'more_programs': 'x' * 13}, {'more_programs': '\n'.join(f'e{n}' for n in range(101))}):
             with self.assertRaises(ValueError):
                 rule_table.checked(wrong)
 
@@ -210,6 +210,72 @@ class TheTable(unittest.TestCase):
         for kind in file_rule.KINDS:
             self.assertTrue(rule_table.CODES[kind] and file_rule.text(kind) and rule_table.LABELS[kind])
         self.assertIsNone(file_rule.text('x'))
+
+
+class WhatWasRefusedBefore(unittest.TestCase):
+    """The table took the place of the chat's list of endings, of the look at the first bytes of a file put into a mail, and of the arriving
+    mail's own switch. None of them refused anything that passes now, with the table as it ships."""
+    CHAT_LIST = 'apk bat cmd com dll exe hta jar js lnk msi ps1 scr sh vbs'.split()
+
+    def test_the_chats_list(self):
+        with mock.patch.object(rule_table, 'settings', lambda: {**rule_table.FIELDS, 'more_programs': ''}):
+            for place in ('chat', 'mail'):
+                self.assertEqual(set(self.CHAT_LIST) - set(rule_table.names_refused(place)), set(), place)
+
+    def test_the_first_bytes_of_a_file_put_into_a_mail(self):
+        with mock.patch.object(rule_table, 'settings', lambda: {**rule_table.FIELDS, 'more_programs': ''}):
+            for start in kinds.PROGRAM:
+                found = rule_table.look('mail', io.BytesIO(start + b' made up'), 'Plan.pdf', sending=True)
+                self.assertEqual(found and found.kind, 'program', start)
+            self.assertIsNone(rule_table.look('mail', io.BytesIO(b'#!/bin/sh begins it'), 'notes.txt'), 'an arriving one, as before')
+        with mock.patch.object(rule_table, 'settings', lambda: {**rule_table.FIELDS, 'program_mail': 'Allowed', 'more_programs': ''}):
+            self.assertIsNone(rule_table.look('mail', io.BytesIO(b'MZ made up'), 'Plan.pdf', sending=True))
+
+    def test_as_much_is_unpacked(self):
+        seen = []
+        with mock.patch.object(rule_table, 'settings', lambda: {**rule_table.FIELDS, 'more_programs': ''}), \
+                mock.patch.object(rule_table.file_rule, 'look', lambda source, names, refused, room, more: seen.append((room.names, room.bytes, room.one))):
+            rule_table.look('mail', io.BytesIO(b''), 'a')
+        self.assertEqual(seen, [(20000, incoming.UNPACKED_MAX, incoming.ENTRY_MAX)])
+
+
+def older(mb, what):
+    """An older Office file of so many MB whose tables name all of it as the list of its folders, or as 'small' streams; 'names': that list is full."""
+    size = 512
+    n = (mb << 20) // size
+    per = size // 4
+    tables = (n + per - 1) // per
+    more = max(0, (tables - 109 + per - 2) // (per - 1))
+    data, fat, folder, last = bytearray(size * (n + 1)), [0xFFFFFFFF] * (tables * per), more + tables, n - 1
+    fat[:more], fat[more:folder], fat[folder:last], fat[last] = [0xFFFFFFFC] * more, [0xFFFFFFFD] * tables, range(folder + 1, last + 1), 0xFFFFFFFE
+    lists = [*range(more, folder)] + [0xFFFFFFFF] * 109
+    data[:8], data[24:32] = bytes.fromhex('d0cf11e0a1b11ae1'), struct.pack('<HHHH', 62, 3, 0xFFFE, 9)
+    data[44:512] = struct.pack('<117I', tables, folder, 0, 4096, folder if what == 'small' else 0xFFFFFFFE, 1, 0 if more else 0xFFFFFFFE, more, *lists[:109])
+    for i in range(more):
+        part = (lists[109 + i * (per - 1):][:per - 1] + [0xFFFFFFFF] * per)[:per - 1]
+        data[(i + 1) * size:(i + 2) * size] = struct.pack(f'<{per}I', *part, i + 1 if i + 1 < more else 0xFFFFFFFE)
+    data[(more + 1) * size:(folder + 1) * size] = struct.pack(f'<{tables * per}I', *fat)
+    if what == 'names':
+        one = 'x'.encode('utf-16-le').ljust(64, b'\0') + struct.pack('<HB', 4, 2) + bytes(61)
+        room = len(data) - (folder + 1) * size
+        data[(folder + 1) * size:] = (one * (room // 128 + 1))[:room]
+    return bytes(data)
+
+
+class Limits(unittest.TestCase):
+    def test_an_older_office_file_is_looked_at_with_little_memory(self):
+        import tracemalloc
+        for what in ('chain', 'small', 'names'):
+            data = older(16, what)
+            tracemalloc.start()
+            found = file_rule.look(io.BytesIO(data), ['a.doc'], frozenset(file_rule.KINDS))
+            peak = tracemalloc.get_traced_memory()[1]
+            tracemalloc.stop()
+            self.assertIsNone(found, what)
+            self.assertLess(peak, 20 << 20, what)
+            if what == 'names':
+                with self.assertRaises(ValueError):
+                    file_rule.Ole(data)
 
 
 if __name__ == '__main__':

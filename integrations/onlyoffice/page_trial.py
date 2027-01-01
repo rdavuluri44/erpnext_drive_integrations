@@ -468,6 +468,37 @@ def may_not_edit(browser, name):
     return said
 
 
+def password(browser, name):
+    """What the editor offers on its Protection tab and what a file saved with a password is for the file rule (P17). It only looks."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mail/filter'))
+    import file_rule
+    v, said = t.Visit(browser, t.book()), {}
+    v.js('()=>{const tab=document.querySelector("[data-tab=protect]"); if(tab) tab.click()}', wait=2)
+    said['on the tab'] = v.js('()=>[...document.querySelectorAll("#toolbar section.panel.active button, [data-tab=protect].panel button")].filter(e=>e.getBoundingClientRect().width).map(e=>e.innerText.trim()).filter(Boolean)')
+    v.picture(name)
+    button = v.frame.locator('#slot-btn-encrypt button, [id*=encrypt] button').first
+    said['the button is there'] = bool(button.count())
+    if button.count():
+        button.click()
+        v.rest(2)
+        boxes = v.frame.locator('.asc-window input[type=password], .asc-window .form-control:visible')
+        said['the window says'] = v.js('()=>[...document.querySelectorAll(".asc-window")].filter(e=>e.getBoundingClientRect().width).map(e=>e.innerText.replace(/\\s+/g," ")).join(" | ")')
+        for n in range(min(2, boxes.count())):
+            boxes.nth(n).click()
+            v.page.keyboard.type('made-up-1')
+        v.picture(name + '-window')
+        v.frame.locator('.asc-window .btn.primary, .asc-window button.primary').first.click()
+        v.rest(5)
+        v.write('H5', 'after the password')
+    v.page.close()
+    end = time.time() + 100
+    while time.time() < end and not t.SAVES.get(v.ident):
+        time.sleep(2)
+    data = (t.SAVES.get(v.ident) or [b''])[-1]
+    said.update(saved=len(data), begins=data[:4].hex(), rule=file_rule.look(io.BytesIO(data), ['a.xlsx'], file_rule.KINDS) if data else None)
+    return said
+
+
 with_sheet = lambda s: [f for f in s['frames'] if json.loads(f)['sheet'][0] >= 0]      # before it ONLYOFFICE shows an empty window
 quiet = lambda s: s['early'] == 0 and not s['tip'] and s['tipOffAt'] == 'while loading' and not s['errors']
 CASES = {
@@ -495,6 +526,7 @@ CASES = {
 # line: ONLYOFFICE's own behaviour, the same with its untouched page and script (30 Dec 2026). Two cases are WRONG there: something typed a second before a
 # cut of 5 seconds or a restart is kept, but the sheet is locked afterwards, with a message.
 BESIDE = {
+    'password': (password, lambda s: True),
     'the file opened again in the tab': (opened_again, lambda s: not s['errors'] and not s['windows'] and s['opened'] == 2 and s['cell'] == 'before' and not s['tip']
                                          and s['held'] and s['grew'] > 20 and s.get('filtered') == '616 of 1848' and s['views'] == ['Private - Tester *'] and -20 < s['sheet'] <= 0 and not s['thrown']),
     'line cut for 5 seconds, nothing unsaved': line_lost(5, typed=False),
@@ -506,7 +538,8 @@ BESIDE = {
 }
 
 
-WHY = {'tab': "two copies of the workbook after this trial's direct call, not seen after a real lost line; run it with: tab",
+WHY = {'password': 'it only looks at what the editor offers; run it with: password',
+       'tab': "two copies of the workbook after this trial's direct call, not seen after a real lost line; run it with: tab",
        'line': "ONLYOFFICE's own behaviour, about an hour; run it with: line"}
 
 
@@ -516,12 +549,12 @@ def chosen(args):
         return CASES
     asked = {n: c for n, c in {**CASES, **BESIDE}.items() if len(args) == 1 and args[0] and args[0] in n}
     if not asked:
-        raise SystemExit(f'No case fits {args}. Say one of: ordinary, tab, line, or a part of a name: ' + '; '.join([*CASES, *BESIDE]))
+        raise SystemExit(f'No case fits {args}. Say one of: ordinary, tab, line, password, or a part of a name: ' + '; '.join([*CASES, *BESIDE]))
     return asked
 
 
 def not_run(cases):
-    return [f'NOT RUN {n} ({WHY["line" if n.startswith("line") else "tab"] if n in BESIDE else "not asked for"})' for n in [*CASES, *BESIDE] if n not in cases]
+    return [f'NOT RUN {n} ({WHY[next((k for k in ("line", "password") if n.startswith(k)), "tab")] if n in BESIDE else "not asked for"})' for n in [*CASES, *BESIDE] if n not in cases]
 
 
 def main():

@@ -51,7 +51,9 @@ copy_dirs = {'/opt/cloud-extension': 'integrations/dms',
              '/srv/site': 'integrations/website/site',
              '/modules/cloud-desk': 'integrations/chat/web-module',
              '/cloud-templates': 'integrations/chat/mas-templates',
-             '/app/mail-filter': 'integrations/mail/filter'}
+             '/app/mail-filter': 'integrations/mail/filter',
+             # P17: the file rule, the same files, for the chat server and the documents app
+             '/cloud-file-rule': 'integrations/mail/filter'}
 # Mount target -> repository file, copied unchanged (office editor).
 editor_files = {
     '/etc/onlyoffice/documentserver/local-production-linux.json': 'deployment/config/onlyoffice-local-production-linux.json',

@@ -10,8 +10,12 @@ discussion that led to a decision is not repeated here.
   a virus refused as before; no step for an administrator. The same in Mail, Chat, Drive and Documents. "build the file rule into the current build".
 - **What:** the page File Rule has one box for each kind of file in each of the four places, with these defaults. **It replaces** "archives with a password stay in the mail" (31 December 2026), the list of
   endings for chat (`chat_refused_types`) and the switch `mail_refuse_programs`.
-- **This part:** mails in both directions, files put into mails, files sent in chat that are kept in Drive, files attached to ERP records that are kept in Drive, files picked or dropped on Drive's own page, and mails written in the ERP.
+- **This part:** mails in both directions, files put into mails, files sent in chat that are kept in Drive, files attached to ERP records that are kept in Drive, files picked or dropped on Drive's own page, mails written in the ERP, uploads to the chat server, and
+  documents before their import.
 - **On Drive's page a file is looked at in the browser, before the upload starts.** Alternative: refuse it after the upload; then the person has already left the file to Drive.
+- **The chat server and the documents app run the same module beside themselves,** one short program for each file. Alternative: a service of its own in the scanner's stack; it would be one more thing to run, and
+  every file would be sent to it once more. A file refused before its import is looked at again by itself when the table changes; a virus only when the file changes.
+- **They get the table over the private network;** it holds kinds and endings only. Alternative: a signed call as the mail filter's; then both apps would need a new secret.
 - **We find the locks ourselves,** in one module for the ERP and the mail server's filter. Alternative: the virus scanner's own switches for encrypted files; they name a locked PDF and a locked Word file
   alike, so PDFs could not be let in alone.
 - **Mails of our own people follow the same table, also to outsiders.**

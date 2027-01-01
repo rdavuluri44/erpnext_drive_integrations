@@ -1,5 +1,5 @@
-# Drive takes no program: an upload with such a name is answered with 403 before a byte of it is kept, so the file stays
-# where it is (P17). The endings are those of file_links/programs.py; tests/test_file_rule.py compares them.
+# Rule for Drive's door; not connected. By the name alone, a program's upload would be answered with 403 (P17).
+# The endings are those of file_links/programs.py; tests/test_file_rule.py compares them.
 package proxy
 
 import future.keywords.if

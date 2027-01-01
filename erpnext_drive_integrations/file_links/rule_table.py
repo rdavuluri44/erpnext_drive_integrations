@@ -3,9 +3,11 @@ Drive and Documents. The page is File Rule; `file_rule.py` has the defaults and 
 
 Everything reads and writes the table here and nowhere else, so that another page may show it later. An empty box has its default.
 """
+import ipaddress
+
 import frappe
 
-from erpnext_drive_integrations.file_links import file_rule, programs, rules
+from erpnext_drive_integrations.file_links import file_rule, incoming, kinds, programs, rules
 
 PAGE = 'File Rule'
 ALLOWED, REFUSED = CHOICES = ('Allowed', 'Refused')
@@ -36,6 +38,11 @@ def endings(text):
     return list(dict.fromkeys(one.strip().lstrip('.').lower() for one in rules.lines(text) if one.strip().lstrip('.')))
 
 
+def ending(text):
+    """Whether this can be the ending of a file's name."""
+    return text.isprintable() and not set(text) & set(' ./\\')
+
+
 def refused(place, values=None):
     values = values or settings()
     return frozenset(kind for kind in file_rule.KINDS if values[field(kind, place)] == REFUSED)
@@ -46,18 +53,42 @@ def more(values=None):
 
 
 def names_refused(place):
-    """The endings a client may refuse before it sends anything. Not the ones that also end a web address: there the file itself decides."""
+    """The endings that are refused by the name alone when a person sends a file, and that a client may refuse before it sends anything. The
+    chat server refuses the same ones in a message (`integrations/mail/filter/file_check.py`)."""
     values = settings()
     if file_rule.PROGRAM not in refused(place, values):
         return []
-    return sorted({*programs.KINDS, *more(values)} - set(programs.WORDS_TOO))
+    return sorted({*programs.KINDS, *more(values)})
 
 
-def look(place, source, *names):
-    """What the table refuses in this open file (`file_rule.Found`), or None. It is read from its beginning and stands there again."""
+@frappe.whitelist(allow_guest=True, methods=['GET'])
+def for_servers():
+    """{chat: {refused, more}, documents: {refused, more}} for our chat server and documents app (`integrations/mail/filter/file_check.py`).
+    They ask the web process straight over the private network. What came through the web server gets nothing: it writes its caller's address
+    into every request it passes on (`deployment/erp/frappe.conf.template`), and a caller cannot take that header out."""
+    request = frappe.request
+    try:
+        inside = ipaddress.ip_address(request.remote_addr or '').is_private
+    except ValueError:
+        inside = False
+    if not inside or any(name in request.headers for name in ('X-Forwarded-For', 'X-Forwarded-Proto', 'X-Real-Ip', 'Forwarded')):
+        raise frappe.PermissionError
+    values = settings()
+    return {place: {'refused': sorted(refused(place, values)), 'more': more(values)} for place in ('chat', 'documents')}
+
+
+def look(place, source, *names, sending=False):
+    """What the table refuses in this open file (`file_rule.Found`), or None. It is read from its beginning and stands there again. `sending`: a
+    file one of us puts into a mail is a program also when its first bytes only look like one, a script's "#!" or "MZ" (`kinds.PROGRAM`)."""
     values = settings()
     try:
-        return file_rule.look(source, names, refused(place, values), programs.Room(size=256 << 20, one=100 << 20), more(values))
+        no = refused(place, values)
+        found = file_rule.look(source, names, no, programs.Room(size=incoming.UNPACKED_MAX, one=incoming.ENTRY_MAX), more(values))
+        if not found and sending and file_rule.PROGRAM in no:
+            source.seek(0)
+            if kinds.family(source.read(kinds.HEAD)) == 'program':
+                found = file_rule.Found(file_rule.PROGRAM, 'content')
+        return found
     finally:
         source.seek(0)
 
@@ -67,9 +98,9 @@ def refuse(found):
     service.refuse(file_rule.text(found.kind), CODES[found.kind])
 
 
-def check(place, source, *names):
+def check(place, source, *names, sending=False):
     """Refuses a file that the table refuses, with the sentence for the person."""
-    found = look(place, source, *names)
+    found = look(place, source, *names, sending=sending)
     if found:
         refuse(found)
 
@@ -82,6 +113,6 @@ def checked(values):
         if out[name] not in CHOICES:
             raise ValueError('Choose Allowed or Refused.')
     listed = endings(values.get(MORE))
-    if len(listed) > MORE_MOST or any(len(one) > MORE_LONGEST or not one.isalnum() for one in listed):
-        raise ValueError(f'More endings: letters and digits, one ending a line, at most {MORE_MOST}.')
+    if len(listed) > MORE_MOST or any(len(one) > MORE_LONGEST or not ending(one) for one in listed):
+        raise ValueError(f'More endings: one ending a line, without spaces, at most {MORE_MOST}.')
     return {**out, MORE: '\n'.join(listed)}
