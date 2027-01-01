@@ -24,7 +24,6 @@ const type = (box, text) => p => { const r = p.S.sheets[0].getRange2(box); r.set
 const row = (at, n, add) => p => T.line(p, {row: true, add: !!add, at: at - 1, n}), col = (at, n) => p => T.line(p, {row: false, add: false, at: at - 1, n});
 const total = p => {
 	const {A, X, wb, sheets: [s]} = p.S;
-	s.autoFilters.handlers = s.handlers = wb.handlers = {trigger: () => {}};
 	['No', '1', '2', '3'].forEach((v, i) => s.getRange2('F' + (6 + i)).setValue(v));
 	s.autoFilters.addAutoFilter('TableStyleLight9', new A.Range(5, 5, 5, 8));
 	const t = s.TableParts[0], c = t.TableColumns[0];
