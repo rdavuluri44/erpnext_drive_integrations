@@ -66,6 +66,7 @@ for Mail, Chat, Drive and Documents, and it stands in the ERP on the page **File
 | Kind | As it ships | The person reads |
 |:--|:--|:--|
 | Programs: what runs code when it is opened ([the list](files-in-mail.md)), also in a zip and by its name in a RAR or 7z | Refused | "Programs are not allowed." A stranger who mails one: "Programs can't be sent to us by email." |
+| Names that end in `.com`, `.pl` or `.run`, in chat and in a mail of ours | Refused as programs, whatever is in the file | "Programs are not allowed." |
 | Office files with macros | Allowed | "Files with macros are not allowed." where the table refuses them |
 | Locked zip, 7z and RAR files | Refused | "Locked files are not allowed. Unlock it and attach it again." |
 | Locked Office files: Word, Excel, PowerPoint, LibreOffice | Refused | the same |
