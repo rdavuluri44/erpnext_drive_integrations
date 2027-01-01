@@ -31,6 +31,8 @@ type phoneERP struct {
 	ends    map[string]string
 	wait    bool
 	lost    int // so many answers do not come
+	busy    int // so many are "not_available"
+	tries   int // how often an end was said
 	lit     bool
 	user    bool // the node knows that somebody is signed in
 	air     func(nearby.Number, int)
@@ -56,7 +58,9 @@ func (e *phoneERP) post(url string, body []byte) (int, []byte, error) {
 	note := call
 	if call == "state" {
 		if q["end"] != "" {
-			e.ends[q["secret"]] = q["end"]
+			if e.tries++; e.lost == 0 && e.busy == 0 {
+				e.ends[q["secret"]] = q["end"]
+			}
 		}
 		if len(q) != 1 && (len(q) != 2 || q["end"] == "") {
 			e.t.Errorf("state: %s", body)
@@ -83,6 +87,11 @@ func (e *phoneERP) post(url string, body []byte) (int, []byte, error) {
 	say := func(s string, a ...any) (int, []byte, error) {
 		return 200, []byte(`{"message":` + fmt.Sprintf(s, a...) + `}`), nil
 	}
+	if e.busy > 0 {
+		e.busy--
+		return say(`{"ok":false,"code":"not_available"}`)
+	}
+
 	switch call {
 	case "heard":
 		if _, live := e.codes[q["number_hash"]]; live {
@@ -607,6 +616,52 @@ func TestPhoneSomebodyIsSignedIn(t *testing.T) {
 		e.passes(10 * time.Second)
 		if signs(e) != before || e.open() {
 			t.Errorf("signed again: %v", e.asked)
+		}
+	})
+}
+
+// The ERP is busy for a moment: that is no answer, and no refusal.
+func TestPhoneBusy(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.wait = true
+		e.busy = 2
+		e.hears(1, -60, 2500*time.Millisecond)
+		id := e.opens()
+		e.busy = 1
+		e.say(func() { e.p.typed(id, "K7", phoneF) })
+		e.passes(1500 * time.Millisecond)
+		e.busy = 2 // while the phone is asked
+		e.passes(3 * time.Second)
+		if !e.open() {
+			t.Fatalf("it ended: %+v", e.last())
+		}
+		e.states[secretOf(hashOf(1))] = `{"ok":true,"state":"typed","note":"the.note"}`
+		e.passes(2 * time.Second)
+		if l := e.last(); l.T != "phone_note" || l.Note != phoneNote {
+			t.Errorf("told %+v", l)
+		}
+	})
+}
+
+// How it ended is said again until it is answered, and then no more.
+func TestPhoneEndIsSaidUntilAnswered(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.hears(1, -60, 0)
+		id := e.opens()
+		e.say(func() { e.p.typed(id, "K7", phoneF) })
+		e.lost, e.busy = 6, 4
+		e.say(func() { e.p.ended(id, "signed_in"); e.p.where("") })
+		e.passes(5 * time.Second)
+		if len(e.ends) != 0 {
+			t.Error("answered too early", e.ends)
+		}
+		e.passes(8 * time.Second)
+		if e.ends[secretOf(hashOf(1))] != "signed_in" || e.tries != 11 {
+			t.Errorf("the end %q, said %d times", e.ends[secretOf(hashOf(1))], e.tries)
+		}
+		e.passes(time.Minute)
+		if e.tries != 11 {
+			t.Error("said again after the answer", e.tries)
 		}
 	})
 }

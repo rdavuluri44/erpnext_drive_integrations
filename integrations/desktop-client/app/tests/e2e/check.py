@@ -4531,6 +4531,7 @@ def phone_sign_in(wc):
     note, number = "the.note", "0102030405060708"
     line, again = "Initiate login on your phone", "Not signed in. Start again on your phone."
     got = lambda: sites.run(page, "passkey")
+    reached = lambda: got() or main.run("it.passkeys") or None      # the page's question is with the engine, or was
 
     def goes():
         load = sites.loads.get(page)
@@ -4553,11 +4554,13 @@ def phone_sign_in(wc):
       await d.sendCommand('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }); })()""")
     node.say(t="phone_way", on=False, known=True)
     check("the way is off: the sign-in page comes", goes(), log()[-400:])
-    made = sites.run(page, KEY_MADE.replace("{userVerification", "{residentKey: 'required', userVerification"), 30)
+    made, key = sites.run(page, KEY_MADE, 30), sites.run(page, "[...new Uint8Array(window.keyId)].join()")
     check("a passkey is made there (software key)", made == "public-key", made)
+    servers.PAGES[page] = servers.PAGES[page].replace("allowCredentials: []", f"allowCredentials: [{{type: 'public-key', id: new Uint8Array([{key}])}}]")      # without a name Electron wants the app to pick one
     at = len(log())
     goes()
-    check("the way is off: today's page asks for its passkey by itself", until(lambda: got() == "public-key", 15), got())
+    check("the way is off: today's page asks for its passkey by itself", until(reached, 15), got())
+    check("and the software key answers", until(lambda: got() == "public-key", 20), got())
     time.sleep(4)
     check("and nothing of ours is there", "phone" not in log()[at:] and not wc.named("Show QR") and not sites.flows, log()[at:])
     check("the node is asked about the way, never to listen", {m["at"] for m in node.said("phone")} in ({"page"}, {"page", ""}) and node.said("phone")[-1]["at"] == "page", node.said("phone"))
@@ -4567,7 +4570,7 @@ def phone_sign_in(wc):
     goes()
     check("the way is on: our part stands on the page", logged("page: phone", at), log()[at:])
     time.sleep(2)
-    check("and the passkey waits", got() == "", got())
+    check("and the passkey waits", got() == "" and main.run("it.passkeys") == 0, got())
     check("the node may listen", until(lambda: node.said("phone")[-1]["at"] == "held", 5), node.said("phone"))
     node.say(t="phone_deaf", why="no_radio")
     time.sleep(1)
@@ -4576,10 +4579,11 @@ def phone_sign_in(wc):
     check("the radio is back: the line too", until(lambda: wc.named(line)), win.names(wc.window))
     picture("70-phone-rest")
     check("a press on the line goes to the node", wc.press_button(line) and until(lambda: node.said("phone_press"), 5))
-    check("Show QR starts the page's own question", wc.press_button("Show QR") and until(lambda: got() == "public-key", 15), got())
+    check("Show QR starts the page's own question", wc.press_button("Show QR") and until(reached, 15), got())
+    check("and it is answered as ever", until(lambda: got() == "public-key", 20), got())
     check("no sign-in came of it: our part is back", until(lambda: wc.named("Show QR"), 15), log()[at:])
     load = sites.loads.get(page)
-    check("once more: the page is loaded again and asks at once", wc.press_button("Show QR") and until(lambda: sites.loads.get(page) != load and got() == "public-key", 20), got())
+    check("once more: the page is loaded again and asks at once", wc.press_button("Show QR") and until(lambda: sites.loads.get(page) != load and reached(), 20), got())
 
     goes()
     for why, text in (("wrong_code", "Wrong code. Start again on your phone."), ("failed", again)):

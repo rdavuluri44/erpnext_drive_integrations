@@ -38,6 +38,7 @@ const (
 	typedFor      = 30 * time.Second // from the typing to the end
 	listenAgain   = 10 * time.Second
 	callTries     = 3
+	endTries      = 30 // how it ended is said until the ERP has it, a second between: otherwise it ends that sign-in again
 	signalDefault = -75
 )
 
@@ -521,14 +522,18 @@ func (p *phoneSignin) over(end string) {
 }
 
 func (p *phoneSignin) end(secret, end string) {
-	p.later(func() (json.RawMessage, error) { return p.plain(map[string]string{"secret": secret, "end": end}) }, func(json.RawMessage, error) {})
+	p.later(func() (json.RawMessage, error) { return p.plain(map[string]string{"secret": secret, "end": end}) }, func(json.RawMessage, error) {}, endTries)
 }
 
 // later asks the ERP beside run, again when no answer came, and hands run what came.
-func (p *phoneSignin) later(ask func() (json.RawMessage, error), then func(json.RawMessage, error)) {
+func (p *phoneSignin) later(ask func() (json.RawMessage, error), then func(json.RawMessage, error), tries ...int) {
+	most := callTries
+	if len(tries) > 0 {
+		most = tries[0]
+	}
 	go func() {
 		raw, err := ask()
-		for try := 1; try < callTries && errors.Is(err, errNoAnswer); try++ {
+		for try := 1; try < most && errors.Is(err, errNoAnswer); try++ {
 			select {
 			case <-p.ctx.Done():
 				return
@@ -548,11 +553,20 @@ func (p *phoneSignin) signed(call string, body map[string]string, word string, m
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, phoneWait)
 	defer cancel()
-	return p.calls.call(ctx, phoneMethod+call, body, word, more...)
+	return settled(p.calls.call(ctx, phoneMethod+call, body, word, more...))
 }
 
 func (p *phoneSignin) plain(body map[string]string) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(p.ctx, phoneWait)
 	defer cancel()
-	return p.calls.plain(ctx, phoneMethod+"state", body)
+	return settled(p.calls.plain(ctx, phoneMethod+"state", body))
+}
+
+// settled: "not_available" is the ERP being busy for a moment. It decided nothing, so that is no answer.
+func settled(raw json.RawMessage, err error) (json.RawMessage, error) {
+	var m phoneAnswer
+	if err == nil && json.Unmarshal(raw, &m) == nil && !m.OK && m.Code == "not_available" {
+		return nil, errNoAnswer
+	}
+	return raw, err
 }

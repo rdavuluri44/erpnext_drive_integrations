@@ -39,7 +39,7 @@ PAGES = {
     "alone": "<title>Pay</title><p>a sign-in that wants no opener",
     "passkey": "<title>Sign in</title><p>a page of the sign-in service",
     # As the real one: it asks for a passkey as soon as it is there.
-    "if/flow/signin/": "<title>Sign in</title><p>a page of the sign-in service<script>window.passkey = ''; const ask = () => navigator.credentials.get({publicKey: {challenge: new Uint8Array(32), rpId: location.hostname, userVerification: 'required'}})"
+    "if/flow/signin/": "<title>Sign in</title><p>a page of the sign-in service<script>window.passkey = ''; const ask = () => navigator.credentials.get({publicKey: {challenge: new Uint8Array(32), rpId: location.hostname, allowCredentials: [], userVerification: 'required'}})"
                        ".then((k) => { passkey = k.type }, (e) => { passkey = String(e) }); ask()</script>",
     "flows/-/default/authentication/": "<title>Sign in</title><p>a page of the sign-in service<button id=do style='position:fixed;left:200px;top:20px;width:200px;height:40px'>do</button>"
                                        "<input id=file type=file style='position:fixed;left:200px;top:80px;width:200px;height:40px'>",
