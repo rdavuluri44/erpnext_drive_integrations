@@ -39,6 +39,7 @@ SMALL_FILE = 1 << 20        # of a list of contents in an Office file
 LIST_MAX = 16 << 20         # of a 7z's own list
 BLOCKS_MAX = 20000          # of one RAR file
 ENTRIES_MAX = 50000         # streams and folders of one older Office file
+MARKS_MAX = 200000          # places in a 7z's list that may be the beginning of its names
 LINES_MAX = 1000000         # before the sheets' names end, in an older Excel file
 _PDF_LOCK = re.compile(rb'/Encrypt\s{0,20}(?:\d{1,10}\s{1,20}\d{1,5}\s{1,20}R|<<)')
 _AES = b'\x24\x06\xf1\x07\x01'         # how a 7z names the way it is locked
@@ -270,8 +271,12 @@ def _packed_list(source, packed):
 
 def _names_of_seven(data, room):
     """The names in a 7z's list. They are found by their form, not by reading everything that stands before them."""
-    at, found = data.find(b'\x11'), 0
+    at, found, marks = data.find(b'\x11'), 0, 0
     while at >= 0:
+        marks += 1
+        if marks > MARKS_MAX:
+            room.unseen = True
+            return
         try:
             read = _Bytes(data)
             read.at = at + 1
@@ -479,9 +484,9 @@ def look(source, names, refused=DEFAULT, room=None, more=()):
     if MACRO in refused and any(programs._end_of(name)[0] in MACRO_ENDINGS for name in names):
         return Found(MACRO, 'macros')
     if not set(refused) - {PROGRAM}:
-        # Only the names in a 7z or a RAR are left to look at.
+        # Left to look at are the names in a 7z or a RAR, also in one that stands in a zip; an older Office file has none.
         source.seek(0)
-        if not source.read(8).startswith((SEVEN, RAR4, RAR5)):
+        if source.read(8).startswith(OLE):
             return None
     try:
         return _inside(source, names, refused, again)

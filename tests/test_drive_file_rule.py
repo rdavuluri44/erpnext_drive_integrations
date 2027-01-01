@@ -11,6 +11,7 @@ import tempfile
 import unittest
 import zlib
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(Path(__file__).resolve().parent)]
@@ -110,6 +111,31 @@ class DrivePage(unittest.TestCase):
                                                {'title': file_rule.PROGRAM_TEXT, 'desc': 'b.exe'}, {'title': file_rule.MACRO_TEXT, 'desc': 'm.docm'},
                                                {'title': file_rule.PROGRAM_TEXT, 'desc': 'b.exe'}])
         self.assertEqual(self.answer['cleared'], 1)
+
+
+class EachRefusalAlone(unittest.TestCase):
+    """No refusal leans on another one: a table refuses a file exactly when one of its refusals alone does, and names one of these."""
+
+    def test_every_table_over_every_file(self):
+        import importlib.util
+        import itertools
+        folder = ROOT / 'integrations/mail/filter'
+        with mock.patch.object(sys, 'path', [str(folder), *sys.path]):
+            spec = importlib.util.spec_from_file_location('filters_file_rule', folder / 'file_rule.py')
+            filters = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(filters)
+        self.assertEqual(Path(filters.programs.__file__).parent, folder)
+        tables = [frozenset(some) for n in range(len(file_rule.KINDS) + 1) for some in itertools.combinations(file_rule.KINDS, n)]
+        seen = set()
+        for copy in (file_rule, filters):
+            for name, content in CASES:
+                said = {table: getattr(copy.look(io.BytesIO(content), [name], table), 'kind', None) for table in tables}
+                alone = {kind for kind in file_rule.KINDS if said[frozenset((kind,))]}
+                seen |= alone
+                for table, kind in said.items():
+                    with self.subTest(copy=copy.__name__, name=name, begins=content[:20], table=sorted(table)):
+                        self.assertIn(kind, (alone & table) or {None})
+        self.assertEqual(seen, set(file_rule.KINDS))
 
 
 class SameLists(unittest.TestCase):

@@ -20,7 +20,7 @@ import programs
 
 CALL = '/api/method/erpnext_drive_integrations.file_links.rule_table.for_servers'
 PLACES = ('chat', 'documents')
-MEMORY = 1 << 30
+MEMORY = 640 << 20      # twice what the largest files we take have needed
 SECONDS = 3
 
 

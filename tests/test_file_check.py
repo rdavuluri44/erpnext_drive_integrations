@@ -208,7 +208,7 @@ class TheWorker(unittest.TestCase):
 
     def a_new_table(self, worker):
         file = {'url': 'http://d/a.zip', 'name': 'a.docx', 'etag': 'one', 'fid': 'f', 'size': 3}
-        person = {'email': 'p@example.com', 'paperless_token': 't', 'files_user_id': 'u'}
+        person = {'email': 'p@example.com', 'paperless_token': 't', 'files_user_id': 'u', '_files_expiry': 1}      # the last by the Drive sign-in, which is not here
         setup = {'files_url': 'http://d', 'paperless_url': 'http://p', 'office_space_id': '', 'max_bytes': 10, 'users': [person]}
         drive = {'id': 'd', 'driveType': 'personal', 'owner': {'user': {'id': 'u'}}, 'root': {'webDavUrl': 'http://d/dav'}}
         sent = []

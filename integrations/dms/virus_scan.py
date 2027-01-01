@@ -74,7 +74,7 @@ def parse(reply):
 def file_rule(path, name):
     """The sentence when the table refuses this file, '' when it may pass, or None when that could not be found out (P17)."""
     try:
-        done = subprocess.run([sys.executable, '-B', FILE_CHECK, 'documents', path, name], capture_output=True, timeout=TIMEOUT)
+        done = subprocess.run([sys.executable, '-B', FILE_CHECK, 'documents', path, name], capture_output=True, timeout=60)
         return (json.loads(done.stdout)['text'] or '') if done.returncode == 0 else None
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         return None

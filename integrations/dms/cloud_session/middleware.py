@@ -30,7 +30,7 @@ def refused_file(request):
                         copy.write(piece)
                     copy.flush()
                 file.seek(0)
-                done = subprocess.run([sys.executable, '-B', FILE_CHECK, 'documents', path or copy.name, file.name], capture_output=True, timeout=60)
+                done = subprocess.run([sys.executable, '-B', FILE_CHECK, 'documents', path or copy.name, file.name], capture_output=True, timeout=30)
             if done.returncode == 0 and (text := json.loads(done.stdout)['text']):
                 return text
         except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):

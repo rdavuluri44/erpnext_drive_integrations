@@ -108,6 +108,7 @@ class TheRule(unittest.TestCase):
                 ('a.pdf.gpg', b'x', 'locked_other'), ('a.txt', b'-----BEGIN PGP MESSAGE-----', 'locked_other'), ('a.dat', b'age-encryption.org/v1\n', 'locked_other'),
                 ('a.bin', b'Salted__12345678', 'locked_other')):
             self.assertEqual(self.kind(content, name, file_rule.DEFAULT), kind, (name, kind))
+            self.assertEqual(self.kind(content, name, {kind}), kind, (name, 'this alone'))
             self.assertIsNone(self.kind(content, name, file_rule.DEFAULT - {kind}), (name, 'allowed'))
 
     def test_what_is_not_locked(self):
@@ -121,7 +122,7 @@ class TheRule(unittest.TestCase):
     def test_a_locked_pdf_passes_unless_the_table_refuses_it(self):
         for name, content in (('a.pdf', LOCKED_PDF), ('a.zip', zipped('a.pdf', content=LOCKED_PDF + bytes(5000)))):
             self.assertIsNone(self.kind(content, name, file_rule.DEFAULT))
-            self.assertEqual(self.kind(content, name), 'locked_pdf')
+            self.assertEqual([self.kind(content, name), self.kind(content, name, {'locked_pdf'})], ['locked_pdf'] * 2)
         self.assertIsNone(self.kind(b'%PDF-1.7 how to /Encrypt a file'))
 
     def test_macros_pass_unless_the_table_refuses_them(self):
@@ -129,7 +130,7 @@ class TheRule(unittest.TestCase):
                               ('a.docx', zipped('[Content_Types].xml', content=b'application/vnd.ms-word.document.macroEnabled.main+xml')),
                               ('a.doc', office('WordDocument', 'Macros')), ('a.zip', zipped('a.xlsm')), ('a.zip', zipped('a.doc', content=office('WordDocument', 'Macros')))):
             self.assertIsNone(self.kind(content, name, file_rule.DEFAULT), name)
-            self.assertEqual(self.kind(content, name), 'macro', name)
+            self.assertEqual([self.kind(content, name), self.kind(content, name, {'macro'})], ['macro'] * 2, name)
 
     def test_programs_come_first_and_count_by_name_in_a_7z_and_a_rar(self):
         for name, content in (('a.zip', locked_zip('a.exe')), ('a.7z', seven('a.pdf', 'setup.exe')), ('a.rar', rar4('b/run.bat')), ('a.rar', rar5('a.pdf', 'x.js')),
@@ -272,7 +273,7 @@ class Limits(unittest.TestCase):
             peak = tracemalloc.get_traced_memory()[1]
             tracemalloc.stop()
             self.assertIsNone(found, what)
-            self.assertLess(peak, 20 << 20, what)
+            self.assertLess(peak, 32 << 20, what)      # 24 MB for the longest list of folders it reads, however large the file
             if what == 'names':
                 with self.assertRaises(ValueError):
                     file_rule.Ole(data)

@@ -165,7 +165,7 @@ def file_rule(path, *names):
     if not os.path.exists(FILE_CHECK):
         return 'error:the program that looks at files is missing (%s)' % FILE_CHECK
     try:
-        done = subprocess.run([sys.executable, '-B', FILE_CHECK, 'chat', path, *names], capture_output=True, timeout=60)
+        done = subprocess.run([sys.executable, '-B', FILE_CHECK, 'chat', path, *names], capture_output=True, timeout=30)
         return json.loads(done.stdout)['kind'] or '' if done.returncode == 0 else 'error:it ended with %s' % done.returncode
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         return 'error:' + error.__class__.__name__
