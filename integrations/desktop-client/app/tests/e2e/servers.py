@@ -38,6 +38,9 @@ PAGES = {
     "pay": "<title>Pay</title><p>pay<input id=file type=file style='position:fixed;left:200px;top:80px;width:200px;height:40px'>",
     "alone": "<title>Pay</title><p>a sign-in that wants no opener",
     "passkey": "<title>Sign in</title><p>a page of the sign-in service",
+    # As the real one: it asks for a passkey as soon as it is there.
+    "if/flow/signin/": "<title>Sign in</title><p>a page of the sign-in service<script>window.got = ''; const ask = () => navigator.credentials.get({publicKey: {challenge: new Uint8Array(32), rpId: location.hostname, userVerification: 'required'}})"
+                       ".then((k) => { got = k.type }, (e) => { got = String(e) }); ask()</script>",
     "flows/-/default/authentication/": "<title>Sign in</title><p>a page of the sign-in service<button id=do style='position:fixed;left:200px;top:20px;width:200px;height:40px'>do</button>"
                                        "<input id=file type=file style='position:fixed;left:200px;top:80px;width:200px;height:40px'>",
     "frame": "<title>f</title><button>in the frame</button>",
@@ -107,6 +110,7 @@ class Sites:
         self.out, self.outs = True, []      # whether the sign-out reaches the server; the Cookie header of each that did or tried
         self.next, self.nexts, self.next_up = "", [], True      # where the sign-out leads: the sign-in service's own; the Cookie header of each; whether it answers
         self.signs_in = False      # the Desk's address leads to the sign-in
+        self.flow, self.flows = {}, []      # the sign-in with the phone's characters: F of each browser, and what came: (method, address, headers, body)
         sites = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -139,7 +143,21 @@ class Sites:
                     self.give(200, sites.real["app"].encode())
                 return True
 
+            def computer(self, body=None):
+                """The flow computer-signin: F belongs to this browser's cookie; only the right note and number for it sign it in."""
+                sites.flows.append((self.command, self.path, dict(self.headers), body))
+                mine = next((c[18:] for c in (self.headers.get("Cookie") or "").split("; ") if c.startswith("authentik_session=")), None)
+                if body is None:
+                    mine = mine or f"browser{len(sites.flows)}"
+                    sites.flow[mine] = f"{next(sites.number):032x}"
+                    fields = [{"field_key": "browser", "initial_value": sites.flow[mine]}, {"field_key": "note"}, {"field_key": "number"}]
+                    return self.give(200, json.dumps({"component": "ak-stage-prompt", "fields": fields}).encode(), "application/json", Set_Cookie=f"authentik_session={mine}; Path=/; Secure; HttpOnly; SameSite=Lax")
+                right = {"component": "ak-stage-prompt", "browser": sites.flow.get(mine), "note": "the.note", "number": "0102030405060708"}
+                self.give(200, json.dumps({"component": "xak-flow-redirect" if json.loads(body) == right else "ak-stage-access-denied", "to": "/"}).encode(), "application/json")
+
             def do_GET(self):
+                if self.path.startswith("/api/v3/flows/executor/"):
+                    return self.computer()
                 sites.cookies.setdefault(self.headers.get("Host", "").split(":")[0], set()).add(self.headers.get("Cookie") or "")
                 url = urllib.parse.urlsplit(self.path)
                 ask = dict(urllib.parse.parse_qsl(url.query))
@@ -233,6 +251,8 @@ class Sites:
 
             def do_POST(self):
                 body = self.rfile.read(int(self.headers["Content-Length"]))
+                if self.path.startswith("/api/v3/flows/executor/"):
+                    return self.computer(body)
                 if self.path == "/html/":
                     sites.posted.append(body)
                     self.give(200, ("<!doctype html>" + AGENT % "html/" + PAGES["html/"]).encode())

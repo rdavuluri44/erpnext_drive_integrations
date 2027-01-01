@@ -333,6 +333,14 @@ func (p *phoneSignin) askWay() {
 func (p *phoneSignin) hear() {
 	ctx, hush := context.WithCancel(p.ctx)
 	p.hush = hush
+	over := false
+	time.AfterFunc(300*time.Millisecond, func() { // without a radio Windows ends it at once
+		p.hand(func() {
+			if !over {
+				p.send(phoneLine{T: "phone_hears"})
+			}
+		})
+	})
 	go func() {
 		why, _ := p.listen(ctx, func(n nearby.Number, dBm int) {
 			select { // on a thread of Windows': it never waits
@@ -343,7 +351,7 @@ func (p *phoneSignin) hear() {
 		asked := ctx.Err() != nil
 		hush()
 		p.hand(func() {
-			p.hush = nil
+			p.hush, over = nil, true
 			if !asked {
 				p.listenNext = time.Now().Add(listenAgain)
 				p.send(phoneLine{T: "phone_deaf", Why: why})

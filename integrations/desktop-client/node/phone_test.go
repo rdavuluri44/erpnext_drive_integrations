@@ -32,6 +32,7 @@ type phoneERP struct {
 	air     func(nearby.Number, int)
 	deaf    string // Windows does not listen, and says why
 	listens int
+	hearing int // how often it said that it listens
 }
 
 const phoneF, phoneNote = "0123456789abcdef0123456789abcdef", "the.note"
@@ -120,7 +121,13 @@ func phoneTest(t *testing.T, test func(e *phoneERP)) {
 				return 0, nil, errors.New("down")
 			}
 			return 200, []byte(e.offered), nil
-		}, func(m any) { e.lines = append(e.lines, m.(phoneLine)) }, func() bool { return e.lit })
+		}, func(m any) {
+			if l := m.(phoneLine); l.T == "phone_hears" {
+				e.hearing++
+			} else {
+				e.lines = append(e.lines, l)
+			}
+		}, func() bool { return e.lit })
 		e.p.listen = func(ctx context.Context, heard func(nearby.Number, int)) (string, error) {
 			e.listens++
 			if e.deaf != "" {
@@ -510,8 +517,14 @@ func TestPhoneNoRadio(t *testing.T) {
 		if l := e.last(); l.T != "phone_deaf" || l.Why != "no_radio" || e.listens != 4 {
 			t.Errorf("told %+v, listened %d times", l, e.listens)
 		}
+		if e.hearing != 0 {
+			t.Error("it said that it listens")
+		}
 		e.deaf = "" // switched on
 		e.passes(10 * time.Second)
+		if e.hearing != 1 {
+			t.Error("the radio came back and nobody said so")
+		}
 		e.hears(1, -60, 0)
 		e.opens()
 	})

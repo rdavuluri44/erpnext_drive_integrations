@@ -100,6 +100,12 @@ const table = [
   ['signin-failed', {}, 'The sign-in could not be finished and was ended. Sign in again.\nSign in again', {'Sign in again': 'sign_in'}],
   ['no-bluetooth', {code: 'off'}, 'Bluetooth is off. Turn it on to sign in with your phone.\nOpen Bluetooth settings', {'Open Bluetooth settings': 'bluetooth_settings'}],
   ['no-bluetooth', {code: 'none'}, 'Phone sign-in is not available on this PC right now. Ask your administrator.', {}],
+  ['phone', {code: 'rest', hears: true}, 'Initiate login on your phone\nShow QR', {'Initiate login on your phone': 'press', 'Show QR': 'qr'}],
+  ['phone', {code: 'rest', hears: false}, 'Show QR', {'Show QR': 'qr'}],
+  ['phone', {code: 'type', hears: true, id: 'aabbccddeeff0011', left: 15}, 'Initiate login on your phone\nShow QR', {'Initiate login on your phone': 'press', 'Show QR': 'qr'}],
+  ['phone', {code: 'busy', hears: true, id: 'aabbccddeeff0011', left: 9}, 'Initiate login on your phone', {'Initiate login on your phone': 'press'}],
+  ['phone', {code: 'wrong', hears: true}, 'Initiate login on your phone\nWrong code. Start again on your phone.\nShow QR', {'Initiate login on your phone': 'press', 'Show QR': 'qr'}],
+  ['phone', {code: 'failed', hears: true}, 'Initiate login on your phone\nNot signed in. Start again on your phone.\nShow QR', {'Initiate login on your phone': 'press', 'Show QR': 'qr'}],
   ['offline', {}, 'No connection. Trying again by itself.', {}],
   ['offline', {items: {inbox: [{title: 'Leave: two days', detail: 'Yesterday'}, '<img src=x onerror=said.push(1)>', 7, null], tasks: ['Call back']}},
     `${LAST} Deciding needs a connection.\nLeave: two days\nYesterday\n<img src=x onerror=said.push(1)>\n${LAST} Changing a task needs a connection.\nCall back`, {}],
@@ -176,6 +182,34 @@ test('"Load again" takes no click in the first second, nor one that began there;
   await wait(100);
   await p.click('Wait');
   assert.deepEqual(await p.run('said'), ['wait']);
+  await p.close();
+});
+
+test('the two characters from the phone: the second one sends, once, and only those a code can have', async () => {
+  const at = {code: 'type', hears: true, id: 'aabbccddeeff0011', left: 15}, size = {width: 380, height: 260};
+  const p = await open('phone', at, size), type = async (t) => { for (const c of t) await p.s('Input.insertText', {text: c}); };
+  assert.equal(await p.run(`document.activeElement.id`), 'field', 'the keyboard is there at once');
+  const bar = () => p.run(`document.querySelector('#time div').getBoundingClientRect().width`), before = await bar();
+  await wait(500);
+  assert.ok(await bar() < before, 'the time runs');
+  await type('ol1i0 k');
+  assert.deepEqual(await p.run('said'), []);
+  await type('7x');
+  assert.deepEqual(await p.run('said'), ['typed K7']);
+  await p.run(`tell(${JSON.stringify({...at, code: 'busy'})})`);
+  assert.deepEqual(await p.run(`[field.readOnly, field.value]`), [true, 'K7']);
+  await p.run(`tell(${JSON.stringify({...at, id: '1111111111111111'})})`);
+  assert.deepEqual(await p.run(`[field.readOnly, field.value]`), [false, ''], 'another start');
+  await p.run(`field.value='K7';field.dispatchEvent(new Event('input'))`);
+  assert.deepEqual(await p.run('said'), ['typed K7'], 'a script types nothing');
+  await p.run(`tell({code: 'rest', hears: true})`);
+  assert.deepEqual(await p.run(`[field.offsetParent === null, field.value]`), [true, '']);
+  for (const code of ['rest', 'type', 'busy', 'wrong', 'failed']) {
+    await p.run(`tell(${JSON.stringify({...at, code})})`);
+    const box = await p.run(`(()=>{const d=document.documentElement;return [d.scrollWidth-d.clientWidth,d.scrollHeight-d.clientHeight]})()`);
+    assert.ok(box[0] <= 0 && box[1] <= 0, `${code} does not fit its place: ${box}`);
+    if (process.env.PICTURES) await p.picture(join(process.env.PICTURES, `phone-${code}-small.png`));
+  }
   await p.close();
 });
 
