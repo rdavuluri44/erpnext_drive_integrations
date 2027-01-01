@@ -206,8 +206,16 @@ def refused_by_excel(data):
     return faults_in(data)[0]
 
 
+KEPT = []
+
+
 def look_at(data):
     """Every workbook a trial gets back from the server comes by here; `refused_so_far` is asked at the end. The small ones are kept, to be opened in Excel by hand."""
+    (OUT / 'saved').mkdir(parents=True, exist_ok=True)
+    KEPT.append(data)
+    name = f'{"-".join(sys.argv[1:2])}-{len(KEPT):03d}.xlsx'
+    (OUT / 'saved' / name).write_bytes(data)
+    print('  KEPT', name, flush=True)
     if len(data) < 300000:
         kept = Path('out', 'saved')
         kept.mkdir(parents=True, exist_ok=True)
