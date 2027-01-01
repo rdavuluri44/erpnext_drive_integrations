@@ -610,6 +610,9 @@ class PayPrivacy(Harness):
         parse = unittest.mock.patch.object(self.frappe, 'parse_json', lambda value: value, create=True)
         parse.start()
         self.addCleanup(parse.stop)
+        flags = unittest.mock.patch.object(self.frappe, 'flags', types.SimpleNamespace(get=lambda name: None), create=True)
+        flags.start()
+        self.addCleanup(flags.stop)
         page.get_profile = lambda employee=None: {
             'private': {'personal': {}, 'bank': {'bank_ac_no': '****1234'}, 'bank_request': {}, 'bank_decided': {}},
             'can_review': {'Bank Details Change Request': True, 'Asset Request': True}}
@@ -683,7 +686,7 @@ class PayPrivacy(Harness):
         meta = types.SimpleNamespace(get_field=rows.get, get_masked_fields=lambda: masked)
         self.frappe.session.user = 'worker@x'
         with mock.patch.object(pay, '_profile_page', lambda: page), mock.patch.object(self.frappe, 'get_meta', lambda doctype: meta, create=True), \
-                mock.patch.object(self.frappe, 'get_doc', lambda *a: record), mock.patch.object(self.frappe, '_', lambda text: text, create=True), \
+                mock.patch.object(self.frappe, 'get_doc', lambda *a: record, create=True), mock.patch.object(self.frappe, '_', lambda text: text, create=True), \
                 mock.patch.object(self.frappe, 'flags', Flags(), create=True), \
                 mock.patch.object(self.frappe, 'parse_json', lambda value: json.loads(value) if isinstance(value, str) else value, create=True):
             good = json.dumps({'current_address': 'Street 2', 'cell_number': '1'})
