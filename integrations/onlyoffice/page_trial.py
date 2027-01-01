@@ -565,7 +565,7 @@ def main():
     failed, before = [], t.in_log()
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        for _ in range(6):                       # the first pages of a cold server came without the watch
+        for _ in range(20):                      # the first pages of a cold server came without the watch
             v = t.Visit(Watched(browser), t.book())
             ready = v.js('()=>!!window.SEEN')
             v.page.close()
