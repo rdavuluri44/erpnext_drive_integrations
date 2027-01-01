@@ -4,6 +4,29 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Thin clients: signing in and unlocking with a code from the phone, one interface (P422; 1 January 2027)
+
+- **Decided:** the thin client's part of P422 is one desk helper (`tcphone.Phone` in `thinclient-profile-ctl`) with
+  one set of requests (`phone-offered`, `phone-window`, `phone-typed`, `phone-result`, `phone-end`, `phone-qr`). The
+  sign-in page asks them through the consent helper, the lock (`thinclient-lock`) on `thinclient-profile-ctl`'s
+  socket. Nothing is pushed: the page and the lock ask `phone-window` once a second.
+- **Why one helper:** a second `Phone` in the lock would listen on the same radio and tell the ERP `heard` twice for
+  one desk, with two sets of secrets; the helper already knows when the desk is locked.
+- **One switch for unlocking:** `phone_signin.unlock`. `lock.phone_unlock` (Decision 2, 22 December 2026) is retired
+  (`tcsettings.RETIRED`): a signed file or profile that still carries it passes and its value is not used, so a file
+  signed before cannot stop a thin client.
+- **The lock's end of its own login** (from the contract's side): every doubt about who it is keeps the desk locked;
+  when only the end fails (the invalidation call, or "who am I" still answering after it), it is tried once more and
+  the same person is unlocked all the same, with one log line. The person is proven, the jar is emptied, and the
+  sign-in service keeps that login one minute at most, opening nothing.
+- **From contract draft 6:** the PC itself keeps quiet for 5 minutes after 3 windows within 5 minutes with nothing
+  typed; `end` is sent again once a second until the ERP answers (at most for the 15 minutes it keeps the secret).
+- **The page after an unclear last step:** it asks who is signed in in that browser before it says "Not signed in";
+  nobody or not known, the sign-in service's cookies are emptied, which needs the extension's `cookies` permission
+  (not given yet).
+- **Where:** `docs/guides/thin-clients.md`, section "Signing in with a code from the phone (P422)";
+  `integrations/thinclient/README.md`.
+
 ### Thin clients: the last copy without a connection, as in the Windows client (P198; owner, 29 December 2026)
 
 - **Decided** (owner, 29 December 2026: "whatever is done at one place, also changes in the other. make it this way
@@ -886,7 +909,9 @@ discussion that led to a decision is not repeated here.
   without that until the company phone app can unlock in one tap (lock.phone_unlock, still off).
 - **Replaces, for now,** the 15-minute idle lock of 21-22 December 2026 (entry "the session lock, unlocked with the
   person's passkey" below); the code and its default 15 are unchanged. **Undo:** when the phone-app unlock ships, the
-  setting is taken out of the profile in the same signed change that switches `lock.phone_unlock` on.
+  setting is taken out of the profile in the same signed change that switches `lock.phone_unlock` on. (Replaced on
+  1 January 2027 by P422: the switch is `phone_signin.unlock`, with `phone_signin.sign_in`; `lock.phone_unlock` is
+  retired, accepted in a file and not used.)
 - **Limits:** a screen already locked stays locked until the passkey, a restart or the session's end; if
   `web.idle_minutes` is ever 119 or more, the idle lock comes back.
 - **Where:** `docs/guides/thin-clients.md`, section 25 (the note at its top); the company's signed settings profile
@@ -15713,7 +15738,8 @@ check themselves in keep their existing workflows.
   focus, full screen and workspace switches.
 - **Phone-app unlock (Decision 2, owner, 22 December 2026: "build but dont apply until mobile app is ready"):** only the
   thin-client hook, switched off (`lock.phone_unlock`, default false); its texts are not agreed
-  (`tclock.TEXT_PENDING_OWNER`); no server part.
+  (`tclock.TEXT_PENDING_OWNER`); no server part. (Replaced on 1 January 2027 by P422: the two characters from the
+  phone app, switched by `phone_signin.unlock`; `lock.phone_unlock` is retired.)
 - **Alternatives considered:** the compositor's own lock protocol (ext-session-lock: the safest for showing nothing, but
   its client cannot run the browser's passkey check); a lock drawn inside the kiosk browser by its extension (the page
   and the Web window are other windows, and the lock would share the Desk's sign-in session).

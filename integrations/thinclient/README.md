@@ -319,10 +319,10 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `power.poweroff_minutes` | `60` | 0 to 1440; 0 = never (P251, in the signed file): minutes with no input before the PC powers off (`systemctl poweroff`), **only at the sign-in page** with nobody signed in and no update or install being written; in the last minute the monitor comes on with "This PC turns off in 60 s — move the mouse to keep it on". Applied without restarting the kiosk. Both power settings stay out of the signed file at their defaults, so images built before P251 (and before P222) still take the file. |
 | `lock.idle_minutes` | `15` | 1 to 120 (the session lock, in the signed file): minutes with no key, mouse or touchpad input before the screen locks, while someone is signed in. Lock in the person's menu locks at once (Win+L until 25 December 2026). Read every round: nothing restarts. |
 | `lock.unlock_seconds` | `120` | 30 to 600: an unlock (the sign-in service's passkey page in the lock window) not finished within this goes back to the lock screen with "Unlock did not work. The screen is still locked." |
-| `lock.phone_unlock` | `false` | "Unlocking by it" (P422, owner, 1 January 2027): the lock takes the two characters the company phone app shows, as the sign-in page does, when this is on and the server's `offered` says `unlock` and the Bluetooth listens. It replaces Decision 2's two digits (22 December 2026), which nothing answered. Keep it off until the phone app's code way and the server part are live. |
+| `lock.phone_unlock` | retired | Decision 2's switch (22 December 2026, two digits nothing answered). Retired by P422 (1 January 2027): a file or profile that still carries it passes (`tcsettings.RETIRED`), and its value is not used. "Unlocking by it" is `phone_signin.unlock`. |
 | `lock.stuck_restart_seconds` | `300` | 60 to 3600 (owner, 1 January 2027: "yes, restart it by itself and report why"): at a session's end, a kiosk that did not end even when killed is waited for this many seconds more, the screens covered; one that ends meanwhile ends the session as usual. Then a fault report (`screen_frozen`, code `kiosk_not_ended`, written and synced on TC_DATA) and the PC restarts. Left out of the signed file at its default. |
 | `phone_signin.sign_in` | `false` | P422 (owner, 1 January 2027): signing in on a computer with a two-character code from the company phone app. `true`: the sign-in page may show the field for the code, but only while the ERP's `offered` says `sign_in` too (asked by `thinclient-profile-ctl`, never the page; kept 15 minutes at most; no answer: today's page, no listening). `false`: nothing is asked and nothing listens. Read at every use: nothing restarts. Left out of the signed file at its default. |
-| `phone_signin.unlock` | `false` | P422: the same on the session lock; needs `phone_signin.sign_in` and the ERP's `unlock`. |
+| `phone_signin.unlock` | `false` | P422: "unlocking by it", the same on the session lock; needs `phone_signin.sign_in` and the ERP's `unlock`. Keep it off until the phone app's code way and the server part are live. |
 | `phone_signin.minimum_signal` | `-75` | -90 to -50 dBm (P422; a guess until measured): a phone's number heard weaker than this is not taken at all. The ERP's `minimum_signal` wins where it gives one. |
 | `update.remind_hours` | `4` | 1 to 24 (P258, in the signed file): after **Later** on the notice "An update is ready. Restart to finish it.", the hours before it shows again. Read at every "Later": nothing restarts. Left out of the signed file at its default, so images built before P258 (and before P222) still take the file. |
 | `update.windows_job_idle_minutes` | `0` | 0 to 240. **Not read since 23 December 2026** (Windows jobs removed, guide, section 27); still accepted so signed settings that name it are not refused. |
@@ -1231,21 +1231,22 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   one with a style sheet or classes, numbers out of range, more than `POINTS_MOST` (200 000) points or groups deeper
   than `DEPTH_MOST` (32), or one whose drawing fails. It runs with the kiosk user's own groups only.
 - **Desks:** each desk VM has its own kiosk, sway and `thinclient-lock`: each desk locks on its own.
-- **Unlocking with the phone's code (P422, 1 January 2027):** with `lock.phone_unlock` on, the helper's last `offered`
-  answer saying `unlock` and the Bluetooth listening, the lock page shows "Initiate login on your phone" and "Show QR"
-  (today's Unlock, for everybody), and a field with a bar while a start is heard. The page puts the typed characters
-  after its fragment (`k=`, with `location.replace`); `thinclient-lock` reads them over the browser-level pipe, runs
-  the sign-in service's `computer-unlock` flow itself (same steps and fields as `computer-signin`; its note is made
-  for unlocking and each flow refuses the other's) in a cookie jar in memory made for this one run
+- **Unlocking with the phone's code (P422, 1 January 2027):** with `phone_signin.unlock` on and the helper's
+  `phone-offered` saying `unlock` and `listening`, the lock page shows "Initiate login on your phone" and "Show QR"
+  (today's Unlock, for everybody), and a field with a bar while `phone-window` says a start is heard for place
+  `locked`. The page puts the typed characters after its fragment (`k=`, with `location.replace`); `thinclient-lock`
+  reads them over the browser-level pipe, gets the note from the helper (`phone-typed`, then `phone-result`), runs
+  the sign-in service's `computer-unlock` flow itself in a cookie jar in memory made for this one run
   (`tclock.code_unlock`; the lock browser has no extension and its pipe cannot run a page's script), asks "who am I"
   with the login it got, and ends that login at once at the sign-in service (`default-invalidation-flow` in the same
-  jar, also after an error or a time-out; the jar is emptied). It unlocks only for the same person
-  (`tclock.same_person`) whose login was ended, through `_unlock`. Every other outcome keeps it locked. Its requests
+  jar, also after an error or a time-out, tried twice when "who am I" still answers; the jar is emptied). It unlocks
+  only for the same person (`tclock.same_person`), through `_unlock`; every doubt about who it is keeps it locked.
+  When only the end of that login failed, the same person is unlocked all the same, with one log line. Its requests
   take the lock browser's way: no proxy (`tclock.flow_opener`), the sign-in host by name through the hosts file, so
-  through the sign-in gate (P193). Its headers are in one place (`tclock.FLOW_HEADERS`, `FLOW_POST_HEADERS`,
-  `FLOW_CSRF_HEADER`): JSON, no Referer, no CSRF token. F, N, the note and the jar are in no file, command line or
-  log. Replaces Decision 2's two digits. The helper's calls (part A, `/run/thinclient/phone.sock`) are in the
-  service's docstring.
+  through the sign-in gate (P193); its headers are in one place (`tclock.FLOW_HEADERS`, `FLOW_POST_HEADERS`,
+  `FLOW_CSRF_HEADER`). F, N, the note and the jar are in no file, command line or log. It asks the helper on
+  `thinclient-profile-ctl`'s socket (`phone-offered`, `phone-window`, `phone-typed`, `phone-result`, `phone-end`,
+  `phone-qr`), so one `tcphone.Phone` holds every start of this desk. Replaces Decision 2's two digits.
 - **Lock and Switch off in the person's menu (P198, 25 December 2026):** the Desk's page asks through the consent
   extension (the Desk's own origin only) and `thinclient-consent-host`. `{"type":"lock"}` is `thinclient-lock now`
   (answer `ok`, or `error` `not-signed-in`, `failed`). `{"type":"switch-off"}` goes to `thinclient-profile-ctl`
@@ -1264,10 +1265,10 @@ The person taps "Sign in on a computer" in the company phone app and gives the f
 8-byte number by Bluetooth LE (service data of the service number `7e070982-9b7f-415a-a6c6-ebe66a2a5956`); logged-out
 PCs and desks that hear it, and the person's own locked desk, open a small field; the person types the two characters
 the phone shows at the PC they mean, and that PC's browser is signed in. The passkey stays on the phone, so "Sign-in:
-by the person's phone only" (2 December 2026) holds. This image carries the thin client's part A: hearing the number,
-the desks' messages, the dark-screen rule, the signed calls at the ERP and the settings above; the field on the page
-and on the lock are the page part's (tcphone's requests, below). Off by default: `phone_signin.sign_in` and the ERP's
-`offered` must both say on.
+by the person's phone only" (2 December 2026) holds. The thin client's part has three pieces on one interface: the desk's
+helper (`tcphone.Phone` in `thinclient-profile-ctl`: hearing the number, the dark-screen rule, the signed calls at the
+ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-lock`). Off by default:
+`phone_signin.sign_in` and the ERP's `offered` must both say on.
 
 - **Listening, several desks:** the host holds the PC's controller (P281) and, while no desk has borrowed it and a
   running desk asked for numbers within 30 s (`{"phone": "listen"}` every 10 s from `thinclient-desk`), scans itself
@@ -1296,24 +1297,26 @@ and on the lock are the page part's (tcphone's requests, below). Off by default:
 - **The calls** (`thinclient-profile-ctl`, root; `tcphone.Asker`): `offered` (GET, unsigned), `heard` (signed
   `tc-heard-v1`: the site, machine key, node name, R, `out` or `locked`), `typed` (signed `tc-typed-v1`: the site,
   machine key, node name, the newest start's secret, the characters, the browser's F) and `state` (the secret; `end`
-  once at the end), each over the private network, no cookie, the normal TLS check, 5 s at most (`offered` 3 s). A
-  lost answer to `heard` or `typed` is asked once more with the same fields. `state` once a second only while a field
-  is open or a sign-in runs; a desk that waits calls nothing but `offered` (when the sign-in page or the lock opens, and
-  every 10 minutes while it stands). The addresses and answers are marked in `tcphone.py` to be checked against the
-  ERP's code before the build.
-- **The page part's requests** (`thinclient-profile-ctl`; the consent helper passes them for our extension, the lock
-  asks itself): `phone-offered` {wait} -> {sign_in, unlock, listening} or {unknown, listening}; `phone-window` -> {show, seconds_left,
-  place}; `phone-typed` {characters, browser} -> {result: note, note, number} | {result: wait} | {result: code};
-  `phone-result` -> {state, note, number}; `phone-end` {end}. Root only, for `thinclient-desk`: `phone-listen`,
-  `phone-number`, `phone-host`.
-- The 15 seconds are not a setting (`tcphone.CODE_SECONDS`). `lock.phone_unlock` (Decision 2, 22 December 2026, the
-  two digits) is not read by this way; `phone_signin.unlock` is.
-
-The person taps "Sign in on a computer" in the company phone app and gives the finger; the phone sends a number N
-over Bluetooth; the PCs near it that are logged out, and the person's own locked desk, show a small field; the person
-types the two characters the phone shows there, and that PC's browser is signed in. Built switched off: nothing
-shows until the server's `offered` says so and the PC's Bluetooth listens.
-
+  at the end), each over the private network, no cookie, the normal TLS check, 5 s at most (`offered` 3 s). A lost
+  answer to `heard` or `typed` is asked once more with the same fields. `state` once a second only while a field is
+  open or a sign-in runs; a desk that waits calls nothing but `offered` (when the sign-in page or the lock opens, and
+  every 10 minutes while it stands). How it ended is sent again once a second until the ERP answers (at most 900
+  times, the 15 minutes the ERP keeps the secret). Addresses, fields, signed lines and refusal codes checked against
+  the ERP's `phone_signin.py` (1 January 2027).
+- **Quiet in a busy office:** after 3 windows within 5 minutes that closed with nothing typed (the time over, or the
+  phone stopped), the desk opens no window by itself for 5 minutes (`tcphone.QUIET_*`, fixed). A code typed at
+  another PC does not count.
+- **While the QR step runs** (`phone-qr` {on}, from the page's Show QR or the lock's today's unlock page), no field
+  opens on that desk, numbers are not taken and our own listener closes, so Chromium's QR search has the radio. It is
+  over with `phone-qr` {on: false}, after 5 minutes, or when the kiosk starts again.
+- **The requests** (`thinclient-profile-ctl`; the consent helper passes them for our extension with each message's
+  own fields only; the lock asks on the socket itself): `phone-offered` {wait} -> {sign_in, unlock, listening} or
+  {unknown: true, listening: false}; `phone-window` -> {show, seconds_left, place}, asked once a second while a field
+  may open; `phone-typed` {characters, browser} -> {result: note, note, number} | {result: wait} | {result: a refusal,
+  busy or failed}; `phone-result` -> {state: none, waiting, note, ended or failed; note, number}; `phone-end` {end};
+  `phone-qr` {on}. Root only, for `thinclient-desk`: `phone-listen`, `phone-number`, `phone-host`.
+- The 15 seconds are not a setting (`tcphone.CODE_SECONDS`). `lock.phone_unlock` is retired; `phone_signin.unlock`
+  is the switch for the lock.
 - **The sign-in page** stays today's page. `phone-signin-main.js` (the page's world, loaded after `bluetooth-main.js`)
   holds the sign-in service's passkey call (authentik's `ak-stage-authenticator-validate` calls
   `navigator.credentials.get` as soon as it is drawn) until "Show QR" is pressed; `phone-signin.js` decides, only on
@@ -1322,21 +1325,25 @@ shows until the server's `offered` says so and the PC's Bluetooth listens.
   never taken away, and one held while the radio goes is let go at once. A question held longer than 5 minutes is
   not let go: the page loads anew and that load's step starts at once.
 - **The flow:** only after both characters are typed, GET `/api/v3/flows/executor/computer-signin/` (F is the
-  `initial_value` of the field `browser`), the characters and F to the helper (`phone-typed`), which answers the
-  note and N, then POST `{component: "ak-stage-prompt", browser, note, number}`. `xak-flow-redirect`: on to the flow
-  page's own `next` (the Desk's ordinary sign-in). Anything else: the page loads anew and says "Wrong code. Start
-  again on your phone." or "Not signed in. Start again on your phone.". N and the note are in no address, history,
-  log or console.
-- **The background** (`background.js`) passes `phone-offered` (`{sign_in, listening}`), `phone-field`
-  (`{seconds_left}`), `phone-typed`, `phone-end` and `phone-qr` between those pages and `thinclient-consent-host`,
-  for the top frame of our sign-in host's flow pages only. The helper's side is P422 part A.
+  `initial_value` of the field `browser`), the characters and F to the helper (`phone-typed`, and after `wait`
+  `phone-result` once a second), which answers the note and N, then POST `{component: "ak-stage-prompt", browser,
+  note, number}`. `xak-flow-redirect`: on to the flow page's own `next` (the Desk's ordinary sign-in). A refusal: the
+  page loads anew and says "Wrong code. Start again on your phone." or "Not signed in. Start again on your phone.".
+  A time-out (20 s), an error or an unreadable answer: the page first asks who is signed in in that browser
+  (`/api/v3/core/users/me/`); somebody: on to the Desk (`end` `signed_in`); nobody or not known: the background is
+  asked to empty the sign-in service's cookies of that host (`phone-forget`; only with the extension's `cookies`
+  permission, which it does not have yet, so today it answers `forgotten: false`), then "Not signed in". N and the
+  note are in no address, history, log or console.
+- **The background** (`background.js`) passes the requests above between those pages and `thinclient-consent-host`,
+  for the top frame of our sign-in host's flow pages only, and gives the page only what it uses: {sign_in,
+  listening}, {show, seconds_left} (place `out` only), {note, number} | {wait} | {code}.
 - **The lock:** see "Unlocking with the phone's code" in the session lock's section.
 - **Texts:** "Initiate login on your phone" (the owner's), "Show QR", "Wrong code. Start again on your phone.",
   "Not signed in. Start again on your phone.", and a bar. Ours, on the owner's review list (owner, 1 January 2027:
   "skip checking texts with me. keep them short and relevant").
-- Tests: `tests/test_thinclient_phone_signin_page.py` (the page's scripts, in Node with a fake page) and
-  `tests/test_thinclient_phone_signin_lock.py` (the lock, with fakes). The guide: section "Signing in with a code from
-  the phone" of `docs/guides/thin-clients.md`.
+- Tests: `tests/test_thinclient_phone_signin.py` (the helper), `tests/test_thinclient_phone_signin_page.py` (the
+  page's scripts, in Node with a fake page) and `tests/test_thinclient_phone_signin_lock.py` (the lock, with fakes).
+  The guide: section "Signing in with a code from the phone" of `docs/guides/thin-clients.md`.
 
 ## The restart notice after an update (P258, owner, 15 December 2026)
 
@@ -1690,8 +1697,9 @@ Later builds record theirs in the release record.
 
 - The real stick and desktop option on the office's PCs (real TPMs, real firmware, a real Secure Boot update), and the
   admin screen that lists the nodes (P196).
-- P422 on a real thin client: the sign-in service's `computer-signin` and `computer-unlock` flows (not built yet on
-  the sign-in service; whether the executor takes the lock's POST without a browser's headers is being tried there),
+- P422 on a real thin client: the sign-in service's `computer-signin` and `computer-unlock` flows (built on the server
+  side, not installed on ours; whether the executor takes the lock's POST without a browser's headers is being tried
+  there), the extension's missing `cookies` permission for emptying the sign-in service's cookies after an unclear end,
   that `default-invalidation-flow` ends only the lock's own login,
   the held passkey call with authentik's own step, the card's place on the page, and that Chromium reports the lock
   page's fragment change over the browser-level pipe (`Target.targetInfoChanged`).
