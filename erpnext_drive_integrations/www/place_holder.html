@@ -292,7 +292,9 @@ function deskLink(d,apps,origin){if(!d||typeof d.path!=='string'||d.path.length>
  path=u.pathname+u.search+u.hash;/* the bare address of another site: its application as it is */if(u.origin!==origin&&path==='/')return{id:site,path:'',href:''};return{id:site,path,href:u.href};}
 /* P198-LINK-END */
 let pendingOpen=null;
-function frameFor(id){const app=manifest.get(id);if(!app)return null;let frame=frames.get(id);if(!frame){frame=document.createElement('iframe');frame.className='ph-frame';frame.title=app.name;frame.name='place-holder-'+id;frame.hidden=true;frame.src=(pendingOpen&&pendingOpen.id===id)?pendingOpen.path:app.url;if(pendingOpen&&pendingOpen.id===id)pendingOpen=null;frame.setAttribute('allow','fullscreen; clipboard-read; clipboard-write'+(app.calls?'; camera; microphone; display-capture; autoplay':''));frame.setAttribute('sandbox',id==='admin'?SANDBOX_ADMIN:SANDBOX);frame.addEventListener('load',()=>{try{if(originOf(frame)===location.origin)deskKeys.listen(frame.contentWindow);}catch(_){}sendLook(frame);for(const ms of[1500,5000,12000])setTimeout(()=>sendLook(frame),ms);});container.append(frame);frames.set(id,frame);cover(id);}return frame;}
+/* A file opened in Drive's own page keeps that page's frame and its name; the next page gets another one. */
+const freeName=name=>{let free=name,n=1;while([...document.querySelectorAll('iframe')].some(f=>f.name===free))free=name+'-page'+(++n);return free;};
+function frameFor(id){const app=manifest.get(id);if(!app)return null;let frame=frames.get(id);if(!frame){frame=document.createElement('iframe');frame.className='ph-frame';frame.title=app.name;frame.name=freeName('place-holder-'+id);frame.hidden=true;frame.src=(pendingOpen&&pendingOpen.id===id)?pendingOpen.path:app.url;if(pendingOpen&&pendingOpen.id===id)pendingOpen=null;frame.setAttribute('allow','fullscreen; clipboard-read; clipboard-write'+(app.calls?'; camera; microphone; display-capture; autoplay':''));frame.setAttribute('sandbox',id==='admin'?SANDBOX_ADMIN:SANDBOX);frame.addEventListener('load',()=>{try{if(originOf(frame)===location.origin)deskKeys.listen(frame.contentWindow);}catch(_){}sendLook(frame);for(const ms of[1500,5000,12000])setTimeout(()=>sendLook(frame),ms);});container.append(frame);frames.set(id,frame);cover(id);}return frame;}
 /* P154: a frame is covered from its creation until the app says it is signed in and ready (Drive, Mail, Documents, chat and the business apps send "ready"); a page that waits for the person (or never says so) is uncovered after 20 s. */
 const covers=new Map();function cover(id){const el=document.createElement('div');el.className='ph-loading';el.setAttribute('role','status');el.setAttribute('aria-label','Loading');el.hidden=true;container.append(el);covers.set(id,{el,done:false});setTimeout(()=>uncover(id),20000);showCovers();}
 function uncover(id){const c=covers.get(id);if(!c||c.done)return;c.done=true;c.el.remove();}
@@ -422,7 +424,7 @@ const problemText=a=>a&&typeof a.problem==='string'&&/^[A-Z]{2,10}-\d{1,9}$/.tes
    promise that the picture is covered, for what is not painted by this page: the Web window. */
 const helpCover={on:()=>false,changed(){},covered:()=>Promise.resolve()};
 /* "Report error" (the block P107, below, fills it): panel, where a page did not open, and shown(view), called each time it shows. */
-const deskReport={panel:null,shown(){},/* what a sign-out does to reports not sent yet; '' when none waits */leaving:()=>''};
+const deskReport={panel:null,shown(){},/* what a sign-out does to reports not sent yet; '' when none waits. only: just those that this page alone has */leaving:only=>''};
 /* DESK-FOCUS-BEGIN */
 /* Only the person moves the keyboard (P198, 25 December 2026). Three rules, for every application's page:
    1. A page gets the keyboard from the Desk (giveFocus) once it can hand the Desk's keys over: after its "ready", when it has
@@ -578,7 +580,7 @@ const askUnsaved=()=>new Promise(resolve=>{asking=new Set();answered=new Set();l
  setTimeout(()=>{if(silent().length)setTimeout(end,1050);else end();},sent?450:0);});const leave=()=>{if(leaving)return;for(const h of signoutEnds)try{h();}catch(_){}leaving=new Set();for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'signout'))leaving.add(f.contentWindow);if(!leaving.size){finish();return;}setTimeout(finish,2500);};const leaveDialog=$('ph-leave');$('ph-signout').addEventListener('click',async()=>{closePops();if(leaving||asking)return;for(const check of signoutChecks)if(!(await check()))return;const dirty=await askUnsaved(),reports=deskReport.leaving();if(!dirty.length&&!reports){leave();return;}askLeave(dirty,reports);});
 const askLeave=(dirty,reports='')=>{$('ph-leave-title').textContent=dirty.length?'Unsaved work':'Not sent yet';$('ph-leave-text').textContent=[dirty.length?'You have unsaved work in '+dirty.join(', ')+'. If you sign out now, it will be lost.':'',reports].filter(Boolean).join(' ');leaveDialog.returnValue='stay';leaveDialog.showModal();};leaveDialog.addEventListener('close',()=>{if(leaveDialog.returnValue==='leave')void giveUpForms(leave);});
 /* The bar's Reload: with unsaved work the sign-out's own question, and its answer is a sign-out. */
-window.__cloudMayReload=async()=>{if(leaving||asking||leaveDialog.open)return false;const dirty=await askUnsaved();if(dirty.length)askLeave(dirty);return!dirty.length;};
+window.__cloudMayReload=async()=>{if(leaving||asking||leaveDialog.open)return false;const dirty=await askUnsaved(),reports=deskReport.leaving(true);if(dirty.length||reports)askLeave(dirty,reports);return!dirty.length&&!reports;};
 /* Font size and mode: kept in this browser, applied to the bar, and told to every application; each applies
    what it supports. */
 const look={font:1,theme:'auto',colour:root.dataset.colour};try{const saved=JSON.parse(localStorage.getItem('cloud-desk-look')||'{}');if([0.9,1,1.15].includes(saved.font))look.font=saved.font;if(['light','dark','auto'].includes(saved.theme))look.theme=saved.theme;}catch(_){}
@@ -2056,7 +2058,7 @@ const reportPage=path=>{const m=/^\/([a-z0-9][a-z0-9_-]{0,50})(?=[?#]|$)/.exec(S
 /* Which page inside the Desk did not open. Certain: our own page's answer, or a client's word. Not certain: a page that says "here" when it is there (Mail,
    Chat, Drive, Documents), has finished loading (a page that still loads over a slow line has not) and then said nothing for SILENT ms, while the sign-in was
    confirmed and the ERP answered quickly; if the ERP is slow too, it is the line, and the page gets the same time again. Any word of a page takes its entry away.
-   io: later(fn, ms); sure() is the sign-in confirmed; quick() a promise: did the ERP answer quickly just now; changed(); named(name) the frame of that name; others(origin) how
+   io: later(fn, ms); sure() is the sign-in confirmed; quick() a promise: did the ERP answer quickly just now; changed(); named(name) the frames of that name; others(origin) how
    many frames of that origin are not watched here (a page of Admin). */
 function deskStopped(io){const SILENT=20000,all=new Map(),set=(w,code,certain)=>{if(w.code===code&&w.certain===certain)return;w.code=code;w.certain=certain;io.changed();};
  function wait(f,w){const n=++w.n,still=()=>all.get(f)===w&&w.n===n&&!w.heard&&!w.code&&io.sure();io.later(async()=>{if(!still())return;const quick=await io.quick();if(!still())return;if(quick)set(w,'NO_ANSWER',false);else wait(f,w);},SILENT);}
@@ -2065,9 +2067,9 @@ function deskStopped(io){const SILENT=20000,all=new Map(),set=(w,code,certain)=>
   heard(f){const w=all.get(f);if(!w)return;w.heard=true;set(w,'',false);},
   /* the frame has loaded something; of our own page the status is known */
   loaded(f,status){const w=all.get(f);if(!w)return;if(status!==undefined){w.opened=w.opened||status<500;set(w,status>=500?'SERVER_ERROR':'',status>=500);}else if(w.talks&&!w.heard)wait(f,w);},
-  /* A client says which frame it was. One that knows only the address's origin is believed only when a single frame there has never opened: a page that works is never covered.
+  /* A client says which frame it was, and the name counts when exactly one frame has it. Otherwise the word is believed only when a single frame there has never opened: a page that works is never covered.
      An origin the Desk put into no frame counts for nothing, and a second failure of a page is the same one. */
-  failed(d){if(!d||typeof d.origin!=='string'||!['SERVER_ERROR','NO_ANSWER'].includes(d.code))return;let w;if(typeof d.frame==='string'&&d.frame)w=all.get(io.named(d.frame));
+  failed(d){if(!d||typeof d.origin!=='string'||!['SERVER_ERROR','NO_ANSWER'].includes(d.code))return;const named=typeof d.frame==='string'&&!!d.frame,at=named?io.named(d.frame):[];if(named&&!at.length)return;let w;if(at.length===1)w=all.get(at[0]);
    else{const never=[...all.values()].filter(x=>x.origin===d.origin&&!x.heard&&!x.opened);if(never.length===1&&!io.others(d.origin))w=never[0];}if(w&&w.origin===d.origin&&!w.certain)set(w,d.code,true);},
   state(f){const w=all.get(f);return w&&w.code?{code:w.code,certain:w.certain}:null;}};}
 /* The code of a page of ERPNext by Frappe's route: what kind of page, never which record. */
@@ -2081,8 +2083,8 @@ if(!ownWindow){const wc=window.desktopClient,NAMES=()=>{let me='';try{me=String(
    :new Promise(r=>{taken.set(call.id,r);setTimeout(()=>{if(taken.delete(call.id))r(false);},2500);window.postMessage(Object.assign({source:'desk',type:'report'},call),location.origin);})}:null,
   open:report=>deskErp('error_reports.api.open',{report:JSON.stringify(report)}),id:()=>crypto.randomUUID().replace(/-/g,''),now:()=>Date.now(),later:(f,ms)=>setTimeout(f,ms),
   waiting:n=>n?notices.put({key:'report',plain:true,stay:'act',text:n===1?'1 report not sent yet.':n+' reports not sent yet.',actions:[]}):notices.drop('report'),late:(id,text)=>notices.put({key:'report-'+id,plain:true,stay:'seen',text})});
- deskReport.leaving=()=>{const{all,here}=reporting.left(),one=all===1;return all?(one?'1 report':all+' reports')+' not sent yet.'+(here?' If you sign out now, '+(one?'it':here===all?'they':here===1?'one':here)+' will be lost.':wc?(one?' It goes':' They go')+' when you sign in here again.':''):'';};
- const QUICK=2000,stopped=deskStopped({later:(f,ms)=>setTimeout(f,ms),sure:()=>!!signIn&&Date.now()-signIn.sure<signIn.PAUSE,quick:async()=>{const t=performance.now();return!!await ask()&&performance.now()-t<QUICK;},changed:()=>void paint(),named:name=>[...container.querySelectorAll(':scope>iframe')].find(f=>f.name===name),
+ deskReport.leaving=only=>{const{all,here}=reporting.left(),one=all===1;return all&&(here||!only)?(one?'1 report':all+' reports')+' not sent yet.'+(here?' If you sign out now, '+(one?'it':here===all?'they':here===1?'one':here)+' will be lost.':wc?(one?' It goes':' They go')+' when you sign in here again.':''):'';};
+ const QUICK=2000,stopped=deskStopped({later:(f,ms)=>setTimeout(f,ms),sure:()=>!!signIn&&Date.now()-signIn.sure<signIn.PAUSE,quick:async()=>{const t=performance.now();return!!await ask()&&performance.now()-t<QUICK;},changed:()=>void paint(),named:name=>[...document.querySelectorAll('iframe')].filter(f=>f.name===name),
   others:origin=>[...document.querySelectorAll('iframe')].filter(f=>originOf(f)===origin&&!watched.has(f)).length}),watched=new WeakSet();
  if(thinClient)addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='report-taken'){const f=taken.get(d.id);taken.delete(d.id);if(f)f(true);}else if(d.type==='report-state')reporting.state(d.id,d.state,d.case);else if(d.type==='frame-failed')stopped.failed(d);});
  else if(wc)for(const[name,f]of[['report',d=>{if(d)reporting.state(d.id,d.state,d.case);}],['frame',d=>stopped.failed(d)]])try{wc.on(name,f);}catch(_){}
@@ -2096,7 +2098,7 @@ if(!ownWindow){const wc=window.desktopClient,NAMES=()=>{let me='';try{me=String(
   return async key=>{if(key!==now){now=key;button.disabled=false;}if(!button.disabled)under.textContent=SAYS();const can=()=>{button.hidden=under.hidden=!(offer&&offer.on);};can();await offered();can();};};
  if(deskReport.panel){const shown=reportIn(deskReport.panel),what=deskReport.panel.what;deskReport.shown=view=>void shown(view+' '+what().code);if(!deskReport.panel.panel.hidden)deskReport.shown(what().view);}
  /* ---- an application, a tab of ERPNext or a file's tab that did not open */
- const appOf=f=>{for(const[id,x]of frames)if(x===f)return id;return tabApps.get(f)||(/^place-holder-drive-file-/.test(f.name)?'drive':'');};
+ const appOf=f=>{for(const[id,x]of frames)if(x===f)return id;return tabApps.get(f)||(/^place-holder-drive(?:-|$)/.test(f.name)?'drive':'');};
  const fail=document.createElement('div'),say=document.createElement('p'),again=document.createElement('button');fail.className='ph-tab-fail';fail.hidden=true;fail.setAttribute('role','status');again.type='button';again.textContent=AGAIN;fail.append(say,again);container.append(fail);
  /* The bar can be closed: for this page, until it is opened anew or is known not to have opened. */
  const close=document.createElement('button'),closed=new WeakSet();close.type='button';close.className='ph-quiet';close.textContent='×';close.setAttribute('aria-label','Close');

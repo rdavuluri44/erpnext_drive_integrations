@@ -8,7 +8,7 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 ## Workflow
 
 1. A person is stopped: a page does not open, or the sign-in does not work. The page says so, with the button "Report error".
-2. The person presses. The client takes a picture, covers what is private, adds its cleaned log and sends a case. The person reads "Sent. Case T-1042.", or "Will be sent." without a connection (in a browser "Not sent yet. Keep this page open.").
+2. The person presses. The client makes a picture, adds its cleaned log and sends a case. The thin client takes the picture and covers what is private; the Windows client takes none of the page and draws a grey one with the error's sentence and the fixed buttons. The person reads "Sent. Case T-1042.", or "Will be sent." without a connection (in a browser "Not sent yet. Keep this page open.").
 3. The administrators get an alert, read the case with the picture and the log, and solve it.
 4. The person reads "Case T-1042 solved." and can open the same case again.
 
@@ -22,7 +22,7 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 | Not yet, and no client keeps it (a browser, Field Attendance) | "Not sent yet. Keep this page open." |
 | The fixed place for messages, as long as one waits, also after the Desk has loaded again | "1 report not sent yet." |
 | The same place, when the button is no longer in sight | "Report sent. Case T-1042." / "Report not sent. Tell your administrator." |
-| At a sign-out, while one waits | "1 report not sent yet." and "It goes when you sign in here again." (Windows client) or "If you sign out now, it will be lost." (only this page has it) |
+| At a sign-out while one waits, and at the bar's Reload when only this page has it | "1 report not sent yet." and "It goes when you sign in here again." (Windows client) or "If you sign out now, it will be lost." (only this page has it) |
 | An application, a tab of ERPNext, or a file's tab that did not open | "Mail didn't open." with "Try again" and "Report error" |
 | A server error in ERPNext or in Field Attendance | "Didn't work." with "Report error" |
 
@@ -35,7 +35,7 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 5. The button stands on Field Attendance after a server error, in the Desk and on a page of its own. The page sends by itself, without a picture or a log.
 6. The button stands only where somebody is signed in and the ERP answers. The sign-in, start and lock pages have none while reports without a sign-in aren't possible.
 7. The button never stands beside a rule's refusal ("Under 18"), nor beside something that reports itself: a numbered problem, a file that was not saved, a report on its way.
-8. A page that works is never covered. The Windows client says which frame failed. A client that knows only the site's address is believed only when a single frame of that address has never opened; a broken page of Admin says nothing about ERPNext.
+8. A page that works is never covered. The Windows client says which frame failed, and the name counts when exactly one frame has it. Otherwise, and for a client that knows only the site's address, the word is believed only when a single frame of that address has never opened; a broken page of Admin says nothing about ERPNext.
 9. Field Attendance says at once that it didn't work. The button takes the message's place when the ERP answers within 3 seconds that it takes reports.
 10. What failed is reported once: a second failure of the same page is the same one until the page is opened again.
 
@@ -227,7 +227,7 @@ Running it again changes nothing that is covered already; a test shows it for ev
 | Desk | `{source: 'desk', type: 'report', id, kind, page, code, message, all, boxes, message_box, labels, names}` | the person pressed. `all` true: everything grey. `boxes`: at most 32 `[x, y, w, h]`, painted solid grey. `message_box` and `labels`: below |
 | Thin client | `{source: 'thinclient', type: 'report-taken', id}` | the picture is taken. Until then, 2 seconds at most, the Desk paints nothing new, so that the boxes fit |
 | Thin client | `{source: 'thinclient', type: 'report-state', id, state, case}` | `sent` with `case`, `waiting` (kept, goes by itself), or `failed` |
-| Thin client | `{source: 'thinclient', type: 'frame-failed', origin, code}` | a page directly inside the Desk's page did not open. `origin`: the address's origin, never its path. `code`: `SERVER_ERROR` (answered 500 or above) or `NO_ANSWER`. Not for a load that was stopped or that the thin client itself refused. A page that answers 500 or above with an empty body may not be told. Without this message the Desk does as in a browser |
+| Thin client | `{source: 'thinclient', type: 'frame-failed', origin, code, frame}` | a page directly inside the Desk's page did not open. `origin`: the address's origin, never its path. `code`: `SERVER_ERROR` (answered 500 or above) or `NO_ANSWER`. `frame`: the name the Desk gave that frame (`place-holder-...`), or empty. Not for a load that was stopped or that the thin client itself refused. A page that answers 500 or above with an empty body may not be told. Without this message the Desk does as in a browser |
 
 - **Everything is grey unless the Desk says otherwise.** It sends `all: false` only for a page named in `pages.open`; for every other one, and when it can't tell, `all: true`.
 - **The thin client checks the same itself:** it paints everything when `all` is not exactly `false`, when `grey.private_page(page)` is true, when there are more than 32 boxes (the number of "Get help"), or when one is not of this form.

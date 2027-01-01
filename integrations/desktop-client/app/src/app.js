@@ -979,7 +979,6 @@ class App {
   // Somebody is in the Desk. When no page said that the last one signed out, and the ERP names the same user, only a sign-in was renewed. Anybody
   // else gets the Desk again, after the wipe.
   async arrived() {
-    void this.reports.back().catch(() => {}).then(() => this.reports.soon());
     const page = this.page, before = this.wiping, who = await this.person(), wiping = before || this.wiping;
     if (this.state.ending || this.page !== page) return;
     const other = this.mixed || (this.first !== page && !core.samePerson(this.who, who));
@@ -1002,6 +1001,8 @@ class App {
     // What the version on CEF kept, its sign-in too. Only now: until this one works, that one is the way back.
     if (!this.oldGone) fs.rm(path.join(this.data, 'profile'), { recursive: true, force: true, maxRetries: 3 }, e => { if (e) this.log(`files: the old profile stays, ${e.code}`); });
     this.oldGone = true;
+    // Only now: a page that gives way again must not be the one that heard the end of a report.
+    void this.reports.back().catch(() => {}).then(() => this.reports.soon());
   }
   // `again`: the Desk comes next, so the page that still stands there goes first. Else a sign-in page is there, for some seconds already.
   wipe(again) { return this.wiping ??= this.wipeNow(again).finally(() => { this.wiping = null; }); }

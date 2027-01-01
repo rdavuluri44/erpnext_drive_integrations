@@ -189,6 +189,21 @@ test('after the Desk or the program is loaded again the person hears of each rep
   assert.deepEqual([third.told, third.sent, files(third)], [[{ id: ONE, state: 'sent', case: 'W-1042' }], [], ['key']]);
 });
 
+test('somebody else signs in while the ERP answers: the next person hears nothing, the first one later', async t => {
+  for (const answer of [{ ok: true, case: 'W-1042' }, { ok: false, code: 'bad_request' }, null]) {
+    const it = make(t);
+    it.reports.take(CALL, FIRST, null, '');
+    it.answer = () => { it.person = SECOND; return answer; };
+    await it.reports.send();
+    await it.reports.back();
+    await it.reports.send();
+    assert.deepEqual([it.told, it.sent.length], [[], 1], JSON.stringify(answer));
+    it.person = FIRST;
+    await it.reports.back();
+    assert.deepEqual(it.told.map(e => e.state), [answer ? answer.ok ? 'sent' : 'failed' : 'waiting']);
+  }
+});
+
 test('that the ERP will never take one is kept too, until somebody was there to hear it', async t => {
   const it = make(t, { there: false });
   it.answer = () => ({ ok: false, code: 'bad_request' });

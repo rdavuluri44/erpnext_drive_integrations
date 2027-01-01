@@ -82,8 +82,8 @@ class Report(unittest.TestCase):
 
 
 STOPPED = """
-const out={},LATER=[];let OTHERS=0,SURE=true,QUICK=true,CHANGED=0,ASKED=0;
-const it=deskStopped({later:(f,ms)=>LATER.push([ms,f]),sure:()=>SURE,quick:async()=>{ASKED++;return QUICK;},changed:()=>{CHANGED++;},named:n=>n,others:()=>OTHERS});
+const out={},LATER=[];let NAMED={},OTHERS=0,SURE=true,QUICK=true,CHANGED=0,ASKED=0;
+const it=deskStopped({later:(f,ms)=>LATER.push([ms,f]),sure:()=>SURE,quick:async()=>{ASKED++;return QUICK;},changed:()=>{CHANGED++;},named:n=>NAMED[n]||(['a','b'].includes(n)?[n]:[]),others:()=>OTHERS});
 const next=async()=>{const x=LATER.shift();if(!x)return null;await x[1]();return x[0];},MAIL='https://mail.example.com',FILES='https://drive.example.com';
 """
 
@@ -146,6 +146,11 @@ class Stopped(unittest.TestCase):
         out = self.run_it("it.watch('a',{origin:FILES,talks:false});it.loaded('a',200);it.watch('b',{origin:FILES,talks:true});it.failed({origin:FILES,code:'NO_ANSWER',frame:'admin'});out.none=[it.state('a'),it.state('b')];"
                           "it.failed({origin:MAIL,code:'NO_ANSWER',frame:'b'});out.other=it.state('b');it.failed({origin:FILES,code:'NO_ANSWER',frame:'b'});out.one=[it.state('a'),!!it.state('b')];")
         self.assertEqual(out, {'none': [None, None], 'other': None, 'one': [None, True]})
+
+    def test_a_name_that_two_frames_have_never_covers_the_one_that_works(self):
+        out = self.run_it("NAMED={drive:['a','b']};const word=()=>it.failed({origin:FILES,code:'SERVER_ERROR',frame:'drive'});it.watch('a',{origin:FILES,talks:true});it.heard('a');it.watch('b',{origin:FILES,talks:true});"
+                          "word();out.failed=[it.state('a'),!!it.state('b')];it.heard('b');word();out.both=[it.state('a'),it.state('b')];")
+        self.assertEqual(out, {'failed': [None, True], 'both': [None, None]})
 
     def test_the_page_of_erpnext_never_names_a_record(self):
         out = self.run_it("out.pages=[['Form','Sales Invoice','SINV-1'],['List','Employee','List'],['query-report','Face Check Results'],['field-attendance'],['print','Salary Slip','X 1'],['First Person'],[],null].map(erpPage);")
@@ -303,6 +308,28 @@ class InTheDesk(shared.Browser):
         self.go(page, 'erpnext')
         self.assertEqual(self.stands(page), ["ERP didn't open.", ['Try again', 'Report error'], False])
 
+    def test_a_file_open_in_drives_page_is_not_covered_when_the_next_page_of_drive_fails(self):
+        page = self.client()
+        self.go(page, 'drive')
+        file = next(f for f in page.frames if 'drive.example.com' in f.url)
+        file.evaluate("tell({type:'file',open:true,path:'/external-onlyoffice/personal/a/x.xlsx?fileId=f1',at:'',saving:false})")
+        self.run_on(page, 1000)
+        file.fill('#f', 'not saved yet')
+        page.route('https://drive.example.com/**', lambda route: route.fulfill(status=502, content_type='text/html', body=SILENT))
+        tabs = page.locator('#ph-filetabs [role=tab]')
+        tabs.first.click()
+        self.run_on(page, 2000)
+        names = page.evaluate("[...document.querySelectorAll('#ph-frames>iframe')].map(f=>f.name)")
+        self.assertEqual(len(names), len(set(names)), names)
+        new = next(f.name for f in page.frames if 'drive.example.com' in f.url and f != file)
+        page.evaluate("n=>ON.frame({origin:'https://drive.example.com',code:'SERVER_ERROR',frame:n})", new)
+        self.run_on(page, 1000)
+        self.assertEqual(self.stands(page)[0], "Drive didn't open.", 'the page that failed')
+        tabs.last.click()
+        self.run_on(page, 1000)
+        self.assertIsNone(self.stands(page), 'the file works')
+        self.assertEqual(file.input_value('#f'), 'not saved yet')
+
     def test_the_bar_lies_below_the_message_field_and_can_be_closed(self):
         with mock.patch.object(wc, 'APP_PAGE', SILENT + '<input id="message" style="position:fixed;bottom:0;left:0;right:0;height:40px">'):
             page = self.base(client=False)
@@ -340,6 +367,9 @@ class InTheDesk(shared.Browser):
         self.run_on(page, 1000)
         self.assertEqual(self.notice(page), '1 report not sent yet.')
         self.assertEqual(self.signs_out(page), 'Not sent yet: 1 report not sent yet. It goes when you sign in here again.')
+        page.evaluate("window.MAY=null;__cloudMayReload().then(x=>{MAY=x;});0")
+        self.run_on(page, 3000)
+        self.assertIs(page.evaluate('MAY'), True, 'the client keeps it, so a reload loses nothing')
         page.evaluate("ON.report({id:'a'.repeat(32),state:'sent',case:'W-7'})")
         self.run_on(page, 1000)
         self.assertEqual(self.notice(page), 'Report sent. Case W-7.')
@@ -357,6 +387,10 @@ class InTheDesk(shared.Browser):
             self.assertEqual(page.inner_text('#ph-frames .ph-report-say >> visible=true'), 'Not sent yet. Keep this page open.')
             self.assertEqual(self.notice(page), '1 report not sent yet.')
             self.assertEqual(self.signs_out(page), 'Not sent yet: 1 report not sent yet. If you sign out now, it will be lost.')
+            page.evaluate("window.MAY=null;__cloudMayReload().then(x=>{MAY=x;});0")
+            self.run_on(page, 3000)
+            self.assertEqual((page.evaluate('MAY'), page.evaluate("document.getElementById('ph-leave').open")), (False, True), "the bar's Reload would lose it too")
+            page.click('#ph-leave button[value=stay]')
             self.assertEqual(page.evaluate("Object.keys(localStorage).concat(Object.keys(sessionStorage)).filter(k=>/report/i.test(k))"), [], 'nothing is stored')
 
     def test_in_a_browser_a_silent_page_gets_a_bar(self):
