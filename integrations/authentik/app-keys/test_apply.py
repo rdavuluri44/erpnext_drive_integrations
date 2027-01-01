@@ -19,7 +19,7 @@ from pathlib import Path
 if os.environ.get("APP_KEYS_THROWAWAY") != "yes":
     raise SystemExit("only on a throwaway authentik: APP_KEYS_THROWAWAY=yes")
 
-HERE = Path(globals().get("APP_KEYS_DIR", "/app-keys"))
+TOOL = Path(globals().get("APP_KEYS_DIR", "/app-keys"))
 # The helpers of the outside readers' own test: a passkey in software, the walk through a flow, who is signed in.
 helpers = Path("/outside-reader/test_native.py").read_text(encoding="utf-8").split("\ntry:\n    everything()")
 assert len(helpers) == 2
@@ -30,10 +30,10 @@ from authentik.providers.proxy.models import ProxyProvider  # noqa: E402
 from authentik.stages.deny.models import DenyStage  # noqa: E402
 
 UNKNOWN = "00000000-0000-0000-0000-000000000000"
-EXAMPLE = json.loads((HERE / "app-keys.example.json").read_text(encoding="utf-8"))
+EXAMPLE = json.loads((TOOL / "app-keys.example.json").read_text(encoding="utf-8"))
 APPLES = EXAMPLE["settings"]["apple_aaguids"]
 ISSUERS = EXAMPLE["settings"]["invitation_issuer_group"]
-GATE_SOURCE = (HERE / "app_keys.py").read_text(encoding="utf-8")
+GATE_SOURCE = (TOOL / "app_keys.py").read_text(encoding="utf-8")
 PROFILE = dict(EXAMPLE, expect_base_url=BASE, device_claim_providers=["erp"], end_existing_sign_ins=False)
 PROFILE["settings"] = dict(EXAMPLE["settings"], exempt_flows=dict(
     EXAMPLE["settings"]["exempt_flows"], **{"initial-setup": "authentik's own first start"}))
@@ -46,7 +46,7 @@ def tool(mode, profile=None, **more):
     said, error = io.StringIO(), None
     with mock.patch.dict(os.environ, given), contextlib.redirect_stdout(said):
         try:
-            exec(compile((HERE / "configure_app_keys.py").read_text(encoding="utf-8"), "configure_app_keys.py", "exec"),
+            exec(compile((TOOL / "configure_app_keys.py").read_text(encoding="utf-8"), "configure_app_keys.py", "exec"),
                  {"__name__": "configure_app_keys"})
         except SystemExit as stop:
             error = str(stop)

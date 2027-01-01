@@ -59,8 +59,8 @@ CONFIG.set('cache.timeout_policies', 0)
 process.CACHE_TIMEOUT = 0
 module = {'__name__': 'signin_page'}
 exec(compile((HERE / 'signin_page.py').read_text(), 'signin_page.py', 'exec'), module)
-GOOGLE, FOREIGN, OTHER_KIND = 'ea9b8d66-4d01-1d21-3ce4-b6b48cb575d4', '08987058-cadc-4b81-b6e1-30de50dcbe96', 'd548826e-79b4-db40-a3d8-11116f7e8349'
-# GOOGLE and OTHER_KIND are both approved (passkey-providers.json): the gate before the login step lets both through, so only the login rule tells them apart.
+APPLE, FOREIGN, OTHER_KIND = 'fbfc3007-154e-4ecc-8c0b-6e020557d7bd', '08987058-cadc-4b81-b6e1-30de50dcbe96', 'dd4ec289-e01d-41c9-bb89-70fa845d4bf2'
+# APPLE and OTHER_KIND are both approved (passkey-providers.json): the gate before the login step lets both through, so only the login rule tells them apart.
 # A rule on the login step itself, in the form such rules have: the person, then the kind of the key that was proven, read from the database.
 ELIGIBLE = '''
 from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
@@ -82,7 +82,7 @@ for device in devices:
         if now and str(now.aaguid) in allowed:
             return True
 return False
-''' % (GOOGLE, OTHER_KIND)
+''' % (APPLE, OTHER_KIND)
 BACK, OLD, NEW = 'https://x.example.com/back', 'today-signin', 'cloud-signin'
 PAGE = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)'
 PHONE = 'Dalvik/2.1.0 (Linux; U; Android 15; Pixel 8 Build/AP4A.250105.002)'      # what Android writes for an app that names nothing
@@ -101,7 +101,7 @@ def b64(raw):
 
 class Passkey:
     """A passkey in software: authentik checks its real signature."""
-    def __init__(self, aaguid=GOOGLE, seen=True):
+    def __init__(self, aaguid=APPLE, seen=True):
         self.aaguid, self.seen, self.key, self.id, self.count, self.handle = aaguid, seen, ec.generate_private_key(ec.SECP256R1()), os.urandom(16), 0, None
         point = self.key.public_key().public_numbers()
         self.cose = bytes.fromhex('a5010203262001215820') + point.x.to_bytes(32, 'big') + bytes.fromhex('225820') + point.y.to_bytes(32, 'big')
@@ -301,13 +301,13 @@ def rule(name, expression, target, negate, failure):
 
 def build():
     """Today's sign-in, as configuration.json makes it, and an application."""
-    for aaguid in (GOOGLE, FOREIGN, OTHER_KIND):
+    for aaguid in (APPLE, FOREIGN, OTHER_KIND):
         WebAuthnDeviceType.objects.get_or_create(aaguid=aaguid, defaults={'description': 'test'})
     staff, _ = Group.objects.get_or_create(name='Workspace Users')
     flow = Flow.objects.create(slug=OLD, name=OLD, title='Log in to continue', designation='authentication', authentication='none')
     ask = IdentificationStage.objects.create(name='page-ask', user_fields=['username', 'email'], pretend_user_exists=True)
     use = AuthenticatorValidateStage.objects.create(name='page-use', device_classes=['webauthn'], not_configured_action='deny', webauthn_user_verification='required')
-    use.webauthn_allowed_device_types.set(WebAuthnDeviceType.objects.filter(aaguid__in=[GOOGLE, OTHER_KIND]))
+    use.webauthn_allowed_device_types.set(WebAuthnDeviceType.objects.filter(aaguid__in=[APPLE, OTHER_KIND]))
     refusal, _ = DenyStage.objects.get_or_create(name='cloud-recovery-deny', defaults={'deny_message': 'refused by the gate'})
     block = DenyStage.objects.create(name='page-block', deny_message='refused by the block')
     device, after = (DenyStage.objects.create(name=f'page-{k}', deny_message=f'refused {t}') for k, t in (('device', 'by the device'), ('after', 'after the login')))
@@ -677,7 +677,7 @@ def everything():
         """Who gets in, on the passkey page and with the name."""
         people = ((ann, key), (unlisted[0], unlisted[1]), (chief, chiefs), (chief, chiefs_other))
         return [bool(Tab().open().on(key=its).code) for _, its in people], [bool(Tab().open().email().on(who.username, its).code) for who, its in people]
-    # Worked out from the rules. The rule itself says yes to ann with GOOGLE and to the administrator with either kind, no to the unlisted person;
+    # Worked out from the rules. The rule itself says yes to ann with APPLE and to the administrator with either kind, no to the unlisted person;
     # the group has the administrator only. Any: yes, no, yes, yes. All: no, no, yes, yes. Turned round, without the group: no, yes, no, no.
     new, was = let_in()
     check(module['check'](profile) == [] and new == was == [True, False, True, True], f'two rules, any of them: the same people get in both ways {new} {was}')
