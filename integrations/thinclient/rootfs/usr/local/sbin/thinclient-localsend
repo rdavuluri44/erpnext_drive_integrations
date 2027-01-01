@@ -100,6 +100,8 @@ def signed_in_user(client):
     """The person signed in to the Desk in a Work session ('' for nobody or a Personal session)."""
     try:
         answer, _ = client.call('status')
+    except tcweb.Unanswered:
+        raise                   # no answer in time: not known, never "nobody" (the round fails, nothing changes)
     except tcweb.CtlError:
         return ''
     current = answer.get('current') or {}
@@ -110,7 +112,7 @@ def work_ticket(client):
     """P311: the open Work session's {session_id, ticket, user, device} from thinclient-profile-ctl, or {}."""
     try:
         answer, _ = client.call('work-ticket')
-    except tcweb.CtlError:
+    except tcweb.CtlError:      # a timeout too: no ticket (update still runs, so nothing is kept of the person before)
         return {}
     return answer if isinstance(answer, dict) and answer.get('ticket') else {}
 
@@ -138,7 +140,10 @@ class Reporter:
 
     def _run(self):
         _sent, left = self.journal.send(lambda item: ls.post_report(self.origin(), item))
-        if left and any(i.get('ticket') for i in list(self.journal.items)):
+        if self.journal.last_ended:
+            # 403 tc_session_ended: the next try after the next beat, which reopens a session only silence closed
+            self.failures, self.next_send = 0, time.monotonic() + ls.REPORT_ENDED_WAIT_SECONDS
+        elif left and any(i.get('ticket') for i in list(self.journal.items)):
             self.failures += 1
             waits = ls.REPORT_SEND_SECONDS
             self.next_send = time.monotonic() + waits[min(self.failures - 1, len(waits) - 1)]

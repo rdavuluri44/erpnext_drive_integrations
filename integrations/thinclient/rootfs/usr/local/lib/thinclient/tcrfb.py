@@ -5,8 +5,8 @@ The gate puts this proxy between wayvnc (on its private unix socket, the server)
 viewer). It reads RFB 3.8 (RFC 6143) both ways and lets through only what a view needs:
 
 - the opening: both sides must speak `RFB 003.008`; only the security type None is offered and taken (the relay asks
-  for no password: the ERP's one-time secret before the protocol is the lock); ServerInit's pixel format must be true
-  colour, 8, 16 or 32 bits per pixel;
+  for no password: the relay's tag and the ERP's attempt before the protocol are the lock); ServerInit's pixel format
+  must be true colour, 8, 16 or 32 bits per pixel;
 - from the viewer: `SetPixelFormat` (true colour, 8, 16 or 32 bits, and only before the first picture is asked for,
   so that no picture in another format is on its way), `SetEncodings` rewritten to Raw (uncompressed) only, so that the
   grey can be painted into every picture, and `FramebufferUpdateRequest`. `KeyEvent`, `PointerEvent` and

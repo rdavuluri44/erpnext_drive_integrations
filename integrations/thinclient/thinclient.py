@@ -190,6 +190,9 @@ DEFAULTS = {
     # The camera and the microphone without a question: the Desk's host and these hosts (each exactly, each one of
     # ours, at most 10), for example the chat's. [] = the Desk's host only. Checks in tcsettings.
     'media': copy.deepcopy(tcsettings.DEFAULTS['media']),
+    # P422: signing in on a computer with a code from the phone: both switches off, the minimum signal (-90 to -50
+    # dBm, default -75). Defaults and checks in tcsettings.
+    'phone_signin': copy.deepcopy(tcsettings.DEFAULTS['phone_signin']),
     # P279: the build VM, off by default (switch, thin clients, shares, disk size); defaults and ranges in tcsettings.
     'builds': copy.deepcopy(tcsettings.DEFAULTS['builds']),
     # P287: the admins' SSH public keys: SSH on the private-network address only, root by key only. None: nothing
@@ -368,11 +371,13 @@ def merged(profile):
             continue
         if key in ('debian', 'boot', 'tailnet', 'settings', 'support', 'start_screen', 'boot_menu', 'web', 'personal',
                    'touchpad', 'power', 'update', 'builds', 'admin', 'host', 'localsend', 'usb', 'clock', 'lock',
-                   'media'):
+                   'media', 'phone_signin'):
             if not isinstance(value, dict):
                 raise ProfileError(key + ' must be an object')
             if key == 'boot':   # network boot is retired: its old keys are ignored, not an error
                 value = {k: v for k, v in value.items() if k not in RETIRED_BOOT_KEYS}
+            # settings removed from the thin client (tcsettings.RETIRED, such as lock.phone_unlock): ignored, not an error
+            value = {k: v for k, v in value.items() if k not in tcsettings.RETIRED.get(key, ())}
             extra = set(value) - set(DEFAULTS[key])
             if extra:
                 raise ProfileError(f'unknown {key} settings: ' + ', '.join(sorted(extra)))
@@ -546,7 +551,7 @@ def check_profile(profile):
     if st['spare_keyring_b64'] and not st['keyring_b64']:
         errors.append('settings.spare_keyring_b64 needs settings.keyring_b64 (the spare is kept beside the key in use)')
     try:   # the operational part goes through the same checks as on the thin client
-        tcsettings.check(operational(s))
+        errors += tcsettings.signin_allowed_errors(tcsettings.check(operational(s)))   # P198: the render only
     except tcsettings.SettingsError as exc:
         errors += [line.strip() for line in str(exc).splitlines()[1:]]
 
@@ -669,6 +674,7 @@ def operational(s):
         'clock': dict(s['clock']),
         'lock': dict(s['lock']),
         'media': copy.deepcopy(s['media']),
+        'phone_signin': dict(s['phone_signin']),
         'builds': copy.deepcopy(s['builds']),
         'admin': copy.deepcopy(s['admin']),
         'host': copy.deepcopy(s['host']),
@@ -785,6 +791,9 @@ def rootfs_files(s):
 def settings_file(s, serial):
     """The operational settings as the signed file carries them (for sign_settings.py)."""
     out = tcsettings.check(operational(s))
+    bad = tcsettings.signin_allowed_errors(out)     # P198: never signed with it (a PC only logs it)
+    if bad:
+        raise ProfileError('the thin-client settings have problems:\n  ' + '\n  '.join(bad))
     out['serial'] = serial
     return leave_out_defaults(tcsettings.check(out))
 
@@ -826,6 +835,13 @@ def leave_out_defaults(out):
     # (and before P222, which refuse names they do not know) still take the file.
     if out.get('settings_safety_minutes') == tcsettings.DEFAULTS['settings_safety_minutes']:
         del out['settings_safety_minutes']
+    # P198 (29 December 2026): the last copy's hours only when not the default, so images built before it still take
+    # the file.
+    if out.get('offline_hours') == tcsettings.DEFAULTS['offline_hours']:
+        del out['offline_hours']
+    # 1 January 2027 (tcfrozen.py): the Desk's time to answer Ctrl+` only when not the default, for the same reason.
+    if out.get('desk_answer_seconds') == tcsettings.DEFAULTS['desk_answer_seconds']:
+        del out['desk_answer_seconds']
     # The Web app (P219, 10 December 2026): only the keys that are not at their defaults, and no group at all while
     # every key holds its default (no sites: the Web app is off), so images built before it still take the file.
     if 'web' in out:
@@ -884,6 +900,14 @@ def leave_out_defaults(out):
     # it is empty.
     if 'media' in out and out['media'] == tcsettings.DEFAULTS['media']:
         del out['media']
+    # The phone's code (P422, 1 January 2027): only the keys that differ from their defaults, so images built before it
+    # (and before P222, which refuse names they do not know) still take the file.
+    if 'phone_signin' in out:
+        phone = {k: v for k, v in out['phone_signin'].items() if v != tcsettings.DEFAULTS['phone_signin'][k]}
+        if phone:
+            out['phone_signin'] = phone
+        else:
+            del out['phone_signin']
     # The build VM (P279, 16 December 2026): the same, so images built before P279 still take the file while it is off
     # with its defaults.
     if 'builds' in out:

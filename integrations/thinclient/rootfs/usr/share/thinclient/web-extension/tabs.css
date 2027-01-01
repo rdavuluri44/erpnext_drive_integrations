@@ -1,30 +1,56 @@
-/* The Web app's tab strip (P257): the Desk bar's colours (place_holder.html), the row 40 CSS pixels high. */
-:root{--bg:#f3f6fa;--fg:#26364b;--line:#d5dee8;--hover:#dbe7f5;--accent:#28558b;--muted:#5d6b7e}
-html,body{margin:0;height:100%;overflow:hidden;font:14px system-ui,"Segoe UI",sans-serif;color:var(--fg);background:#f3f4f6}
+/* The Web app's tab strip (P257), the row 40 CSS pixels high, in the person's colours from the Desk (colours.css; P198,
+   28 December 2026: the same as the Windows client's web.css). */
+:root{--accent:var(--button)}
+html,body{margin:0;height:100%;overflow:hidden;font:14px system-ui,"Segoe UI",sans-serif;color:var(--text);background:var(--canvas)}
 #row{position:fixed;inset:0 0 auto 0;height:40px;box-sizing:border-box;display:flex;align-items:center;gap:4px;
-     padding:0 6px;background:var(--bg);border-bottom:1px solid var(--line);user-select:none}
+     padding:0 6px;background:var(--side);border-bottom:1px solid var(--line);user-select:none}
 #tabs{display:flex;align-items:center;gap:4px;min-width:0;flex:1;overflow:hidden}
 .tab{display:flex;align-items:center;gap:6px;height:32px;min-width:0;max-width:220px;flex:0 1 220px;padding:0 4px 0 8px;
      border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;cursor:pointer;box-sizing:border-box}
 .tab:hover{background:var(--hover)}
-.tab[aria-selected=true]{background:var(--hover);box-shadow:inset 0 -2px 0 var(--accent)}
+.tab[aria-selected=true]{background:var(--surface);box-shadow:inset 0 -2px 0 var(--accent)}
 .tab.home{flex:none;max-width:none;padding:0 10px}
 .tab.home svg{width:16px;height:16px;fill:currentColor}
 .tab .icon{flex:none;width:20px;height:20px;border-radius:5px;display:grid;place-items:center;overflow:hidden;
-           background:var(--accent);color:#fff;font-size:12px;font-weight:700}
+           background:var(--accent);color:var(--on);font-size:12px;font-weight:700}
 .tab .icon img{width:100%;height:100%;object-fit:contain;background:#fff}
 .tab .name{flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;text-align:left}
 .tab .close{flex:none;width:24px;height:24px;display:grid;place-items:center;border-radius:6px;color:var(--muted);font-size:16px}
-.tab .close:hover{background:#c9d8ea;color:var(--fg)}
+.tab .close:hover{background:var(--line);color:var(--text)}
 .tab.waiting .name{color:var(--muted)}
+/* 28 December 2026 (owner: "in each tab, left: back, forward, reload (half circle), built like the x"): the three on the
+   left of a tab, in the theme's own colours; greyed out when there is nowhere to go. A tab narrower than 180 pixels shows
+   them only when it is in front (then without its icon, and never narrower than 150); the x stays on the right. */
+.tab.has-nav{container-type:inline-size;padding-left:4px}
+.tab.has-nav[aria-selected=true]{min-width:150px}
+.tab .nav{flex:none;display:flex;gap:1px}
+.tab .navb{width:24px;height:24px;display:grid;place-items:center;border-radius:6px;color:var(--muted)}
+.tab .navb svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+/* while the page loads: the Reload picture turns, once a second (the Windows client's web.css); still for less motion */
+.tab .navb.busy svg{animation:tcb-turn 1s linear infinite}
+@keyframes tcb-turn{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.tab .navb.busy svg{animation:none}}
+.tab .navb:hover{background:var(--line);color:var(--text)}
+.tab .navb.off{opacity:.35;cursor:default}
+.tab .navb.off:hover{background:transparent;color:var(--muted)}
+@container (max-width:179px){
+  .tab:not([aria-selected=true]) .nav{display:none}
+  .tab[aria-selected=true] .icon{display:none}
+}
 #tiles{position:fixed;inset:40px 0 0 0;overflow:auto}
-#tiles h1{font-size:26px;font-weight:600;margin:6vh 0 4vh;text-align:center}
-#tiles .grid{display:flex;flex-wrap:wrap;gap:28px;justify-content:center;padding:0 6vw 6vh}
+/* 27 December 2026: the + at the end of the row, and a + tab's box or our page below it (blocked.css) */
+.tab.new{flex:none;max-width:none;width:32px;padding:0;justify-content:center;font-size:20px;color:var(--muted)}
+.tab .icon.plus{background:var(--muted)}
+.tab .icon.plus svg{width:14px;height:14px;fill:none;stroke:var(--surface);stroke-width:2}
+.tcb-area{position:fixed;inset:40px 0 0 0;overflow:auto;background:var(--canvas)}
+.tcb-area[hidden]{display:none}
+/* no heading above the tiles (owner, 28 December 2026): the grid keeps the room the heading had above it */
+#tiles .grid{display:flex;flex-wrap:wrap;gap:28px;justify-content:center;padding:8vh 6vw 6vh}
 #tiles a.tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;width:220px;height:170px;
-  background:#fff;border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.12);color:inherit;text-decoration:none;font-size:20px}
+  background:var(--surface);border-radius:14px;box-shadow:0 2px 10px rgba(0,0,0,.12);color:inherit;text-decoration:none;font-size:20px}
 #tiles a.tile:hover,#tiles a.tile:focus{box-shadow:0 4px 18px rgba(0,0,0,.22);outline:none}
 #tiles .big{width:64px;height:64px;border-radius:12px;display:flex;align-items:center;justify-content:center;
-  background:#1f6feb;color:#fff;font-size:34px;font-weight:700;overflow:hidden}
+  background:var(--accent);color:var(--on);font-size:34px;font-weight:700;overflow:hidden}
 #tiles .big img{width:100%;height:100%;object-fit:contain;background:#fff}
 #tiles .tname{text-align:center;padding:0 10px}
-#tiles .empty{text-align:center;color:#666}
+#tiles .empty{text-align:center;color:var(--muted)}

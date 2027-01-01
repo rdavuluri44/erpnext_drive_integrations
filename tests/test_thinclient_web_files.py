@@ -368,7 +368,8 @@ const chrome = {runtime: {id: 'x', lastError: undefined, getURL: (p) => 'chrome-
   windows: {WINDOW_ID_NONE: -1, onRemoved: ev(), onFocusChanged: ev(),
             get: (id, o, cb) => setImmediate(() => cb({id, type: 'popup', tabs: [{id}]})),
             getAll: (o, cb) => cb([]), remove: () => {}, create: (o, cb) => cb && cb({id: 99})},
-  webNavigation: {onErrorOccurred: ev(), onCommitted: ev()}, webRequest: {onErrorOccurred: ev()},
+  webNavigation: {onErrorOccurred: ev(), onCommitted: ev(), onHistoryStateUpdated: ev(), onReferenceFragmentUpdated: ev()},
+  webRequest: {onErrorOccurred: ev()},
   downloads: {onDeterminingFilename: ev(), onCreated: ev(), onChanged: ev(),
               search: (q, cb) => setImmediate(() => cb((c.items || []).filter((i) => i.id === q.id))),
               cancel: (id, cb) => { cancelled.push(id); cb && cb(); }, erase: (q, cb) => { erased.push(q.id); cb && cb(); }}};
@@ -499,9 +500,10 @@ class WebExtensionFiles(unittest.TestCase):
 
     def test_a_page_that_is_not_allowed_is_told_with_its_host_only(self):
         out = self.run_bg([
-            # a site's link to a new window on an unlisted host: closed, and the Desk may let the person ask
+            # a site's link to a new window on an unlisted host: that window shows our page for the address, where the
+            # person may ask (owner, 27 December 2026); it is the site's second window; the Desk is not told
             {'open': {'id': 7, 'windowId': 7, 'openerTabId': 2, 'url': 'https://unlisted.example/path?secret=1'}},
-            # a never-allowed host under a listed domain is not allowed either
+            # a never-allowed host under a listed domain is not allowed either (a second window is open: closed)
             {'open': {'id': 8, 'windowId': 8, 'openerTabId': 3, 'url': 'https://mail.sales.example.net/inbox'}},
             # the site's own page refused (its tab showed no page): with the host
             {'refuse': {'tabId': 3, 'url': 'https://other.example/x/y'}},
@@ -509,12 +511,13 @@ class WebExtensionFiles(unittest.TestCase):
             {'refuse': {'tabId': 2, 'url': 'https://10.1.2.3/x'}},
             {'refuse': {'tabId': 2, 'url': 'https://erp.example.com/desk'}},
         ])
-        self.assertEqual(out['removed'][:2], [7, 8])
-        # a page's new window and the like are cases today's Desk was never told of: marked extra (desk-link.js passes
-        # them on only to a Desk that announced the new types); a site's tab that closed is told as before
+        self.assertEqual(out['removed'][:1], [8])
+        self.assertNotIn(7, out['removed'])
+        # a page's new window that closes and the like are cases today's Desk was never told of: marked extra
+        # (desk-link.js passes them on only to a Desk that announced the new types); a site's tab that closed is told as
+        # before
         self.assertEqual([p for p in out['desk'] if p.startswith(MARK)],
-                         [MARK + 'type=blocked&host=unlisted.example&extra=1',
-                          MARK + 'type=blocked&host=mail.sales.example.net&extra=1',
+                         [MARK + 'type=blocked&host=mail.sales.example.net&extra=1',
                           MARK + 'type=blocked&host=other.example'])
         self.assertFalse([p for p in out['desk'] if 'secret' in p or '/x/y' in p or '10.1.2.3' in p])
         self.assertIn('/desk', out['desk'])          # P276: the Desk's own address goes to the Desk, as before

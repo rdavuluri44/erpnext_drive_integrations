@@ -712,7 +712,7 @@ class SwitchOffConsentHost(unittest.TestCase):
 
     def test_tc_info_says_what_this_image_can_do(self):
         with tempfile.TemporaryDirectory() as tmp:
-            self.assertEqual(consent_mod.tc_info('boot=live', tmp)['can'], ['lock', 'switch-off', 'keys-1225', 'support'])
+            self.assertEqual(consent_mod.tc_info('boot=live', tmp)['can'], ['lock', 'switch-off', 'keys-1225', 'support', 'keys-1228', 'over-1228', 'offline-1229', 'keys-1229', 'report'])
         source = (RFS / 'usr/local/sbin/thinclient-consent-host').read_text(encoding='utf-8')
         self.assertIn("msg.get('type') == 'switch-off':   # P198", source)
         self.assertIn("msg.get('type') == 'lock':      # P198", source)
@@ -741,7 +741,8 @@ const portObj = {onMessage: {addListener: (f) => portObj.msg = f}, onDisconnect:
 global.setTimeout = () => 0; global.setInterval = () => 0;
 global.fetch = () => Promise.resolve({json: () => ({desk: 'https://desk.example.org/app'})});
 const deep = () => new Proxy(function () {}, {get: (t, k) => k === 'then' ? undefined : deep(), apply: () => undefined});
-const runtime = {id: 'x', getURL: (p) => p, lastError: undefined, connectNative: () => portObj,
+const runtime = {onConnect: {addListener: () => {}},
+                 id: 'x', getURL: (p) => p, lastError: undefined, connectNative: () => portObj,
                  onMessage: {addListener: (f) => listeners.push(f)}};
 global.chrome = new Proxy({runtime: new Proxy(runtime, {get: (t, k) => k in t ? t[k] : deep()})},
                           {get: (t, k) => k in t ? t[k] : deep()});

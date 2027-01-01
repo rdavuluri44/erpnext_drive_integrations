@@ -91,11 +91,14 @@ What comes on top waits on the PC, while an open problem goes on counting; a ref
 problem. The PC keeps to the same hours and days, sends the same kind and part once in 10 minutes, keeps 20 for 7 days, sends the serious ones first and drops them last. A fault
 of the reporting itself is never reported. 120 calls a minute for each address.
 
-**A thin client that refused to start** reports it at its next good start: kind `start_failed`, part `start`, and one code in `log`: `refused_start_line` (the start asked for a system from
-elsewhere) or `refused_check` (neither version on the stick passed its check). No other word of the note on the stick is sent.
+**A thin client that refused to start** (31 December 2026) reports it at its next good start: kind `start_failed`, part `start`, and one code in `log`:
+`refused_start_line` (the start asked for a system from elsewhere) or `refused_check` (neither version on the stick passed its check). One such report a
+start. No other word of the note on the stick is sent.
 
-**A thin client whose screen program does not end** after a lock, even when stopped by force, starts the PC again after `lock.stuck_restart_seconds` (300; 60 to 3600) and reports it after that start:
-kind `screen_frozen`, part `screen`, with `kiosk_not_ended` at second 0 of `log`. It is always a report of its own. Without a data part on the stick it is lost. The same with `kiosk_not_started`, when the screen program does not start again after a session ended. (Owner, 1 January 2027.)
+**A thin client whose screen program does not end** when the lock ends the session (after the lock's time, a sign-out elsewhere, or a lock window that fails), even when stopped by force, starts the PC again after `lock.stuck_restart_seconds` (300; 60 to 3600)
+and reports it after that start: kind `screen_frozen`, part `screen`, with `kiosk_not_ended` at second 0 of `log`. It is always a report of its own. Without a data
+part on the stick it is lost. The same with `kiosk_not_started`, when the screen program does not start again after a session ended. (Owner, 1 January 2027.)
+
 
 ## 4. Code
 
@@ -108,6 +111,17 @@ kind `screen_frozen`, part `screen`, with `kiosk_not_ended` at second 0 of `log`
   when its own app asks. The main process asks each page in front every 5 seconds whether it answers; 15 seconds without an answer is a hang
   (`Hangs`). It also sees when the process of a frame, such as the editor's, has ended. Drive, Mail and Documents are named "The Desk" there: their frames have no mark of their own.
   While an editor is open, a hang of another app in the same process is named as the editor: they cannot be told apart. The engine's own notice does not come for these pages, because its developer interface is attached to them (`files.js`). A new line in the client's log needs a row in `CODES` to be told apart; until then it is "something else".
+- Thin client: `integrations/thinclient/rootfs/usr/local/sbin/thinclient-faults` (root) with `lib/thinclient/tcfaults.py`, and this
+  `tech.py` carried unchanged as `tctech.py`. It reads the journal of each start (the kernel, systemd and the browsers' own lines), asks
+  sway and the Desk's beat, and keeps the reports on the stick's data partition; the consent extension asks the page in front every 5
+  seconds whether it answers. Signed with the start's session key, or with the Work session's ticket. Its kinds and parts, and what it
+  does not cover: [thin clients](thin-clients.md), "Fault reports to the ERP, the thin client's part".
+  - A refused start (section 3): `thinclient-stick good` reads the note the start-up image left on the stick and gives only its code word (an exact
+    match) and its time to `thinclient-faults` (root only, on its socket), which queues the report, writes and syncs the queue, and only then lets
+    the note be deleted ([thin clients](thin-clients.md), "A refused start").
+  - A kiosk that did not end (section 3): `thinclient-lock` says `stuck` (root only) on the same socket just before it restarts the PC, and the report
+    is written and synced first ([thin clients](thin-clients.md), section 25, "Never unlocked by a failure"). A kiosk that ended but was refused a new
+    start, twice (and once more at the last look): `stuck` with `why` `not_started`, the same report with `kiosk_not_started`.
 
 | Setting (Phone App Settings) | Default | Range |
 |:--|:--|:--|
@@ -135,12 +149,16 @@ The switch is `cloud_features.fault_logs` in the site configuration (on unless i
 - **An editor or another app in the page that crashes** while it is hidden, while the window is minimised, or within its first 5 seconds is not reported.
 - **A page that is not in front** is not asked whether it answers. A page that hangs is not reported when the person leaves it within 15 to 20 seconds; it is once it stays in front
   for that long.
-- **A Windows client's clock that is set** while the program runs moves the waiting reports along, so none is dropped as a week old and each keeps its distance in time. Set while the program does not run, that is not seen.
-- **What a Windows client reads back from its file** is made again of the known kinds, parts, codes and numbers; anything else is left out. A fault that repeats is written once a minute. An update that fails is told once for each version.
 - **Two boxes right after each other** count as one, so the five minutes run on from the first.
 - **A technical line that is not on the list** does not come. A new driver or browser version may word a sentence anew; then it is missing until it is added to `tech.py`, on both sides.
 - **While 20 new serious problems a day** have been opened by several PCs together, a new one waits. "Too many reports" tells it.
+- **A Windows client's clock that is set** while the program runs moves the waiting reports along, so none is dropped as a week old and each keeps its distance in time. Set while the program does not run, that is not seen.
+- **What a Windows client reads back from its file** is made again of the known kinds, parts, codes and numbers; anything else is left out. A fault that repeats is written once a minute. An update that fails is told once for each version.
+- **A note on a thin client's stick** can be written by anybody who has the stick. At most it makes one report "did not start" a start, with
+  one of the two fixed codes, under that PC's name; no word of the note is sent.
 - **A PC that was never approved** cannot tell that it does not start. It asks for its approval, and that is seen.
 - **A Windows client whose own program hangs for good** tells it at its next start, as "closed by itself". One that a person ends in the task manager looks the same.
 - **A Windows client that never starts** cannot send: its key is in the node, which the program starts.
+- **A thin client's Personal pages** are not asked whether they answer: Personal's browser carries no extension of ours. A frozen screen
+  is sent from it. The thin client's Browser (the Web window) asks its website in front, part `browser`, as the Windows client does.
 - **What a page did inside itself** (a second document opened) is known only where the client sees it. The Windows client does not see it yet.

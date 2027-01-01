@@ -7,7 +7,7 @@
 # the person presses "Web" or another app on the Desk bar. No bar of sway's own.
 #
 # Key bindings only to do nothing (below): Alt+F4 and Ctrl+N since 25 December 2026 (Win+L, the session lock, from
-# 21 to 25 December 2026). No key switches workspaces, reloads this file or ends sway. While the screen is locked sway
+# 21 to 25 December 2026), and, in the mode "thinclient-keys" only, Ctrl+` handed to the Desk (1 January 2027). No key switches workspaces, reloads this file or ends sway. While the screen is locked sway
 # is in the lock's own mode, whose bindings all do nothing.
 # Written with AI assistance (Claude).
 
@@ -78,26 +78,13 @@ bar {
   }
 }
 
-# P236 (owner, 13 December 2026): the personal profile has its own workspace, "personal", and this bar, hidden until
-# thinclient-profile-ctl shows it with the personal session ("bar personal mode dock") and hides it at the end. It
-# says "Personal", the notice, the time left before restricted hours or a short session end, and has "End Personal". No modifier key shows it.
-bar {
-  id personal
-  mode invisible
-  hidden_state hide
-  modifier none
-  position top
-  workspace_buttons no
-  binding_mode_indicator no
-  tray_output none
-  font pango:DejaVu Sans 12
-  status_command /usr/local/lib/thinclient/tcpersonal-bar
-  colors {
-    background #6a1b9a
-    statusline #ffffff
-    separator #ce93d8
-  }
-}
+# P236 (owner, 13 December 2026): the personal profile has its own workspace, "personal". Items 177-177c (owner,
+# 28 December 2026: "lets just keep End only"): its purple bar ("bar personal", 13 December 2026) is gone; the person
+# sees the personal browser's own tab row only, with our red "End" over its right end, drawn by its own program as a
+# layer surface while a personal session runs (tcpersonal-end says how). sway starts it, and again whenever it ends,
+# but not while the screen is locked: thinclient-lock ends it then (review of the join, 31 December 2026). The loop
+# ends with the sway that started it: sway's IPC socket is at a fixed place, so a new sway is told by a new socket.
+exec sh -c 's=$(stat -c %i "$SWAYSOCK"); while [ "$(stat -c %i "$SWAYSOCK" 2>/dev/null)" = "$s" ]; do [ -e /run/thinclient/locked ] || /usr/local/lib/thinclient/tcpersonal-end; sleep 2; done'
 
 # P281 (owner's agreed texts, 17 December 2026): on a host, "This PC" on the PC's own first-start and approval pages
 # (thinclient-desk show-label shows it only there). It floats over the page ("overlay"), takes no room and no input.
@@ -156,7 +143,8 @@ exec /usr/local/sbin/thinclient-host onedesk-watch
 # 11 December 2026): a blocked window now closes by itself. Alt+Tab and Win+L are "not set by us": no binding, and
 # Chromium gives them no job either. Win+L's binding of 21 December 2026 ("setup win+L for locking": "exec
 # /usr/local/sbin/thinclient-lock now") is gone; the lock itself stays, reached from the person's menu and by the idle
-# lock. Ctrl+` and Ctrl+Tab are never sway's: the pages read them (the Desk page and the Web extension's keys.js).
+# lock. Ctrl+` and Ctrl+Tab are never sway's in its default mode: the pages read them (the Desk page and the Web
+# extension's keys.js). Ctrl+` is sway's only in the mode "thinclient-keys" below (1 January 2027).
 # --to-code: the same key whatever the keyboard layout.
 bindsym --to-code Mod1+F4 nop
 bindsym --to-code Ctrl+n nop
@@ -178,5 +166,43 @@ mode "thinclient-lock" {
   bindsym --to-code Mod1+F4 nop
 }
 
-# The kiosk browser, as before. When it ends, sway ends, and thinclient-kiosk.service starts both again.
-exec sh -c '/usr/local/bin/thinclient-browser; swaymsg exit'
+# 28 December 2026 (tcbox.py): for about a second after the Desk is brought in front of the Web window because one of
+# its pages opened a message box, thinclient-web-ctl puts sway in the mode "thinclient-box": the keys that answer a box
+# (Enter, Space, Esc, Tab, also with Shift, Ctrl or Alt) do nothing then, so a key the person meant for the Web window
+# cannot answer a box they have not read; Alt+F4 and Ctrl+N do nothing there either, as in the default mode. Then sway
+# is back in its default mode. Never used while the screen is locked.
+mode "thinclient-box" {
+  bindsym Return nop
+  bindsym KP_Enter nop
+  bindsym space nop
+  bindsym Escape nop
+  bindsym Tab nop
+  bindsym Shift+Tab nop
+  bindsym Shift+Return nop
+  bindsym Ctrl+Return nop
+  bindsym Mod1+Return nop
+  bindsym Shift+space nop
+  bindsym Ctrl+space nop
+  bindsym --to-code Mod1+F4 nop
+  bindsym --to-code Ctrl+n nop
+}
+
+# A Desk that does not answer (owner, 1 January 2027: "yes, show the frozen-Desk box after 6 seconds"; tcfrozen.py;
+# CONTRACT section 9): replaces, for this case only, "Ctrl+` is only the Desk's" of the list of 25 December 2026.
+# While the Desk's page names "key-taken" in its hello and the Desk's window has the keyboard, thinclient-web-ctl puts
+# sway in this mode: Ctrl+` and Ctrl+Shift+` are taken here before any window sees them (also on a page that stands
+# still), and thinclient-web-ctl hears the binding over sway's IPC and hands the key to the Desk's page as "app-next" /
+# "app-previous" with an id; no answer within desk_answer_seconds (6) brings the thin client's own box. Every other key
+# is as in the default mode. A Desk without "key-taken", the Browser, Guest and the lock keep sway's other modes, where
+# Ctrl+` is the page's as before. sway runs a binding again for each repeat of a held key.
+mode "thinclient-keys" {
+  bindsym --to-code Ctrl+grave nop thinclient-app-next
+  bindsym --to-code Ctrl+Shift+grave nop thinclient-app-previous
+  bindsym --to-code Mod1+F4 nop
+  bindsym --to-code Ctrl+n nop
+}
+
+# The kiosk browser, as before. When it ends, sway ends, and thinclient-kiosk.service starts both again. Its exit
+# status goes to the journal (P198, fault reports: thinclient-faults tells a browser that ended by itself from one
+# that was stopped; tcfaults.BROWSER_ENDED).
+exec sh -c '/usr/local/bin/thinclient-browser; echo "thinclient-kiosk-browser: ended $?"; swaymsg exit'

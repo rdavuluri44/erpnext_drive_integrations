@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Thin client: one window",
+  "description": "Keeps the browser to one window: a page another page opens, and any new window, becomes a tab of the first window, its link to the page that opened it kept (items 177-177c, 28 December 2026).",
+  "version": "1.0",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAzQ5Kua8B0OTcJwL4Cp1WUYvKGmKRoIj8ksT6ElCvPFbKCE5tNleBHRLuU8U1AMrLtAm+SQUyxcUgcGUjgjsVuZc1xsb6hlc4HXZL4RYM53a7stfM9AwcDQzqlREc/6Hu+QrQ5QHb7BxucjLxYwMPCLP8gOu1CaW1u9UC+PkOpJbwhckFqB0sg5fDvwYpJZ2UC9nAdOYkonM2ao+LlLLkJjkB+6ORyUVSa5B8JFtE9f5wiyvzOmSvyEZKxJ80593drPesxbnziWS/Lyoh3mDaWim9eqwUKS7RTM8HfBMM65/3NlSaD9xU9gUY6kGuKqB/USzOnMq5JaPLVPoAruKHaQIDAQAB",
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [
+    {"matches": ["<all_urls>"], "js": ["open-as-tab.js"], "run_at": "document_start", "all_frames": true,
+     "match_about_blank": true, "match_origin_as_fallback": true, "world": "MAIN"}
+  ]
+}

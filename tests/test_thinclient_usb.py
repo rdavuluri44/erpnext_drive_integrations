@@ -88,13 +88,20 @@ class TheRule(unittest.TestCase):
         no_cameras = dict(CFG, allow_classes=[k for k in CFG['allow_classes'] if k != '0e'])
         self.assertEqual(tcusb.decide(iface('0e'), no_cameras, window=True)[0], tcusb.BLOCK)
 
-    def test_usb_cameras_on_the_pc_never_on_a_desk(self):
-        # owner, 22 December 2026: USB cameras (video 0e) work on the PC itself; they still never pass to desks
+    def test_usb_cameras_on_the_pc_and_on_their_desk(self):
+        # owner, 22 December 2026: USB cameras (video 0e) work on the PC itself ("make sure cam, mic, speaker work");
+        # 27 December 2026: the camera inside a second desk, so a desk may now be given one whole, like a headset
         self.assertIn('0e', CFG['allow_classes'])
         self.assertEqual(tcusb.decide(iface('0e'), CFG)[0], tcusb.ALLOW)
-        self.assertNotIn('0e', tcusb.DESK_CLASSES)
-        self.assertFalse(tcusb.desk_may_take(['0e', '0e', '01', '01']), 'a webcam with its microphone stays on the PC')
-        self.assertFalse(tcusb.desk_may_take(['0e']))
+        self.assertIn('0e', tcusb.DESK_CLASSES)
+        self.assertTrue(tcusb.desk_may_take(['0e', '0e', '01', '01']), 'a webcam with its microphone goes to a desk')
+        self.assertTrue(tcusb.desk_may_take(['0e']))
+        self.assertTrue(tcusb.desk_may_take(['0e', '0e', '03']), 'a webcam with buttons (HID)')
+        self.assertFalse(tcusb.desk_may_take(['0e', '0e', '01', '01'], ['1', '1', '0', '0']),
+                         'a camera whose class was blocked here (0e or 01 taken out of usb.allow_classes) stays')
+        self.assertFalse(tcusb.desk_may_take(['0e', 'ff'], ['1', '0']), 'a blocked vendor part keeps it on the PC')
+        self.assertFalse(tcusb.desk_may_take(['0e', '08']), 'a storage part keeps it on the PC')
+        self.assertFalse(tcusb.desk_may_take(['06']), 'a still camera (PTP) never reaches a desk')
 
     def test_the_switch_off(self):
         off = dict(CFG, block_storage=False)
@@ -403,9 +410,19 @@ class Desks(unittest.TestCase):
         self.usb('1-9', [('ff', '1'), ('08', '0')], usb_id='abcd:0001')  # the same with its driver CD
         self.usb('1-10', [('03', '1')], extra={0: ['hidraw']})           # FIDO key: HID, no keyboard
         self.usb('1-11', [('03', '1'), ('03', '1')], extra={0: ['input'], 1: ['hidraw']})   # YubiKey: typing part
-        self.usb('1-12', [('06', '1')])                                  # a camera
+        self.usb('1-12', [('06', '1')])                                  # a still camera (PTP)
         found = [(d['usb'], d['kind']) for d in tchost.usb_devices(self.root)]
         self.assertEqual(found, [('1-3', 'sound'), ('1-7', 'token'), ('1-8', 'token'), ('1-10', 'token')])
+
+    def test_a_usb_camera_is_one_device_for_one_desk(self):
+        # 27 December 2026: a webcam (video 0e) goes to a desk whole, with its microphone, as one entry 'camera'
+        self.usb('1-3', [('0e', '1'), ('0e', '1'), ('01', '1'), ('01', '1')])   # webcam with a microphone
+        self.usb('1-4', [('0e', '1'), ('0e', '1')])                              # webcam without one
+        self.usb('1-5', [('0e', '1'), ('0e', '1'), ('ff', '0')])                 # a vendor part blocked here
+        self.usb('1-6', [('0e', '0'), ('0e', '0'), ('01', '1')])                 # 0e taken out of allow_classes
+        found = [(d['usb'], d['kind']) for d in tchost.usb_devices(self.root)]
+        self.assertEqual(found, [('1-3', 'camera'), ('1-4', 'camera')],
+                         'a webcam with its microphone is listed once, so it is never passed twice or split')
 
     def test_desk_may_take(self):
         self.assertTrue(tcusb.desk_may_take(['01', '03']))

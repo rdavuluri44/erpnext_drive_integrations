@@ -57,6 +57,9 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -y -q swtpm swtpm-tools tpm2-tools libtss2-tcti-swtpm0t64
       - name: Playwright for the Desk's tests in a browser (P198), pinned by hash; the browser is the runner's own Chrome
         run: 'pip install --require-hashes --only-binary=:all: -r tests/browser-requirements.txt'
+      - name: The stick tools for the thin client's test add-on (mtools, mkfs.vfat, sgdisk)
+        # test_thinclient_testing's stick tests (the add-on and its serial line put on and taken off again) skip without them
+        run: sudo apt-get install -y -q mtools dosfstools gdisk
       - run: python tools/run_unit_tests.py
       - run: python test_recovery_guard.py
         working-directory: integrations/authentik/invite-recovery

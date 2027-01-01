@@ -42,8 +42,45 @@ page only (its origin, as for the token); a page of any other origin never reach
   answer, another desk's state is not known yet, or no answer within 15 s: the Desk gives up at 20 s, so a later yes
   arms nothing).
 - "tc-info" also gives "can": ["lock", "switch-off", "keys-1225", "support"], what this image's PC side can do (keys-1225: the
-  new keys of 25 December 2026 are in this image). An older image sends no "can".
+  new keys of 25 December 2026 are in this image). An older image sends no "can". "keys-1229" (29 December 2026):
+  Ctrl+F, Ctrl+plus, Ctrl+minus and Ctrl+0 work in both windows and Ctrl+P prints from the Desk window, so the Desk's
+  Shortcuts box may list them.
+- P198 (29 December 2026): "can" has "offline-1229": the Desk may hand over the last copy for reading without a
+  connection; it stays in the extension's memory (offline.js). {"type": "uptime"} -> {"type": "uptime", "ms"}: the PC's
+  milliseconds since it started, sleep included (CLOCK_BOOTTIME), the clock of the copy's 12 hours.
+  {"type": "signout-stuck"} (no answer): the extension's own, never a page's: a step of the Desk's sign-out was answered
+  and no sign-in page came within 15 s; thinclient-profile-ctl's "signout-stuck" ends the Work session and restarts the
+  kiosk. Nothing else is passed on.
 The texts are the Desk's; the PC shows none.
+
+The person's colour (P198; owner, 28 December 2026: "i need the same look in both places"): "tc-look" {colour, dark, user},
+from the Desk's own page only (the extension checks its origin and top frame), goes to thinclient-web-ctl (its request
+"look", tclook.py) for the Web window. Only a name's shape and light or dark; nothing comes back, and a Web app service
+that is not there changes nothing.
+
+The Desk's popups over the Web window (28 December 2026; tcabove.py): "over" {on: true, box: [x, y, width, height]} (the
+screen's pixels relative to the Desk's page) or {on: false}, from the Desk's own page and its top frame only (the
+extension checks), goes to thinclient-web-ctl (its request "over") and comes back as {"type": "over", "ok": true} or
+{"type": "over", "ok": false, "code": "not_now"}; a Web app service that is not there is "not_now". "can" carries
+"over-1228" (tcabove.CAPABILITY). "desk-over" {on, keys}: whether the Desk's hello named "over-1228" (it shows its
+popups over the Web window itself) and "keys-1228" (it takes Alt+Space and Alt+Home from the Web window), to
+thinclient-web-ctl's request "desk-over"; nothing comes back.
+The Desk's keys over the two windows (P198, the owner's points of 28 December 2026; the Windows client's CONTRACT lines 1
+and 2 of that day): this helper listens to thinclient-web-ctl's request "keys" (its socket, the kiosk user's group) and
+hands each key to the extension as {"type": "desk-key", "key": "app-next" | "ctrl-up" | "commands" | "home"}: Ctrl+`
+pressed in a Web window (which thinclient-web-ctl has just hidden), Ctrl let go there, and Alt+Space and Alt+Home
+there. The letters typed there after Alt+Space before the Desk's box had the keyboard (CONTRACT section 9) come as
+{"type": "typed", "text": ...} and go to the extension as {"type": "desk-typed", "text": ...}, checked again (0 to
+TYPED_MAX printable characters; "" when none); the text is never written to a log. The extension tells the Desk's own page.
+When the Web app is off there is no such socket: it tries again every
+KEYS_RETRY_SECONDS. "tc-info"'s "can" has "keys-1228" (this
+image tells the Desk these keys, and ctrl-up and the arrow words of its own window, ctrl-words.js).
+A Desk that does not answer (owner, 1 January 2027; tcfrozen.py; CONTRACT section 9): "app-next" and "app-previous"
+come with an id and where they were pressed, {"type": "key", "key", "id", "front"}, and go to the extension as
+{"type": "desk-key", "key", "id", "front"} (both checked again). The extension's {"type": "key-taken", "id"} (the Desk's
+answer) and {"type": "desk-keys", "taken", "support"} go to thinclient-web-ctl at once and in order, never behind a
+slower request. thinclient-web-ctl's {"type": "desk-reload"} ("Load again") goes to the extension unchanged, which
+loads only the Desk's tab again (background.js, deskReload); nothing is ended here.
 
 "Get help" (owner, 26 December 2026; CONTRACT section 17). The question and the strip are drawn by our extension, with
 the ERP's helper name; the Desk's page never draws them. Beside the answer and "End now", the extension passes three
@@ -51,10 +88,48 @@ messages from the Desk's own page (its address and top frame only) to the gate, 
 again: {"type": "support-open", "view"}, {"type": "cover", "seq", "all", "boxes"} (at most 32 boxes of four numbers)
 and {"type": "support-close"}. The gate's lines come back unchanged: "request", "withdrawn", "active", "strip"
 {covered} and "ended" for the screen, "cover-ok" {seq}, "support-state" {state, helper} and "support-ended" {reason} for
-the Desk's page; the extension decides which page gets which."""
+the Desk's page; the extension decides which page gets which.
+
+Fault reports (P198; owner, 28 December 2026; docs/guides/fault-logs.md): the extension's watch of the Desk's own
+pages, {"type": "fault", "what": "beat" | "hung" | "back" | "crashed" | "sign_in", "part", "n"}, and every box opened
+or closed (as for thinclient-web-ctl), go to thinclient-faults (/run/thinclient/faults.sock, the kiosk user's
+group) in tcfaults.from_kiosk's fixed form: a word, a part and a number, never an address or a text. Nothing comes
+back; a faults service that is not there changes nothing.
+
+"Report error" (P107; owner, 29 and 30 December 2026, "build" 1 January 2027; docs/guides/thin-clients.md): "tc-info"'s
+"can" has "report". The extension passes the Desk's {"type": "report", id, kind, page, code, message, all, boxes,
+message_box, labels} (its own address and top frame only); this helper rebuilds it with those fields only and hands it
+to thinclient-faults on the same socket, on a thread of its own. Back to the Desk's page go {"type": "report-taken", id}
+once the picture is taken, and {"type": "report-state", id, state, case}: "waiting" (kept, it goes by itself), "sent"
+with the case, or "failed"; a waiting one is asked again (REPORT_ASK) and told when it changes, as long as it is the
+report of the person signed in (asked again right after the press too). A press with no answer of thinclient-faults at
+all: nothing at all (no report-taken, no state), so the Desk sends the report itself, without the PC's picture and
+log; while a report is followed, no answer tells nothing (never failed); after REPORT_ASK one last ask, then the
+next load tells it. After the Desk has
+loaded (the extension's "report-back", contract section 24), the same "report-state" for each report of the person
+signed in whose end no Desk heard yet; the extension's "report-heard" {ids} says which ends a Desk page took.
+
+P422 (owner, 1 January 2027: signing in on a computer with a two-character code from the phone). Seven messages of our
+extension's own part on the sign-in page go to thinclient-profile-ctl (tcphone.Phone) and come back with the same
+type; only their own fields are passed, checked again here:
+- {"type": "phone-offered", "wait"} -> {sign_in, unlock, listening} or {unknown: true}: whether the page shows our
+  part (nothing kept and no answer: unknown, exactly today's page; listening false: no working Bluetooth now, no line);
+- {"type": "phone-window"} -> {show, seconds_left, place, quiet}: the field for two characters, and its seconds (the
+  page asks once a second while its line stands: profile-ctl pushes nothing); quiet: the PC keeps quiet, and only
+  then the line can be pressed;
+- {"type": "phone-typed", "characters", "browser"} -> {result: "note", note, number} | {result: "wait"} |
+  {result: <code>}: the note and the matched start's number N for the browser's own flow, in our extension only;
+- {"type": "phone-result"} -> {state, note, number}: after "wait";
+- {"type": "phone-end", "end"} -> {}: how the browser's sign-in ended;
+- {"type": "phone-qr", "on"} -> {}: today's QR passkey step runs (true) or is over (false): meanwhile no field opens
+  and the PC's Bluetooth is left to Chromium;
+- {"type": "phone-wake"} -> {}: the line was pressed while quiet: the quiet ends.
+A profile-ctl that does not answer is {unknown: true}, {show: false}, {result: "failed"}, {state: "none"} and {}.
+Nothing of them is logged here."""
 import json
 import math
 import os
+import queue
 import socket
 import struct
 import sys
@@ -63,6 +138,12 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tcabove  # noqa: E402  the Desk's popups over the Web window
+import tcbox  # noqa: E402  28 December 2026: a box in the Desk
+import tcfaults  # noqa: E402  P198: fault reports (the words thinclient-faults takes)
+import tcfrozen  # noqa: E402  1 January 2027: a Desk that does not answer Ctrl+`
+import tclook  # noqa: E402  P198: the person's colour for the Web window
+import tcreport  # noqa: E402  P107: "Report error" (the report's shape)
 import tcshort  # noqa: E402  the short number (tc_version)
 import tcweb  # noqa: E402  P258: thinclient-profile-ctl's socket
 
@@ -84,6 +165,13 @@ LINK_EVENTS = {
     'blocked-window-closed': 'a window the Desk opened went to a page the thin client may not open and was closed',
     'blocked-window-closed-desk-told': 'a window the Desk opened went to a page the thin client may not open and was '
                                        'closed; the Desk said so',
+    # P198 (29 December 2026): the last copy without a connection was cleared, and why (offline.js)
+    'offline-copy-cleared-left': 'the last copy was cleared: the Desk was signed out or left',
+    'offline-copy-cleared-other-person': 'the last copy was cleared: another person, or nobody, is signed in',
+    'offline-copy-cleared-nobody': 'the last copy was cleared: nobody is signed in',
+    'offline-copy-cleared-support': 'the last copy was cleared: a helper began to see the screen',
+    'offline-copy-cleared-old': 'the last copy was cleared: it was older than offline_hours',
+    'offline-copy-cleared-no-clock': 'the last copy was cleared: the clock since the start did not answer',
 }
 HOST = __import__('re').compile(r'^[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?$')
 DESK_BT_SOCK = os.environ.get('THINCLIENT_DESK_BT_SOCK', '/run/thinclient/desk-bt.sock')   # P281, desk VMs only
@@ -99,9 +187,61 @@ MAX_BOXES = 32
 MAX_COORD = 100000
 # P198: what this image's PC side can do, for the Desk's menu; "support" (Get help, CONTRACT section 17, 26 December
 # 2026): this image carries the question, the strip and the road to the gate, so the Desk shows "Get help"
-CAN = ('lock', 'switch-off', 'keys-1225', 'support')
+# "keys-1228" (28 December 2026): the Desk gets "ctrl-up" after Ctrl+` or Ctrl+Tab and, while it says it takes them, the
+# words "left", "right", "up", "down", "enter", "cancel" for those keys with Ctrl held (ctrl-words.js, desk-link.js)
+CAN = ('lock', 'switch-off', 'keys-1225', 'support', 'keys-1228')
+WEB_SOCK = os.environ.get('THINCLIENT_WEB_SOCK', '/run/thinclient/web-ctl.sock')   # thinclient-web-ctl (28 December 2026)
+KEYS_RETRY_SECONDS = 5
+CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home', 'app-previous')
+TYPED_MAX = 100     # 28 December 2026: the most letters typed after Alt+Space handed to the Desk's box
+# 28 December 2026: the Desk's popups over the Web window without the flip (tcabove.py)
+CAN = CAN + (tcabove.CAPABILITY,)
+# P198 (29 December 2026): the Desk may hand over the last copy for reading without a connection ({source: 'desk',
+# type: 'keep-offline'}, the consent extension's offline.js); its clock is "uptime" below
+OFFLINE_CAPABILITY = 'offline-1229'
+CAN = CAN + (OFFLINE_CAPABILITY,)
+# "keys-1229" (owner, 29 December 2026: the Desk's Shortcuts box showed too few keys on the thin client): in this image
+# Ctrl+F (the find bar), Ctrl+plus, Ctrl+minus and Ctrl+0 (the page's size) work in the Desk window and in the Browser,
+# and Ctrl+P prints from the Desk window (the Browser prints nothing: P219, printing off for the sites). The Desk shows
+# those lines of its Shortcuts box only for an image that says so; Esc twice (minimise) is not one (a lone kiosk has
+# nothing to minimise to).
+KEYS_1229 = 'keys-1229'
+CAN = CAN + (KEYS_1229,)
+# The update notice's line after Restart now (1 January 2027): only these texts, by code, never a service's own words
+# (no internal names on a person's screen). update-notice.js shows nothing else (its SAID and FAILED).
+UPDATE_NOT_ANSWERED = 'No answer yet. The PC may still restart.'
+UPDATE_NOT_STARTED = 'The restart could not be started. Try again in a minute.'
+UPDATE_TEXTS = {'no-update': 'There is no update waiting.',          # = tcupdate's refusals
+                'busy': 'An update is being written. Try again in a minute.',
+                'signed-in': 'Sign out first, then restart.',
+                'not-answered': UPDATE_NOT_ANSWERED}
+# P107 "Report error": the Desk hands its report to this image (the picture, its cover, the log and the sending are
+# thinclient-faults'); without this word the Desk sends the case itself, without a picture or a log
+REPORT_CAPABILITY = 'report'
+CAN = CAN + (REPORT_CAPABILITY,)
+REPORT_FIELDS = ('id', 'kind', 'page', 'code', 'message', 'all', 'boxes', 'message_box', 'labels', 'names', 'at')
+IN_MOST = 128 * 1024           # one message from the extension at most (P107: a report with up to 200 names of 80)
+REPORT_TAKEN_SECONDS = 5       # the picture: the Desk paints nothing new for 2 seconds at most
+REPORT_KEPT_SECONDS = 30       # the log read and the report kept
+REPORT_ASK = ((5, 12), (60, 60))   # a waiting report asked again: every 5 s for a minute, then every minute for an hour
+REPORT_WORD_SECONDS = 25       # thinclient-faults asks who is signed in to Work before and after (10 s each at most)
+REPORT_BACK_AGAIN = 5          # seconds before the list after a load is asked once more (no answer, or "again")
+REPORT_OTHER_MOST = 3          # "other" answers in a row before a waiting report is no longer followed
+REPORT_BACK_MOST = 64          # reports told after the Desk has loaded, and ends heard in one word, at most
+FOLLOWED, FOLLOW_LOCK = set(), threading.Lock()   # the waiting reports being asked again (report_follow)
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
+FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', '/run/thinclient/faults.sock')   # P198: thinclient-faults
+# P422: the page part's messages and the fields each may carry (tcphone.Phone.request)
+PHONE_FIELDS = {'phone-offered': ('wait',), 'phone-window': (), 'phone-typed': ('characters', 'browser'),
+                'phone-result': (), 'phone-end': ('end',), 'phone-qr': ('on',), 'phone-wake': ()}
+PHONE_ANSWERS = {'phone-offered': ('sign_in', 'unlock', 'unknown', 'listening'), 'phone-window': ('show', 'seconds_left', 'place', 'quiet'),
+                 'phone-typed': ('result', 'note', 'number'), 'phone-result': ('state', 'note', 'number'),
+                 'phone-end': (), 'phone-qr': (), 'phone-wake': ()}
+PHONE_NO_ANSWER = {'phone-offered': {'unknown': True, 'listening': False}, 'phone-window': {'show': False, 'seconds_left': 0, 'place': '', 'quiet': False},
+                   'phone-typed': {'result': 'failed'}, 'phone-result': {'state': 'none'}, 'phone-end': {},
+                   'phone-qr': {}, 'phone-wake': {}}
+PHONE_SECONDS = 15        # profile-ctl's answer to typed may wait for the ERP twice (tcphone.ASK_SECONDS each)
 
 
 def update_answer(msg, call=None):
@@ -112,13 +252,46 @@ def update_answer(msg, call=None):
     args = {'signout': msg.get('signout') is True} if kind == 'update-restart' else {}
     try:
         answer = call(UPDATE_VERBS[kind], args)
+    except tcweb.Unanswered:
+        if kind == 'update-restart':    # asked, but no answer in time: it may still restart, so no "did not work"
+            return {'type': 'update-restart', 'ok': False, 'error': 'not-answered', 'message': UPDATE_NOT_ANSWERED}
+        return {'type': 'update', 'ready': False, 'show': False}
     except tcweb.CtlError as exc:
-        if kind == 'update-restart':
-            return {'type': 'update-restart', 'ok': False, 'error': exc.code, 'message': exc.message}
+        if kind == 'update-restart':    # a refusal by code; anything else (not running, say): the fixed line
+            code = exc.code if exc.code in UPDATE_TEXTS else 'failed'
+            return {'type': 'update-restart', 'ok': False, 'error': code,
+                    'message': UPDATE_TEXTS.get(code, UPDATE_NOT_STARTED)}
         return {'type': 'update', 'ready': False, 'show': False}
     keep = ('ready', 'version', 'text', 'show', 'pending', 'restart', 'later_seconds')
     out = {k: answer[k] for k in keep if k in answer}
     return dict(out, type='update-restart', ok=True) if kind == 'update-restart' else dict(out, type='update')
+
+
+def phone_answer(msg, call=None):
+    """P422: one of the page part's messages, asked of thinclient-profile-ctl with its own fields only; the answer with
+    the same type and its own fields only (PHONE_NO_ANSWER when profile-ctl does not answer)."""
+    kind = msg.get('type')
+    call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK, timeout=PHONE_SECONDS).call(verb, args)[0])
+    args = {k: msg[k] for k in PHONE_FIELDS[kind] if k in msg and isinstance(msg[k], (str, bool))}
+    try:
+        answer = call(kind, args)
+    except (tcweb.CtlError, OSError, ValueError):
+        answer = None
+    if not isinstance(answer, dict):
+        answer = PHONE_NO_ANSWER[kind]
+    return dict({k: answer[k] for k in PHONE_ANSWERS[kind] if k in answer}, type=kind)
+
+
+def uptime_answer(clock=None):
+    """P198 (29 December 2026): {"type": "uptime", "ms"}, milliseconds since the PC started, sleep included
+    (CLOCK_BOOTTIME): nobody can set it, so the last copy's 12 hours cannot be stretched. "ms" is null when it cannot be
+    read; the extension then keeps nothing."""
+    try:
+        seconds = (clock or (lambda: time.clock_gettime(time.CLOCK_BOOTTIME)))()
+    except (OSError, AttributeError, ValueError):
+        seconds = None
+    good = isinstance(seconds, (int, float)) and not isinstance(seconds, bool) and 0 <= seconds < 2 ** 40
+    return {'type': 'uptime', 'ms': int(seconds * 1000) if good else None}
 
 
 def tc_info(line=None, medium=None):
@@ -191,18 +364,305 @@ def bluetooth_answer(msg, sock_path=None):
     return {'type': 'bluetooth', 'state': state if state in BT_STATES else 'none'}
 
 
+KNOWN_NAME = {'name': ''}       # P107: the last full name the Desk showed (tc-name), in memory, for cleaning a report
+
+
 def lock_name(msg, call=None):
     """The session lock: the full name the Desk shows and its user, handed to thinclient-lock for the lock screen's
-    first name. Nothing comes back; a lock service that is not there changes nothing."""
+    first name. Nothing comes back; a lock service that is not there changes nothing. The name is also kept here, in
+    memory only, so a report's log and sentence are cleaned of it (report_word)."""
     name, user = msg.get('name'), msg.get('user')
     if not isinstance(name, str) or not isinstance(user, str) or not name.strip() or len(name) > 140 or len(user) > 254:
         return False
+    KNOWN_NAME['name'] = name.strip()[:tcreport.NAME_MOST]
     call = call or (lambda verb, args: tcweb.Client(LOCK_SOCK).call(verb, args))
     try:
         call('name', {'user': user, 'name': name})
     except tcweb.CtlError:
         return False
     return True
+
+
+def web_look(msg, call=None):
+    """P198: the person's colour and mode, handed to thinclient-web-ctl for the Web window (tclook.py). True when it took
+    it; nothing goes back to the page."""
+    look, user = tclook.clean(msg.get('colour'), msg.get('dark')), msg.get('user')
+    if look is None or not isinstance(user, str) or not user.strip() or len(user) > 254:
+        return False
+    look = dict(look, user=user.strip())   # for thinclient-web-ctl's comparison with the Work session's person only
+    call = call or (lambda verb, args: tcweb.Client().call(verb, args))
+    try:
+        call('look', look)
+    except (tcweb.CtlError, OSError):    # the Web app's service ended mid-call: Get help and the token go on
+        return False
+    return True
+
+
+def over_answer(msg, call=None):
+    """28 December 2026 (tcabove.py): the Desk asks to show a popup over the Web window, or says it is gone. The shape
+    is checked again here; thinclient-web-ctl decides. Anything else, or no service: not now."""
+    not_now = {'type': 'over', 'ok': False, 'code': 'not_now'}
+    on = msg.get('on')
+    if on is True:
+        box = tcabove.clean_box(msg.get('box'))
+        if box is None:
+            return not_now
+        args = {'on': True, 'box': list(box)}
+    elif on is False:
+        args = {'on': False}
+    else:
+        return not_now
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a)[0])
+    try:
+        answer = call('over', args)
+    except (tcweb.CtlError, OSError, ValueError):
+        return not_now
+    if on is False or (isinstance(answer, dict) and answer.get('over') is True):
+        return {'type': 'over', 'ok': True}
+    return not_now
+
+
+def desk_over(msg, call=None):
+    """28 December 2026: the Desk's hello named "over-1228" or not, for thinclient-web-ctl. True when it took it."""
+    if not isinstance(msg.get('on'), bool):
+        return False
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a))
+    try:
+        call('desk-over', {'on': msg['on'], 'keys': msg.get('keys') is True})
+    except (tcweb.CtlError, OSError):
+        return False
+    return True
+
+
+def box_tell(msg, call=None):
+    """28 December 2026 (tcbox.py): a message box opened or closed in the Desk's window (its kind and place only), for
+    thinclient-web-ctl; the extension runs in the Desk's window only. True when it was told."""
+    if not isinstance(msg.get('open'), bool):
+        return False
+    args = {'open': msg['open']}
+    if msg['open']:
+        args.update(kind=tcbox.kind_of(msg.get('kind')), support=msg.get('support') is True,
+                    place=tcbox.place_of(msg.get('place')))
+    # P198: box_waits (a box open for 5 minutes, then a click). A Desk that does not answer (kind "other", the net in
+    # background.js) is the fault reports' "hung" already, raised or only noted (tcbox.NET_RAISE): its "open" is never
+    # a waiting box. Its "closed" may go (Box.closed is harmless without an open).
+    if not msg['open'] or args['kind'] != 'other':
+        fault_tell({'what': 'box', 'open': msg['open']})
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a))
+    try:
+        call('box', args)
+    except (tcweb.CtlError, OSError, ValueError):
+        return False
+    return True
+
+
+def fault_tell(msg, path=None):
+    """P198: one word of the extension's watch, in tcfaults.from_kiosk's form, to thinclient-faults; True when it took it.
+    Anything else is not passed on."""
+    word = tcfaults.from_kiosk(msg)
+    if word is None:
+        return False
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(2)
+            conn.connect(path or FAULTS_SOCK)
+            conn.sendall(json.dumps(word).encode('utf-8') + b'\n')
+    except OSError:
+        return False
+    return True
+
+
+def report_word(msg):
+    """P107: the Desk's report for thinclient-faults, rebuilt with its own fields only, or None (not a report: no id of
+    its form or a kind not known; tcreport.from_desk checks it all again on the root side)."""
+    if tcreport.from_desk(msg) is None:
+        return None
+    report = {k: msg[k] for k in REPORT_FIELDS if k in msg}
+    if 'at' in report and tcreport.press_at(report['at']) is None:
+        del report['at']                          # a finite number only (when the press reached desk-support.js)
+    names = [n for n in (msg.get('names') if isinstance(msg.get('names'), list) else []) if isinstance(n, str)]
+    if KNOWN_NAME['name'] and KNOWN_NAME['name'] not in names:
+        names.insert(0, KNOWN_NAME['name'])       # the person's full name, as the Desk showed it (contract version 6)
+    if names:
+        report['names'] = names[:tcreport.NAMES_MOST]
+    return {'what': 'report', 'report': report}
+
+
+def _faults_lines(word, seconds, path=None):
+    """One word to thinclient-faults and its answer's lines, as they come ([] without a service)."""
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(seconds)
+    try:
+        conn.connect(path or FAULTS_SOCK)
+        conn.sendall(json.dumps(word).encode('utf-8') + b'\n')
+        buffer = b''
+        while True:
+            while b'\n' in buffer:
+                line, buffer = buffer.split(b'\n', 1)
+                try:
+                    yield json.loads(line.decode('utf-8'))
+                except ValueError:
+                    return
+            chunk = conn.recv(4096)
+            if not chunk:
+                return
+            buffer += chunk
+    except OSError:
+        return
+    finally:
+        conn.close()
+
+
+def report_state(report_id, path=None):
+    """(state, case) of a report kept by thinclient-faults; ('other', '') when it is not the report of the person
+    signed in now (nothing is told then); None without an answer (thinclient-faults starting again, or slower than
+    REPORT_WORD_SECONDS): nothing is known then, and the report may still go, so it is never told as failed."""
+    for answer in _faults_lines({'what': 'report_state', 'id': report_id}, REPORT_WORD_SECONDS, path):
+        if isinstance(answer, dict) and answer.get('state') in ('sent', 'waiting', 'failed', 'other'):
+            case = answer.get('case') if isinstance(answer.get('case'), str) else ''
+            return answer['state'], case[:32] if answer['state'] == 'sent' else ''
+        break
+    return None
+
+
+def report_note(line):
+    """One line for the browser's log (never a name, a case or a ticket)."""
+    try:
+        sys.stderr.write(f'thinclient-consent-host: {line}\n')
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def _following(rid, add):
+    """A waiting report is asked again by one thread only (a press, or the Desk loaded again): True when this one
+    may."""
+    with FOLLOW_LOCK:
+        if not add:
+            FOLLOWED.discard(rid)
+            return True
+        if rid in FOLLOWED:
+            return False
+        FOLLOWED.add(rid)
+        return True
+
+
+def report_follow(rid, state, send, path=None, sleep=time.sleep, others=0):
+    """A waiting report asked again (REPORT_ASK), and the Desk told when it changes. `state`: what the Desk was told
+    ('waiting'), or None (nothing yet: the first answer is told). No answer: as it was, asked again (never `failed`:
+    only thinclient-faults says that). It stops at its end, or after REPORT_OTHER_MOST answers "other" in a row (it is
+    no longer the report of the person signed in; one "other" can be the ticket service not answering once): its
+    person is told after their next Desk has loaded. `others`: the "other" answers in a row before it started."""
+    if state not in ('waiting', None) or not _following(rid, True):
+        return
+    try:
+        for every, times in REPORT_ASK:
+            for _ in range(times):
+                sleep(every)
+                got = report_state(rid, path)
+                if got is None:
+                    continue
+                now, case = got
+                if now == 'other':
+                    others += 1
+                    if others >= REPORT_OTHER_MOST:
+                        report_note(f'report: {rid[:8]}: not of the person signed in; told after their next load')
+                        return
+                    continue
+                others = 0
+                if now != state:
+                    state = now
+                    send({'type': 'report-state', 'id': rid, 'state': state, 'case': case})
+                if state != 'waiting':
+                    return
+        # the end of REPORT_ASK: one last ask; an end is told, anything else is left to the next load (logged)
+        sleep(REPORT_ASK[-1][0])
+        got = report_state(rid, path)
+        if got is not None and got[0] in ('sent', 'failed', 'waiting') and got[0] != state:
+            send({'type': 'report-state', 'id': rid, 'state': got[0], 'case': got[1]})
+            if got[0] != 'waiting':
+                return
+        report_note(f'report: {rid[:8]}: still not sent after an hour; told after the next load')
+    finally:
+        _following(rid, False)
+
+
+def report_back(send, path=None, sleep=time.sleep, again=True):
+    """P107 (contract section 24, 1 January 2027): the Desk has loaded. It is told the state of each report of the
+    person signed in whose end no Desk of theirs heard yet ("report-state": waiting, sent with its case, failed); a
+    waiting one is then asked again as after a press. The ends are marked heard only when a Desk page took them
+    (the extension's "report-heard"). No answer, or thinclient-faults could not tell who is signed in ("again": the
+    ticket service did not answer once, just as the Desk loaded): asked once more after REPORT_BACK_AGAIN seconds,
+    then nothing more for this load."""
+    reports, retry = [], again
+    for answer in _faults_lines({'what': 'report_back'}, REPORT_WORD_SECONDS, path):
+        if isinstance(answer, dict) and isinstance(answer.get('reports'), list):
+            reports = answer['reports']
+            retry = again and answer.get('again') is True
+        break
+    if not reports and retry:
+        sleep(REPORT_BACK_AGAIN)
+        report_back(send, path, sleep, again=False)
+        return
+    waiting = []
+    for r in reports[:REPORT_BACK_MOST]:
+        if not (isinstance(r, dict) and isinstance(r.get('id'), str) and tcreport.ID.match(r['id'])
+                and r.get('state') in ('sent', 'waiting', 'failed')):
+            continue
+        case = r.get('case') if r['state'] == 'sent' and isinstance(r.get('case'), str) else ''
+        send({'type': 'report-state', 'id': r['id'], 'state': r['state'], 'case': case[:32]})
+        if r['state'] == 'waiting':
+            waiting.append(r['id'])
+    for rid in waiting:
+        threading.Thread(target=report_follow, args=(rid, 'waiting', send, path, sleep), daemon=True).start()
+
+
+def report_heard(msg, path=None):
+    """P107: a Desk page took these ends (the extension's "report-heard"): thinclient-faults keeps them no longer, if
+    they are the person's signed in now."""
+    ids = msg.get('ids') if isinstance(msg.get('ids'), list) else []
+    ids = [i for i in ids[:REPORT_BACK_MOST] if isinstance(i, str) and tcreport.ID.match(i)]
+    if ids:
+        for _ in _faults_lines({'what': 'report_heard', 'ids': ids}, REPORT_WORD_SECONDS, path):
+            break
+
+
+def report_tell(msg, send, path=None, sleep=time.sleep):
+    """P107: one press of "Report error", to thinclient-faults and back to the Desk's page (send)."""
+    word = report_word(msg)
+    if word is None:
+        return
+    rid, taken, state = msg['id'], False, None
+    answers = _faults_lines(word, REPORT_KEPT_SECONDS, path)
+    for answer in answers:
+        if not isinstance(answer, dict):
+            continue
+        if answer.get('taken') is True and not taken:
+            taken = True
+            send({'type': 'report-taken', 'id': rid})
+        if answer.get('state') in ('sent', 'waiting', 'failed'):
+            state = answer['state']
+            break
+    answers.close()
+    if not taken and state is None:
+        # no answer of thinclient-faults at all: not taken. No report-taken and no state, so the Desk sends the report
+        # itself (without the PC's picture and log) and says what is true; nothing is asked of a service that may be
+        # back a moment later, which would answer "failed" for an id it does not know and hide the Desk's own "Sent"
+        report_note(f'report: {rid[:8]}: no answer of thinclient-faults; not taken, the Desk sends it itself')
+        return
+    if not taken:
+        send({'type': 'report-taken', 'id': rid})
+    # who is signed in is asked once more before anything is told: the press's answer can come up to
+    # REPORT_KEPT_SECONDS later, and somebody else may be signed in by then ("other": nothing is told here)
+    got = report_state(rid, path)
+    if got is None or got[0] == 'other':
+        # no answer, or somebody else (or the ticket service did not answer once): followed, nothing told yet; the
+        # first answer of this person is told, so the Desk is never left with "Will be sent." by this press
+        report_follow(rid, None, send, path, sleep, others=1 if got else 0)
+        return
+    state, case = got
+    send({'type': 'report-state', 'id': rid, 'state': state, 'case': case})
+    report_follow(rid, state, send, path, sleep)
 
 
 def lock_answer(call=None):
@@ -240,6 +700,15 @@ def switch_off_answer(call=None, clock=time.monotonic):
             pass        # nothing more to do here: profile-ctl's own limit and its 5-minute lapse remain
         return {'type': 'switch-off', 'ok': False, 'error': 'failed'}
     return {'type': 'switch-off', 'ok': True}
+
+
+def signout_stuck(call=None):
+    """P198 (design, 29 December 2026): the verb alone, nothing from the message: it can only sign out."""
+    call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK).call(verb, args)[0])
+    try:
+        call('signout-stuck', {})
+    except (tcweb.CtlError, OSError, ValueError):
+        pass        # thinclient-profile-ctl logs what it did; the idle lock still ends the session
 
 
 def support_shape(msg):
@@ -317,7 +786,7 @@ def read_native(stream):
     if len(head) < 4:
         return None
     size = struct.unpack('=I', head)[0]
-    if size > 65536:
+    if size > IN_MOST:
         return None
     return json.loads(stream.read(size).decode('utf-8'))
 
@@ -327,6 +796,82 @@ def write_native(stream, msg, lock):
     with lock:
         stream.write(struct.pack('=I', len(data)) + data)
         stream.flush()
+
+
+def desk_key(line):
+    """28 December 2026: one line of thinclient-web-ctl's "keys" as the extension's message, or None: a key
+    ("desk-key"), or the letters typed after Alt+Space ("desk-typed", never logged)."""
+    try:
+        msg = json.loads(line.decode('utf-8'))
+    except (UnicodeDecodeError, ValueError):
+        return None
+    if isinstance(msg, dict) and msg.get('type') == 'key' and msg.get('key') in CTRL_WORDS:
+        if msg['key'] in tcfrozen.KEY_WORDS and tcfrozen.id_ok(msg.get('id')) and msg.get('front') in tcfrozen.FRONTS:
+            return {'type': 'desk-key', 'key': msg['key'], 'id': msg['id'], 'front': msg['front']}
+        if msg['key'] == 'app-previous':
+            return None             # only with an id (a Desk that answers key-taken)
+        return {'type': 'desk-key', 'key': msg['key']}
+    if isinstance(msg, dict) and msg.get('type') == 'desk-reload':
+        return {'type': 'desk-reload'}
+    if isinstance(msg, dict) and msg.get('type') == 'typed' and typed_ok(msg.get('text')):
+        return {'type': 'desk-typed', 'text': msg['text']}
+    return None
+
+
+def typed_ok(text):
+    """28 December 2026: whether a text may go to the Desk's command box: 0 to TYPED_MAX printable characters."""
+    return isinstance(text, str) and len(text) <= TYPED_MAX and text.isprintable()
+
+
+def frozen_tell(msg, call=None):
+    """1 January 2027: the Desk's answer ("key-taken" {id}), "desk-keys" {taken, support} or "desk-reload-failed", to
+    thinclient-web-ctl. True when it took it."""
+    call = call or (lambda verb, a: tcweb.Client().call(verb, a))
+    if msg.get('type') == 'key-taken':
+        if not tcfrozen.id_ok(msg.get('id')):
+            return False
+        verb, args = 'key-taken', {'id': msg['id']}
+    elif msg.get('type') == 'desk-keys':
+        verb, args = 'desk-keys', {'taken': msg.get('taken') is True, 'support': msg.get('support') is True}
+    elif msg.get('type') == 'desk-reload-failed':     # "Load again" did not work: the box again
+        verb, args = 'desk-reload-failed', {}
+    else:
+        return False
+    try:
+        call(verb, args)
+    except (tcweb.CtlError, OSError, ValueError):
+        return False
+    return True
+
+
+FROZEN_TYPES = ('key-taken', 'desk-keys', 'desk-reload-failed')
+
+
+def keys_from_web(send, path=None, retry=KEYS_RETRY_SECONDS, rounds=None, joined=None):
+    """28 December 2026: listen to thinclient-web-ctl's "keys" for as long as this helper runs (rounds: the tests).
+    1 January 2027: joined() each time thinclient-web-ctl took the request (it may have started again and forgotten
+    what the Desk's page answers: the last "desk-keys" goes to it again)."""
+    n = 0
+    while rounds is None or n < rounds:
+        n += 1
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+                conn.connect(path or WEB_SOCK)
+                tcweb.send_header(conn, {'verb': 'keys', 'args': {}, 'size': 0})
+                with conn.makefile('rb') as stream:
+                    first = stream.readline(4096)
+                    if not first or not json.loads(first.decode('utf-8')).get('ok'):
+                        raise OSError('refused')
+                    if joined is not None:
+                        joined()
+                    for line in stream:
+                        msg = desk_key(line)
+                        if msg:
+                            send(msg)
+        except (OSError, ValueError, UnicodeDecodeError):
+            pass
+        if rounds is None or n < rounds:
+            time.sleep(retry)
 
 
 def connect():
@@ -359,8 +904,43 @@ def main():
                     pass
 
     threading.Thread(target=from_gate, daemon=True).start()
+    work = queue.Queue()
+    frozen = queue.Queue()      # 1 January 2027: the Desk's answers, in order, beside the slower requests
+    told = {}                   # 1 January 2027: the last "desk-keys" from the extension
+
+    def keys_joined():
+        if 'desk-keys' in told:
+            frozen.put(told['desk-keys'])
+
+    threading.Thread(target=keys_from_web, args=(lambda msg: write_native(out, msg, lock),),
+                     kwargs={'joined': keys_joined}, daemon=True).start()
+
+    def to_web_ctl():
+        while True:
+            frozen_tell(frozen.get())
+
+    threading.Thread(target=to_web_ctl, daemon=True).start()
+
+    def from_extension():
+        # P198: the fault watch's words (its beat every 5 seconds among them) go on at once, from this thread, never
+        # behind a call that takes its time (the gate, an update, the Bluetooth: up to a minute); the rest in order
+        while True:
+            msg = read_native(sys.stdin.buffer)
+            if isinstance(msg, dict) and msg.get('type') == 'fault':
+                fault_tell(msg)
+                continue
+            if isinstance(msg, dict) and msg.get('type') in FROZEN_TYPES:
+                if msg.get('type') == 'desk-keys':
+                    told['desk-keys'] = msg
+                frozen.put(msg)
+                continue
+            work.put(msg)
+            if msg is None:
+                return
+
+    threading.Thread(target=from_extension, daemon=True).start()
     while True:
-        msg = read_native(sys.stdin.buffer)
+        msg = work.get()
         if msg is None:
             return 0
         if isinstance(msg, dict) and msg.get('type') in UPDATE_VERBS:     # P258
@@ -371,14 +951,38 @@ def main():
                 write_log(line)
         elif isinstance(msg, dict) and msg.get('type') == 'bluetooth':   # P281
             write_native(out, bluetooth_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') in PHONE_FIELDS:   # P422: the phone's code, on its own thread
+            threading.Thread(target=lambda m=msg: write_native(out, phone_answer(m), lock), daemon=True).start()
         elif isinstance(msg, dict) and msg.get('type') == 'web-token':
             write_native(out, {'type': 'web-token', 'token': web_token()}, lock)
         elif isinstance(msg, dict) and msg.get('type') == 'tc-name':   # the session lock's first name
             lock_name(msg)
+        elif isinstance(msg, dict) and msg.get('type') == 'tc-look':   # P198: the person's colour, for the Web window
+            web_look(msg)
+        elif isinstance(msg, dict) and msg.get('type') == 'uptime':    # P198: the last copy's clock (29 December 2026)
+            write_native(out, uptime_answer(), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'signout-stuck':   # P198: a sign-out stuck on an answer
+            signout_stuck()
         elif isinstance(msg, dict) and msg.get('type') == 'tc-info':   # the Desk page's user menu (20 December 2026)
             write_native(out, tc_info(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'volume':    # the Desk bar's speaker (22 December 2026)
             write_native(out, volume_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'over':      # 28 December 2026: a Desk popup over the Web window
+            write_native(out, over_answer(msg), lock)
+        elif isinstance(msg, dict) and msg.get('type') == 'desk-over':   # 28 December 2026: the Desk can do it
+            desk_over(msg)
+        elif isinstance(msg, dict) and msg.get('type') == 'box':      # 28 December 2026 (tcbox.py): a box in the Desk
+            box_tell(msg)
+        elif isinstance(msg, dict) and msg.get('type') == 'box-note' and msg.get('note') == 'no-script':
+            # 29 December 2026 (tcbox.py, the net): the Desk's top frame answered none of our questions; one line, no address
+            sys.stderr.write("thinclient-consent-host: box: no script in the Desk's page\n")
+            sys.stderr.flush()
+        elif isinstance(msg, dict) and msg.get('type') == 'report':    # P107: "Report error", on a thread of its own
+            threading.Thread(target=report_tell, args=(msg, lambda m: write_native(out, m, lock)), daemon=True).start()
+        elif isinstance(msg, dict) and msg.get('type') == 'report-back':   # P107: the Desk has loaded
+            threading.Thread(target=report_back, args=(lambda m: write_native(out, m, lock),), daemon=True).start()
+        elif isinstance(msg, dict) and msg.get('type') == 'report-heard':  # P107: a Desk page took these ends
+            threading.Thread(target=report_heard, args=(msg,), daemon=True).start()
         elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu

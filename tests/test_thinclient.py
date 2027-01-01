@@ -28,7 +28,10 @@ PUBLIC_HOSTS = {'snapshot.debian.org', 'pkgs.tailscale.com', 'deb.debian.org', '
                 'dl.google.com',
                 # THINCLIENT-24: Debian's packaging repository, named in our tpm2-tss source package (Vcs-Git)
                 'salsa.debian.org',
-                'www.w3.org'}   # the SVG namespace in the built-in logo
+                'www.w3.org',   # the SVG namespace in the built-in logo
+                # The Web app's search (owner, 27 December 2026: "lets go with 'a' / when she type gst portal, load
+                # the duckduckgo results automatically"): the one search site, in web-extension/background.js
+                'duckduckgo.com', 'html.duckduckgo.com'}
 DOC_NETS = [ipaddress.IPv4Network(n) for n in ('192.0.2.0/24', '198.51.100.0/24', '203.0.113.0/24', '127.0.0.0/8',
                                                 '0.0.0.0/32', '255.255.255.0/24', '1.1.1.1/32')]
 IPV4 = re.compile(r'(?<![\d.])(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})(?![\d.])')
@@ -231,7 +234,11 @@ class RenderedFiles(unittest.TestCase):
         # test_thinclient_sway checks the file).
         self.assertIn('ExecStart=/usr/bin/sway --config /usr/share/thinclient/sway/config', kiosk)
         self.assertNotIn('/usr/bin/cage', kiosk)
-        self.assertIn('NAutoVTs=0', files['rootfs/etc/systemd/logind.conf.d/thinclient.conf'])
+        logind = files['rootfs/etc/systemd/logind.conf.d/thinclient.conf']
+        self.assertIn('NAutoVTs=0', logind)
+        # the kiosk's session takes the programs it started with it when it ends; only the kiosk user
+        self.assertIn('KillUserProcesses=yes', logind.splitlines())
+        self.assertIn('KillOnlyUsers=kiosk', logind.splitlines())
         self.assertIn('kernel.sysrq = 0', files['rootfs/etc/sysctl.d/90-thinclient.conf'])
         customize = (MODULE / 'customize.sh').read_text(encoding='utf-8')
         for unit in ('getty@.service', 'serial-getty@.service', 'autovt@.service', 'debug-shell.service',

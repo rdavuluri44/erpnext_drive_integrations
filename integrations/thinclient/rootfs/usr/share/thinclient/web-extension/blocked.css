@@ -1,0 +1,18 @@
+/* Our page for a refused address and the + tab's box (27 December 2026), in the person's colours from the Desk
+   (colours.css; P198, 28 December 2026). */
+html,body{margin:0;min-height:100%;font:15px system-ui,"Segoe UI",sans-serif;color:var(--text);background:var(--canvas)}
+.tcb{box-sizing:border-box;max-width:640px;margin:12vh auto 0;padding:0 24px}
+.tcb-lead{font-size:20px;font-weight:600;margin:0 0 14px}
+.tcb-address{margin:0 0 16px;padding:10px 12px;border-radius:8px;background:var(--surface);border:1px solid var(--line);
+  font:14px ui-monospace,monospace;word-break:break-all;user-select:text}
+.tcb-why{display:block;box-sizing:border-box;width:100%;padding:8px 10px;border:1px solid var(--edge);border-radius:8px;
+  background:var(--surface);color:inherit;font:inherit;resize:vertical}
+.tcb-acts{display:flex;gap:10px;margin-top:18px}
+.tcb-acts button{padding:8px 16px;border:1px solid var(--button);border-radius:8px;background:transparent;color:var(--link);
+  font:inherit;cursor:pointer}
+.tcb-acts button.tcb-main{background:var(--button);color:var(--on)}
+.tcb-acts button:disabled{opacity:.5;cursor:default}
+.tcb-box{display:block;box-sizing:border-box;width:100%;padding:10px 14px;border:1px solid var(--edge);border-radius:10px;
+  background:var(--surface);color:inherit;font:16px system-ui,"Segoe UI",sans-serif}
+.tcb-box:focus{outline:2px solid var(--button);outline-offset:1px}
+.tcb-note{margin:10px 0 0}

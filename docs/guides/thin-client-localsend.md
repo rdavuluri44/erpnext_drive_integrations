@@ -290,6 +290,15 @@ is in `erpnext_drive_integrations/thinclient_sessions/README.md`, "The LocalSend
   (POST, JSON, the report with `ticket`, `user`, `device`), from the Desk's own address (`/etc/thinclient/desk-origin`);
   while the ERP does not answer, the wait grows from 15 seconds to 5 minutes. A refusal (400, 403, 404, 409) drops the
   report; anything else is tried again. The ERP's id check makes a resend harmless.
+- **An ended session on the ERP keeps the report** (the ERP side, 27 December 2026): on 403 `tc_session_ended` (the ERP
+  closed the session after 30 minutes without hearing from it, for example during a network cut; the next beat with
+  the session's own ticket reopens it) the report stays and is sent again after the next beat (5 minutes,
+  `REPORT_ENDED_WAIT_SECONDS`), for at most 2 hours from its first such refusal (`REPORT_ENDED_KEEP_SECONDS`: long
+  enough for a cut and the beats that reopen the session, short enough not to carry reports of a session the ERP really
+  ended), within the 2000. That session's other reports wait with it; other sessions' reports go on. The 2 hours are
+  counted in memory, so a restart of the service starts them again. Other 403s drop the report as before. Code:
+  `post_report` (`ended`), `Journal.send` (`ended`, `last_ended`), `thinclient-localsend` `Reporter._run`; tests in
+  `tests/test_thinclient_localsend.py` (`Reports`).
 - **Not checked yet:** a real ERP and a real thin client (only the unit tests and the fake peer on one machine); that
   the service can make its folder on a FAT32 TC_DATA made by Windows.
 

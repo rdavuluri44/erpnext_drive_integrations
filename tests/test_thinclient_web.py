@@ -383,6 +383,15 @@ class FakeWindow(tcwindow.Compositor):
         self.front, self.focused, self.tops = 'desk', False, []
         self.sandboxes, self.sandbox_fails = [], False
         self.open_sites, self.pending, self.activated, self.expected, self.resets = set(), set(), [], [], 0
+        self.set_tops, self.top_resets = [], 0
+
+    def set_top(self, top):
+        self.set_tops.append(top)
+        self.top_now = top
+        return True
+
+    def reset_top(self):
+        self.top_resets += 1
 
     def activate(self, site):
         if site in self.open_sites:
@@ -405,6 +414,8 @@ class FakeWindow(tcwindow.Compositor):
     def show_web(self, top=None):
         self.front = 'web'
         self.tops.append(top)
+        if top is not None:
+            self.top_now = top
 
     def web_running(self):
         return self.front == 'web'
@@ -446,6 +457,10 @@ class CtlCase(unittest.TestCase):
         self.files = base / 'session' / 'files'
         ctl_mod.SETTLE_SECONDS = 0
         self.token = base / 'web-token'
+        # A kiosk start writes the Desk's new token: in the test's folder, never /run/thinclient (no right there on CI).
+        old_token = tcweb.TOKEN
+        tcweb.TOKEN = str(self.token)
+        self.addCleanup(setattr, tcweb, 'TOKEN', old_token)
 
     def download(self, name, data=b'data', age=10):
         """A file the Web browser finished downloading."""
@@ -676,6 +691,24 @@ class RootService(CtlCase):
         self.clock.now += 15 * 60
         self.ctl.tick()
         self.assertTrue(self.ctl.has_session())
+
+    def test_an_idle_seat_does_not_outlive_a_kiosk_restart(self):
+        # 28 December 2026: the new swayidle sends nothing in its first 30 s; a stale "idle" must not end the next session
+        self.kiosk('seat', {'idle': True, 'seconds': 30})
+        old, tcweb.TOKEN = tcweb.TOKEN, str(self.token)
+        try:
+            self.ctl.dispatch(0, {'verb': 'kiosk-start'}, None)
+        finally:
+            tcweb.TOKEN = old
+        self.kiosk('show')
+        self.window.focused = True
+        self.clock.now += 20 * 60
+        self.ctl.tick()
+        self.assertTrue(self.ctl.has_session())               # in use in the Web window all along
+        self.kiosk('seat', {'idle': True, 'seconds': 30})
+        self.clock.now += 15 * 60
+        self.ctl.tick()
+        self.assertFalse(self.ctl.has_session())
 
     def test_idle_counts_from_the_last_input_not_from_the_hook(self):
         start = self.clock.now
@@ -936,6 +969,63 @@ class Helper(CtlCase):
             self.assertEqual((got, answer['error']), (status, code), path)
             self.assertTrue(answer['message'])
 
+    def test_the_desk_reports_its_top_row_without_a_show(self):
+        # POST /web/top (29 December 2026): the Desk's row height, zoom included, without showing, hiding or starting
+        # the Web app; whole numbers only, clamped to 24-400; nothing else in the body; the same proof as /web/show
+        json_type = {'Content-Type': 'application/json'}
+        for body, kept in ((b'{"top": 83}', 83), (b'{"top": 10}', tcwindow.TOP_MIN), (b'{"top": 4000}', tcwindow.TOP_MAX)):
+            code, data, _ = self.ask('POST', '/web/top', body=body, headers=json_type)
+            self.assertEqual((code, json.loads(data)), (200, {'ok': True}), body)
+            self.assertEqual(self.window.set_tops[-1], kept, body)
+        self.assertEqual(self.window.front, 'desk')                     # nothing shown
+        self.assertEqual(self.window.tops, [])
+        self.assertFalse(json.loads(self.ask('GET', '/web/status')[1])['open'])     # nothing started
+        for body in (b'{"top": 44.5}', b'{"top": "44"}', b'{"top": true}', b'{"top": null}', b'{}', b'',
+                     b'{"top": 44, "site": "tax"}', b'{"top": 44, "show": true}', b'[44]', b'not json'):
+            code, data, _ = self.ask('POST', '/web/top', body=body, headers=json_type)
+            self.assertEqual((code, json.loads(data)['error']), (400, 'bad-request'), body)
+        for kwargs in ({'origin': 'https://other.example.net'}, {'origin': None}, {'token': None},
+                       {'token': 'wrong'}, {'host': 'evil.example.com:%d' % self.port}):
+            code, data, _ = self.ask('POST', '/web/top', body=b'{"top": 90}', **kwargs)
+            self.assertEqual((code, json.loads(data)['error']), (403, 'not-allowed'), kwargs)
+        self.peer = 990                                                 # another user on this machine
+        self.assertEqual(self.ask('POST', '/web/top', body=b'{"top": 90}')[0], 403)
+        self.assertEqual(len(self.window.set_tops), 3)                  # none of the refused ones reached the window
+
+    def test_a_report_during_a_slow_show_is_the_newer_number(self):
+        # review of 2cd722055: the Desk zoomed while the Web app was starting; its report waits for the show, so the
+        # click's older number never overwrites it (the Desk does not repeat an unchanged number)
+        entered, release = threading.Event(), threading.Event()
+        plain = self.window.show_web
+
+        def slow(top=None):
+            entered.set()
+            release.wait(5)
+            plain(top)
+        self.window.show_web = slow
+        shown = threading.Thread(target=self.ctl.show, args=(None, 60))
+        shown.start()
+        self.assertTrue(entered.wait(5))
+        reported = threading.Thread(target=self.ctl.set_top, args=(83,))
+        reported.start()
+        reported.join(0.3)
+        self.assertTrue(reported.is_alive())                            # waits for the show
+        self.assertEqual(self.window.set_tops, [])
+        release.set()
+        shown.join(5)
+        reported.join(5)
+        self.assertEqual((self.window.tops, self.window.set_tops, self.window.top_now), ([60], [83], 83))
+
+    def test_the_top_row_goes_back_to_the_start_height_when_the_session_ends(self):
+        self.ask('POST', '/web/top', body=b'{"top": 83}')
+        self.assertEqual(self.window.top_resets, 0)
+        self.assertEqual(json.loads(self.ask('POST', '/web/end', body=b'{}')[1]), {'open': False})
+        self.assertEqual(self.window.top_resets, 1)                     # the Desk's sign-out
+        self.ctl.dispatch(0, {'verb': 'kiosk-start'}, None)
+        self.assertEqual(self.window.top_resets, 2)                     # a new kiosk start
+        with self.assertRaises(ctl_mod.CtlError):
+            self.ctl.dispatch(self.system.kiosk.pw_uid, {'verb': 'top', 'args': {'top': '44'}}, None)
+
     def test_a_file_over_100_mb_is_refused_before_it_is_read(self):
         conn = http.client.HTTPConnection('127.0.0.1', self.port, timeout=10)
         conn.putrequest('POST', '/web/handover?name=big.zip')
@@ -1052,9 +1142,11 @@ class Definitions(unittest.TestCase):
         self.assertEqual(policy['NativeMessagingAllowlist'], ['in.unformat.thinclient_webbt'])
         self.assertEqual(policy['NativeMessagingBlocklist'], ['*'])
         background = (ext / 'background.js').read_text()
-        # the passkey's ask (P310) and the counts of refused addresses (P374), both to that one helper
-        self.assertEqual(background.count('sendNativeMessage('), 2)
-        self.assertEqual(background.count("sendNativeMessage('in.unformat.thinclient_webbt'"), 2)
+        # the passkey's ask (P310), the counts of refused addresses (P374), "Ask admin to allow" (27 December 2026) and
+        # the person's colour (P198, 28 December 2026) and the fault watch's word (P198, 29 December 2026), all to
+        # that one helper
+        self.assertEqual(background.count('sendNativeMessage('), 5)
+        self.assertEqual(background.count("sendNativeMessage('in.unformat.thinclient_webbt'"), 5)
         self.assertNotIn('connectNative', background)
         self.assertFalse((ext / 'sites.json').exists())        # written from the signed settings only
 
@@ -1088,8 +1180,10 @@ const SITES_NOW = {text: JSON.stringify(SITES)};   // what sites.json holds now 
 function world(store, tabs, types) {
   const ev = () => { const l = []; return {addListener: (f) => l.push(f), fire: (...a) => l.forEach((f) => f(...a))}; };
   const T = new Map(), W = new Map();
-  const removed = [], closedWins = [], native = [], intervals = [], reloaded = [], wentBack = [];
+  const removed = [], closedWins = [], native = [], intervals = [], reloaded = [], wentBack = [], wentForward = [], told = [],
+        reloadedWith = [];
   const history = new Set();   // tabs with a page to go back to
+  const ahead = new Set();     // tabs with a page to go forward to (28 December 2026)
   const dropWin = (id) => { if (!W.has(id)) return; W.get(id).tabs.forEach((t) => { T.delete(t); removed.push(t); });
     W.delete(id); closedWins.push(id); chrome.windows.onRemoved.fire(id); };
   const chrome = {runtime: {id: 'x', lastError: undefined, getURL: (p) => 'chrome-extension://x/' + p, onMessage: ev()},
@@ -1101,7 +1195,10 @@ function world(store, tabs, types) {
         chrome.windows.onRemoved.fire(w.id); } }
         cb && cb(); },
       update: (id, o, cb) => { if (T.has(id)) Object.assign(T.get(id), o); cb && cb(); },
-      reload: (id) => reloaded.push(id),
+      reload: (id, o, cb) => { reloaded.push(id); reloadedWith.push(o === undefined ? null : o); cb && cb(); },
+      sendMessage: (id, msg, o, cb) => { told.push([id, msg, o]); cb && cb(); },
+      goForward: (id, cb) => { if (ahead.has(id)) { wentForward.push(id); cb && cb(); return; }
+        chrome.runtime.lastError = {message: 'no history'}; cb && cb(); chrome.runtime.lastError = undefined; },
       query: (q, cb) => setImmediate(() => cb([...T.values()])),
       goBack: (id, cb) => { if (history.has(id)) { wentBack.push(id); cb && cb(); return; }
         chrome.runtime.lastError = {message: 'no history'}; cb && cb(); chrome.runtime.lastError = undefined; }},
@@ -1112,7 +1209,8 @@ function world(store, tabs, types) {
       update: (id, o, cb) => { cb && cb(); },
       create: (o, cb) => { const id = 100 + W.size; const t = T.get(o.tabId); const old = W.get(t.windowId);
         old.tabs = old.tabs.filter((x) => x !== t.id); W.set(id, {id, type: 'popup', tabs: [t.id]}); t.windowId = id; cb && cb({id}); }},
-    webNavigation: {onErrorOccurred: ev(), onCommitted: ev()}, webRequest: {onErrorOccurred: ev()}, commands: {onCommand: ev()}};
+    webNavigation: {onErrorOccurred: ev(), onCommitted: ev(), onHistoryStateUpdated: ev(), onReferenceFragmentUpdated: ev()},
+    webRequest: {onErrorOccurred: ev()}, commands: {onCommand: ev()}};
   chrome.runtime.sendNativeMessage = (host, msg, cb) => { native.push([host, msg]); cb && cb({ok: true}); };
   const add = (t, type) => { T.set(t.id, t); if (!W.has(t.windowId)) W.set(t.windowId, {id: t.windowId, type: type || 'normal', tabs: []});
     W.get(t.windowId).tabs.push(t.id); };
@@ -1126,7 +1224,8 @@ function world(store, tabs, types) {
   vm.createContext(ctx);
   vm.runInContext(code, ctx);
   const tick = () => intervals.forEach((f) => f());
-  return {chrome, T, W, removed, closedWins, open, store, say, native, tick, reloaded, wentBack, history};
+  return {chrome, T, W, removed, closedWins, open, store, say, native, tick, reloaded, wentBack, history, wentForward, ahead,
+          told, reloadedWith};
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
 const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.active, second: st.second, open: st.open});
@@ -1219,6 +1318,7 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
                                                  error: 'net::ERR_BLOCKED_BY_ADMINISTRATOR'});
     await settle();
     out.desk3 = w.store.st.desk;
+    out.page3 = w.T.get(2).url;
   } else if (scenario === 'p198-blocked') {
     // P198 (owner, 25 December 2026): a refused top-level page closes a tab that never showed an allowed page (a site's
     // tab with its site, and the Desk is told through the strip's title); one that showed a page goes back.
@@ -1248,7 +1348,7 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     refuse({tabId: 3, url: 'https://other.example/'});                  // the second window showed a page: back
     await settle();
     out.shown = {removed: w.removed.slice(), back: w.wentBack.slice(), tabs: summary(w.store.st).tabs,
-                 second: w.store.st.second, desk: w.store.st.desk};
+                 second: w.store.st.second, desk: w.store.st.desk, pages: [w.T.get(2).url, w.T.get(3).url]};
     w.history.delete(3);
     refuse({tabId: 3, url: 'https://other.example/'});                  // nothing to go back to: closed
     await settle();
@@ -1289,7 +1389,7 @@ const summary = (st) => ({tabs: st.tabs.map((t) => [t.site, t.win]), active: st.
     w.tick();
     out.native = w.native;
     w.tick();
-    out.again = w.native.length;
+    out.again = w.native.filter((n) => n[1].type !== 'look').length;   // P198: the colour is read on every tick too
   } else if (scenario === 'sites-change') {
     // P374: sites.json written again while the Web window is open: read within 30 seconds, an old tiles page loaded
     // again, a site's own page never.
@@ -1352,7 +1452,9 @@ class WebExtensionWindows(unittest.TestCase):
 
     def test_p374_a_sites_refused_addresses_are_counted_and_nothing_else(self):
         out = self.run_scenario('blocked')
-        [[host, msg]] = out['native']
+        [[host, msg]] = [n for n in out['native'] if n[1].get('type') != 'look']     # P198: the colour is read too
+        looks = [n for n in out['native'] if n[1].get('type') == 'look']
+        self.assertTrue(looks and all(n == ['in.unformat.thinclient_webbt', {'type': 'look'}] for n in looks), looks)
         self.assertEqual(host, 'in.unformat.thinclient_webbt')
         self.assertEqual(msg['type'], 'blocked')
         got = {(i['site'], i['host']): i['count'] for i in msg['items']}
@@ -1404,10 +1506,11 @@ class WebExtensionWindows(unittest.TestCase):
         self.assertTrue(out['closed5'])
         self.assertEqual(out['desk2'], {'seq': 2, 'path': '/desk/sales-invoice/X?a=1'})
         self.assertEqual(out['tabsAfter'], [['tax', 2], ['gst', 3]])
-        # P374: another host is not the Desk: the Desk is told the page was refused, with its host only; the tab had shown
-        # a page (it goes back), a case today's Desk was never told of: marked extra (desk-link.js gates it)
-        self.assertEqual(out['desk3'], {'seq': 3, 'path': '/.thinclient/blocked#type=blocked&host=erp.example.com.evil.example'
-                                                          '&extra=1'})
+        # another host is not the Desk: the tab had shown a page, so it shows our page for the refused address (owner, 27
+        # December 2026, "yes, build the + tab and ask admin button"); the Desk is not told (the person asks there)
+        self.assertEqual(out['desk3'], out['desk2'])
+        self.assertEqual(out['page3'], 'chrome-extension://x/blocked.html#u=https%3A%2F%2Ferp.example.com.evil.example%2Fx'
+                                       '&f=https%3A%2F%2Fwww.tax.example.org%2Fx')
 
     def test_p198_refused_pages_close_or_go_back(self):
         out = self.run_scenario('p198-blocked')
@@ -1418,12 +1521,17 @@ class WebExtensionWindows(unittest.TestCase):
         self.assertEqual(out['never']['removed'], [4])
         self.assertEqual(out['never']['tabs'], [['tax', 2]])
         self.assertEqual(out['never']['desk'], told)
-        # showed a page: back, nothing closed (P374: the Desk is told too, one message per 1.2 s, so the next one waits
-        # behind the first and the same host again within 10 s is told once: see WebFiles)
-        self.assertEqual(out['shown'], {'removed': [4], 'back': [2, 3], 'tabs': [['tax', 2]],
-                                        'second': {'win': 3, 'tab': 3, 'site': 'tax'}, 'desk': told})
-        self.assertEqual(out['noHistory'], {'removed': [4, 3], 'second': None, 'desk': told})
-        self.assertEqual(out['second'], {'removed': [4, 3, 6], 'desk': told})
+        # showed a page (a link inside the site): our page for the refused address in that tab, with the page it came
+        # from, in place of Chromium's error page; nothing closed, nothing goes back, the Desk is not told (owner, 27
+        # December 2026: "yes, build the + tab and ask admin button"; until then it went back)
+        page = 'chrome-extension://x/blocked.html#u=https%3A%2F%2Fother.example%2F&f='
+        self.assertEqual(out['shown'], {'removed': [4], 'back': [], 'tabs': [['tax', 2]],
+                                        'second': {'win': 3, 'tab': 3, 'site': 'tax'}, 'desk': told,
+                                        'pages': [page + 'https%3A%2F%2Fwww.tax.example.org%2Fx',
+                                                  page + 'https%3A%2F%2Fpay.example.net%2Fp']})
+        # the same with no page to go back to: the second window stays on our page (Cancel closes it)
+        self.assertEqual(out['noHistory'], {'removed': [4], 'second': {'win': 3, 'tab': 3, 'site': 'tax'}, 'desk': told})
+        self.assertEqual(out['second'], {'removed': [4, 6], 'desk': told})   # one second window at most, as before
         self.assertEqual(out['deskAddress'], {'tabs': [['tax', 2]], 'desk': {'seq': 2, 'path': '/desk/todo'}})
         # the mark is the one the consent extension knows
         consent = (RFS / 'usr/share/thinclient/consent-extension/background.js').read_text(encoding='utf-8')
@@ -1445,13 +1553,15 @@ class WebExtensionWindows(unittest.TestCase):
 
 KEYS_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
-const sent = [], listeners = [];
-const window = {addEventListener: (type, f, capture) => { if (type === 'keydown' && capture) listeners.push(f); }};
-const chrome = {runtime: {lastError: undefined, sendMessage: (m, cb) => { sent.push(m); cb && cb(); }}};
+const sent = [], listeners = [], blurs = [];
+const window = {addEventListener: (type, f, capture) => { if (type === 'keydown' && capture) listeners.push(f);
+  if (type === 'blur') blurs.push(f); }};
+const chrome = {runtime: {lastError: undefined, sendMessage: (m, cb) => { sent.push(m); cb && cb(); }, onMessage: {addListener: () => {}}}};
 vm.runInNewContext(fs.readFileSync(process.argv[2], 'utf8'), {window, chrome});
 const press = (o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false,
   stopped: 0, preventDefault() { this.stopped++; }, stopImmediatePropagation() { this.stopped++; }}, o);
-  listeners.forEach((f) => f(e)); return e.stopped; };
+  listeners.forEach((f) => f(e)); blurs.forEach((f) => f({})); return e.stopped; };   // each key on its own: the page
+// loses the keyboard after it (28 December 2026: a Desk key holds the next keys until then, 4 s at most)
 const out = {stopped: [
   // tab keys (P198, 25 December 2026): Ctrl+Tab next, Ctrl+Shift+Tab previous, held keys step on
   press({ctrlKey: true, key: 'Tab', code: 'Tab'}), press({ctrlKey: true, shiftKey: true, key: 'Tab', code: 'Tab'}),
@@ -1473,7 +1583,7 @@ const out = {stopped: [
   press({key: 'F5', code: 'F5'}), press({ctrlKey: true, key: 'r', code: 'KeyR'}),
   press({ctrlKey: true, shiftKey: true, key: 'R', code: 'KeyR'}), press({ctrlKey: true, key: 'F5', code: 'F5'}),
   press({altKey: true, key: 'F4', code: 'F4'}), press({ctrlKey: true, key: 'n', code: 'KeyN'})]};
-out.sent = sent;
+out.sent = sent.filter((m) => m.cmd !== 'desk-words');   // asked when a page loads (28 December 2026)
 console.log(JSON.stringify(out));
 """
 
@@ -1498,7 +1608,8 @@ class WebKeys(unittest.TestCase):
                                           0, 0, 0, 0,
                                           2, 2, 2, 0, 0, 0, 0,
                                           0, 0, 0, 0, 0, 0])
-        self.assertEqual(out['sent'], [{'cmd': 'step', 'by': 1}, {'cmd': 'step', 'by': -1}, {'cmd': 'step', 'by': 1},
+        # 28 December 2026: Ctrl+Tab opens the tabs popup ("tab-key", tabswitch.js; tests/test_thinclient_keys_1228.py)
+        self.assertEqual(out['sent'], [{'cmd': 'tab-key', 'by': 1}, {'cmd': 'tab-key', 'by': -1}, {'cmd': 'tab-key', 'by': 1},
                                        {'cmd': 'to-desk'},     # a held Ctrl+` (repeat) asks once
                                        {'cmd': 'to-desk'}])    # the key above Tab on another layout
 
@@ -1518,11 +1629,12 @@ class StripPage(unittest.TestCase):
         page = (self.EXT / 'tabs.js').read_text()
         self.assertNotIn('innerHTML', page)
         self.assertNotIn('insertAdjacentHTML', page)
-        self.assertIn("tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw}", page)
+        self.assertIn("tcweb-tabs ${st.active || '-'} ${h} ${open} ${desk} ${sw} ${both ? '-' : addr}", page)
         html = (self.EXT / 'tabs.html').read_text()
-        self.assertIn('<title>tcweb-tabs - 0 - - -</title>', html)
+        self.assertIn('<title>tcweb-tabs - 0 - - - -</title>', html)
         self.assertNotIn('<script>', html)                 # no inline script (the extension's page policy)
-        self.assertRegex('tcweb-tabs - 0 - - -', tcwindow.STRIP_TITLE)
+        self.assertRegex('tcweb-tabs - 0 - - - -', tcwindow.STRIP_TITLE)
+        self.assertRegex('tcweb-tabs - 0 - - -', tcwindow.STRIP_TITLE)         # an older strip's title still reads
         self.assertEqual(tcwindow.STRIP_APP, tcsettings.WEB_EXTENSION_ID)
         self.assertEqual(tcsettings.WEB_STRIP, f'chrome-extension://{tcsettings.WEB_EXTENSION_ID}/tabs.html')
         launcher = (RFS / 'usr/local/bin/thinclient-web-browser').read_text()

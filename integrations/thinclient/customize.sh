@@ -65,8 +65,10 @@ in_root usermod --lock --shell /bin/bash root
 mkdir -p "$root/home/kiosk/Downloads"; in_root chown kiosk:kiosk /home/kiosk/Downloads; chmod 700 "$root/home/kiosk/Downloads"
 
 echo "== the Web app (P219): its own user, no home, no shell; its services (off while the settings list no sites)"
-chmod 755 "$root/usr/local/sbin/thinclient-web-ctl" "$root/usr/local/sbin/thinclient-web-helper" \
+chmod 755 "$root/usr/local/sbin/thinclient-web-ctl" "$root/usr/local/sbin/thinclient-web-helper" "$root/usr/local/sbin/thinclient-web-mark" \
   "$root/usr/local/bin/thinclient-web-browser"
+chmod 755 "$root/usr/local/sbin/thinclient-web-over"   # 28 December 2026: the layer under a Desk popup over the Web window
+chmod 755 "$root/usr/local/sbin/thinclient-desk-box"   # 1 January 2027: the box for a Desk that does not answer (tcfrozen.py)
 chmod 644 "$root/usr/share/thinclient/sway/config"
 chmod 755 "$root/usr/local/lib/thinclient/tctouchpad"   # P247: sway and thinclient-settings set the touchpad with it
 in_root useradd --system --user-group --no-create-home --home-dir /home/tcweb --shell /usr/sbin/nologin \
@@ -80,7 +82,7 @@ in_root systemctl enable thinclient-localsend.service
 
 echo "== Work and Personal (P236): the personal profile's user (no home on disk, no shell), its services"
 chmod 755 "$root/usr/local/sbin/thinclient-profile-ctl" "$root/usr/local/sbin/thinclient-personal-dns" \
-  "$root/usr/local/bin/thinclient-personal-browser" "$root/usr/local/lib/thinclient/tcpersonal-bar"
+  "$root/usr/local/bin/thinclient-personal-browser" "$root/usr/local/lib/thinclient/tcpersonal-end"
 in_root useradd --system --user-group --no-create-home --home-dir /home/tcpersonal --shell /usr/sbin/nologin \
   --groups video,render tcpersonal
 mkdir -p "$root/etc/thinclient-personal/policy.d"
@@ -90,7 +92,7 @@ fi
 in_root systemctl enable thinclient-profile-ctl.service
 
 echo "== the session lock: Lock in the menu, the lock after the idle time, unlocked by the person's passkey"
-chmod 755 "$root/usr/local/sbin/thinclient-lock"
+chmod 755 "$root/usr/local/sbin/thinclient-lock" "$root/usr/local/lib/thinclient/tclock-wait"
 in_root systemctl enable thinclient-lock.service
 
 echo "== the monitor off and the power-off when idle (P251)"
@@ -150,6 +152,13 @@ in_root systemctl enable thinclient-start-key.service   # P313: a stick's "Press
 # speaker (thinclient-consent-host "volume" asks it over its socket)
 chmod 755 "$root/usr/local/sbin/thinclient-sound"
 in_root systemctl enable thinclient-sound.service
+# Fault reports (P198; owner, 28 December 2026): what goes wrong goes to the ERP by itself, codes only (thinclient-faults)
+chmod 755 "$root/usr/local/sbin/thinclient-faults"
+in_root systemctl enable thinclient-faults.service
+# One sound card for every program at once (28 December 2026): ALSA's "default" shared (60-thinclient-shared.conf);
+# /etc/asound.conf is thinclient-sound's file in /run (the microphone it chose), missing until the service ran
+chmod 644 "$root/etc/alsa/conf.d/60-thinclient-shared.conf"
+ln -sfn /run/thinclient-sound/asound.conf "$root/etc/asound.conf"
 in_root systemctl enable thinclient-kiosk.service thinclient-downloads.service thinclient-printers.service thinclient-printers.timer \
   thinclient-report.timer systemd-networkd.service systemd-resolved.service systemd-timesyncd.service cups.service
 if [ "$TC_TIME_WAIT" -gt 0 ]; then
@@ -160,11 +169,23 @@ if [ "$TC_BLUETOOTH" = yes ]; then
 else
   # P205: the radio switch step is only for images with Bluetooth on.
   rm -f "$root/etc/udev/rules.d/71-thinclient-bluetooth-on.rules" "$root/etc/systemd/system/thinclient-bluetooth-on@.service" \
-        "$root/usr/local/sbin/thinclient-bluetooth-on"
+        "$root/usr/local/sbin/thinclient-bluetooth-on" "$root/etc/systemd/system/thinclient-bluetooth-pairable.service"
 fi
 if [ "$TC_BLUETOOTH" = yes ]; then
   # P281: in a desk VM, the PC's Bluetooth while the host lends it to the desk (its condition: a desk VM only)
   in_root systemctl enable thinclient-desk-bt.service
+fi
+if [ "$TC_BLUETOOTH" = yes ]; then
+  # The pairing window closes by itself (owner, 1 January 2027: "a"): BlueZ turns Pairable off again about 1 second
+  # after it was turned on. BlueZ 5.82 has no "Pairable" setting, only AlwaysPairable and PairableTimeout. One line
+  # under [General] of the package's own file; the rest of the file stays as Debian ships it. And pairing off once
+  # after every start of BlueZ (thinclient-bluetooth-pairable.service). Phone sign-in does not pair.
+  conf="$root/etc/bluetooth/main.conf"
+  grep -q '^\[General\]' "$conf" || { echo "BlueZ's main.conf has no [General] section" >&2; exit 1; }
+  sed -i -e '/^[[:space:]]*PairableTimeout[[:space:]]*=/d' -e '/^\[General\]/a PairableTimeout = 1' "$conf"
+  [ "$(grep -c -E '^[[:space:]]*PairableTimeout[[:space:]]*=' "$conf")" = 1 ] && grep -qx 'PairableTimeout = 1' "$conf" \
+    || { echo "BlueZ's main.conf: PairableTimeout = 1 not set exactly once" >&2; exit 1; }
+  in_root systemctl enable thinclient-bluetooth-pairable.service
 fi
 if [ "$TC_WIFI" = yes ]; then
   in_root systemctl enable iwd.service thinclient-wifi-restore.service thinclient-wifi.service

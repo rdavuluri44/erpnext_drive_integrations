@@ -94,7 +94,9 @@ const chrome = {runtime: {id: 'x', lastError: undefined,
   sendMessage: (m, cb) => { sent.push(m); },
   onMessage: {addListener: (f) => extListeners.push(f)}}};
 const window = {addEventListener: () => {}, postMessage: () => {}};
-vm.runInNewContext(fs.readFileSync(script, 'utf8'),
+// colours.js runs before content.js in the same world (the manifest)
+vm.runInNewContext(fs.readFileSync(require('path').join(require('path').dirname(script), 'colours.js'), 'utf8') + '\n' +
+  fs.readFileSync(script, 'utf8'),
   {window, document, chrome, location: {origin: 'https://desk.example.com'}, MutationObserver, setTimeout: () => 0,
    clearTimeout: () => {}, console});
 const host = () => document.body.children.find((c) => c.shadow) || document.documentElement.children.find((c) => c.shadow) || null;
@@ -361,7 +363,8 @@ const tabs = [{id: 1, url: 'https://desk.example.com/app/home'}, {id: 2, url: 'h
 const chrome = {
   runtime: {connectNative: () => ({onMessage: {addListener: (f) => { fromNative = f; }}, onDisconnect: ev(),
                                    postMessage: (m) => native.push(m)}),
-            onMessage: {addListener: (f) => { onMsg = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
+            onMessage: {addListener: (f) => { onMsg = f; }}, onConnect: ev(), getURL: (x) => x, id: 'x',
+            lastError: undefined},
   tabs: {query: (q, cb) => cb(tabs), sendMessage: (id, msg, opts, cb) => toTabs.push([id, msg, typeof opts === 'function' ? null : opts]),
          update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: {addListener: (f) => { onRemoved = f; }}},
   webNavigation: {onErrorOccurred: ev(), onCommitted: {addListener: (f) => { onCommit = f; }}},
@@ -380,7 +383,9 @@ const closeTab = (tabId) => onRemoved(tabId);
 (async () => {
   native.splice(0);   // the update notice's first question
   for (const s of steps) { vm.runInNewContext(s, {gate, page, hello, commit, closeTab}); for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); }
-  console.log(JSON.stringify({native: native.filter((m) => m.type !== 'update-status'), toTabs, hellos}));
+  // the keys' own start-up messages (every tab's ctrl-words-armed, the Desk's desk-hello-again) are not these routes
+  const routed = toTabs.filter(([, m]) => !['ctrl-words-armed', 'desk-hello-again'].includes(m && m.type));
+  console.log(JSON.stringify({native: native.filter((m) => m.type !== 'update-status'), toTabs: routed, hellos}));
 })();
 """
 

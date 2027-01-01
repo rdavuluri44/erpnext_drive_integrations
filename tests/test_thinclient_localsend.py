@@ -931,6 +931,88 @@ class Reports(unittest.TestCase):
         self.assertEqual(ls.post_report(ORIGIN, item, opener=opener(error=OSError('down'))), 'retry')
         self.assertEqual(ls.post_report('', item), 'retry')
 
+    def test_an_ended_session_keeps_the_report_for_after_the_next_beat(self):
+        """The ERP side, 27 December 2026: 403 tc_session_ended (the ERP closed the session after 30 minutes without
+        hearing from it); the next beat with the session's ticket reopens it. Kept for at most 2 hours."""
+        self.journal.add(self.event(1), 'ann@example.com', 'v1.ann.s', '')
+        self.journal.add(self.event(2), 'ann@example.com', 'v1.ann.s', '')
+        self.journal.add(self.event(3), 'bob@example.com', 'v1.bob.s', '')
+        posted = []
+
+        def post(item):
+            posted.append(item['id'][-1])
+            return 'ended' if item['ticket'] == 'v1.ann.s' else 'ok'
+        self.assertEqual(self.journal.send(post), (1, 2))
+        self.assertEqual(posted, ['1', '3'])            # ann's second waits with her first; bob's is not held up
+        self.assertTrue(self.journal.last_ended)
+        self.now += ls.REPORT_ENDED_WAIT_SECONDS
+        self.assertEqual(self.journal.send(lambda item: 'ok'), (2, 0))     # the beat reopened it
+        self.assertFalse(self.journal.last_ended)
+        self.assertEqual(self.journal.ended, {})
+        # refused as ended for over 2 hours: dropped
+        self.journal.add(self.event(4), 'ann@example.com', 'v1.ann.s', '')
+        self.assertEqual(self.journal.send(lambda item: 'ended'), (0, 1))
+        self.now += ls.REPORT_ENDED_KEEP_SECONDS
+        self.assertEqual(self.journal.send(lambda item: 'ended'), (1, 0))
+        self.assertEqual(ls.REPORT_ENDED_KEEP_SECONDS, 2 * 3600)
+
+    def test_the_post_reads_the_refusal(self):
+        import io
+        import urllib.error
+
+        class Answer(io.BytesIO):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        def opener(status, error_code):
+            body = json.dumps({'message': {'ok': False, 'error': error_code}}).encode()
+
+            def call(request, timeout=None):
+                if status != 200:
+                    raise urllib.error.HTTPError(request.full_url, status, 'no', {}, io.BytesIO(body))
+                return Answer(body)
+            return call
+        item = dict(self.event(1), ticket='v1.t.s', user='ann@example.com', device='')
+        self.assertEqual(ls.post_report(ORIGIN, item, opener=opener(403, 'tc_session_ended')), 'ended')
+        self.assertEqual(ls.post_report(ORIGIN, item, opener=opener(200, 'tc_session_ended')), 'ended')
+        for other in ('tc_bad_ticket', 'tc_old_ticket', 'ws_not_work'):
+            self.assertEqual(ls.post_report(ORIGIN, item, opener=opener(403, other)), 'drop', other)
+        self.assertEqual(ls.post_report(ORIGIN, item, opener=opener(500, 'failed')), 'retry')
+
+    def test_no_answer_in_time_from_the_profile_service_is_not_known_never_nobody(self):
+        # second reading, 1 January 2027: a hang must not read as "nobody signed in" (that ends running transfers)
+        service = load_service()
+
+        class Client:
+            def __init__(self, error):
+                self.error = error
+
+            def call(self, verb, args=None):
+                raise self.error
+        hang = service.tcweb.Unanswered('not-running', 'the Browser did not answer', 503)
+        down = service.tcweb.CtlError('not-running', 'not running', 503)
+        with self.assertRaises(service.tcweb.Unanswered):
+            service.signed_in_user(Client(hang))
+        self.assertEqual(service.work_ticket(Client(hang)), {}, 'no ticket: never the person before')
+        self.assertEqual(service.signed_in_user(Client(down)), '')
+        self.assertEqual(service.work_ticket(Client(down)), {})
+
+    def test_the_service_waits_a_beat_after_an_ended_session(self):
+        service = load_service()
+        self.journal.add(self.event(1), 'ann@example.com', 'v1.t.s', '')
+        reporter = service.Reporter(self.journal, lambda: ORIGIN)
+        real = service.ls.post_report
+        service.ls.post_report = lambda origin, item: 'ended'
+        self.addCleanup(setattr, service.ls, 'post_report', real)
+        before = service.time.monotonic()
+        reporter._run()
+        self.assertEqual(reporter.failures, 0)
+        self.assertGreaterEqual(reporter.next_send, before + ls.REPORT_ENDED_WAIT_SECONDS)
+        self.assertEqual(self.journal.waiting(), 1)
+
     def test_the_service_attaches_the_session_current_when_it_happened(self):
         service = load_service()
         reporter = service.Reporter(self.journal, lambda: ORIGIN)

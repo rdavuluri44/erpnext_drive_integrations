@@ -2,10 +2,14 @@ import contextlib
 import hashlib
 import importlib.machinery
 import importlib.util
+import io
 import json
 import os
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -99,6 +103,168 @@ class Stick(unittest.TestCase):
         self.mod.write_state(str(self.state), {'slot': 'B', 'trial': 'A', 'tries': '1'})
         self.mod.good()
         self.assertEqual(self.mod.read_state(str(self.state))['slot'], 'A')
+
+    def good_with_note(self, data, folder=None):
+        """good() with a refused start's note beside the boot state: (stdout, stderr, note still there)."""
+        note = (folder or self.parts['TC_EFI'] / 'EFI/debian') / 'start-refused.txt'
+        note.write_bytes(data)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.mod.good()
+        return out.getvalue(), err.getvalue(), note.exists()
+
+    def test_good_logs_the_note_of_a_refused_start_and_deletes_it(self):
+        # owner, 31 December 2026: the reason of a refused start goes to the administrator at the next good start
+        out, err, there = self.good_with_note(b'Neither version on this stick passed its check. Slot A: refused '
+                                              b'file. Slot B: refused file.')
+        self.assertIn('a start before this one was refused: "Neither version on this stick passed its check. Slot A: '
+                      'refused file. Slot B: refused file."', out)
+        self.assertFalse(there)
+        self.assertEqual(self.mod.read_state(str(self.state))['slot'], 'A', 'the good mark as always')
+        out, err, there = self.good_with_note(b'x' * 512 + b'\r\n')   # 512 and a line ending: still one line
+        self.assertIn('x' * 512, out)
+        self.assertFalse(there)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            self.mod.good()   # no note: nothing said
+        self.assertNotIn('refused', out.getvalue())
+
+    def test_a_note_that_is_not_one_printable_line_of_at_most_512_is_not_read_but_deleted(self):
+        # the boot partition can be written by anybody: the note is foreign text
+        for data in (b'x' * 513, b'two\nlines', b'escape \x1b[2J', b'tab\there', b'caf\xc3\xa9', b'', b'\n',
+                     b'x' * 4096):
+            with self.subTest(data=data[:20]):
+                out, err, there = self.good_with_note(data)
+                self.assertNotIn('a start before this one was refused: "', out)
+                self.assertIn('is not read', err)
+                self.assertFalse(there, 'deleted all the same')
+                self.assertEqual(self.mod.read_state(str(self.state))['slot'], 'A')
+
+    @unittest.skipIf(os.name == 'nt', 'symbolic links')
+    def test_a_note_that_is_a_link_is_not_followed(self):
+        target = self.root / 'elsewhere.txt'
+        target.write_text('secret line', encoding='utf-8')
+        note = self.parts['TC_EFI'] / 'EFI/debian/start-refused.txt'
+        note.symlink_to(target)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.mod.good()
+        self.assertNotIn('secret line', out.getvalue())
+        self.assertIn('is not read', err.getvalue())
+        self.assertFalse(os.path.lexists(note))
+        self.assertTrue(target.exists(), 'only the link is deleted')
+
+    def told(self, data, answer=True, mtime=None):
+        """good() with a note and a stand-in for the faults service: (its calls, stdout, stderr, note still there)."""
+        note = self.parts['TC_EFI'] / 'EFI/debian/start-refused.txt'
+        note.write_bytes(data)
+        if mtime is not None:
+            os.utime(note, (mtime, mtime))
+        calls = []
+
+        def tell(code, at, path=None):
+            calls.append((code, at))
+            return answer
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(self.mod, 'faults_tell', tell), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(err):
+            self.mod.good()
+        return calls, out.getvalue(), err.getvalue(), note.exists()
+
+    def test_a_notes_code_word_goes_to_one_fault_report_and_then_the_note_is_deleted(self):
+        # owner, 31 December 2026: the report holds the code alone; the reason goes to the log only
+        when = time.time() - 600
+        calls, out, _, there = self.told(b'refused_check Neither version on this stick passed its check. Slot A: '
+                                         b'refused file. Slot B: refused file.', mtime=when)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][0], 'refused_check')
+        self.assertAlmostEqual(calls[0][1], when, delta=2)    # the note's own time
+        self.assertIn('Neither version on this stick passed its check', out)
+        self.assertIn('the fault report of the refused start is queued (refused_check)', out)
+        self.assertFalse(there)
+        calls, _, _, there = self.told(b'refused_start_line The start line asks for a system from elsewhere '
+                                       b'(module=evil).')
+        self.assertEqual([c for c, _ in calls], ['refused_start_line'])
+        self.assertFalse(there)
+
+    def test_a_note_whose_report_was_not_taken_stays_for_the_next_good_start(self):
+        calls, _, err, there = self.told(b'refused_check why', answer=False)
+        self.assertEqual(len(calls), 1)
+        self.assertIn('the note stays for the next good start', err)
+        self.assertTrue(there)
+        self.assertEqual(self.mod.read_state(str(self.state))['slot'], 'A', 'the good mark as always')
+
+    def test_only_an_exact_first_word_counts_as_a_code(self):
+        for data in (b'refused_checkX why', b'Refused_check why', b' refused_check why', b'why refused_check',
+                     b'refused_check\twhy', b'refused_start_lines why', b'other why', b'x' * 600, b'refused_check'
+                     b'\x00'):
+            with self.subTest(data=data[:24]):
+                calls, _, _, there = self.told(data)
+                self.assertEqual(calls, [], 'nothing is sent')
+                self.assertFalse(there)
+        calls, _, _, _ = self.told(b'refused_check')     # the code alone is a note too
+        self.assertEqual([c for c, _ in calls], ['refused_check'])
+
+    def test_the_reports_time_is_the_good_starts_when_the_notes_is_not_plausible(self):
+        for mtime in (time.time() + 86400, time.time() - 8 * 86400):
+            with self.subTest(mtime=mtime):
+                before = time.time()
+                calls, _, _, _ = self.told(b'refused_check why', mtime=mtime)
+                self.assertGreaterEqual(calls[0][1], before - 1)
+                self.assertLessEqual(calls[0][1], time.time() + 1)
+
+    @unittest.skipIf(os.name == 'nt', 'a Unix socket')
+    def test_the_socket_message_holds_the_code_and_the_time_only(self):
+        sock_path = self.root / 'f.sock'
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(str(sock_path))
+        server.listen(1)
+        self.addCleanup(server.close)
+        got = []
+
+        def serve():
+            conn, _ = server.accept()
+            with conn:
+                data = b''
+                while not data.endswith(b'\n'):
+                    data += conn.recv(4096)
+                got.append(json.loads(data))
+                conn.sendall(b'1')
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        self.assertTrue(self.mod.faults_tell('refused_check', 1234.5, path=str(sock_path)))
+        worker.join(5)
+        self.assertEqual(got, [{'what': 'refused', 'code': 'refused_check', 'at': 1234.5}])
+        self.assertFalse(self.mod.faults_tell('refused_check', 1.0, path=str(self.root / 'none.sock')))
+        # and the note's words never reach it: good() gives only refused_code's word and refused_at's time
+        text = HELPER.read_text(encoding='utf-8')
+        note = text[text.index('\ndef refused_note('):text.index('\ndef gave_way_line(')]
+        self.assertIn('faults_tell(code, tcfaults.refused_at(mtime,', note)
+        self.assertEqual(note.count('faults_tell('), 1)
+
+    def test_a_folder_named_like_the_note_is_removed_when_empty_and_said_when_not(self):
+        note = self.parts['TC_EFI'] / 'EFI/debian/start-refused.txt'
+        note.mkdir()
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.mod.good()
+        self.assertFalse(os.path.lexists(note))
+        self.assertIn('is not read', err.getvalue())
+        note.mkdir()
+        (note / 'inside').write_text('x', encoding='utf-8')
+        err = io.StringIO()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+            self.mod.good()
+        self.assertTrue((note / 'inside').exists())
+        self.assertIn('stays until an administrator removes it', err.getvalue())
+        self.assertEqual(self.mod.read_state(str(self.state))['slot'], 'A', 'the good mark as always')
+
+    def test_only_the_good_mark_reads_the_note(self):
+        text = HELPER.read_text(encoding='utf-8')
+        self.assertEqual(text.count('refused_read('), 2)   # its definition and refused_note
+        self.assertEqual(text.count('refused_note('), 2)   # its definition and good()
+        good = text[text.index('\ndef good():'):text.index('\ndef trial_pending(')]
+        self.assertIn('refused_note(efi)', good)
 
     def test_a_signed_update_goes_into_the_idle_slot_as_a_trial(self):
         conf = self.serve()
@@ -406,6 +572,14 @@ class Desktop(unittest.TestCase):
         self.mod.write_state(str(self.state), {'slot': 'B', 'trial': 'A', 'tries': '1'})
         self.mod.good()
         self.assertEqual(self.mod.read_state(str(self.state))['slot'], 'A')
+
+    def test_good_logs_and_deletes_the_note_on_tc_data(self):
+        out, _, there = Stick.good_with_note(self, b'The start line asks for a system from elsewhere (module=evil).',
+                                             folder=self.data)
+        self.assertIn('a start before this one was refused: "The start line asks for a system from elsewhere '
+                      '(module=evil)."', out)
+        self.assertFalse(there)
+        self.assertTrue((self.data / 'vault.img').exists(), 'nothing else on TC_DATA is touched')
 
     def test_a_desktop_set_up_before_the_state_file_counts_as_slot_a(self):
         self.state.unlink()

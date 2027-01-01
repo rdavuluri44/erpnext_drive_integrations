@@ -14,6 +14,7 @@ went is closed as "unknown" at the next start. Every event carries its session i
 
 Used by thinclient-profile-ctl. Written with AI assistance (Claude).
 """
+import contextlib
 import json
 import os
 import re
@@ -116,6 +117,7 @@ class Log:
         self.open = _read_json(os.path.join(folder, 'open.json'), {})     # sid -> {ticket, profile, user, start, beat}
         self.queue = _read_json(os.path.join(folder, 'queue.json'), [])   # [{sid, ticket, kind, at, reason}]
         self.queue = [e for e in self.queue if isinstance(e, dict) and e.get('kind') in KINDS]
+        self.stuck = False          # the last send stopped at an event the ERP did not take (it is tried again later)
 
     def save(self):
         _write_json(os.path.join(self.folder, 'open.json'), self.open)
@@ -173,21 +175,35 @@ class Log:
         _start, sid, entry = max(found)
         return sid, entry
 
-    def send(self, post):
+    def send(self, post, lock=None):
         """Send the waiting events in order, until one fails. post(event) returns 'ok', 'drop' (the ERP refused it for
-        good: a forged or unknown ticket, a bad value) or 'retry'. Returns (sent, the answers' policies by sid)."""
+        good: a forged or unknown ticket, a bad value) or 'retry'. Returns (sent, the answers' policies by sid);
+        `stuck` says whether it stopped at an event the ERP did not take.
+
+        lock: held while the queue is read or changed, and let go while post() waits for the ERP (the caller must not
+        hold it, and must keep a second send from running at the same time). Events added meanwhile go to the queue's
+        end and are sent in the same run."""
+        guard = lock if lock is not None else contextlib.nullcontext()
         sent, policies = 0, {}
-        while self.queue:
-            event = self.queue[0]
+        self.stuck = False
+        while True:
+            with guard:
+                if not self.queue:
+                    break
+                event = self.queue[0]
             outcome, policy = post(event)
-            if outcome == 'retry':
-                break
-            self.queue.pop(0)
-            sent += 1
-            if outcome == 'ok' and isinstance(policy, dict):
-                policies[event['sid']] = policy
+            with guard:
+                if outcome == 'retry':
+                    self.stuck = True
+                    break
+                if self.queue and self.queue[0] is event:
+                    self.queue.pop(0)
+                sent += 1
+                if outcome == 'ok' and isinstance(policy, dict):
+                    policies[event['sid']] = policy
         if sent:
-            self.save()
+            with guard:
+                self.save()
         return sent, policies
 
 

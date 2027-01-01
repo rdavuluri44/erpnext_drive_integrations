@@ -750,7 +750,7 @@ the owner to decide (not decided here).
    in time, or after 60 minutes (`support.max_session_minutes`, never more than 60).
 
 **What is checked by the system, not by a person:** the helper's right (the ERP), the thin client's own key (no key, no
-view), the relay's tag (`tag:support-relay`) and its one-time secret, view only, the grey boxes. Nothing to tick.
+view), the relay's tag (`tag:support-relay`) and the attempt it names (one connection per attempt), view only, the grey boxes. Nothing to tick.
 
 **Record:** the ERP keeps who asked, who took it, the answers, start, end and reason (the request's record). The thin
 client keeps one line per event in its journal and `support-log.jsonl` (on a stick's or desktop's `TC_DATA` partition):
@@ -764,7 +764,8 @@ record.
   the ERP did not keep (no TPM proof and no approval since its start, guide section 31) cannot be viewed until its next
   proof or approval.
 - The question was allowed but no picture comes: the log shows whether the relay connected (`relay connected`) or was
-  refused (`refused: not the relay`, `refused: wrong secret`, `refused: no view open`). Check that the relay runs, is
+  refused (`refused: not the relay`, `refused: another attempt`, `refused: the attempt was used`, `refused: no view
+  open`). Check that the relay runs, is
   tagged `tag:support-relay`, and that the private network's policy opens TCP 5900 of the thin clients to that tag.
 - The view ends at once with every page grey: the thin client could not confirm a cover in time (`cover_failed` in the
   ERP's record); try again, and if it repeats, open a work item with the PC's log lines.
@@ -785,8 +786,13 @@ section, starting with its `state:` line.
   work item).
 - "blocked in hardware" ("hard on"): a key (often Fn plus the airplane key), a switch, or Bluetooth turned off in the
   PC's firmware setup. Lift it there; software cannot.
-- "blocked by software" ("soft on"): since P205 the start step lifts this by itself; when it stays, read the
-  `thinclient-bluetooth-on@rfkillN` lines in the services section and open a work item with the report.
+- "blocked by software" ("soft on"): since P205 the start step lifts this by itself, and since 1 January 2027 also
+  when Bluetooth is switched off during use (a flight-mode key). When it stays, read the
+  `thinclient-bluetooth-on@rfkillN` lines in the services section: "blocked again ... left blocked" means something
+  switched it off again at once (a key held down, or the PC's firmware); press the key once more or restart the thin
+  client. If the switch changed more than five times within 10 seconds (every change starts the step, our own lift
+  too), systemd stops starting the step for a moment (its start limit), so a block can stay with no line of the step
+  for it; press the key again after 10 seconds. Otherwise open a work item with the report.
 - "not powered": no block, but BlueZ did not switch the adapter on. Restart the thin client once; if it stays, open a
   work item with the report.
 Meanwhile a USB Bluetooth adapter works.
@@ -826,6 +832,13 @@ camera does not work on a thin client. Nothing about it is shown on the PC's scr
    - "no sound or camera device found on the PCI or USB bus": the PC has none, it is switched off in the PC's firmware
      setup, or it is on a bus the report does not read (such as some laptops' built-in cameras); check the firmware
      setup before a work item.
+   - On a PC with desks (27 December 2026): a USB camera or headset that a desk holds shows `driver usbfs` on its line
+     in the PC's own report, and no camera or sound card is made for it there. That is expected, not a failure: QEMU
+     holds it for the desk. Find which desk in the same report's "Desks (P281)" section (`camera|<port>|` or
+     `sound|<port>|` under `desk N`), then read that desk's own support report, where the device has its own driver.
+     A person in desk 2 without a camera: check that the camera is on desk 2's seat (the hub of desk 2's keyboard) or
+     pinned to desk 2 (`host.seats`); a loose camera goes to the first desk with a keyboard and no camera (guide
+     [Thin clients](../guides/thin-clients.md), section 14.3).
 3. Record the PC, what the report said and the work item with the device record.
 
 ### The Web app's sites (P219)

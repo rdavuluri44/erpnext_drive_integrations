@@ -34,6 +34,8 @@ sys.path.insert(0, HERE)
 import tclib  # noqa: E402
 from tclib import FAIL, LOOK, NOT_RUN, PASS  # noqa: E402
 import tcpc  # noqa: E402
+import tcbrowser  # noqa: E402  the Browser window's case (owner, 28 December 2026)
+import tcfreeze  # noqa: E402  the freeze look (28 December 2026), run by name only
 
 MODULE = os.path.dirname(HERE)
 
@@ -984,9 +986,12 @@ DESKWIN_DIAG = ('echo "--- now"; ls -l /dev/disk/by-uuid/ 2>&1 | tail -n +2; '
 # "joined at this start" file is written. Then the host screen takes monitor 1 and the desks start.
 DESKWIN_SETUP = ('rm -f /run/thinclient/enrol-needed /run/thinclient/approval-needed; '
                  'echo stand-in > /run/thinclient/tailnet-ip; echo stand-in done')
+# Each unit's state with its name (desk2=inactive: desk 2 held back by memory, owner 21 December 2026)
 DESKWIN_STATE = ('thinclient-host report 2>&1 | grep -E "^(desk [0-9]|this PC set up)"; '
-                 'systemctl is-active thinclient-desk@1.service thinclient-desk@2.service thinclient-host-screen.service '
-                 '2>&1 | tr "\\n" " "; echo; echo "qemu=$(pgrep -c -f qemu-system || true)"')
+                 'echo "units: desk1=$(systemctl is-active thinclient-desk@1.service) '
+                 'desk2=$(systemctl is-active thinclient-desk@2.service) '
+                 'screen=$(systemctl is-active thinclient-host-screen.service)"; '
+                 'echo "qemu=$(pgrep -c -f qemu-system || true)"')
 DESKWIN_UP_S = 480
 # When the desks do not come up: can this virtual PC run a VM of its own at all (a third level of virtualisation)? The
 # desks' own kernel, started for 45 s with KVM and then without it (software only), prints its first lines on a serial
@@ -1023,9 +1028,54 @@ def third_level(p):
     return False, out + '\n' + p.sh(DESKWIN_PROBE.format(accel='tcg'), 90)
 
 
-def desks_up(p, case):
-    """After the stand-in for the PC's own set-up: wait until both desks say "running" (their first page is up), at
-    most DESKWIN_UP_S. Returns (up, last state text, the third-level try's text).
+def mode_info(out):
+    """The mode as thinclient-host-mode.service wrote it (mode.json), from DESKWIN_SHELL's "mode=" line; None when the
+    line is missing, empty or not JSON."""
+    found = re.search(r'^mode=(.*)$', out, re.M)
+    if not found or not found.group(1).strip():
+        return None
+    try:
+        info = json.loads(found.group(1))
+    except ValueError:
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def wanted_desks(info):
+    """The desks this host starts (mode.json's "desks": 1 on a host under host.second_desk_memory_gb, owner
+    21 December 2026), or None when the mode does not say."""
+    desks = (info or {}).get('desks')
+    return desks if isinstance(desks, int) and not isinstance(desks, bool) and desks >= 1 else None
+
+
+def desk_states(state):
+    """{desk: its state in thinclient-host report} ("desk 1: running; monitor ...")."""
+    return {int(n): word for n, word in re.findall(r'^desk (\d+): (\w+)', state, re.M)}
+
+
+def unit_states(state):
+    """{"desk1"/"desk2"/"screen": systemctl is-active} from DESKWIN_STATE's "units:" line."""
+    found = re.search(r'^units:(.*)$', state, re.M)
+    return dict(re.findall(r'(\w+)=(\S*)', found.group(1))) if found else {}
+
+
+def desks_settled(state, wanted):
+    """'up' when desks 1..wanted all say "running", 'failed' when they all say "failed" (the host gave up on them:
+    its unit's start limit), else None (still waiting)."""
+    states = desk_states(state)
+    got = [states.get(d) for d in range(1, wanted + 1)]
+    if all(g == 'running' for g in got):
+        return 'up'
+    if all(g == 'failed' for g in got):
+        return 'failed'
+    return None
+
+
+def desks_up(p, case, wanted=2):
+    """After the stand-in for the PC's own set-up: wait until desks 1..wanted say "running" (their first page is up),
+    at most DESKWIN_UP_S; wanted is the desks the host starts (mode.json's "desks": an 8 GB host starts desk 1 only,
+    owner 21 December 2026). Ends early once they all run or all failed. Returns (up, last state text, the
+    third-level try's text).
 
     P306: the third-level try runs first. When this virtual PC cannot run a VM with KVM (the build VM's case: the
     virtual PC is itself a VM in it), no desk can reach its first page here, so the wait of DESKWIN_UP_S (720 s with
@@ -1039,28 +1089,124 @@ def desks_up(p, case):
     while time.monotonic() < end:
         time.sleep(15)
         state = p.sh(DESKWIN_STATE, 60)
-        if re.search(r'^desk 1: running', state, re.M) and re.search(r'^desk 2: running', state, re.M):
-            return True, state, probe
-        if re.search(r'^desk 1: failed', state, re.M) and re.search(r'^desk 2: failed', state, re.M):
-            return False, state, probe   # the host gave up on both (its unit's start limit): no use waiting
+        settled = desks_settled(state, wanted)
+        if settled:
+            return settled == 'up', state, probe
     return False, state, probe
 
 
-def _host_check(run, p, case):
+# A monitor port no desk has (owner, 22 December 2026, Table 3, option B): the host screen's "spare" bar
+# (tchost.sway_config) covers it, black, with one centred line from its status command (thinclient-host spare WIDTH
+# KIND GB). On an 8 GB host (desk 1 only, under host.second_desk_memory_gb) that line is TEXT_NO_SECOND_DESK.
+SPARE_GB = 16       # host.second_desk_memory_gb's default (tcsettings): the virtual PC keeps no settings of its own
+SPARE_WAIT_S = 90   # the host screen draws it as soon as it is up; read again until then
+# What the PC has for it: the bar's outputs in the host screen's configuration, its status command running (swaybar
+# starts it), the outputs sway drives, and the host screen's unit
+SPARE_STATE = ('echo "spare_bar=$(awk \'/id spare/{f=1} f&&/^  output /{printf \"%s \", $2} f&&/^}/{exit}\' '
+               '/run/thinclient/host/sway.config 2>/dev/null)"; '
+               'echo "spare_cmd=$(pgrep -af "thinclient-host [s]pare" 2>/dev/null | head -1 | sed "s/^[0-9]* //")"; '
+               'echo "outputs=$(swaymsg -s /run/thinclient-host-screen/ipc.sock -t get_outputs -r 2>/dev/null | '
+               'python3 -c "import json, sys; print(\' \'.join(o[\'name\'] + \'=\' + (\'on\' if o.get(\'active\') '
+               'and o.get(\'power\', True) else \'off\') for o in json.load(sys.stdin)))" 2>/dev/null)"; '
+               'echo "screen=$(systemctl is-active thinclient-host-screen.service)"')
+SPARE_READING = ('--- spare reading (monitor 2)', '--- end of the spare reading')
+
+
+def host_texts(source=MODULE):
+    """The host screen's agreed texts for a monitor no desk has, read from tchost.py (never copied)."""
+    h = tclib.py_constants(os.path.join(source, 'rootfs/usr/local/lib/thinclient/tchost.py'))
+    return {'NO_SECOND_DESK': h['TEXT_NO_SECOND_DESK'].format(gb=SPARE_GB), 'ALL_DESKS': h['TEXT_ALL_DESKS']}
+
+
+def spare_want(info, texts):
+    """(the text a monitor port no desk has shows, why) on a host; (None, why there is none to check)."""
+    if info is None:
+        return None, 'the mode line (mode.json) is missing'
+    if info.get('mode') != 'host':
+        return None, f"not a host ({info.get('mode', '?')})"
+    if info.get('memory_held'):
+        return texts['NO_SECOND_DESK'], 'desk 1 only by memory'
+    desks = wanted_desks(info)
+    if desks and int(info.get('connected') or 0) > desks:
+        return texts['ALL_DESKS'], 'it runs all the desks it can'
+    return None, 'every connected monitor has a desk'
+
+
+def spare_reading(out):
+    """The reading of monitor 2 that _host_check kept in its output; None when it read none."""
+    found = re.search(re.escape(SPARE_READING[0]) + r'\n(.*?)\n?' + re.escape(SPARE_READING[1]), out, re.S)
+    return found.group(1) if found else None
+
+
+def spare_facts(out):
+    """SPARE_STATE in one line: the spare bar's outputs, its status command, the outputs sway drives, the screen."""
+    got = dict(re.findall(r'^(spare_bar|spare_cmd|outputs|screen)=(.*)$', out, re.M))
+    bar, cmd = got.get('spare_bar', '').strip(), got.get('spare_cmd', '').strip()
+    outputs, screen = got.get('outputs', '').strip(), got.get('screen', '').strip()
+    return (f"spare bar: {('on ' + bar) if bar else 'none in the host screen configuration'}; its text command: "
+            f"{'running' if cmd else 'not running'}; outputs sway drives: {outputs or 'not read'}"
+            f"; host screen: {screen or 'not read'}")
+
+
+def spare_result(out, texts, case):
+    """The "CASE spare screen" line: (result, text). PASS only when monitor 2's reading shows the agreed text."""
+    info = mode_info(out)
+    if info is None:
+        return LOOK, (f'the mode line (mode.json) is missing in {case}.txt: which text monitor 2 should show is not '
+                      'known')
+    want, why = spare_want(info, texts)
+    if want is None:
+        return NOT_RUN, f'nothing to check on monitor 2: {why}'
+    seen = spare_reading(out)
+    if seen is None:
+        return FAIL, f'monitor 2 was not read ({why}); {spare_facts(out)} ({case}.txt)'
+    if tclib.ocr_match(seen, [want])[0]:
+        return PASS, f'monitor 2 shows "{want}" ({why}; shots/{case}-spare.png)'
+    short = ' '.join(seen.split())[:120] or 'nothing (a plain screen)'
+    return FAIL, (f'monitor 2 does not show "{want}" ({why}): read "{short}"; {spare_facts(out)} '
+                  f'(shots/{case}-spare.png, {case}.txt)')
+
+
+def _spare_check(run, p, info):
+    """Monitor 2 of a host: screenshots of the second output, read until it shows the agreed text (SPARE_WAIT_S),
+    then what the PC has for it (SPARE_STATE). Returns the text for _host_check's output ('' when nothing to check)."""
+    want, _ = spare_want(info, host_texts(run.source))
+    if want is None:
+        return ''
+    seen = ['']
+
+    def check():
+        p.shot('spare', head=1)
+        seen[0] = p.read_screen('spare', shoot=False)
+        return tclib.ocr_match(seen[0], [want])[0]
+    with contextlib.suppress(Exception):
+        tclib.wait_for(check, SPARE_WAIT_S * p.factor, 5)
+    text = f'{SPARE_READING[0]}\n{seen[0].strip()}\n{SPARE_READING[1]}'
+    with contextlib.suppress(RuntimeError):
+        text += '\n' + p.sh(SPARE_STATE, 60)
+    return text
+
+
+def _host_check(run, p, case, spare=False):
     """On a started PC: what it decided about desks (DESKWIN_SHELL, DESKWIN_DIAG); on a host, the stand-in for the
-    PC's own set-up, the desks' state and both monitors' shots. Returns (out, up, state); up is None on no host."""
+    PC's own set-up, the desks it starts (mode.json's "desks"), their state and both monitors' shots; with spare, also
+    the reading of monitor 2 when no desk has it (_spare_check). Returns (out, up, state); up is None on no host."""
     out = p.sh(DESKWIN_SHELL, 240)
     with contextlib.suppress(RuntimeError):
         out += '\n' + p.sh(DESKWIN_DIAG, 120)
     up, state = None, ''
     if re.search(r'^host=yes', out, re.M):
         t0 = time.monotonic()
-        up, state, probe = desks_up(p, case)
+        info = mode_info(out)
+        # no mode line: wait for desk 1 only (the result says "needs a look" either way)
+        up, state, probe = desks_up(p, case, wanted_desks(info) or 1)
         p.shot('desks')                       # the first monitor: desk 1
         with contextlib.suppress(Exception):
-            p.shot('desks-2', head=1)         # the second monitor: desk 2
+            p.shot('desks-2', head=1)         # the second monitor: desk 2, or no desk
         state += f'\nwaited {round(time.monotonic() - t0)} s'
         out += '\n--- desks after the stand-in for the PC\'s own set-up\n' + state
+        if spare and info is not None:
+            out += '\n' + _spare_check(run, p, info)
         if not up:   # what each desk's own console said (a virtual PC's test image keeps it in a file)
             with contextlib.suppress(RuntimeError):
                 out += '\n' + p.sh('for n in 1 2; do echo "--- desk $n console"; '
@@ -1074,6 +1220,46 @@ def _host_check(run, p, case):
     return out, up, state
 
 
+HELD_BY_MEMORY = 'desk 2 held back by memory (host.second_desk_memory_gb, owner 21 Dec)'
+
+
+def desks_up_result(out, up, state, case):
+    """The "CASE desks up" line: (result, text). The desks the host starts come from mode.json ("desks"); on a host
+    under host.second_desk_memory_gb (reason "desk 1 only ...", owner 21 December 2026) desk 1 runs and desk 2's unit
+    must stay inactive."""
+    lines = '; '.join(ln.strip() for ln in state.splitlines() if ln.strip())
+    tail = f"{lines[:300]} (shots/{case}-desks.png, shots/{case}-desks-2.png; {case}.txt)"
+    info = mode_info(out)
+    desks = wanted_desks(info)
+    if desks is None:
+        return LOOK, (f"the mode line (mode.json) {'is missing' if info is None else 'has no desks count'}: the "
+                      f"desks this host starts are not known; desk 1 {'running' if up else 'not running'}: {tail}")
+    # The virtual PC is itself a VM in the build VM, so a desk is a third level of virtualisation. When a VM with
+    # KVM prints nothing there while the same kernel without KVM starts, the desks' first page cannot be reached
+    # on this machine (measured 20 December 2026; without KVM a desk took about 20 minutes to its service manager,
+    # which then gave up): not run here, checked on a real PC.
+    third = (not up and re.search(r'third level, kvm: 0 bytes', out)
+             and re.search(r'third level, tcg: [1-9][0-9]* bytes', out))
+    third_text = ("this virtual PC cannot run a VM with KVM itself (a third level of virtualisation: with KVM no "
+                  "output in 45 s, without KVM it starts), so the desks' first page is checked on a real PC")
+    if desks < 2 and str(info.get('reason', '')).startswith('desk 1 only'):
+        desk2 = unit_states(state).get('desk2') or 'not read'
+        if desk2 != 'inactive':
+            return FAIL, (f"desk 2 should be held back by memory ({info.get('reason')}), but thinclient-desk@2 is "
+                          f"{desk2}: {tail}")
+        if up:
+            return PASS, f'desk 1 running; {HELD_BY_MEMORY}'
+        if third:
+            return NOT_RUN, f'{HELD_BY_MEMORY}; desk 1: {third_text}; {tail}'
+        return FAIL, f'{HELD_BY_MEMORY}, but desk 1 is not running after the stand-in for the PC\'s own set-up: {tail}'
+    which = 'desk 1' if desks == 1 else f'desks 1 to {desks}'
+    if up:
+        return PASS, f'{which} running after the stand-in for the PC\'s own set-up: {tail}'
+    if third:
+        return NOT_RUN, f'{which} not running after the stand-in for the PC\'s own set-up; {third_text}; {tail}'
+    return FAIL, f'{which} not running after the stand-in for the PC\'s own set-up: {tail}'
+
+
 def _desks_results(run, case, out, up, state):
     """The "CASE desks" and "CASE desks up" result lines from _host_check's output."""
     host = re.search(r'^host=yes', out, re.M)
@@ -1083,19 +1269,7 @@ def _desks_results(run, case, out, up, state):
                f"{'host: desks run' if host else 'native, no desks'}"
                f"{': ' + why.group(1) if why else ''} ({facts})")
     if up is not None:
-        lines = '; '.join(ln.strip() for ln in state.splitlines() if ln.strip())
-        # The virtual PC is itself a VM in the build VM, so a desk is a third level of virtualisation. When a VM with
-        # KVM prints nothing there while the same kernel without KVM starts, the desks' first page cannot be reached
-        # on this machine (measured 20 December 2026; without KVM a desk took about 20 minutes to its service manager,
-        # which then gave up): not run here, checked on a real PC.
-        third = (not up and re.search(r'third level, kvm: 0 bytes', out)
-                 and re.search(r'third level, tcg: [1-9][0-9]* bytes', out))
-        run.result(f'{case} desks up', PASS if up else NOT_RUN if third else FAIL,
-                   f"{'both desks running' if up else 'desks not running'} after the stand-in for the PC's own "
-                   + ("set-up; this virtual PC cannot run a VM with KVM itself (a third level of virtualisation: "
-                      "with KVM no output in 45 s, without KVM it starts), so the desks' first page is checked on a "
-                      "real PC; " if third else 'set-up: ')
-                   + f"{lines[:300]} (shots/{case}-desks.png, shots/{case}-desks-2.png; {case}.txt)")
+        run.result(f'{case} desks up', *desks_up_result(out, up, state, case))
 
 
 def desk_windows(run, case='desk-windows'):
@@ -1151,8 +1325,12 @@ def hpc_pc(run, case='hpc'):
     """P295's multi-desk PC, built in (TC_HPC_CMD not set): a full-size PC with only the thin client (UEFI, 8 GB
     (TC_DESKWIN_MEMORY_MB), 4 processors, graphics with two outputs), started from its own disk with this version
     installed (the primed disk). Checks that it starts with the add-on, then what it decides about desks (host or
-    native, and why) and, on a host, whether both desks come up (as desk-windows: a third level of virtualisation is
-    "not run" here, checked on a real PC)."""
+    native, and why) and, on a host, the desks it starts (mode.json's "desks"). With 8 GB that is desk 1 only (owner,
+    21 December 2026: "if 8gb, one desk and one buildvm with the desk priority rule, if 16gb, second desk is
+    available"; host.second_desk_memory_gb, 16 by default): desk 1 must come up and thinclient-desk@2 stay inactive (as
+    desk-windows: a third level of virtualisation is "not run" here, checked on a real PC). Monitor 2 then has no desk
+    and must show "A second desk needs 16 GB of memory in this PC. Ask IT." (owner, 22 December 2026; the "spare"
+    bar), read from a screenshot of the second output ("hpc spare screen")."""
     mem = int(run.cfg.get('TC_DESKWIN_MEMORY_MB', 8192))
     p = run.pc(case, case, 'uefi', 'disk', f'{case}-disk', memory_mb=mem)
     p.pc.cpus, p.pc.heads, p.kind, p.extra_kind = 4, 2, 'tc-new', '-'
@@ -1164,7 +1342,7 @@ def hpc_pc(run, case='hpc'):
             run.result(case, FAIL, f"the full-size PC did not start from its own disk in 15 min "
                                    f"(add-on: {p.addon_report or '?'})")
             return
-        out, up, state = _host_check(run, p, case)
+        out, up, state = _host_check(run, p, case, spare=True)
     finally:
         p.off()
         with open(os.path.join(run.work, f'{case}.txt'), 'w') as f:
@@ -1173,6 +1351,7 @@ def hpc_pc(run, case='hpc'):
     run.result(case, PASS if started else FAIL,
                ('started from its own disk with the add-on' if started else 'start not as expected') + f'; {case}.txt')
     _desks_results(run, case, out, up, state)
+    run.result(f'{case} spare screen', *spare_result(out, host_texts(run.source), case))
 
 
 def reset_old(run, case='reset-old'):
@@ -1688,7 +1867,15 @@ CASES = {
     'desk-cases': (desk, 'external'),
     'hpc': (hpc, 'external'),
     'windows': (windows, 'external'),
+    # the Browser (the Web app's window): its name, buttons, keys and the name over it, on a PC with 3 GB
+    'browser': (lambda run, case: tcbrowser.browser(run, case, marker('shell'), marker('kiosk')),
+                tcbrowser.MEMORY_MB + 512),
+    # the freeze of 28 December 2026: one PC driven step by step (tcfreeze.py); by name only, not in the full round
+    'freeze': (lambda run, case: tcfreeze.freeze(run, case, marker('shell'), marker('kiosk')),
+               tcfreeze.MEMORY_MB + 512),
 }
+# Cases whose virtual PC has a memory of its own (MB), not TC_PC_MEMORY_MB: the place's check counts it plus the margin
+OWN_MEMORY = {'browser': tcbrowser.MEMORY_MB, 'freeze': tcfreeze.MEMORY_MB}
 # The names the tier table uses (tiers.json "cases"), as groups of the cases above.
 GROUPS = {
     'quick': ['q1-stick-start', 'q2-menu-uefi', 'q3-nokey-disk'],
@@ -1712,9 +1899,12 @@ GROUPS = {
     'bootscreen': ['bootscreen-windows'],
     'snakeoil': ['no-snakeoil'],
     'usbblock': ['usb-block'],
+    'browser': ['browser'],
+    'freeze': ['freeze'],
 }
 FULL_ORDER = ['menu', 'early', 'journal', 'update', 'resetold', 'bootscreen', 'snakeoil', 'usbblock', 'installfull', 'biosinstall',
-              'eraseheading', 'eraseabort', 'texts', 'grub', 'owndev', 'addonoff', 'desk', 'deskwin', 'hpc', 'windows']
+              'eraseheading', 'eraseabort', 'texts', 'grub', 'owndev', 'addonoff', 'browser', 'desk', 'deskwin', 'hpc',
+              'windows']
 
 
 # What a case needs besides the machine (P306: without it the case is a FAIL naming it, unless TC_OPT_OUT names the
@@ -1746,6 +1936,8 @@ DEFAULT_SECS = {
     'own-uefi-stick': 47, 'own-uefi-disk': 163, 'own-bios-stick': 41,
     'desk-windows': 330, 'reset-old': 231, 'bootscreen-windows': 340, 'no-snakeoil': 45, 'usb-block': 60, 'addon-off': 46,
     'desk-cases': 194, 'hpc': 600, 'update-old': 210, 'windows': 900,
+    'freeze': 2400,   # driven step by step for up to TC_FREEZE_MINUTES (38)
+    'browser': 420,   # estimated (28 December 2026, not yet run): start ~90 s, stand-in ~60 s, the parts ~270 s
 }
 TIMES_FILE = 'case-times.json'
 TARGET_MET = 'Target met: P306 step 3 is due (working-agreements rule).'
@@ -1865,7 +2057,7 @@ def main(argv=None):
     NEED = _need(cfg)
     for k, (fn, need) in list(CASES.items()):
         if need not in ('external', 'big'):
-            CASES[k] = (fn, NEED)
+            CASES[k] = (fn, NEED if k not in OWN_MEMORY else OWN_MEMORY[k] + int(cfg['TC_MEM_MARGIN_MB']))
     run = Run(cfg, a.version_dir)
     if a.cmd == 'quick':
         units = [[c] for c in quick_cases(a.base, a.head, [c for c in a.cases.split(',') if c])]

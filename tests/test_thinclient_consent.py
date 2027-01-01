@@ -45,7 +45,8 @@ const c = JSON.parse(caseJson);
 const removed = []; let created = null; let calls = 0;
 const ev = () => ({addListener: () => {}});
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
             getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: () => {}, sendMessage: () => {}, update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev()},
   webNavigation: {onErrorOccurred: ev(), onCommitted: ev()},
@@ -111,9 +112,10 @@ class KeyboardWindows(unittest.TestCase):
         self.assertEqual(self.run_case(event=minimized, all=[self.KIOSK, minimized])['removed'], [8])
 
     def test_only_the_permissions_we_use(self):
-        # P252 added webRequest, to see the sign-in gateway's 400; it may watch that one address only.
+        # P252 added webRequest, to see the sign-in gateway's 400; it may watch that one address only. P198 (29 December
+        # 2026) added storage, for chrome.storage.session only (the last copy, in memory; test_thinclient_offline_copy).
         manifest = json.loads((EXTENSION / 'manifest.json').read_text(encoding='utf-8'))
-        self.assertEqual(sorted(manifest['permissions']), ['nativeMessaging', 'tabs', 'webNavigation', 'webRequest'])
+        self.assertEqual(sorted(manifest['permissions']), ['nativeMessaging', 'storage', 'tabs', 'webNavigation', 'webRequest'])
         self.assertEqual(manifest['host_permissions'], ['https://*/outpost.goauthentik.io/callback*'])
 
 
@@ -126,7 +128,8 @@ const c = JSON.parse(caseJson);
 const updates = []; let completed = null; let filter = null; let clock = 0;
 const ev = () => ({addListener: () => {}});
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: () => {}}), onMessage: ev(),
             getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: () => {}, sendMessage: () => {}, update: (id, props, cb) => { updates.push([id, props.url]); if (cb) cb(); },
          onCreated: ev(), onUpdated: ev(), onRemoved: ev()},

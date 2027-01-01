@@ -96,6 +96,8 @@ class Box:
 
 
 class PC:
+    sound = False       # an emulated sound card (Intel HD Audio, speaker and microphone, no host sound): the sound runs
+
     def __init__(self, box, name, fw='uefi', boot='stick', disk='-', extra='-', memory_mb=2048, cpus=2):
         assert fw in ('uefi', 'bios') and boot in ('stick', 'disk')
         self.box, self.name, self.fw, self.boot, self.disk, self.extra = box, name, fw, boot, disk, extra
@@ -123,7 +125,8 @@ class PC:
         stamp = time.strftime('%m%dT%H%M%S', time.gmtime())
         p = self.box.inner('start', json.dumps({'run': self.name, 'fw': self.fw, 'boot': self.boot, 'disk': self.disk,
                                                 'extra': self.extra, 'mem': self.memory_mb, 'cpus': self.cpus,
-                                                'stamp': stamp, 'addon': self.addon, 'heads': self.heads}), timeout=300)
+                                                'stamp': stamp, 'addon': self.addon, 'heads': self.heads,
+                                                'sound': self.sound}), timeout=300)
         self.addon_report = '; '.join(line for line in p.stdout.splitlines() if line.startswith('test add-on'))
         if self.addon_report:
             self.note(self.addon_report)
@@ -208,6 +211,61 @@ class PC:
         for k in keys:
             self.hmp(f'sendkey {k}')
             time.sleep(gap)
+
+    def qmp(self, commands, timeout=10):
+        """QMP commands in one connection (the greeting and qmp_capabilities first); returns their answers."""
+        s = socket.socket(socket.AF_UNIX)
+        s.settimeout(timeout)
+        s.connect(self.path('run', f'{self.name}.qmp'))
+        buf = b''
+
+        def answer():
+            nonlocal buf
+            end = time.monotonic() + timeout
+            while time.monotonic() < end:
+                while b'\n' in buf:
+                    line, buf = buf.split(b'\n', 1)
+                    with contextlib.suppress(ValueError):
+                        msg = json.loads(line)
+                        if 'return' in msg or 'error' in msg or 'QMP' in msg:
+                            return msg
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+            raise RuntimeError(f'{self.name}: no QMP answer in {timeout} s')
+        try:
+            answer()                                    # the greeting
+            out = []
+            for cmd in [{'execute': 'qmp_capabilities'}] + list(commands):
+                s.sendall(json.dumps(cmd).encode() + b'\n')
+                out.append(answer())
+            return out[1:]
+        finally:
+            s.close()
+
+    def key_events(self, steps, gap=0.15):
+        """Keys pressed and let go one by one (QEMU's key names, the qcodes: ctrl, alt, shift, tab, grave_accent,
+        spc, up, down, left, right, ret, esc, f, equal, minus, 0, p ...). steps: "down:ctrl", "up:ctrl",
+        "tap:tab" (down and up), "sleep:0.8" (seconds)."""
+        for step in steps:
+            what, _, arg = step.partition(':')
+            if what == 'sleep':
+                time.sleep(float(arg))
+                continue
+            downs = {'down': [True], 'up': [False], 'tap': [True, False]}[what]
+            self.qmp([{'execute': 'input-send-event', 'arguments': {'events': [
+                {'type': 'key', 'data': {'down': d, 'key': {'type': 'qcode', 'data': arg}}}]}} for d in downs])
+            time.sleep(gap)
+
+    def click_at(self, xf, yf):
+        """A left click at a place of the screen, as fractions of its width and height (the USB tablet)."""
+        pos = [{'type': 'abs', 'data': {'axis': 'x', 'value': int(max(0.0, min(1.0, xf)) * 32767)}},
+               {'type': 'abs', 'data': {'axis': 'y', 'value': int(max(0.0, min(1.0, yf)) * 32767)}}]
+        btn = [{'type': 'btn', 'data': {'down': d, 'button': 'left'}} for d in (True, False)]
+        self.qmp([{'execute': 'input-send-event', 'arguments': {'events': pos}},
+                  {'execute': 'input-send-event', 'arguments': {'events': btn[:1]}},
+                  {'execute': 'input-send-event', 'arguments': {'events': btn[1:]}}])
 
     def type(self, text, enter=True):
         for c in text:
@@ -312,7 +370,10 @@ class PC:
                 return out
         try:
             drain()
-            s.sendall(b'stty -echo 2>/dev/null; export PS1= TERM=dumb; bind "set enable-bracketed-paste off" '
+            # PS2 empty too: a command spanning lines (a quoted JavaScript expression of the browser case) made bash
+            # print its "> " prompt once per line before the answer, on the answer's own line (round 20261224-83990ca:
+            # "no-answer" with the whole answer behind the prompts)
+            s.sendall(b'stty -echo 2>/dev/null; export PS1= PS2= TERM=dumb; bind "set enable-bracketed-paste off" '
                       b'2>/dev/null\n')
             time.sleep(0.5)
             drain()
@@ -494,6 +555,8 @@ def inner_start(spec):
     args = ['qemu-system-x86_64', '-enable-kvm', '-cpu', 'host,hypervisor=off', '-smp', str(spec.get('cpus', 2)),
             '-m', str(spec.get('mem', 2048)), '-device', 'qemu-xhci,id=xhci', '-device', 'usb-tablet,bus=xhci.0']
     # hypervisor=off: systemd-boot 257 sets no timing variables when it sees a hypervisor (thinclient-menu-generator)
+    if spec.get('sound'):   # sound/tcsound_try.py: a card for the shared sound's cases; nothing is heard on the host
+        args += ['-audiodev', 'none,id=snd0', '-device', 'intel-hda', '-device', 'hda-duplex,audiodev=snd0']
     if fw == 'uefi':
         vars_fd = f'/w/run/{run}-vars.fd'
         if not os.path.exists(vars_fd):
@@ -539,14 +602,16 @@ def inner_start(spec):
     if extra != '-':
         args += ['-drive', f'if=none,id=extra,{drive(extra)}', '-device', 'usb-storage,bus=xhci.0,drive=extra']
     logf = f'/w/logs/{run}-{spec["stamp"]}.log'
-    for f in (f'/w/run/{run}.mon', f'/w/run/{run}.sh'):
+    for f in (f'/w/run/{run}.mon', f'/w/run/{run}.sh', f'/w/run/{run}.qmp'):
         if os.path.exists(f):
             os.unlink(f)
     heads = int(spec.get('heads') or 1)
     gfx = ['-vga', 'none', '-device', f'virtio-vga,id=video0,max_outputs={heads}'] if heads > 1 else ['-vga', 'std']
     args += ['-netdev', 'user,id=n0,restrict=on', '-device', 'e1000,netdev=n0'] + gfx + ['-display', 'none',
              '-serial', f'file:{logf}', '-serial', f'unix:/w/run/{run}.sh,server=on,wait=off',
-             '-monitor', f'unix:/w/run/{run}.mon,server=on,wait=off', '-pidfile', f'/w/run/{run}.pid', '-daemonize',
+             '-monitor', f'unix:/w/run/{run}.mon,server=on,wait=off',
+             # QMP: keys pressed and let go one by one (a held Ctrl), and clicks at a place (the browser case)
+             '-qmp', f'unix:/w/run/{run}.qmp,server=on,wait=off', '-pidfile', f'/w/run/{run}.pid', '-daemonize',
              '-name', run]
     subprocess.run(args, check=True)
     print(f'{run} started ({fw}, from {boot}, disk {disk}, extra {extra}, {spec.get("mem", 2048)} MB)')

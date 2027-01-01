@@ -61,6 +61,13 @@
     else if (msg.type === 'ended' || msg.type === 'withdrawn') clear();
   }
   const style = document.createElement('style'); style.textContent = css; root.append(style);
+  // The person's colours (P198; colours.js, set by desk-look.js in the Desk's own page; the default anywhere else): the
+  // question's card and Decline. Allow, End now and the strip keep their green and red.
+  const paint = document.createElement('style'); root.append(paint);
+  const dress = () => { const c = tcLook.values(); paint.textContent = `.card{background:${c.surface};color:${c.text}}` +
+    `.no{background:${c.hover};color:${c.text};box-shadow:inset 0 0 0 1px ${c.edge}}`; };
+  dress();
+  tcLook.on(dress);
   parent().append(host);
   // A page's script cannot take the prompt or the strip away: removed, it is put back; its style changed, it is reset.
   // (Every Chromium has MutationObserver; the check only keeps the script running in the tests' smaller fake pages.)
@@ -149,6 +156,34 @@ window.addEventListener('message', (e) => {
     const out = {type: 'thinclient-' + kind, id: d.id, ok: reply.ok === true};
     if (!out.ok) out.error = typeof reply.error === 'string' ? reply.error : 'failed';
     window.postMessage(out, location.origin);
+  });
+});
+
+// 28 December 2026 (the Windows client's interface line 3; tcabove.py): a Desk popup over the Web window without the
+// flip. The Desk page posts window.postMessage({type: 'thinclient-over-ask', id, on: true, box: {x, y, width, height}})
+// (the popup's box in CSS pixels of the page, before it opens the popup's window) or {type: 'thinclient-over-ask', id,
+// on: false}; the answer comes back as {type: 'thinclient-over', id, ok: true} or {..., ok: false, code: 'not_now'}.
+// The box goes on in the screen's pixels (times devicePixelRatio), as the Desk bar's height does. Only messages the page
+// posts to itself are taken; the background answers the Desk's origin and top frame only.
+window.addEventListener('message', (e) => {
+  const d = e.data;
+  if (e.source !== window || !d || d.type !== 'thinclient-over-ask' || typeof d.id !== 'string' || d.id.length > 64 ||
+      typeof d.on !== 'boolean') return;
+  const answer = (ok) => window.postMessage(ok ? {type: 'thinclient-over', id: d.id, ok: true}
+                                               : {type: 'thinclient-over', id: d.id, ok: false, code: 'not_now'}, location.origin);
+  let ask = {type: 'over', on: false};
+  if (d.on) {
+    const b = d.box || {};
+    const ratio = window.devicePixelRatio || 1;
+    const px = (v) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v * ratio) : NaN);
+    const box = [px(b.x), px(b.y), px(b.width), px(b.height)];
+    if (!box.every(Number.isSafeInteger) || box[2] < 1 || box[3] < 1) { answer(false); return; }
+    ask = {type: 'over', on: true, box};
+  }
+  chrome.runtime.sendMessage(ask, (reply) => {
+    void chrome.runtime.lastError;
+    if (!reply) return;   // not the Desk's page: no answer
+    answer(reply.ok === true);
   });
 });
 

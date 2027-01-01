@@ -126,6 +126,24 @@
       "files": ["integrations/thinclient/linux/**"]
     },
     {
+      "name": "the Browser (the Web app's window), its keys and the name over it",
+      "needs": "quick",
+      "cases": ["browser"],
+      "files": [
+        "integrations/thinclient/rootfs/usr/share/thinclient/web-extension/**",
+        "integrations/thinclient/rootfs/usr/share/thinclient/web/**",
+        "integrations/thinclient/rootfs/usr/share/thinclient/consent-extension/**",
+        "integrations/thinclient/rootfs/usr/local/sbin/thinclient-web-*",
+        "integrations/thinclient/rootfs/usr/local/bin/thinclient-web-browser",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcweb.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcwindow.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tcmark.py",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/tclook.py",
+        "integrations/thinclient/rootfs/etc/systemd/system/thinclient-web*.service",
+        "integrations/thinclient/rootfs/etc/thinclient-web/*"
+      ]
+    },
+    {
       "name": "kiosk, browser, web, personal, printers, power, report, network and the rest of the running system",
       "needs": "quick",
       "cases": [],
@@ -133,6 +151,7 @@
         "integrations/thinclient/rootfs/usr/local/sbin/*",
         "integrations/thinclient/rootfs/usr/local/bin/*",
         "integrations/thinclient/rootfs/usr/local/lib/thinclient/*",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/grey/*",
         "integrations/thinclient/rootfs/usr/share/thinclient/**",
         "integrations/thinclient/rootfs/etc/systemd/system/*",
         "integrations/thinclient/rootfs/etc/systemd/system/*.d/*",
@@ -142,6 +161,7 @@
         "integrations/thinclient/rootfs/etc/iwd/*",
         "integrations/thinclient/rootfs/etc/pam.d/*",
         "integrations/thinclient/rootfs/etc/sysctl.d/*",
+        "integrations/thinclient/rootfs/etc/alsa/conf.d/*",
         "integrations/thinclient/rootfs/etc/udev/rules.d/*",
         "integrations/thinclient/rootfs/etc/thinclient-web/*",
         "integrations/thinclient/templates/thinclient-browser.template",

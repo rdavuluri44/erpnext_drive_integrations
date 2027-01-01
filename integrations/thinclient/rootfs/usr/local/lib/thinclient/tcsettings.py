@@ -81,6 +81,15 @@ DEFAULTS = {
     # the private network) fetches at its start, at once on a nudge, and then every this many minutes. Older images do
     # not know it and keep settings_interval_minutes. Left out of the signed file at its default.
     'settings_safety_minutes': 60,
+    # P198 (29 December 2026, the same as the Windows client's offline_hours): how long the last copy of the person's own
+    # Inbox decisions and tasks may be read without a connection, counted since it was read, sleep included; 0 = none.
+    # In memory only (the consent extension's offline.js); gone with the browser at a restart and at the sign-out.
+    'offline_hours': 12,
+    # A Desk that does not answer (owner, 1 January 2027: "yes, show the frozen-Desk box after 6 seconds"; tcfrozen.py):
+    # how long the Desk's page has to answer Ctrl+` before the thin client shows its own box. 6, not 2: a big sheet keeps
+    # the Desk busy about 6 seconds (the Windows client's trials). Read by thinclient-web-ctl (web.json). Left out of
+    # the signed file at its default, so images built before it still take the file.
+    'desk_answer_seconds': 6,
     # The first screen at every start (owner, 7 December 2026): the logo comes together from small square tiles, then
     # the Desk opens. The logo is not in the image: it is published next to this file (logo.svg or logo.png) and this
     # file carries its SHA-256, so it is changed like any other setting. '' = the logo built into the image (ours).
@@ -189,10 +198,23 @@ DEFAULTS = {
         'idle_minutes': 15,          # no key, mouse or touchpad input for this long: the screen locks
         'unlock_seconds': 120,       # an unlock (the sign-in service's passkey page) not finished within this: back
                                      # to the lock screen with "Unlock did not work. The screen is still locked."
-        # Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): unlock from the
-        # company phone app. Off until the phone app and its server part exist; its texts are not agreed yet
-        # (tclock.TEXT_PENDING_OWNER).
-        'phone_unlock': False,
+        # "Unlocking by it" (P422, owner, 1 January 2027) is phone_signin.unlock below; lock.phone_unlock (Decision 2's
+        # switch, 22 December 2026, never on) is retired (RETIRED).
+        # owner, 1 January 2027: "yes, restart it by itself and report why": a kiosk that did not end at the session's
+        # end even when killed is waited for this many seconds more (the screens covered), then a fault report
+        # (kiosk_not_ended) and the PC restarts
+        'stuck_restart_seconds': 300,
+    },
+    # P422 (owner, 1 January 2027: signing in on a computer with a two-character code from the phone; tcphone.py). Our
+    # own switches: the way shows only while ours and the ERP's `offered` are both on. Read by thinclient-profile-ctl
+    # at every use: nothing restarts. Left out of the signed file at its defaults, so images built before it still take
+    # the file.
+    'phone_signin': {
+        'sign_in': False,            # the sign-in page's field for the phone's code (the ERP's computer_sign_in too)
+        'unlock': False,             # the same on the session lock (needs sign_in; the ERP's unlock too)
+        # below this signal strength a phone's number is not taken at all; the ERP's minimum_signal wins where it
+        # gives one (a guess until measured, the contract's -75 dBm)
+        'minimum_signal': -75,
     },
     # P258 (owner, 15 December 2026: "when a delta is installed, can we give a small popup asking them to reboot to get
     # new updates?"). Once an update is written into the spare slot, the kiosk shows "An update is ready. Restart to
@@ -342,9 +364,9 @@ DEFAULTS = {
         # The interface classes allowed besides those rules: 01 audio (headsets), 02 communications and 0a CDC data
         # (network adapters, modems), 03 HID (keyboards, mice, FIDO keys, some signature tokens), 07 printer, 09 hub,
         # 0b smart card / CCID (digital signature tokens; owner, 20 December 2026: "let digital signature keys (usb)
-        # work"), 0e video (USB cameras on the PC itself; owner, 22 December 2026: "yes" to allowing them; a desk never
-        # gets one, tcusb.DESK_CLASSES), e0 wireless controller (Bluetooth, RNDIS). Two lower-case hex digits each; 03
-        # and 09 must stay.
+        # work"), 0e video (USB cameras on the PC itself; owner, 22 December 2026: "yes" to allowing them; since 27
+        # December 2026 also on the desk of their seat, tcusb.DESK_CLASSES), e0 wireless controller (Bluetooth, RNDIS).
+        # Two lower-case hex digits each; 03 and 09 must stay.
         'allow_classes': ['01', '02', '03', '07', '09', '0a', '0b', '0e', 'e0'],
         # USB devices ('vvvv:pppp', lower-case hex) whose vendor-specific (ff) interfaces are allowed: a signature
         # token that has no class of its own. Their storage part (a driver CD) stays blocked. [] = none.
@@ -354,7 +376,10 @@ DEFAULTS = {
 # Settings that were removed: a file (or a PC's kept copy) that still carries one passes, and the value is left out
 # without a word. host.desk_keys (P295): the desks' keys service was removed completely (owner, 19 December 2026:
 # "remove it completely"); each desk of a multi-desk PC enrols with its own one-time approval code.
-RETIRED = {'host': ('desk_keys',)}
+# lock.phone_unlock (Decision 2, 22 December 2026, off by default): since P422 (1 January 2027) the one switch
+# for unlocking with the phone's code is phone_signin.unlock. A signed file or a profile that still carries the old name
+# passes, and its value is not used.
+RETIRED = {'host': ('desk_keys',), 'lock': ('phone_unlock',)}
 LIMITS = {
     'allowed_hosts': (0, 40), 'printers': (0, 10), 'display_scale': (0.5, 3.0), 'printer_retry_seconds': (15, 3600),
     'update_max_kbps': (0, 1000000), 'vnc_port': (1024, 65535), 'consent_timeout_seconds': (10, 120),
@@ -365,6 +390,8 @@ LIMITS = {
     'web.save_seconds': (10, 300), 'web.handover_mb': (32, 1024), 'web.memory_max_mb': (400, 3000),
     'web.ports': (1, 10), 'web.port': (1, 65535), 'web.media_sites': (0, 100),
     'web.upload_sites': (0, 100), 'web.download_sites': (0, 100), 'settings_safety_minutes': (5, 240),
+    'offline_hours': (0, 12),
+    'desk_answer_seconds': (3, 30),
     'personal.memory_max_mb': (400, 4000), 'personal.session_mb': (256, 4096), 'personal.ports': (1, 10),
     'personal.extension_sources': (0, 10), 'personal.offer_wait_seconds': (0, 60),
     'power.screen_off_minutes': (0, 120), 'power.poweroff_minutes': (0, 1440),
@@ -372,7 +399,8 @@ LIMITS = {
     'update.phone_approval.phones': (1, 20),   # tcphoneupdate.PHONES_MAX: the first list of phones
     'clock.server_wait_seconds': (5, 600),
     'media.hosts': (0, 10),
-    'lock.idle_minutes': (1, 120), 'lock.unlock_seconds': (30, 600),
+    'lock.idle_minutes': (1, 120), 'lock.unlock_seconds': (30, 600), 'lock.stuck_restart_seconds': (60, 3600),
+    'phone_signin.minimum_signal': (-90, -50),   # P422: dBm
     'builds.machines': (0, 500), 'builds.skip_machines': (0, 500), 'builds.memory_percent': (25, 75),
     'builds.cpu_percent': (10, 90), 'builds.disk_gb': (30, 200), 'builds.idle_stop_minutes': (5, 120),
     'builds.host_reserve_mb': (1024, 16384), 'builds.give_back_minutes': (1, 15),
@@ -387,13 +415,14 @@ LIMITS = {
 }
 VNC_PORT = 5900      # CONTRACT.md section 17: the support port, fixed (tailnet.vnc_port is accepted, never used)
 GROUPS = ('tailnet', 'support', 'start_screen', 'boot_menu', 'web', 'personal', 'touchpad', 'power', 'update',
-          'builds', 'admin', 'host', 'localsend', 'usb', 'clock', 'lock', 'media')
+          'builds', 'admin', 'host', 'localsend', 'usb', 'clock', 'lock', 'media', 'phone_signin')
 TOUCHPAD_SCROLL = ('natural', 'traditional')
 TOUCHPAD_FILE = '/etc/thinclient/touchpad.json'   # P247: read by tctouchpad at every sway start
 POWER_FILE = '/etc/thinclient/power.json'      # P251: what thinclient-power reads at every round
 UPDATE_NOTICE_FILE = '/etc/thinclient/update-notice.json'   # P258: what thinclient-profile-ctl reads at "Later"
 CLOCK_FILE = '/etc/thinclient/clock.json'      # what thinclient-clock net reads at every start
 LOCK_FILE = '/etc/thinclient/lock.json'        # the session lock: what thinclient-lock reads at every round
+PHONE_SIGNIN_FILE = '/etc/thinclient/phone-signin.json'   # P422: what thinclient-profile-ctl reads (tcphone.SETTINGS)
 BUILDS_FILE = '/etc/thinclient/builds.json'   # P279: what thinclient-buildvm reads at every start
 BUILD_MACHINE = re.compile(r'^([a-z][a-z0-9-]{0,30}-)?[0-9a-f]{6}$')   # thinclient-1a2b3c, or 1a2b3c
 ADMIN_KEYS_FILE = '/etc/thinclient/admin_authorized_keys'   # P287: sshd's AuthorizedKeysFile (thinclient-ssh)
@@ -458,6 +487,8 @@ HOSTNAME_PREFIX = re.compile(r'^[a-z][a-z0-9-]{0,30}$')
 UNSAFE = set(' "\'\\<>`$')
 # The consent extension's fixed identity (its public key is in the extension's manifest).
 CONSENT_EXTENSION_ID = 'oeamfjpiepmaannnpmndjggndklooipa'
+OFFLINE_PAGE = 'chrome-extension://' + CONSENT_EXTENSION_ID + '/offline.html'   # P198, 29 December 2026
+RELOAD_PAGE = 'chrome-extension://' + CONSENT_EXTENSION_ID + '/loading.html'    # 1 January 2027: "Load again"
 CONSENT_EXTENSION_DIR = '/usr/share/thinclient/consent-extension'
 # P219: the Web app. Its browser runs as the user tcweb in its own sandbox, which sees WEB_ETC in place of the kiosk's
 # policy folder; its pages and its extension are in the image.
@@ -553,6 +584,24 @@ def signin_errors(tn):
     if bool(address) != bool(hosts):
         errors.append('tailnet.signin_address and tailnet.signin_hosts go together')
     return errors
+
+
+def signin_allowed_errors(s):
+    """P198 (review of c75a75446): each sign-in host must open in the Desk window (under the Desk's host or one of
+    allowed_hosts, as its URLAllowlist; without allowed_hosts the Desk's domain, as check fills it in). Outside it, a
+    step of the sign-out at the sign-in service would be refused there and could leave the person signed in.
+    Not part of check(): it stops the render and the signed file (thinclient.py), never a PC in the field, which logs
+    it and applies the file anyway (thinclient-settings load), so a kept last good copy is never refused for it."""
+    hosts = (s.get('tailnet') or {}).get('signin_hosts') or []
+    if not s['desk_url'] or not isinstance(hosts, list):
+        return []
+    desk = (urlsplit(s['desk_url']).hostname or '').lower()
+    allowed = [h.lower()[2:] if h.startswith('*.') else h.lower() for h in s['allowed_hosts'] if isinstance(h, str)]
+    if not allowed and desk:
+        parts = desk.split('.')
+        allowed = [desk if len(parts) <= 2 or is_ip(desk) else '.'.join(parts[1:])]
+    return [f"tailnet.signin_hosts: {h!r} does not open in the Desk window (not under the Desk's host or allowed_hosts)"
+            for h in hosts if isinstance(h, str) and not any(_under(h.lower(), d) for d in [desk] + allowed if d)]
 
 
 def _int(errors, name, value, key=None):
@@ -682,6 +731,8 @@ def check(raw, ignored=None):
     _int(errors, 'support.report_minutes', s['support']['report_minutes'], 'report_minutes')
     _int(errors, 'settings_interval_minutes', s['settings_interval_minutes'])
     _int(errors, 'settings_safety_minutes', s['settings_safety_minutes'])     # P374
+    _int(errors, 'offline_hours', s['offline_hours'])     # P198, the last copy (29 December 2026)
+    _int(errors, 'desk_answer_seconds', s['desk_answer_seconds'])     # 1 January 2027 (tcfrozen.py)
     ss = s['start_screen']
     if ss['logo'] not in ('',) + LOGO_NAMES:
         errors.append('start_screen.logo: "", "logo.svg" or "logo.png"')
@@ -712,8 +763,11 @@ def check(raw, ignored=None):
     _int(errors, 'clock.server_wait_seconds', s['clock']['server_wait_seconds'])     # the clock
     _int(errors, 'lock.idle_minutes', s['lock']['idle_minutes'])     # the session lock
     _int(errors, 'lock.unlock_seconds', s['lock']['unlock_seconds'])
-    if not isinstance(s['lock']['phone_unlock'], bool):
-        errors.append('lock.phone_unlock must be true or false')
+    _int(errors, 'lock.stuck_restart_seconds', s['lock']['stuck_restart_seconds'])
+    for key in ('sign_in', 'unlock'):     # P422: the phone's code
+        if not isinstance(s['phone_signin'][key], bool):
+            errors.append(f'phone_signin.{key} must be true or false')
+    _int(errors, 'phone_signin.minimum_signal', s['phone_signin']['minimum_signal'])
     errors.extend(builds_errors(s))     # P279
     errors.extend(admin_errors(s))     # P287
     errors.extend(host_errors(s['host']))     # P281
@@ -1075,6 +1129,9 @@ def chromium_policy(s, wifi=False, consent=True):
     # an address on a private network unless a policy allows that page. Our own sites are allowed; nothing else is.
     local_network = [('https://' if is_ip(h) else 'https://[*.]') + h for h in allow]
     allow.append('file://' + PAGES_DIR)          # the start page (logo, then the Desk; or why it waits)
+    if consent:
+        allow.append(OFFLINE_PAGE)               # P198: the last copy, for a Desk tab whose load failed (offline.js)
+        allow.append(RELOAD_PAGE)                # 1 January 2027: "Load again" passes the Desk's tab through it
     if wifi:
         allow.append('http://127.0.0.1:8766')   # the start-up Wi-Fi page (thinclient-wifi)
     allow.append('http://127.0.0.1:8767')       # the administrator-approval page (thinclient-tailnet)
@@ -1132,6 +1189,11 @@ def chromium_policy(s, wifi=False, consent=True):
         # ScreenCaptureAllowed false with no exception (web_policy).
         'ScreenCaptureAllowed': False,
         'ScreenCaptureAllowedByOrigins': media_urls(s),
+        # A call rings before the first click (owner, 1 January 2027: "yes, allow it for our own pages only, build"):
+        # sound and video may start by themselves on the same pages as the camera (the Desk's host and media.hosts, each
+        # exactly). No AutoplayAllowed: every other page stays silent until a click. The Desk's chat frame already passes
+        # autoplay on (place_holder.html). The Web window gets no such list (web_policy).
+        'AutoplayAllowlist': media_urls(s),
         # P310 review (20 December 2026): no page may use Web Bluetooth (the system bus is visible for passkeys by
         # phone). Passkeys by phone do not need it: Chromium's device/fido asks the adapter directly
         # (device::BluetoothAdapterFactory in fido_request_handler_base.cc); the guard is read by Web Bluetooth only.
@@ -1142,6 +1204,12 @@ def chromium_policy(s, wifi=False, consent=True):
     if s['desk_url']:
         policy.update({'HomepageLocation': s['desk_url'], 'RestoreOnStartup': 4,
                        'RestoreOnStartupURLs': [s['desk_url']]})
+    if s['desk_url'] and (s.get('web') or {}).get('sites'):
+        # 28 December 2026 (tcabove.py): a Desk popup over the Web window is a window the Desk's page opens when a key
+        # was pressed in the Web window (no click or key in the Desk's own page, which Chromium's pop-up blocker asks
+        # for). The Desk's own origin only, and only with the Web app; every other page keeps the blocker.
+        desk = urlsplit(s['desk_url'])
+        policy['PopupsAllowedForUrls'] = [f'{desk.scheme}://{desk.netloc}']
     if consent:
         policy['ExtensionInstallAllowlist'] = [CONSENT_EXTENSION_ID]
         policy['NativeMessagingAllowlist'] = ['in.unformat.thinclient_consent']
@@ -1382,11 +1450,13 @@ def web_policy(s):
 
 
 def web_settings(s):
-    """What the Web app's root service reads (thinclient-web-ctl): the sites, the idle time, the sizes and ports."""
+    """What the Web app's root service reads (thinclient-web-ctl): the sites, the idle time, the sizes and ports; and
+    (1 January 2027, tcfrozen.py) how long the Desk has to answer Ctrl+`, which that service times."""
     w = s['web']
     keys = ('id', 'name', 'url', 'hosts', 'icon', 'upload', 'download')
     return {'sites': [{k: site[k] for k in keys} for site in web_open_sites(s)],
-            **{k: w[k] for k in ('idle_minutes', 'save_seconds', 'handover_mb', 'memory_max_mb', 'ports')}}
+            **{k: w[k] for k in ('idle_minutes', 'save_seconds', 'handover_mb', 'memory_max_mb', 'ports')},
+            'desk_answer_seconds': s['desk_answer_seconds']}
 
 
 def lock_settings(s):
@@ -1477,9 +1547,13 @@ def files(s, build=None):
             + ';\n', 'kiosk'),
         # The kiosk extension sends a page the thin client may not open (the website a sign-out ends on, an outside
         # link) back to the Desk, which shows the sign-in page when nobody is signed in (owner, 7 December 2026).
-        # P198: and opens a link to one of our own sites (own_hosts) in the running Desk.
+        # P198: and opens a link to one of our own sites (own_hosts) in the running Desk; and keeps the last copy for
+        # at most offline_hours (29 December 2026).
         CONSENT_EXTENSION_DIR.lstrip('/') + '/desk.json': (json.dumps({'desk': desk_start_url(s['desk_url']),
-                                                                       'own_hosts': own_hosts(s)}) + '\n', 'kiosk'),
+                                                                       'own_hosts': own_hosts(s),
+                                                                       'offline_hours': s['offline_hours'],
+                                                                       'signin_hosts': list(s['tailnet'].get('signin_hosts') or [])}) + '\n',
+                                                           'kiosk'),
         # P218: the desktop's boot menu (thinclient-stick menu writes it into TC_DATA/grubenv); P313: a stick's start
         # screen too (stick_seconds, on its start line as tc_keywait=).
         'etc/thinclient/boot-menu.json': (json.dumps(s['boot_menu'], indent=2) + '\n', 'bootmenu'),
@@ -1498,6 +1572,9 @@ def files(s, build=None):
         WEB_EXTENSION_DIR.lstrip('/') + '/sites.json': (json.dumps(
             {'hosts': web_hosts(s), 'tiles': WEB_TILES, 'strip': WEB_STRIP, 'desk': desk_origin(s),
              'never': web_never(),      # P374: the extension refuses them too, under an allowed domain
+             # 27 December 2026: our own names (the Desk, its hosts, the sign-in gate, the update, settings and private
+             # network's servers): typed in a + tab's box, they are never sent to the search
+             'own': company_hosts(s),
              'sites': [{k: site[k] for k in ('id', 'name', 'url', 'hosts', 'icon', 'upload', 'download')}
                        for site in web_open_sites(s)]})
             + '\n', 'web'),
@@ -1519,6 +1596,8 @@ def files(s, build=None):
         # The session lock: thinclient-lock reads it at every round (nothing restarts). The session's end after
         # web.idle_minutes without input and the Web app's save time go with it, so the lock reads one file.
         LOCK_FILE.lstrip('/'): (json.dumps(lock_settings(s), indent=2) + '\n', 'lock'),
+        # P422: the phone's code. thinclient-profile-ctl reads it at every use: nothing restarts.
+        PHONE_SIGNIN_FILE.lstrip('/'): (json.dumps(s['phone_signin'], indent=2) + '\n', 'phone_signin'),
         # P279: the build VM. thinclient-settings restarts thinclient-buildvm when this changes (it reads it at start).
         BUILDS_FILE.lstrip('/'): (json.dumps(s['builds'], indent=2) + '\n', 'builds'),
         # P287: the admins' SSH keys (sshd reads the file at every connection); thinclient-settings restarts thinclient-ssh

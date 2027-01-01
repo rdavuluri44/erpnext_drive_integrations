@@ -46,7 +46,8 @@ CHECK_PC_MAX = 48 * 1024               # the part of the full result the report 
 MAX_BYTES = 200 * 1024        # the server takes at most 256 KB
 UNITS = ('thinclient-wifi-restore', 'thinclient-wifi', 'thinclient-vault', 'thinclient-tailnet', 'thinclient-settings',
          'thinclient-kiosk', 'thinclient-stick-update', 'thinclient-stick-good', 'thinclient-report',
-         'thinclient-bluetooth-on@*', 'thinclient-enrol', 'thinclient-enrol-page',   # P235: the enrolment and migration
+         'thinclient-bluetooth-on@*', 'thinclient-bluetooth-pairable',   # Bluetooth radio switches, pairing off
+         'thinclient-enrol', 'thinclient-enrol-page',   # P235: the enrolment and migration
          'thinclient-power',   # P251
          'thinclient-clock-rtc', 'thinclient-clock-net',   # the clock: Windows found or not, where the time came from
          'thinclient-buildvm', 'thinclient-buildvm-check', 'thinclient-buildvm-proxy@*',   # P279: starts, stops,
@@ -110,7 +111,7 @@ def verdict(adapter, switches, shown):
     if any(hard for _, hard in switches):
         return 'blocked in hardware: a key, a switch or the firmware setup; software cannot lift it'
     if any(soft for soft, _ in switches):
-        return 'blocked by software: the start step did not lift it (see thinclient-bluetooth-on below)'
+        return 'blocked by software: not lifted, or blocked again right after a lift (see thinclient-bluetooth-on below)'
     if re.search(r'^\s*Powered:\s*yes\s*$', shown, re.M):
         return 'ready: the adapter is on'
     return 'not powered: no block, but BlueZ has not switched the adapter on'

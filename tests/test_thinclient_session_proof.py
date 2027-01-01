@@ -127,6 +127,58 @@ class Key(Folder):
         Ed25519PublicKey.from_public_bytes(bytes.fromhex(public)).verify(bytes.fromhex(tcproof.sign(path, data)), data)
 
 
+class SignedInMemory(unittest.TestCase):
+    """P422: the message openssl signs (for `typed` the window's secret, the two characters and F) stays in memory:
+    a memfd, else a file in RUN; never beside the key (without a TPM beside the node's saved state)."""
+
+    def sign(self, memfd_works=True, memfd=True):
+        seen = []
+
+        def fake(args, data=None, pass_fds=()):
+            where = args[args.index('-in') + 1]
+            if where.startswith('/proc/self/fd/'):
+                if not memfd_works:
+                    raise OSError('openssl exit 1: no size')
+                fd = int(where.rsplit('/', 1)[1])
+                self.assertEqual(tuple(pass_fds), (fd,))
+                seen.append(('memfd', os.pread(fd, 1000, 0)))
+            else:
+                with open(where, 'rb') as handle:
+                    seen.append((os.path.dirname(where), handle.read()))
+            return b's' * 64
+        with tempfile.TemporaryDirectory() as keys, tempfile.TemporaryDirectory() as run:
+            with mock.patch.object(tcproof, '_openssl', fake), mock.patch.object(tcproof, 'RUN', run):
+                if not memfd:
+                    with mock.patch.object(tcproof, '_sign_in_memory', lambda path, data: None):
+                        got = tcproof.sign(os.path.join(keys, 'session-key.pem'), b'tc-typed-v1\nx')
+                else:
+                    got = tcproof.sign(os.path.join(keys, 'session-key.pem'), b'tc-typed-v1\nx')
+            self.assertEqual(got, (b's' * 64).hex())
+            self.assertEqual(os.listdir(keys), [])       # nothing was ever written beside the key
+            self.assertEqual(os.listdir(run), [])        # nor left in RUN
+            return seen, run
+
+    @unittest.skipUnless(hasattr(os, 'memfd_create'), 'Linux only (memfd)')
+    def test_a_memfd_first(self):
+        seen, _run = self.sign()
+        self.assertEqual(seen, [('memfd', b'tc-typed-v1\nx')])
+
+    @unittest.skipUnless(hasattr(os, 'memfd_create'), 'Linux only (memfd)')
+    def test_an_openssl_that_cannot_read_the_memfd_uses_run(self):
+        seen, run = self.sign(memfd_works=False)
+        self.assertEqual(seen, [(run, b'tc-typed-v1\nx')])
+
+    def test_without_a_memfd_a_file_in_run(self):
+        seen, run = self.sign(memfd=False)
+        self.assertEqual(seen, [(run, b'tc-typed-v1\nx')])
+
+    def test_no_file_beside_the_key_in_the_source(self):
+        source = (LIB / 'tcproof.py').read_text(encoding='utf-8')
+        part = source[source.index('def _sign_in_memory('):source.index('# ---------- this start')]
+        self.assertNotIn('dirname(path)', part)         # the message's place never comes from the key's
+        self.assertIn('_sign_in_memory(path, data)', part[part.index('def sign('):])
+
+
 @unittest.skipUnless(OPENSSL, 'openssl (the image has it; CI has it)')
 class HelperChecks(Folder):
     def setUp(self):

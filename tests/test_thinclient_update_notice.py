@@ -11,6 +11,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -431,6 +432,35 @@ class Helper(unittest.TestCase):
         self.assertEqual(host_mod.update_answer({'type': 'update-status'}, refuse),
                          {'type': 'update', 'ready': False, 'show': False})
 
+    def test_a_service_not_running_gets_the_fixed_line_never_its_own_words(self):
+        def down(verb, args):
+            raise tcweb.CtlError('not-running', 'the Browser is not running on this thin client', 503)
+        self.assertEqual(host_mod.update_answer({'type': 'update-restart', 'signout': False}, down),
+                         {'type': 'update-restart', 'ok': False, 'error': 'failed',
+                          'message': 'The restart could not be started. Try again in a minute.'})
+
+        def busy(verb, args):
+            raise tcweb.CtlError('busy', 'some other words of the service', 409)
+        self.assertEqual(host_mod.update_answer({'type': 'update-restart', 'signout': False}, busy)['message'],
+                         'An update is being written. Try again in a minute.')
+
+    def test_the_notice_shows_only_the_helpers_own_texts(self):
+        script = (EXTENSION / 'update-notice.js').read_text(encoding='utf-8')
+        said = re.search(r'const SAID = \[(.*?)\];', script, re.S).group(1)
+        self.assertEqual(sorted(re.findall(r"'([^']*)'", said)), sorted(host_mod.UPDATE_TEXTS.values()))
+        self.assertIn(f"const FAILED = '{host_mod.UPDATE_NOT_STARTED}';", script)
+        for code, text in ((c, t) for c, t in host_mod.UPDATE_TEXTS.items() if c != 'not-answered'):
+            self.assertIn(text, (LIB / 'tcupdate.py').read_text(encoding='utf-8'), code)   # tcupdate's own refusals
+
+    def test_a_restart_asked_but_not_answered_in_time_promises_nothing_wrong(self):
+        def hang(verb, args):
+            raise tcweb.Unanswered('not-running', 'the Browser did not answer', 503)
+        self.assertEqual(host_mod.update_answer({'type': 'update-restart', 'signout': False}, hang),
+                         {'type': 'update-restart', 'ok': False, 'error': 'not-answered',
+                          'message': 'No answer yet. The PC may still restart.'})
+        self.assertEqual(host_mod.update_answer({'type': 'update-status'}, hang),
+                         {'type': 'update', 'ready': False, 'show': False})
+
 
 # ---------- the extension, with node ----------
 
@@ -439,17 +469,20 @@ const fs = require('fs'); const vm = require('vm');
 const [script] = process.argv.slice(1);
 const posted = [], told = [], replies = []; let native = null, runtime = null;
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: {addListener: (f) => { native = f; }}, onDisconnect: {addListener: () => {}},
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: {addListener: (f) => { native = f; }}, onDisconnect: {addListener: () => {}},
                                    postMessage: (m) => posted.push(m)}),
             onMessage: {addListener: (f) => { runtime = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
-  tabs: {query: (q, cb) => cb([{id: 1}, {id: 2}]), sendMessage: (id, m) => told.push([id, m.type, m.show]), update: () => {},
+  tabs: {query: (q, cb) => cb([{id: 1}, {id: 2}]), sendMessage: (id, m) => {
+           // the keys' own start-up messages (every tab's ctrl-words-armed, the Desk's desk-hello-again) are not the notice
+           if (!['ctrl-words-armed', 'desk-hello-again'].includes(m.type)) told.push([id, m.type, m.show]); }, update: () => {},
          onCreated: {addListener: () => {}}, onUpdated: {addListener: () => {}}, onRemoved: {addListener: () => {}}},
   webNavigation: {onErrorOccurred: {addListener: () => {}}, onCommitted: {addListener: () => {}}}, webRequest: {onCompleted: {addListener: () => {}}},
   windows: {onCreated: {addListener: () => {}}},
 };
-let intervals = 0;
+const intervals = [];   // every setInterval's period (P198's fault round has its own)
 vm.runInNewContext(fs.readFileSync(script, 'utf-8'), {chrome, fetch: () => Promise.reject(new Error('no')),
-  setTimeout: () => 0, setInterval: (f, ms) => { intervals = ms; }, Map, Date, URL, console});
+  setTimeout: () => 0, setInterval: (f, ms) => { intervals.push(ms); }, Map, Date, URL, console});
 const tab = {tab: {id: 1}, id: 'x'};
 native({type: 'update', ready: true, show: true, version: 'v2'});
 native({type: 'update', ready: true, show: true, version: 'v2'});     // unchanged: not sent again
@@ -482,7 +515,9 @@ const chrome = {runtime: {lastError: undefined, onMessage: {addListener: (f) => 
   sendMessage: (m, cb) => { sent.push(m); if (m.type === 'update-hello' && cb) cb({type: 'update', show: true, text: 'An update is ready. Restart to finish it.'});
                             if (m.type === 'update-restart') restartReply = cb; }}};
 const win = {}; win.top = win; win.opener = null;
-vm.runInNewContext(fs.readFileSync(script, 'utf-8'), {chrome, document, window: win});
+// colours.js runs before update-notice.js in the same world (the manifest)
+vm.runInNewContext(fs.readFileSync(require('path').join(require('path').dirname(script), 'colours.js'), 'utf-8') + '\n' +
+  fs.readFileSync(script, 'utf-8'), {chrome, document, window: win});
 const find = (n, text) => { if (n.textContent === text) return n; for (const c of (n.children || []).concat(n.shadow ? [n.shadow] : [])) { const f = find(c, text); if (f) return f; } return null; };
 const press = (b, trusted) => { const md = {defaultPrevented: false, preventDefault() { md.defaultPrevented = true; }};
   (b.listeners.mousedown || []).forEach((f) => f(md)); (b.listeners.click || []).forEach((f) => f({isTrusted: trusted})); return md.defaultPrevented; };
@@ -496,6 +531,12 @@ onMessage({type: 'update', show: true, text: 'An update is ready. Restart to fin
 press(find(body, 'Restart now'), true);
 restartReply(signout === 'yes' ? {ok: true, restart: 'after-sign-out'} : {ok: false, message: 'Sign out first, then restart.'});
 out.note = find(body, 'Sign out first, then restart.') ? 'refused shown' : '';
+if (signout !== 'yes') {          // an answer not on the notice's own list: its fixed line, never the words
+  press(find(body, 'Restart now'), true);
+  restartReply({ok: false, message: 'the Browser is not running on this thin client'});
+  out.internal = !!find(body, 'the Browser is not running on this thin client');
+  out.fallback = !!find(body, 'The restart could not be started. Try again in a minute.');
+}
 out.hiddenAfterRestart = !find(body, 'Restart now');
 onMessage({type: 'update', show: false}); out.hiddenWhenNotShown = !find(body, 'Later');
 out.sent = sent;
@@ -512,7 +553,7 @@ class Extension(unittest.TestCase):
 
     def test_background_passes_the_notice_on(self):
         out = self.node(BACKGROUND, str(EXTENSION / 'background.js'))
-        self.assertEqual(out['intervals'], 30000)
+        self.assertEqual(out['intervals'].count(30000), 1)   # the question every 30 seconds
         self.assertEqual(out['told'], [[1, 'update', True], [2, 'update', True]])     # once, to every tab
         self.assertEqual(out['replies'], [['hello', True], ['restart', 'after-sign-out']])
         self.assertIs(out['waits'], True)
@@ -538,6 +579,8 @@ class Extension(unittest.TestCase):
         self.assertEqual(out['sent'][-1], {'type': 'update-restart', 'signout': False})
         self.assertEqual(out['clicked'], 0)
         self.assertEqual(out['note'], 'refused shown')
+        self.assertFalse(out['internal'], 'no internal words on the screen')
+        self.assertTrue(out['fallback'])
         self.assertTrue(out['hiddenWhenNotShown'])
 
     def test_the_manifest_loads_it_in_the_top_page_only(self):

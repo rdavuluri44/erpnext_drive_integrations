@@ -192,6 +192,19 @@ class Signed(unittest.TestCase):
     def fetch(self, _url):
         return (self.served['data'], self.served['sig']) if self.served else None
 
+    def test_published_files_readable_by_the_web_server(self):
+        # The web server reads them under another user: 0644, whatever the umask, for the settings and the signature.
+        old = os.umask(0o077)
+        try:
+            out = os.path.join(self.tmp, 'pub-mode')
+            sign_settings.sign(sign_settings.make({'desk_url': 'https://desk.example.org/'}, 1),
+                               'thin client settings (test)', out, self.home)
+            sign_settings.sign({'format': 1}, 'thin client settings (test)', out, self.home, name='enrol.json')
+        finally:
+            os.umask(old)
+        for name in ('settings.json', 'settings.json.sig', 'enrol.json', 'enrol.json.sig'):
+            self.assertEqual(os.stat(os.path.join(out, name)).st_mode & 0o777, 0o644, name)
+
     def step(self, current):
         with mock.patch.object(self.svc, 'fetch', self.fetch), mock.patch.object(self.svc, 'run_command') as run:
             result = self.svc.step({'url': 'x'}, self.svc.keep_dir(), current)

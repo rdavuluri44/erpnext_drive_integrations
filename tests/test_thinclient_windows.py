@@ -244,7 +244,17 @@ class Policy(unittest.TestCase):
         self.assertEqual(re.findall(r'(?m)^\s*bind(?:sym|code).*$', config),
                          ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] +
                          ['  bindsym --to-code ' + key + ' nop' for key in
-                          ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')])
+                          ('Mod4+l', 'Ctrl+w', 'Ctrl+Shift+w', 'Ctrl+F4', 'Ctrl+q', 'Ctrl+Shift+q', 'Mod1+F4')] +
+                         # 28 December 2026 (tcbox.py): the keys that answer a box do nothing for a second
+                         ['  bindsym ' + key + ' nop' for key in
+                          ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return',
+                           'Mod1+Return', 'Shift+space', 'Ctrl+space')] +
+                         ['  bindsym --to-code Mod1+F4 nop', '  bindsym --to-code Ctrl+n nop'] +
+                         # 1 January 2027 (tcfrozen.py): the mode "thinclient-keys": nop with a mark (sway does
+                         # nothing; tcwindow's watch hands Ctrl+` to the Desk), then Alt+F4 and Ctrl+N as everywhere
+                         ['  bindsym --to-code Ctrl+grave nop thinclient-app-next',
+                          '  bindsym --to-code Ctrl+Shift+grave nop thinclient-app-previous',
+                          '  bindsym --to-code Mod1+F4 nop', '  bindsym --to-code Ctrl+n nop'])
 
 
 class LinkLog(unittest.TestCase):
@@ -281,7 +291,8 @@ const [script] = process.argv.slice(2);
 const ev = () => { const l = []; return {addListener: (f) => l.push(f), fire: (...a) => l.forEach((f) => f(...a))}; };
 const W = new Map(), updates = [], removedWins = [], removedTabs = [], posted = [];
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => posted.push(m)}),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => posted.push(m)}),
             onMessage: ev(), getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: () => {}, sendMessage: (id, m, o, cb) => { chrome.runtime.lastError = {message: 'no receiver'}; cb && cb(); chrome.runtime.lastError = undefined; },
          onCreated: ev(), onUpdated: ev(), onRemoved: ev(),
@@ -366,7 +377,8 @@ const W = new Map(), updates = [], removedWins = [], removedTabs = [], posted = 
 const history = new Set(c.history || []);
 const isDesk = [];
 const chrome = {
-  runtime: {connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => posted.push(m)}),
+  runtime: {onConnect: {addListener: () => {}},
+            connectNative: () => ({onMessage: ev(), onDisconnect: ev(), postMessage: (m) => posted.push(m)}),
             onMessage: ev(), getURL: (x) => x, id: 'x', lastError: undefined},
   tabs: {query: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: ev(),
          sendMessage: (id, m, o, cb) => {

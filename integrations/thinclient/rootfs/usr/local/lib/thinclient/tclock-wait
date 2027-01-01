@@ -1,0 +1,946 @@
+#!/usr/bin/python3
+"""The still picture while the lock page starts (owner, 1 January 2027: "a", to "Should the screens show the logo with
+"Locked. One moment." while the lock page starts").
+
+Right after Lock the screens are covered at once, and the lock page's browser takes a while to come (about 19 seconds
+on a slow virtual PC). Until then every covered monitor showed plain grey. Now each shows a still picture: the logo the
+start page and the lock page use (logo.js in the pages folder, written by thinclient-settings; ours,
+default-logo.svg, without it) and one line, "Locked. One moment." (tclock.TEXTS['waiting']), placed as the lock page
+places its logo and text, on the lock page's white, so the lock page comes in its place without a jump. No animation.
+
+- **Where it is drawn:** this program, as the kiosk user on sway's main socket, started by thinclient-lock at the lock
+  (never at the session's idle end) and ended by it as soon as the lock window is there, and at the unlock or the
+  session's end. One wlr-layer-shell surface on sway's background layer on every monitor (a monitor that comes later
+  gets one too), the whole monitor, no keyboard, no input region. The background layer lies under every window: the
+  lock window, full screen, covers it on its monitor; it can never cover or show anything of the session, it only
+  stands where the lock's empty workspaces showed grey. It takes itself away when the screen is no longer locked
+  (tclock's state file), should thinclient-lock not have ended it.
+- **Drawn the thin client's own way, without a new package:** the text with tcmark's TrueType reader and fill (DejaVu
+  Sans, the image's fonts-dejavu-core); the logo by a small SVG reader of our own for what logos use (paths, rectangles,
+  circles, ellipses, polygons, groups, transforms, plain colours, a stroke of the fill's own colour) or a PNG reader
+  (zlib). A logo with anything else (text, images, gradients, masks, filters, style sheets and classes, numbers out of
+  range, more than 200 000 points, groups deeper than 32) is left out, also when drawing it fails: the line alone is
+  shown, never a wrong or half picture.
+- **Nothing to set:** the look is the lock page's (white, #1f2328, 20 px text, the logo in min(30vw, 38vh) by
+  min(18vw, 22vh), 28 px between).
+
+Written with AI assistance (Claude).
+"""
+import math
+import mmap
+import os
+import re
+import select
+import socket
+import struct
+import sys
+import time
+import zlib
+import xml.etree.ElementTree as ET
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tclock  # noqa: E402
+import tcmark  # noqa: E402
+from tcwayland import _string, message, parse_string  # noqa: E402
+
+PAGES = os.environ.get('THINCLIENT_PAGES', '/usr/share/thinclient/pages')
+DEFAULT_LOGO = 'default-logo.svg'
+TEXT = tclock.TEXTS['waiting']
+BACKGROUND = (0xff, 0xff, 0xff)         # the lock page's background
+INK = (0x1f, 0x23, 0x28)                # the lock page's text colour
+FONT_PX, LINE_PX, GAP_PX = 20, 28, 28   # the lock page: 20px/1.4, gap 28px
+LOGO_WIDTH, LOGO_HEIGHT = (0.30, 0.38), (0.18, 0.22)    # min(30vw,38vh) by min(18vw,22vh)
+ASCENT, DESCENT = 0.928, 0.236          # DejaVu Sans's, in em: where the baseline lies in the line
+FONTS = ('/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+         '/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf',
+         '/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf')
+LOGO_MOST = 1 << 20                     # bytes of a logo file read at most
+PNG_SIDE_MOST = 4096
+PNG_PIXELS_MOST = 1_000_000             # a bigger PNG logo is left out: the picture must come within seconds
+NAMESPACE = 'thinclient-lock-wait'
+BACKGROUND_LAYER = 0                    # zwlr_layer_shell_v1.layer: background 0, bottom 1, top 2, overlay 3
+ALL_EDGES = 1 | 2 | 4 | 8               # anchor: top, bottom, left, right: the whole monitor
+ARGB8888 = 0
+LOOK_SECONDS = 1.0                      # how often it looks whether the screen is still locked
+SCALE_MOST = 4
+
+
+def log(text):
+    print(f'thinclient-lock-wait: {text}', file=sys.stderr, flush=True)
+
+
+# ---------- where things go (pure) ----------
+
+def layout(width, height, scale=1):
+    """Where the logo's box and the line go on a monitor of width x height device pixels at `scale`, as the lock page
+    lays them out (a column, centred): {'logo': (x, y, w, h), 'baseline': y, 'font': px, 'centre': x}, in device
+    pixels."""
+    k = max(1, int(scale))
+    vw, vh = width / k, height / k
+    box_w = min(LOGO_WIDTH[0] * vw, LOGO_WIDTH[1] * vh)
+    box_h = min(LOGO_HEIGHT[0] * vw, LOGO_HEIGHT[1] * vh)
+    top = (vh - (box_h + GAP_PX + LINE_PX)) / 2
+    line_top = top + box_h + GAP_PX
+    baseline = line_top + (LINE_PX - (ASCENT + DESCENT) * FONT_PX) / 2 + ASCENT * FONT_PX
+    return {'logo': ((vw - box_w) / 2 * k, top * k, box_w * k, box_h * k), 'baseline': baseline * k,
+            'font': FONT_PX * k, 'centre': vw / 2 * k}
+
+
+def logo_path(pages=PAGES):
+    """The logo the start page and the lock page show: the file logo.js names in the pages folder (a plain name only),
+    else ours."""
+    name = DEFAULT_LOGO
+    try:
+        with open(os.path.join(pages, 'logo.js'), encoding='utf-8') as handle:
+            found = re.search(r'TC_LOGO\s*=\s*"([A-Za-z0-9][A-Za-z0-9._-]{0,99})"', handle.read(4096))
+        if found and found.group(1) not in ('.', '..'):
+            name = found.group(1)
+    except (OSError, UnicodeDecodeError):
+        pass
+    path = os.path.join(pages, name)
+    return path if os.path.isfile(path) else os.path.join(pages, DEFAULT_LOGO)
+
+
+# ---------- filling (pure) ----------
+
+def fill(edges, width, height, evenodd=False, samples=4):
+    """Coverage 0..1 of each pixel (rows of floats), as tcmark.rasterize, with the even-odd rule when asked."""
+    if not evenodd:
+        return tcmark.rasterize(edges, width, height, samples)
+    cov = [[0.0] * width for _ in range(height)]
+    prepared = sorted((min(y0, y1), max(y0, y1), x0 if y0 < y1 else x1, (x1 - x0) / (y1 - y0))
+                      for x0, y0, x1, y1 in edges if y0 != y1 and max(y0, y1) > 0 and min(y0, y1) < height)
+    weight = 1.0 / samples
+    active, nxt = [], 0
+    for row in range(height):
+        acc = cov[row]
+        for s in range(samples):
+            y = row + (s + 0.5) * weight
+            while nxt < len(prepared) and prepared[nxt][0] <= y:
+                active.append(prepared[nxt])
+                nxt += 1
+            active = [e for e in active if e[1] > y]
+            xs = sorted(e[2] + (y - e[0]) * e[3] for e in active)
+            for k in range(0, len(xs) - 1, 2):
+                a, b = max(xs[k], 0.0), min(xs[k + 1], float(width))
+                if b <= a:
+                    continue
+                ia, ib = int(a), int(b)
+                if ia == ib:
+                    acc[ia] += (b - a) * weight
+                    continue
+                acc[ia] += (ia + 1 - a) * weight
+                for px in range(ia + 1, ib):
+                    acc[px] += weight
+                if ib < width:
+                    acc[ib] += (b - ib) * weight
+    for row in cov:
+        for i, v in enumerate(row):
+            if v > 1.0:
+                row[i] = 1.0
+    return cov
+
+
+def grow(cov, passes):
+    """Each pass: every pixel takes the largest of its 3 by 3 neighbours (a stroke of the fill's own colour)."""
+    for _ in range(passes):
+        cov = [list(map(max, [0.0] + r[:-1], r, r[1:] + [0.0])) for r in cov]
+        blank = [0.0] * (len(cov[0]) if cov else 0)
+        cov = [list(map(max, up, r, down)) for up, r, down in zip([blank] + cov[:-1], cov, cov[1:] + [blank])]
+    return cov
+
+
+class Canvas:
+    """A picture of width x height device pixels, BGRA (what wl_shm's ARGB8888 is in memory), opaque."""
+
+    def __init__(self, width, height, colour=BACKGROUND):
+        self.width, self.height = width, height
+        self.data = bytearray(bytes((colour[2], colour[1], colour[0], 255)) * (width * height))
+
+    def paint(self, polys, colour, alpha=1.0, evenodd=False, pad=0):
+        """Closed polygons (lists of (x, y) in device pixels) filled with `colour`; `pad` pixels of stroke around."""
+        points = [p for poly in polys for p in poly]
+        if not points or alpha <= 0:
+            return
+        if not all(math.isfinite(v) for p in points for v in p):
+            raise ValueError('a point out of range')
+        x0 = max(0, int(math.floor(min(p[0] for p in points))) - pad - 1)
+        y0 = max(0, int(math.floor(min(p[1] for p in points))) - pad - 1)
+        x1 = min(self.width, int(math.ceil(max(p[0] for p in points))) + pad + 1)
+        y1 = min(self.height, int(math.ceil(max(p[1] for p in points))) + pad + 1)
+        if x1 <= x0 or y1 <= y0:
+            return
+        edges = []
+        for poly in polys:
+            for i in range(len(poly)):
+                (ax, ay), (bx, by) = poly[i - 1], poly[i]
+                if ay != by:
+                    edges.append((ax - x0, ay - y0, bx - x0, by - y0))
+        cov = fill(edges, x1 - x0, y1 - y0, evenodd)
+        if pad:
+            cov = grow(cov, pad)
+        self.blend(x0, y0, cov, colour, alpha)
+
+    def blend(self, x0, y0, cov, colour, alpha=1.0):
+        b, g, r = colour[2], colour[1], colour[0]
+        data, width = self.data, self.width
+        for dy, row in enumerate(cov):
+            base = ((y0 + dy) * width + x0) * 4
+            for dx, c in enumerate(row):
+                a = c * alpha
+                if a <= 0.002:
+                    continue
+                i = base + 4 * dx
+                data[i] = int(data[i] + (b - data[i]) * a + 0.5)
+                data[i + 1] = int(data[i + 1] + (g - data[i + 1]) * a + 0.5)
+                data[i + 2] = int(data[i + 2] + (r - data[i + 2]) * a + 0.5)
+
+    def image(self, x0, y0, w, h, rgba, src_w, src_h):
+        """An RGBA picture (rows of bytes) scaled into the box at x0, y0 (w by h device pixels), each pixel the mean of
+        up to 2 x 2 samples of the source."""
+        data, width = self.data, self.width
+        n = 2
+        for dy in range(max(0, -y0), min(h, self.height - y0)):
+            base = ((y0 + dy) * width + x0) * 4
+            for dx in range(max(0, -x0), min(w, self.width - x0)):
+                tr = tg = tb = ta = 0.0
+                for sy in range(n):
+                    row = rgba[min(src_h - 1, int((dy + (sy + 0.5) / n) * src_h / h))]
+                    for sx in range(n):
+                        j = 4 * min(src_w - 1, int((dx + (sx + 0.5) / n) * src_w / w))
+                        a = row[j + 3] / 255
+                        tr += row[j] * a
+                        tg += row[j + 1] * a
+                        tb += row[j + 2] * a
+                        ta += a
+                if ta <= 0.01:
+                    continue
+                a = ta / (n * n)
+                i = base + 4 * dx
+                data[i] = int(data[i] * (1 - a) + tb / (n * n) + 0.5)
+                data[i + 1] = int(data[i + 1] * (1 - a) + tg / (n * n) + 0.5)
+                data[i + 2] = int(data[i + 2] * (1 - a) + tr / (n * n) + 0.5)
+
+
+# ---------- the logo: SVG (pure) ----------
+
+class Unsupported(ValueError):
+    """A logo this reader does not draw: it is left out, never drawn wrong."""
+
+
+SVG = '{http://www.w3.org/2000/svg}'
+DRAWN = ('path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline')
+LEFT_OUT = ('title', 'desc', 'metadata', 'defs')   # not drawn; a fill that names one of defs is refused
+POINTS_MOST = 200_000       # points of all shapes at most: a logo with more is left out
+DEPTH_MOST = 32             # groups within groups at most
+COORD_MOST = 1e7            # a number beyond this (or not finite) is no logo's
+NAMED = {'black': (0, 0, 0), 'white': (255, 255, 255), 'red': (255, 0, 0), 'green': (0, 128, 0),
+         'blue': (0, 0, 255), 'navy': (0, 0, 128), 'orange': (255, 165, 0), 'gray': (128, 128, 128),
+         'grey': (128, 128, 128), 'silver': (192, 192, 192), 'maroon': (128, 0, 0), 'yellow': (255, 255, 0)}
+NUMBER = r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?'
+TOKEN = re.compile(r'[MmLlHhVvCcSsQqTtAaZz]|' + NUMBER)
+
+
+def colour(value):
+    """(r, g, b), or None for none. Unsupported for anything else (url(), currentColor, an unknown name)."""
+    text = (value or '').strip().lower()
+    if text in ('none', 'transparent'):
+        return None
+    if re.fullmatch(r'#[0-9a-f]{3}', text):
+        return tuple(int(c * 2, 16) for c in text[1:])
+    if re.fullmatch(r'#[0-9a-f]{6}', text):
+        return tuple(int(text[i:i + 2], 16) for i in (1, 3, 5))
+    found = re.fullmatch(r'rgb\(\s*(' + NUMBER + r')(%?)\s*,\s*(' + NUMBER + r')(%?)\s*,\s*(' + NUMBER + r')(%?)\s*\)',
+                         text)
+    if found:
+        parts = found.groups()
+        # as browsers do: a percentage of 255, rounded half up (50% is 127.5, so 128; never banker's rounding)
+        values = [float(parts[i]) * 255 / 100 if parts[i + 1] else float(parts[i]) for i in (0, 2, 4)]
+        return tuple(max(0, min(255, math.floor(v + 0.5))) for v in values)
+    if text in NAMED:
+        return NAMED[text]
+    raise Unsupported(f'colour {text[:20]}')
+
+
+def number(value, default=0.0):
+    if value is None:
+        return default
+    found = re.match(r'\s*(' + NUMBER + r')\s*(px)?\s*$', str(value))
+    if not found:
+        raise Unsupported('a length with a unit')
+    return float(found.group(1))
+
+
+def multiply(m, n):
+    """m then n applied inside it: the matrix m * n ((a, b, c, d, e, f), x' = a x + c y + e, y' = b x + d y + f)."""
+    a, b, c, d, e, f = m
+    a2, b2, c2, d2, e2, f2 = n
+    return (a * a2 + c * b2, b * a2 + d * b2, a * c2 + c * d2, b * c2 + d * d2, a * e2 + c * f2 + e,
+            b * e2 + d * f2 + f)
+
+
+IDENTITY = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
+
+
+def transform(text):
+    m = IDENTITY
+    rest = text or ''
+    for name, args in re.findall(r'(matrix|translate|scale|rotate|skewX|skewY)\s*\(([^)]*)\)', rest):
+        v = [float(x) for x in re.findall(NUMBER, args)]
+        if name == 'matrix' and len(v) == 6:
+            n = tuple(v)
+        elif name == 'translate' and v:
+            n = (1, 0, 0, 1, v[0], v[1] if len(v) > 1 else 0)
+        elif name == 'scale' and v:
+            n = (v[0], 0, 0, v[1] if len(v) > 1 else v[0], 0, 0)
+        elif name == 'rotate' and v:
+            t = math.radians(v[0])
+            n = (math.cos(t), math.sin(t), -math.sin(t), math.cos(t), 0, 0)
+            if len(v) == 3:
+                n = multiply(multiply((1, 0, 0, 1, v[1], v[2]), n), (1, 0, 0, 1, -v[1], -v[2]))
+        elif name == 'skewX' and v:
+            n = (1, 0, math.tan(math.radians(v[0])), 1, 0, 0)
+        elif name == 'skewY' and v:
+            n = (1, math.tan(math.radians(v[0])), 0, 1, 0, 0)
+        else:
+            raise Unsupported(f'transform {name}')
+        m = multiply(m, n)
+    if re.sub(r'(matrix|translate|scale|rotate|skewX|skewY)\s*\([^)]*\)|[\s,]', '', rest):
+        raise Unsupported('transform')
+    return m
+
+
+def _cubic(p0, p1, p2, p3, steps=16):
+    out = []
+    for i in range(1, steps + 1):
+        t = i / steps
+        u = 1 - t
+        out.append((u ** 3 * p0[0] + 3 * u * u * t * p1[0] + 3 * u * t * t * p2[0] + t ** 3 * p3[0],
+                    u ** 3 * p0[1] + 3 * u * u * t * p1[1] + 3 * u * t * t * p2[1] + t ** 3 * p3[1]))
+    return out
+
+
+def _quadratic(p0, p1, p2, steps=10):
+    return [((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * p1[0] + t * t * p2[0],
+             (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * p1[1] + t * t * p2[1]) for t in (i / steps for i in
+                                                                                        range(1, steps + 1))]
+
+
+def _arc(p0, rx, ry, angle, large, sweep, p1):
+    """The SVG arc from p0 to p1 as points (the standard's conversion to a centre)."""
+    if p0 == p1:
+        return []
+    rx, ry = abs(rx), abs(ry)
+    if rx == 0 or ry == 0:
+        return [p1]
+    phi = math.radians(angle)
+    cos, sin = math.cos(phi), math.sin(phi)
+    dx, dy = (p0[0] - p1[0]) / 2, (p0[1] - p1[1]) / 2
+    x1, y1 = cos * dx + sin * dy, -sin * dx + cos * dy
+    lam = x1 * x1 / (rx * rx) + y1 * y1 / (ry * ry)
+    if lam > 1:
+        rx, ry = rx * math.sqrt(lam), ry * math.sqrt(lam)
+    num = rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
+    den = rx * rx * y1 * y1 + ry * ry * x1 * x1
+    k = math.sqrt(max(0.0, num / den)) if den else 0.0
+    if large == sweep:
+        k = -k
+    cx1, cy1 = k * rx * y1 / ry, -k * ry * x1 / rx
+    cx = cos * cx1 - sin * cy1 + (p0[0] + p1[0]) / 2
+    cy = sin * cx1 + cos * cy1 + (p0[1] + p1[1]) / 2
+
+    def angle_of(ux, uy):
+        return math.atan2(uy, ux)
+    t0 = angle_of((x1 - cx1) / rx, (y1 - cy1) / ry)
+    dt = angle_of((-x1 - cx1) / rx, (-y1 - cy1) / ry) - t0
+    if sweep and dt < 0:
+        dt += 2 * math.pi
+    elif not sweep and dt > 0:
+        dt -= 2 * math.pi
+    steps = max(2, int(abs(dt) / (math.pi / 18)) + 1)
+    out = []
+    for i in range(1, steps + 1):
+        t = t0 + dt * i / steps
+        x, y = rx * math.cos(t), ry * math.sin(t)
+        out.append((cos * x - sin * y + cx, sin * x + cos * y + cy))
+    out[-1] = p1
+    return out
+
+
+def path_polys(d):
+    """The closed polygons of an SVG path's d (every subpath closed, as a fill closes it)."""
+    tokens = TOKEN.findall(d or '')
+    if re.sub(TOKEN.pattern + r'|[\s,]', '', d or ''):
+        raise Unsupported('path')
+    polys, poly = [], []
+    pos = start = (0.0, 0.0)
+    ctrl = None             # the last curve's control point, for S and T
+    cmd, i = None, 0
+
+    def take(n, flags=()):
+        nonlocal i
+        out = []
+        for j in range(n):
+            if i >= len(tokens) or tokens[i].isalpha():
+                raise Unsupported('path: too few numbers')
+            word = tokens[i]
+            if j in flags and len(word) > 1 and word[0] in '01' and word[1] not in '.eE':
+                tokens[i] = word[1:]            # "a10 10 0 01 5 5": two flags written together
+                word = word[0]
+            else:
+                i += 1
+            out.append(float(word))
+        return out
+    while i < len(tokens):
+        if tokens[i].isalpha():
+            cmd = tokens[i]
+            i += 1
+        elif cmd is None or cmd in 'Zz':
+            raise Unsupported('path: numbers without a command')
+        rel = cmd.islower()
+        c = cmd.upper()
+        if c == 'Z':
+            if poly:
+                polys.append(poly)
+            poly, pos, ctrl = [], start, None
+            continue
+        ox, oy = pos if rel else (0.0, 0.0)
+        if c == 'M':
+            x, y = take(2)
+            if poly:
+                polys.append(poly)
+            pos = start = (ox + x, oy + y)
+            poly, ctrl = [pos], None
+            cmd = 'l' if rel else 'L'           # numbers after a moveto are linetos
+            continue
+        if not poly:
+            poly = [pos]
+        if c == 'L':
+            x, y = take(2)
+            pos, ctrl = (ox + x, oy + y), None
+            poly.append(pos)
+        elif c == 'H':
+            (x,) = take(1)
+            pos, ctrl = ((pos[0] if rel else 0.0) + x, pos[1]), None
+            poly.append(pos)
+        elif c == 'V':
+            (y,) = take(1)
+            pos, ctrl = (pos[0], (pos[1] if rel else 0.0) + y), None
+            poly.append(pos)
+        elif c in 'CS':
+            if c == 'C':
+                x1, y1, x2, y2, x, y = take(6)
+                p1 = (ox + x1, oy + y1)
+            else:
+                x2, y2, x, y = take(4)
+                p1 = (2 * pos[0] - ctrl[0], 2 * pos[1] - ctrl[1]) if ctrl and ctrl[2] == 'C' else pos
+            p2, p3 = (ox + x2, oy + y2), (ox + x, oy + y)
+            poly.extend(_cubic(pos, p1, p2, p3))
+            pos, ctrl = p3, (p2[0], p2[1], 'C')
+        elif c in 'QT':
+            if c == 'Q':
+                x1, y1, x, y = take(4)
+                p1 = (ox + x1, oy + y1)
+            else:
+                x, y = take(2)
+                p1 = (2 * pos[0] - ctrl[0], 2 * pos[1] - ctrl[1]) if ctrl and ctrl[2] == 'Q' else pos
+            p2 = (ox + x, oy + y)
+            poly.extend(_quadratic(pos, p1, p2))
+            pos, ctrl = p2, (p1[0], p1[1], 'Q')
+        elif c == 'A':
+            rx, ry, angle, large, sweep, x, y = take(7, flags=(3, 4))
+            end = (ox + x, oy + y)
+            poly.extend(_arc(pos, rx, ry, angle, bool(large), bool(sweep), end))
+            pos, ctrl = end, None
+    if poly:
+        polys.append(poly)
+    return [p for p in polys if len(p) >= 3]
+
+
+def _ellipse(cx, cy, rx, ry, steps=64):
+    return [(cx + rx * math.cos(2 * math.pi * i / steps), cy + ry * math.sin(2 * math.pi * i / steps))
+            for i in range(steps)]
+
+
+def _rounded(x, y, w, h, rx, ry):
+    if rx <= 0 or ry <= 0:
+        return [(x, y), (x + w, y), (x + w, y + h), (x, y + h)]
+    rx, ry = min(rx, w / 2), min(ry, h / 2)
+    out = []
+    for cx, cy, a0 in ((x + w - rx, y + ry, -90), (x + w - rx, y + h - ry, 0), (x + rx, y + h - ry, 90),
+                       (x + rx, y + ry, 180)):
+        for i in range(9):
+            t = math.radians(a0 + 90 * i / 8)
+            out.append((cx + rx * math.cos(t), cy + ry * math.sin(t)))
+    return out
+
+
+def _style(elem, inherited):
+    s = dict(inherited)
+    if (elem.get('class') or '').strip():
+        raise Unsupported('a class (coloured by a style sheet)')
+    props = {k: elem.get(k) for k in ('fill', 'fill-rule', 'fill-opacity', 'opacity', 'stroke', 'stroke-width',
+                                      'display', 'visibility', 'clip-path', 'mask', 'filter') if elem.get(k) is not None}
+    for part in (elem.get('style') or '').split(';'):
+        if ':' in part:
+            key, value = part.split(':', 1)
+            props[key.strip()] = value.strip()
+    for key in ('clip-path', 'mask', 'filter'):
+        if props.get(key, 'none') != 'none':
+            raise Unsupported(key)
+    for key in ('fill', 'fill-rule', 'stroke', 'display', 'visibility'):
+        if key in props:
+            s[key] = props[key]
+    if 'stroke-width' in props:
+        s['stroke-width'] = number(props['stroke-width'], 1.0)
+    if 'fill-opacity' in props:
+        s['fill-opacity'] = max(0.0, min(1.0, number(props['fill-opacity'], 1.0)))
+    if 'opacity' in props:
+        s['opacity'] = s.get('opacity', 1.0) * max(0.0, min(1.0, number(props['opacity'], 1.0)))
+    return s
+
+
+def _apply(m, poly):
+    a, b, c, d, e, f = m
+    return [(a * x + c * y + e, b * x + d * y + f) for x, y in poly]
+
+
+def read_svg(data):
+    """The shapes of an SVG logo: ((min_x, min_y, width, height) of its viewBox, [(rgb, alpha, polys, evenodd, stroke)]),
+    polys in viewBox units, stroke the width of a stroke of the fill's own colour (0: none). Unsupported for anything this
+    reader does not draw."""
+    if len(data) > LOGO_MOST or b'<!DOCTYPE' in data or b'<!ENTITY' in data:
+        raise Unsupported('not a plain SVG')
+    try:
+        root = ET.fromstring(data)
+    except ET.ParseError:
+        raise Unsupported('not XML') from None
+    if root.tag not in (SVG + 'svg', 'svg'):
+        raise Unsupported('not an SVG')
+    box = [float(v) for v in re.findall(NUMBER, root.get('viewBox') or '')]
+    if len(box) != 4:
+        box = [0.0, 0.0, number(root.get('width'), 0.0), number(root.get('height'), 0.0)]
+    if not all(math.isfinite(v) and abs(v) <= COORD_MOST for v in box) or box[2] <= 0 or box[3] <= 0:
+        raise Unsupported('no size')
+    shapes, count = [], [0]
+
+    def placed(m, poly):
+        out = _apply(m, poly)
+        count[0] += len(out)
+        if count[0] > POINTS_MOST:
+            raise Unsupported('too many points')
+        if not all(math.isfinite(v) and abs(v) <= COORD_MOST for pt in out for v in pt):
+            raise Unsupported('a number out of range')
+        return out
+
+    def walk(elem, m, style, depth=0):
+        if depth > DEPTH_MOST:
+            raise Unsupported('groups too deep')
+        for child in elem:
+            tag = child.tag if isinstance(child.tag, str) else ''
+            if tag.startswith('{') and not tag.startswith(SVG):
+                continue                        # another program's own data (an editor's), never drawn
+            name = tag[len(SVG):] if tag.startswith(SVG) else tag
+            if name in LEFT_OUT:
+                continue
+            if name == 'style':
+                raise Unsupported('a style sheet')
+            s = _style(child, style)
+            if s.get('display') == 'none':
+                continue
+            here = multiply(m, transform(child.get('transform')))
+            if name in ('g', 'svg'):
+                walk(child, here, s, depth + 1)
+                continue
+            if name not in DRAWN:
+                raise Unsupported(f'element {name[:20]}')
+            if name == 'path':
+                polys = path_polys(child.get('d'))
+            elif name == 'rect':
+                x, y = number(child.get('x')), number(child.get('y'))
+                w, h = number(child.get('width')), number(child.get('height'))
+                rx, ry = child.get('rx'), child.get('ry')
+                rx, ry = number(rx if rx is not None else ry), number(ry if ry is not None else rx)
+                polys = [_rounded(x, y, w, h, rx, ry)] if w > 0 and h > 0 else []
+            elif name == 'circle':
+                r = number(child.get('r'))
+                polys = [_ellipse(number(child.get('cx')), number(child.get('cy')), r, r)] if r > 0 else []
+            elif name == 'ellipse':
+                rx, ry = number(child.get('rx')), number(child.get('ry'))
+                polys = [_ellipse(number(child.get('cx')), number(child.get('cy')), rx, ry)] if rx > 0 and ry > 0 else []
+            else:
+                v = [float(x) for x in re.findall(NUMBER, child.get('points') or '')]
+                polys = [list(zip(v[0::2], v[1::2]))] if len(v) >= 6 else []
+            if s.get('visibility') in ('hidden', 'collapse') or not polys:
+                continue
+            fill_rgb = colour(s.get('fill', 'black'))
+            stroke = colour(s.get('stroke', 'none'))
+            width = s.get('stroke-width', 1.0) if stroke is not None else 0.0
+            if stroke is not None and stroke != fill_rgb:
+                raise Unsupported('a stroke of another colour')
+            if fill_rgb is None:
+                continue
+            scale = math.sqrt(abs(here[0] * here[3] - here[1] * here[2]))
+            shapes.append((fill_rgb, s.get('opacity', 1.0) * s.get('fill-opacity', 1.0),
+                           [placed(here, p) for p in polys], s.get('fill-rule') == 'evenodd', width * scale))
+    walk(root, (1.0, 0.0, 0.0, 1.0, -box[0], -box[1]), _style(root, {}))
+    return (0.0, 0.0, box[2], box[3]), shapes
+
+
+# ---------- the logo: PNG (pure) ----------
+
+def read_png(data):
+    """(width, height, rows of RGBA bytes) of a PNG (8 bits, or a palette of 1 to 8; not interlaced). Unsupported for
+    anything else."""
+    if len(data) > LOGO_MOST * 4 or not data.startswith(b'\x89PNG\r\n\x1a\n'):
+        raise Unsupported('not a PNG')
+    at, head, palette, alpha, idat = 8, None, None, None, []
+    while at + 8 <= len(data):
+        size, kind = struct.unpack_from('>I4s', data, at)
+        body = data[at + 8:at + 8 + size]
+        at += 12 + size
+        if kind == b'IHDR':
+            head = struct.unpack('>IIBBBBB', body[:13])
+        elif kind == b'PLTE':
+            palette = [tuple(body[i:i + 3]) for i in range(0, len(body) - 2, 3)]
+        elif kind == b'tRNS':
+            alpha = body
+        elif kind == b'IDAT':
+            idat.append(body)
+        elif kind == b'IEND':
+            break
+    if not head:
+        raise Unsupported('no header')
+    width, height, depth, kind, _comp, _filter, interlace = head
+    if interlace or not (0 < width <= PNG_SIDE_MOST and 0 < height <= PNG_SIDE_MOST) or \
+            width * height > PNG_PIXELS_MOST:
+        raise Unsupported('interlaced or too big')
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(kind)
+    if channels is None or (kind == 3 and depth not in (1, 2, 4, 8)) or (kind != 3 and depth != 8) or \
+            (kind == 3 and not palette):
+        raise Unsupported('a PNG form this reader does not take')
+    try:
+        raw = zlib.decompressobj().decompress(b''.join(idat), (width * channels * depth + 7) // 8 * height + height)
+    except zlib.error:
+        raise Unsupported('broken data') from None
+    stride = (width * channels * depth + 7) // 8
+    bpp = max(1, channels * depth // 8)
+    if len(raw) < (stride + 1) * height:
+        raise Unsupported('cut short')
+    rows, prev = [], bytearray(stride)
+    for y in range(height):
+        f = raw[y * (stride + 1)]
+        line = bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if f == 1:
+                line[x] = (line[x] + a) & 255
+            elif f == 2:
+                line[x] = (line[x] + b) & 255
+            elif f == 3:
+                line[x] = (line[x] + (a + b) // 2) & 255
+            elif f == 4:
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+            elif f != 0:
+                raise Unsupported('a filter this reader does not know')
+        prev = line
+        out = bytearray(4 * width)
+        for x in range(width):
+            if kind == 3:
+                index = (line[x * depth // 8] >> (8 - depth - (x * depth) % 8)) & ((1 << depth) - 1)
+                r, g, b = palette[index] if index < len(palette) else (0, 0, 0)
+                a = alpha[index] if alpha and index < len(alpha) else 255
+            elif kind == 0:
+                r = g = b = line[x]
+                a = 255
+            elif kind == 4:
+                r = g = b = line[2 * x]
+                a = line[2 * x + 1]
+            elif kind == 2:
+                r, g, b = line[3 * x:3 * x + 3]
+                a = 255
+            else:
+                r, g, b, a = line[4 * x:4 * x + 4]
+            out[4 * x:4 * x + 4] = bytes((r, g, b, a))
+        rows.append(bytes(out))
+    return width, height, rows
+
+
+def load_logo(path):
+    """('svg', read_svg) or ('png', read_png) of the logo file, or None when it cannot be drawn (the line alone)."""
+    try:
+        with open(path, 'rb') as handle:
+            data = handle.read(LOGO_MOST * 4 + 1)
+    except OSError:
+        return None
+    try:
+        if data.startswith(b'\x89PNG'):
+            return 'png', read_png(data)
+        return 'svg', read_svg(data)
+    except (Unsupported, ValueError, ArithmeticError, struct.error, IndexError, RecursionError) as exc:
+        log(f'the logo is left out ({str(exc)[:60]})')
+        return None
+
+
+def draw_logo(canvas, logo, box):
+    """The logo fitted into the box (x, y, w, h), kept in its proportions and centred (the lock page's contain)."""
+    if not logo:
+        return
+    x, y, w, h = box
+    kind, got = logo
+    if kind == 'png':
+        src_w, src_h, rows = got
+        s = min(w / src_w, h / src_h)
+        dw, dh = max(1, int(src_w * s)), max(1, int(src_h * s))
+        canvas.image(int(x + (w - dw) / 2), int(y + (h - dh) / 2), dw, dh, rows, src_w, src_h)
+        return
+    (_vx, _vy, vw, vh), shapes = got
+    s = min(w / vw, h / vh)
+    ox, oy = x + (w - vw * s) / 2, y + (h - vh * s) / 2
+    for rgb, alpha, polys, evenodd, stroke in shapes:
+        pad = min(6, int(round(stroke * s / 2)))
+        canvas.paint([[(ox + px * s, oy + py * s) for px, py in p] for p in polys], rgb, alpha, evenodd, pad)
+
+
+def picture(width, height, scale, logo, font):
+    """The whole picture for a monitor of width x height device pixels: BGRA bytes."""
+    canvas = Canvas(width, height)
+    spot = layout(width, height, scale)
+    x, y, w, h = spot['logo']
+    try:
+        draw_logo(canvas, logo, (x, y, w, h))
+    except (ValueError, ArithmeticError, IndexError, TypeError, MemoryError, RecursionError) as exc:
+        log(f'the logo is left out ({type(exc).__name__})')
+        canvas = Canvas(width, height)      # the line alone, never half a logo
+    if font is not None:
+        edges = tcmark.text_edges(font, TEXT, spot['font'], spot['centre'], spot['baseline'], angle=0)
+        if edges:
+            xs = [e[0] for e in edges] + [e[2] for e in edges]
+            ys = [e[1] for e in edges] + [e[3] for e in edges]
+            x0, y0 = max(0, int(min(xs)) - 1), max(0, int(min(ys)) - 1)
+            x1, y1 = min(width, int(max(xs)) + 2), min(height, int(max(ys)) + 2)
+            if x1 > x0 and y1 > y0:
+                local = [(a - x0, b - y0, c - x0, d - y0) for a, b, c, d in edges]
+                canvas.blend(x0, y0, tcmark.rasterize(local, x1 - x0, y1 - y0), INK)
+    return bytes(canvas.data)
+
+
+# ---------- the Wayland side ----------
+
+class WireError(RuntimeError):
+    """The compositor refused a request or closed the connection."""
+
+
+class Screens:
+    """One background-layer surface on every monitor. Requests go out at once; events come back through `event()`."""
+
+    def __init__(self, sock):
+        self.sock, self.buffer, self.next_id = sock, b'', 2
+        self.registry = self.compositor = self.shm = self.shell = None
+        self.globals = {}
+        self.outputs = {}           # wl_output id -> {'scale', 'surface', 'layer', 'size', 'buffer'}
+        self.by_layer = {}          # layer surface id -> wl_output id
+        self.pending_sync, self.synced = None, False
+
+    def new_id(self):
+        oid = self.next_id
+        self.next_id += 1
+        return oid
+
+    def send(self, data, fds=()):
+        if fds:
+            socket.send_fds(self.sock, [data], list(fds))
+        else:
+            self.sock.sendall(data)
+
+    def read(self):
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            raise WireError('the compositor closed the connection')
+        self.buffer += chunk
+        out = []
+        while len(self.buffer) >= 8:
+            obj, word = struct.unpack_from('=II', self.buffer)
+            n = word >> 16
+            if n < 8:
+                raise WireError('a message this program cannot read')
+            if len(self.buffer) < n:
+                break
+            out.append((obj, word & 0xffff, self.buffer[8:n]))
+            self.buffer = self.buffer[n:]
+        return out
+
+    def start(self):
+        self.registry = self.new_id()
+        self.send(message(1, 1, struct.pack('=I', self.registry)))
+        self.sync()
+
+    def sync(self):
+        self.pending_sync, self.synced = self.new_id(), False
+        self.send(message(1, 0, struct.pack('=I', self.pending_sync)))
+
+    def bind(self, interface, version):
+        name, offered = self.globals[interface]
+        oid = self.new_id()
+        self.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                          struct.pack('=II', min(version, offered), oid)))
+        return oid
+
+    def ready(self):
+        for need in ('wl_compositor', 'wl_shm', 'zwlr_layer_shell_v1'):
+            if need not in self.globals:
+                log(f'the compositor has no {need}: the picture cannot be shown')
+                return False
+        self.compositor = self.bind('wl_compositor', 3)
+        self.shm = self.bind('wl_shm', 1)
+        self.shell = self.bind('zwlr_layer_shell_v1', 1)
+        for oid in self.outputs:
+            self.cover(oid)
+        return True
+
+    def cover(self, oid):
+        """The picture's surface on this monitor: the whole of it, on the background layer, no keyboard, no input."""
+        out = self.outputs[oid]
+        if out.get('layer') is not None or self.shell is None:
+            return
+        surface, region, layer = self.new_id(), self.new_id(), self.new_id()
+        self.send(message(self.compositor, 0, struct.pack('=I', surface)))
+        self.send(message(self.compositor, 1, struct.pack('=I', region)))        # an empty region: no input
+        self.send(message(surface, 5, struct.pack('=I', region)))                # set_input_region
+        self.send(message(region, 0))
+        self.send(message(self.shell, 0, struct.pack('=III', layer, surface, oid) + struct.pack('=I', BACKGROUND_LAYER)
+                          + _string(NAMESPACE)))
+        self.send(message(layer, 0, struct.pack('=II', 0, 0)))                   # set_size: the anchors decide
+        self.send(message(layer, 1, struct.pack('=I', ALL_EDGES)))               # set_anchor
+        self.send(message(layer, 2, struct.pack('=i', -1)))                      # exclusive zone: the whole monitor
+        self.send(message(layer, 4, struct.pack('=I', 0)))                       # keyboard: never
+        self.send(message(surface, 6))                                           # commit
+        out.update(surface=surface, layer=layer, size=None)
+        self.by_layer[layer] = oid
+
+    def draw(self, oid, logo, font, pictures):
+        out = self.outputs.get(oid)
+        if not out or out.get('size') is None:
+            return False
+        k = max(1, min(SCALE_MOST, int(out.get('scale') or 1)))
+        width, height = out['size'][0] * k, out['size'][1] * k
+        if width <= 0 or height <= 0:
+            return False
+        key = (width, height, k)
+        if key not in pictures:
+            pictures[key] = picture(width, height, k, logo, font)
+        data = pictures[key]
+        stride, total = width * 4, width * 4 * height
+        fd = os.memfd_create(NAMESPACE, getattr(os, 'MFD_CLOEXEC', 1))
+        try:
+            os.ftruncate(fd, total)
+            with mmap.mmap(fd, total) as mem:
+                mem[:total] = data
+            pool = self.new_id()
+            self.send(message(self.shm, 0, struct.pack('=I', pool) + struct.pack('=i', total)), fds=(fd,))
+            buffer_id = self.new_id()
+            self.send(message(pool, 0, struct.pack('=IiiiiI', buffer_id, 0, width, height, stride, ARGB8888)))
+            self.send(message(pool, 1))
+        finally:
+            os.close(fd)
+        surface = out['surface']
+        self.send(message(surface, 8, struct.pack('=i', k)))                                  # set_buffer_scale
+        self.send(message(surface, 1, struct.pack('=Iii', buffer_id, 0, 0)))                 # attach
+        self.send(message(surface, 2, struct.pack('=iiii', 0, 0, 0x7fffffff, 0x7fffffff)))   # damage
+        self.send(message(surface, 6))                                                       # commit
+        if out.get('buffer') is not None:
+            self.send(message(out['buffer'], 0))
+        out['buffer'] = buffer_id
+        return True
+
+    def event(self, obj, opcode, payload):
+        """One event. Returns ('draw', output id), 'synced' or None."""
+        if obj == 1 and opcode == 0:
+            _o, code = struct.unpack_from('=II', payload)
+            text, _ = parse_string(payload, 8)
+            raise WireError(f'the compositor refused a request (error {code}: {text[:120]})')
+        if obj == self.registry and opcode == 0:
+            (name,) = struct.unpack_from('=I', payload)
+            interface, offset = parse_string(payload, 4)
+            (version,) = struct.unpack_from('=I', payload, offset)
+            if interface == 'wl_output':
+                oid = self.new_id()
+                self.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                                  struct.pack('=II', min(version, 2), oid)))
+                self.outputs[oid] = {'scale': 1}
+                self.cover(oid)             # a monitor that comes while the picture is up (nothing before ready)
+            else:
+                self.globals.setdefault(interface, (name, version))
+            return None
+        if obj == self.pending_sync and opcode == 0:
+            self.pending_sync, self.synced = None, True
+            return 'synced'
+        if obj in self.outputs and opcode == 3:                                      # scale
+            (k,) = struct.unpack_from('=i', payload)
+            self.outputs[obj]['scale'] = k
+            return ('draw', obj) if self.outputs[obj].get('size') else None
+        if obj in self.by_layer:
+            oid = self.by_layer[obj]
+            if opcode == 0:                                                          # configure
+                serial, width, height = struct.unpack_from('=III', payload)
+                self.send(message(obj, 6, struct.pack('=I', serial)))               # ack_configure
+                self.outputs[oid]['size'] = (width, height)
+                return ('draw', oid)
+            if opcode == 1:                                                          # closed: the monitor went
+                self.send(message(obj, 7))
+                self.send(message(self.outputs[oid]['surface'], 0))
+                self.by_layer.pop(obj, None)
+                self.outputs.pop(oid, None)
+        return None
+
+
+def main():
+    if not tcmark.screen_locked():
+        return 0
+    display = os.environ.get('WAYLAND_DISPLAY', '')
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    path = display if display.startswith('/') else os.path.join(runtime, display or 'wayland-1')
+    try:
+        font = tcmark.Font.load(FONTS)
+    except tcmark.FontError as exc:
+        log(f'no font ({exc}); the logo alone')
+        font = None
+    logo = load_logo(logo_path())
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.connect(path)
+    except OSError as exc:
+        log(f'sway does not answer ({type(exc).__name__})')
+        return 2
+    screens, pictures = Screens(sock), {}
+    try:
+        screens.start()
+        while not screens.synced:
+            for ev in screens.read():
+                screens.event(*ev)
+        if not screens.ready():
+            return 2
+        looked = time.monotonic()
+        while True:
+            readable, _, _ = select.select([sock], [], [], LOOK_SECONDS)
+            if readable:
+                for ev in screens.read():
+                    what = screens.event(*ev)
+                    if isinstance(what, tuple):
+                        screens.draw(what[1], logo, font, pictures)
+            if time.monotonic() - looked >= LOOK_SECONDS:
+                looked = time.monotonic()
+                if not tcmark.screen_locked():       # thinclient-lock did not end it: it goes by itself
+                    return 0
+    except (WireError, OSError) as exc:
+        log(f'stopped: {exc if isinstance(exc, WireError) else type(exc).__name__}')
+        return 3
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

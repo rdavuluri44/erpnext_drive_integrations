@@ -45,6 +45,8 @@ JOINED = os.path.join(RUN, 'tailnet-ip')     # thinclient-tailnet writes it once
 KEY_NAME = 'session-key.pem'
 SESSION_LINE = 'tc-session-v2'
 START_LINE = 'tc-start-v1'
+HEARD_LINE = 'tc-heard-v1'       # P422: a phone's number heard (tcphone)
+TYPED_LINE = 'tc-typed-v1'       # P422: its two characters typed here
 PROFILES = ('work', 'personal')
 HOWS = ('tpm', 'approval')       # what made the ERP keep the key: the TPM's proof, or an administrator's approval
 CHALLENGE = re.compile(r'^[0-9a-f]{64}$')
@@ -93,6 +95,20 @@ def start_text(site_, challenge_id, machine_key, name, session_key):
     return '\n'.join((START_LINE, site_, challenge_id, machine_key, name, session_key)).encode('utf-8')
 
 
+def heard_text(site_, machine_key, name, number_hash, place):
+    """P422 (owner, 1 January 2027: signing in on a computer with a code from the phone): `heard`'s signed bytes, six
+    lines joined by a line feed, none at the end, UTF-8: `tc-heard-v1`, the site, machine_key, name, number_hash (R,
+    SHA-256 over the phone's eight bytes), place (`out` or `locked`). Signed with this start's session key
+    (sign_with_session_key), as the support questions are."""
+    return '\n'.join((HEARD_LINE, site_, machine_key, name, number_hash, place)).encode('utf-8')
+
+
+def typed_text(site_, machine_key, name, secret, characters, browser):
+    """P422: `typed`'s signed bytes, seven lines joined by a line feed, none at the end, UTF-8: `tc-typed-v1`, the site,
+    machine_key, name, secret (from `heard`), the two characters in capitals, browser (F of this browser's flow)."""
+    return '\n'.join((TYPED_LINE, site_, machine_key, name, secret, characters, browser)).encode('utf-8')
+
+
 def start_signature(desk_url, challenge_id, machine_key, name, session_key, state_path=None):
     """`key_signature` for tpm.prove: this start's session key over `start_text`, whether or not the ERP counts the
     key yet (that is what the proof is for); '' when it cannot be made (the ERP then refuses nothing)."""
@@ -109,9 +125,10 @@ def start_signature(desk_url, challenge_id, machine_key, name, session_key, stat
 
 # ---------- the key (openssl) ----------
 
-def _openssl(args, data=None):
+def _openssl(args, data=None, pass_fds=()):
     try:
-        done = subprocess.run([OPENSSL] + list(args), input=data, capture_output=True, timeout=TOOL_TIMEOUT)
+        done = subprocess.run([OPENSSL] + list(args), input=data, capture_output=True, timeout=TOOL_TIMEOUT,
+                              pass_fds=tuple(pass_fds))
     except (OSError, subprocess.SubprocessError) as exc:
         raise OSError(f'openssl: {exc.__class__.__name__}') from None
     if done.returncode:
@@ -160,20 +177,46 @@ def public_key(path):
     return der[-32:].hex()
 
 
-def sign(path, data):
-    """Ed25519 over `data`: 128 lower-case hex digits. openssl signs Ed25519 in one go and needs the message's size, so
-    the message goes in a file of its own beside the key (it is not secret), removed at once."""
+def _sign_in_memory(path, data):
+    """openssl over a memfd: the message lives in memory only and is passed as /proc/self/fd/N (openssl reads its
+    size from it). None where there is no memfd (not Linux)."""
+    if not hasattr(os, 'memfd_create'):
+        return None
+    fd = os.memfd_create('thinclient-sign', getattr(os, 'MFD_CLOEXEC', 1))
+    try:
+        os.write(fd, data)
+        return _openssl(['pkeyutl', '-sign', '-inkey', path, '-rawin', '-in', f'/proc/self/fd/{fd}'], pass_fds=(fd,))
+    finally:
+        os.close(fd)
+
+
+def _sign_in_run(path, data):
+    """openssl over a file of its own in RUN (the image's /run/thinclient, in memory), root only, removed at once."""
     import tempfile
-    fd, message = tempfile.mkstemp(prefix='.message-', dir=os.path.dirname(path) or '.')
+    os.makedirs(RUN, mode=0o700, exist_ok=True)
+    fd, message = tempfile.mkstemp(prefix='.message-', dir=RUN)
     try:
         with os.fdopen(fd, 'wb') as handle:
             handle.write(data)
-        signature = _openssl(['pkeyutl', '-sign', '-inkey', path, '-rawin', '-in', message])
+        return _openssl(['pkeyutl', '-sign', '-inkey', path, '-rawin', '-in', message])
     finally:
         try:
             os.unlink(message)
         except OSError:
             pass
+
+
+def sign(path, data):
+    """Ed25519 over `data`: 128 lower-case hex digits. openssl signs Ed25519 in one go and needs the message's size, so
+    it cannot read the message from a pipe. The message (for P422's `typed` it holds the window's secret, the two
+    characters and F) stays in memory: a memfd first, else a file in RUN. Never beside the key, which without a TPM
+    lies beside the node's saved state."""
+    try:
+        signature = _sign_in_memory(path, data)
+    except OSError:
+        signature = None        # this openssl cannot read a memfd: RUN
+    if signature is None:
+        signature = _sign_in_run(path, data)
     if len(signature) != 64:
         raise OSError('not an Ed25519 signature')
     return signature.hex()
@@ -325,7 +368,8 @@ def proof(args, own_device, next_id, desk_url, state_path=None, was=''):
 def sign_with_session_key(data, state_path=None):
     """{key, signature}: this start's session key over `data` (bytes), root only (thinclient-profile-ctl), or Refused
     `no-key` 409 when the key is not made or the ERP does not count it. For section 14's session proof, and for other
-    questions to the ERP that its contract signs with the same key (support viewing, section 15): the caller makes
+    questions to the ERP that its contract signs with the same key (support viewing, section 15; P422's `heard` and
+    `typed`, heard_text and typed_text): the caller makes
     the exact bytes; this only signs them."""
     if not isinstance(data, bytes) or not data:
         raise Refused('bad-request', 'nothing to sign', 400)

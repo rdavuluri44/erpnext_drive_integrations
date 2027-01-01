@@ -30,7 +30,7 @@
   .msg{opacity:0;transition:opacity .8s;text-align:center;max-width:36em;line-height:1.5}
   .msg.in{opacity:1}
   .dots::after{content:'';animation:d 1.5s steps(4) infinite}
-  /* P236: the choice of Work or Personal, when the company offers Personal here and now */
+  /* P236: the choice of Work or Guest (internally "personal"), when the company offers it here and now */
   .choose{display:none;gap:4vw;justify-content:center;flex-wrap:wrap}
   .choose.in{display:flex}
   .choose a{display:block;width:min(36vw,22em);padding:1.2em 1.4em;border-radius:14px;text-decoration:none;color:#222;
@@ -51,8 +51,10 @@
   <div class="choose" id="choose">
     <a class="work" id="work" href="http://127.0.0.1:8768/choose?profile=work"><b>Work</b>
       <small>The Desk, with your company account.</small></a>
-    <a class="personal" id="personal" href="http://127.0.0.1:8768/choose?profile=personal"><b>Personal</b>
-      <small>A private browser for your own use, after your company sign-in.<br>Nothing is saved.</small></a>
+    <!-- Items 177-177c (owner, 28 December 2026): "Guest" on every screen the person sees; the texts agreed that day,
+         word for word. Internal names (profile=personal, the ids) stay. -->
+    <a class="personal" id="personal" href="http://127.0.0.1:8768/choose?profile=personal"><b>Guest</b>
+      <small>Your own browsing. Sign in first. Nothing is saved on this PC.</small></a>
   </div>
 </div>
 <script>
@@ -61,7 +63,17 @@ const cfg = Object.assign({desk: '', style: 'flip', grid: 60, seconds: 4, repeat
   window.TC || {});
 const logoFile = window.TC_LOGO || 'default-logo.svg';
 const savedWifi = (window.TC_WIFI || {}).saved || '';   // a saved Wi-Fi network being joined (thinclient-wifi)
-const next = decodeURIComponent((location.hash.match(/^#next=(.*)$/) || [])[1] || '');
+// The address to open: the Desk's (its origin) or a page on this computer (127.0.0.1); anything else opens the Desk
+// (review of 2a14da9e8: the consent extension hands this page the Desk's address after a failed first load).
+const next = (() => {
+  let asked = '';
+  try { asked = decodeURIComponent((location.hash.match(/^#next=(.*)$/) || [])[1] || ''); } catch (e) { return cfg.desk; }
+  if (!asked || !cfg.desk || /^http:\/\/127\.0\.0\.1:\d+\//.test(asked)) return asked;
+  try { return new URL(asked).origin === new URL(cfg.desk).origin ? asked : cfg.desk; } catch (e) { return cfg.desk; }
+})();
+const leaving = (() => {
+  try { return new URL(next).pathname === '/api/method/erpnext_drive_integrations.portal.sso.finish_logout'; } catch (e) { return false; }
+})();
 const box = document.getElementById('logo'), msg = document.getElementById('msg');
 const show = (text, dots) => { msg.replaceChildren(); const s = document.createElement('span');
   if (dots) s.className = 'dots'; s.textContent = text; msg.append(s); msg.classList.add('in'); };
@@ -141,6 +153,9 @@ async function go() {
     if (await sign('wifi-needed.js')) { location.replace(WIFI_PAGE); return; }
     if (await sign('enrol-needed.js')) { location.replace(ENROL_PAGE); return; }
     if (next && await reachable(next)) {
+      // A sign-out the consent extension handed over (its step failed for want of a network) goes on first, before
+      // the choice: Work or Personal would forget it (review of 1821257c4).
+      if (leaving) { location.replace(next); return; }
       // P236: Work or Personal, when the company offers Personal on this computer now (thinclient-profile-ctl's sign);
       // otherwise straight on to the Desk, as before. The ERP's answer is waited for (personal-checked.js), at most
       // offer_wait seconds, so a slow answer does not send everyone to Work.

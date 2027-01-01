@@ -14,6 +14,11 @@ as they would a built-in adapter. The desk gives it back when the sign-in finish
 host takes it back anyway after host.bluetooth_hold_seconds (2 minutes by default). Between two desks the host resets
 the controller (HCI_Reset), so nothing of one desk's connections reaches the next.
 
+P422 (owner, 1 January 2027: signing in on a computer with a code from the phone): while no desk has borrowed the
+controller and a desk asked for phones' numbers, the host listens itself (listen(True); the scanner is tcphone's
+HostScan: passive LE scanning, and the numbers in the reports). Before a desk borrows it, a listening host resets it
+first, so the desk gets it as after any other desk; while a desk has it, the host hears nothing.
+
 The agreed texts (owner, 18 December 2026), shown on the desk's sign-in page only, nothing else:
   Bluetooth free: nothing new;
   another desk signing in now: TEXT_BUSY, and the page tries again by itself;
@@ -247,9 +252,10 @@ class Broker:
 class Share:
     """The host's side: the PC's controller on the HCI user channel, forwarded to the desk that holds it (connect_desk:
     a function giving a connected stream socket to desk N's Bluetooth channel, QEMU's chardev). One thread; give() and
-    take_back() may be called from any thread. Packets the controller sends while no desk holds it are dropped."""
+    take_back() may be called from any thread. Packets the controller sends while no desk holds it are dropped, unless
+    the host listens for phones (P422: listen(), scanner)."""
 
-    def __init__(self, open_controller, connect_desk, log=print):
+    def __init__(self, open_controller, connect_desk, log=print, scanner=None):
         self.open_controller = open_controller
         self.connect_desk = connect_desk
         self.log = log
@@ -262,6 +268,10 @@ class Share:
         self.wake_r, self.wake_w = os.pipe()
         self.stats = {'to_desk': 0, 'to_controller': 0, 'dropped': 0, 'resets': 0}
         self.error = ''
+        self.scanner = scanner    # P422: tcphone.HostScan, or None
+        self.want_listen = False  # P422: a desk asked for phones' numbers
+        self.scanning = False     # P422: the host's own passive scan is on
+        self.scan_failed = False  # P422: the controller took neither form of the scan commands (said once)
         self.stop = False
         self.thread = None
 
@@ -290,6 +300,14 @@ class Share:
             self.want_desk = None
         self._kick()
 
+    def listen(self, on):
+        """P422: listen for phones while no desk holds the controller (on), or not."""
+        with self.lock:
+            changed = self.want_listen != bool(on)
+            self.want_listen = bool(on)
+        if changed:
+            self._kick()
+
     def start(self):
         self.thread = threading.Thread(target=self.run, name='bluetooth-share', daemon=True)
         self.thread.start()
@@ -317,6 +335,11 @@ class Share:
             self.desk = None
             self._reset()
         if want is not None and self.ctl is not None:
+            if self.scanning:
+                # P422: the host was listening; the desk gets the controller reset, as after another desk
+                self.scanning = False
+                self._reset()
+                self.log('Bluetooth: no longer listening for phones (a desk borrows it)')
             try:
                 self.desk_sock = self.connect_desk(want)
             except OSError as exc:
@@ -328,6 +351,44 @@ class Share:
             self.desk = want
             self.desk_reader = H4Reader(TO_CONTROLLER)
             self.log(f'Bluetooth: given to desk {want}')
+
+    def _listen_switch(self):
+        """P422: the host's own scan on while a desk asked for numbers and no desk holds or is given the controller;
+        off otherwise."""
+        with self.lock:
+            should = (self.want_listen and self.scanner is not None and self.ctl is not None and self.desk_sock is None
+                      and self.want_desk is None)
+        if should and not self.scanning and not self.scan_failed:
+            self._reset()
+            for extended in (True, False):
+                if all(self._command(packet, opcode) == 0 for packet, opcode in self.scanner.commands(extended)):
+                    self.scanning = True
+                    self.log('Bluetooth: listening for phones' + (' (extended scan)' if extended else ''))
+                    return
+                self._reset()
+            self.scan_failed = True
+            self.log('Bluetooth: the controller did not take the scan commands; not listening for phones')
+        elif not should and self.scanning and self.desk_sock is None:
+            self.scanning = False
+            self._reset()
+            self.log('Bluetooth: no longer listening for phones')
+
+    def _command(self, packet, opcode):
+        """P422: one command to the controller; its status, or None without an answer in time. Other packets meanwhile
+        are dropped."""
+        try:
+            self.ctl.send(packet)
+            deadline = time.monotonic() + RESET_WAIT
+            while time.monotonic() < deadline:
+                ready, _, _ = select.select([self.ctl], [], [], max(0.0, deadline - time.monotonic()))
+                if not ready:
+                    break
+                status = self.scanner.status(self.ctl.recv(MAX_PACKET), opcode)
+                if status is not None:
+                    return status
+        except OSError as exc:
+            self.log(f'Bluetooth: a scan command failed: {exc}')
+        return None
 
     def _reset(self):
         """HCI_Reset between two desks; the controller's other packets meanwhile are dropped."""
@@ -356,6 +417,7 @@ class Share:
             self.ctl = None
             self.error = f'the PC\'s Bluetooth controller went away: {exc}'
             self.want_desk = None
+            self.scanning, self.scan_failed = False, False
         if self.desk_sock is not None:
             self.desk_sock.close()
         self.desk_sock, self.desk = None, None
@@ -363,6 +425,7 @@ class Share:
     def run(self):
         while not self.stop:
             self._switch()
+            self._listen_switch()
             fds = [self.wake_r]
             if self.ctl is not None:
                 fds.append(self.ctl)
@@ -390,6 +453,8 @@ class Share:
                         self.stats['to_desk'] += 1
                     except OSError:
                         self._desk_gone()
+                elif self.scanning and self.desk_sock is None:
+                    self.scanner.packet(packet)       # P422: numbers go to the desks that asked, never to a log
                 else:
                     self.stats['dropped'] += 1
             if self.desk_sock is not None and self.desk_sock in ready:

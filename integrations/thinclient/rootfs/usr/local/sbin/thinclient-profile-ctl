@@ -16,7 +16,8 @@ sealed Chromium for the person's own use. This service owns:
   (sign-out, idle, restart, short-session, restricted-hours, unknown), queued and sent again until the ERP has it;
 - the personal session: its folder in memory (/run/thinclient-personal/session: profile, extensions, downloads), its
   firewall rule (the internet only), its DNS filter, its Chromium policy, its own Wayland socket with a security
-  context, its workspace and its "Personal" bar; the end at "End Personal" on the bar, its last window closed, idle
+  context, its workspace and the red "End" over its tab row (items 177-177c, 28 December 2026, replacing the
+  "Personal" bar of 13 December 2026); the end at "End", its last window closed, idle
   (the ERP's idle_minutes), the start of restricted hours (a warning five minutes before), the end of a short session
   during restricted hours (a warning one minute before), and every restart; after the
   wipe no process of the personal user is left and the kiosk starts again on the start screen.
@@ -29,7 +30,7 @@ client's next session with this start's session key (tcproof), for the Desk's `P
 device is the node's name.
 
 It listens on /run/thinclient/profile-ctl.sock for the kiosk user and root (peer credentials). The Desk reaches it
-through thinclient-web-helper (127.0.0.1:8768), the "Personal" bar directly.
+through thinclient-web-helper (127.0.0.1:8768), the End button (thinclient-personal-end) directly.
 
     thinclient-profile-ctl serve          the service
     thinclient-profile-ctl kiosk-start    at every kiosk start (root): open sessions end as "restart", Personal is wiped
@@ -58,6 +59,20 @@ for tcpower.SWITCH_OFF_SIGNOUT_SECONDS and nothing is being written, the PC powe
 the desk tells its host "go" first, and the host powers the PC off once this desk has stopped). The ask lapses when the
 sign-out does not go ahead within tcpower.SWITCH_OFF_WAIT_SECONDS, or when someone else signs in meanwhile.
 
+P198 (design, 29 December 2026): "signout-stuck", from the kiosk's extension through thinclient-consent-host, with
+nothing in it: a step of the Desk's sign-out was answered but no sign-in page came within 15 s. The open Work session
+ends and the kiosk restarts (the same end as the idle lock's), unless Personal is open, a Work session began since, or
+it restarted for this less than a minute ago.
+
+P422 (owner, 1 January 2027: signing in on a computer with a two-character code from the phone): the desk's side runs
+here (tcphone.Phone, root): the phones' numbers this PC or desk hears (its own listener beside bluetoothd, or the
+host's through thinclient-desk), the ERP's `offered`, `heard`, `typed` and `state`, signed with this start's session
+key, and the requests of the page part: phone-offered, phone-window, phone-typed, phone-result, phone-end, phone-qr, phone-wake (the
+consent helper carries them for our extension; thinclient-lock, root, asks the same ones on this socket for the locked
+desk, so one Phone holds every start of this desk), and, root only, phone-listen, phone-number and
+phone-host (thinclient-desk). "seat active" (a touch after the screen went dark) asks for the numbers still heard. Nothing of a
+number, a secret, the characters or a note is logged.
+
 Written with AI assistance (Claude).
 """
 import glob
@@ -73,7 +88,9 @@ import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
+import tclock  # noqa: E402  the session lock's state (thinclient-lock)
 import tcpersonal  # noqa: E402
+import tcphone  # noqa: E402  P422: signing in on a computer with a code from the phone
 import tcpower  # noqa: E402  P258: what writes an update (never restart under it)
 import tcproof  # noqa: E402  P394: the session proof (CONTRACT.md section 14)
 import tcsession  # noqa: E402
@@ -111,12 +128,46 @@ IDLE_DEFAULT, IDLE_RANGE = 10, (2, 60)       # the ERP's idle_minutes, kept with
 SEAT_SECONDS_MAX = 600
 # P394: a PC that only hosts desks (thinclient-host's mode file, tchost.MODE_FILE): nobody signs in on it
 HOST_MODE_FILE = os.environ.get('THINCLIENT_HOST_MODE_FILE', '/run/thinclient/host/mode.json')
+FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', os.path.join(tcweb.RUN, 'faults.sock'))
 NEW_CODE_UNIT = 'thinclient-tailnet-new-code.service'
+# Items 177-177c (owner, 28 December 2026: the Guest texts agreed that day, word for word): what the Desk shows when
+# Guest cannot start. The codes stay; only these words reach the person. The word "Guest" is here only.
+GUEST = 'Guest'
+TEXT_OFF = GUEST + ' is off on this computer.'
+TEXT_CLOSED = GUEST + ' is closed at this hour.'
+TEXT_NOT_YOURS = GUEST + ' is not open to you. Ask your administrator.'
 RESTART_AFTER_SIGNOUT = 8      # seconds: the Desk's sign-out request goes first, then the start screen comes back
+# P198 (design, 29 December 2026): "signout-stuck", the consent extension's, 15 s after an answered step of the sign-out
+STUCK_SECONDS = 15             # a Work session that began this long (plus STUCK_SLACK) before it is a new person's
+STUCK_SLACK = 5
+STUCK_EVERY_SECONDS = 60       # at most one kiosk restart for it a minute
 
 
 def log(text):
     print(text, flush=True)
+
+
+def faults_tell(on, path=None):
+    """P198 fault reports (thinclient-faults): Personal begins (said before its browser opens) or has ended, so that
+    nothing of it is noted and nothing from before its end goes with a later report. One line; its one-byte answer
+    (taken) is waited for up to 1 second in all, so Personal's browser opens only after the service knows, and never
+    waits longer. True when it was taken."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(1)
+            end = time.monotonic() + 1
+            conn.connect(path or FAULTS_SOCK)
+            conn.sendall(json.dumps({'what': 'personal', 'on': bool(on)}).encode() + b'\n')
+            conn.settimeout(max(0.05, end - time.monotonic()))
+            return conn.recv(1) == b'1'
+    except OSError:
+        return False
+
+
+def pick_kind(chosen):
+    """The kind of the start page's choice for the journal: one of the profiles' own words, never a name or an address
+    (review of 29 December 2026); anything else is "other"."""
+    return chosen if chosen in tcsession.PROFILES else 'other'
 
 
 def personal_settings(path=SETTINGS):
@@ -274,8 +325,13 @@ class System:
 class Ctl:
     def __init__(self, system, window, sessions, clock=time.time, post=None, offer=None, base=BASE,
                  settings_path=SETTINGS, company_path=COMPANY_HOSTS, offer_sign=OFFER_SIGN, device=None, zone=None,
-                 update=None):
+                 update=None, steady=None):
         self.system, self.window, self.log_, self.clock = system, window, sessions, clock
+        # The planned end of a personal session counts on a clock nobody can set (items 177-177c review): from the
+        # server's "now" in its answer, on the steady clock; the PC's own date and time do not move it. (The tests give
+        # one fake clock for both.) P198: signout-stuck's times count on it too, so a correction of the wall clock
+        # cannot move them.
+        self.steady = steady or (time.monotonic if clock is time.time else clock)
         self.post = post or (lambda event: tcsession.post_event(tcsession.desk_origin(), event))
         self.get_offer = offer or (lambda: tcsession.get_offer(tcsession.desk_origin(), self.device, self.zone,
                                                                was=self.was()))
@@ -284,6 +340,15 @@ class Ctl:
         self._device = device       # tests give one; otherwise `device` reads the node's name (P394)
         self.zone = zone or tcsession.timezone()
         self.lock = threading.RLock()
+        # Sending the log waits for the company's server (up to 10 seconds an event): that wait happens outside
+        # self.lock, so `status` (End asks it every second) and `personal-end` are answered meanwhile. send_lock
+        # keeps two sends from sending the same events (reentrant: a send started from within a begin, in the same
+        # thread, goes on).
+        self.send_lock = threading.RLock()
+        # Raised by every sign-out, End and kiosk start. A Personal start reads it before it waits (for send_lock and
+        # the offer) and compares it just before the session is logged: a sign-out meanwhile, before anything of the
+        # session existed, refuses the start (review of 29 December 2026).
+        self.ends = 0
         self.chosen = 'work'
         self.offered = {'personal': False, 'until': None}
         self.answered = False       # the ERP answered the offer since the kiosk started
@@ -291,12 +356,15 @@ class Ctl:
         self.next_send, self.send_failures = 0, 0
         self.seat_idle, self.last_input = False, clock()
         self.desk_seen = False      # P251: a signed-in Desk asked for the status since its last sign-out or kiosk start
-        self.personal = None        # {'sid', 'ends_at', 'end_reason', 'warn', 'idle', 'warned', 'sandbox'}
+        self.work_began = None      # P198: when the last Work session began (signout-stuck; steady clock)
+        self.stuck_at = None        # P198: the last kiosk restart for signout-stuck
+        self.personal = None        # {'sid', 'ends_at', 'due', 'end_reason', 'warn', 'idle', 'warned', 'sandbox'}
         self.next_id = tcsession.new_id()
         self.update = update or tcupdate.Notice(clock)     # P258: the update notice
         self.switch = tcpower.SwitchOff(clock)              # P198: Switch off in the person's menu
         # sending the log happens beside the request that caused it (the tests run it at once)
         self.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
+        self.phone = None           # P422: tcphone.Phone, made by serve()
 
     # ---------- the offer ----------
 
@@ -442,10 +510,12 @@ class Ctl:
     def _personal_state(self):
         if not self.personal:
             return None
-        ends_at = self.personal['ends_at']
-        left = None if ends_at is None else max(0, int(ends_at - self.clock()))
+        ends_at, due = self.personal['ends_at'], self.personal.get('due')
+        left = None if due is None else max(0, int(due - self.steady()))
+        # scale: the personal browser's display scale, for End's size over the browser's tab row (items 177-177c)
         return {'ends_at': ends_at, 'warning': left is not None and left <= self.personal['warn'], 'left': left,
-                'reason': self.personal['end_reason']}
+                'warn': self.personal['warn'], 'reason': self.personal['end_reason'],
+                'scale': self.personal.get('scale', 1.0)}
 
     def choose(self, profile, late=False):
         """The start page's choice. late: it waited for the ERP's answer on Personal and went on to Work without it;
@@ -461,6 +531,8 @@ class Ctl:
                 elif self.offered_now():        # the answer came just after the page gave up
                     restart = True
             answer = {'chosen': self.chosen, 'next': tcsettings.desk_start_url(self._desk_url())}
+        # 29 December 2026: the pick in the journal, so a fault can show whether it arrived (only the profile's word)
+        log(f'the start page chose {pick_kind(self.chosen)}' + (' (late)' if late else ''))
         if restart:
             self.system.restart_kiosk(delay=2)
         return answer
@@ -485,14 +557,26 @@ class Ctl:
         if profile not in tcsession.PROFILES:
             raise CtlError('bad-request', 'profile must be work or personal', 400)
         user = user if isinstance(user, str) and len(user) <= 140 else ''
+        if profile == 'personal':
+            # Its start is sent and answered before the browser opens. send_lock is held throughout (as in send), so
+            # no other send sends the same events and no second Personal start runs meanwhile; self.lock only while
+            # the state is read or changed, never while the company's server is waited for (review of 29 December
+            # 2026: status and End are answered during that wait).
+            with self.lock:
+                seen = self.ends
+            with self.send_lock:
+                with self.lock:
+                    if sid in self.log_.open:
+                        return {'session_id': sid, 'profile': self.log_.open[sid]['profile']}
+                return self._begin_personal(sid, ticket, user, seen)
         with self.lock:
             if sid in self.log_.open:
                 return {'session_id': sid, 'profile': self.log_.open[sid]['profile']}
-            if profile == 'personal':
-                return self._begin_personal(sid, ticket, user)
+            self.ends += 1                          # a Guest start still waiting behind this one never opens now
             for other in list(self.log_.open):      # a session nobody signed out of (the Desk ended elsewhere)
                 self.log_.end(other, 'unknown')
             self.log_.begin(sid, ticket, 'work', user)
+            self.work_began = self.steady()
             forget_signin_note()                    # P172: signed in here again: the line goes
             self.next_id = tcsession.new_id()
             self.chosen = 'work'
@@ -501,35 +585,60 @@ class Ctl:
         self.spawn(self.send)
         return {'session_id': sid, 'profile': 'work'}
 
-    def _begin_personal(self, sid, ticket, user):
+    def _begin_personal(self, sid, ticket, user, seen=None):
+        """Called with send_lock held and self.lock not held: the offer and the start are asked of the company's
+        server outside self.lock."""
         if not self.offered_now():
             self.refresh_offer()
             if not self.offered_now():
-                raise CtlError('not-offered', 'Personal is not offered on this computer now', 409)
-        if self.personal:
-            raise CtlError('busy', 'a personal session is already open', 409)
-        if not getattr(self.window, 'supports_web', False):
-            raise CtlError('not-available', 'this image cannot show the personal profile', 409)
-        for other in list(self.log_.open):
-            self.log_.end(other, 'unknown')
-        self.log_.begin(sid, ticket, 'personal', user)
-        self.next_id = tcsession.new_id()
-        self.chosen = 'work'
-        _sent, policies = self.log_.send(self.post)
-        policy = policies.get(sid)
-        if policy is None:
-            # The company's server did not take the start: Personal never opens without its word.
-            self.log_.end(sid, 'unknown')
-            raise CtlError('no-answer', "the company's server did not answer; try again", 503)
-        if policy.get('allowed') is False:
-            self.log_.end(sid, 'sign-out')
-            raise CtlError('not-allowed', 'Personal is not open to you here now', 403)
-        try:
-            self._prepare(sid, policy)
-        except CtlError:
-            self.log_.end(sid, 'unknown')
-            raise
-        return {'session_id': sid, 'profile': 'personal'}
+                # The offer went at its "until" (restricted hours began); otherwise the ERP offers none here (the
+                # site's switch off, or restricted hours without short sessions: the thin client cannot tell which)
+                until = self.offered.get('until')
+                closed = bool(self.offered.get('personal')) and until is not None and self.clock() >= until
+                raise CtlError('not-offered', TEXT_CLOSED if closed else TEXT_OFF, 409)
+        with self.lock:
+            if seen is not None and self.ends != seen:
+                # a sign-out, End or kiosk start came while this start waited, before the session was logged
+                raise CtlError('busy', 'signed out while it was starting', 409)
+            if self.personal:
+                raise CtlError('busy', 'a personal session is already open', 409)
+            if not getattr(self.window, 'supports_web', False):
+                raise CtlError('not-available', 'this image cannot show the personal profile', 409)
+            for other in list(self.log_.open):
+                self.log_.end(other, 'unknown')
+            self.log_.begin(sid, ticket, 'personal', user)
+            self.next_id = tcsession.new_id()
+            self.chosen = 'work'
+        _sent, policies = self.log_.send(self.post, self.lock)
+        with self.lock:
+            policy = policies.get(sid)
+            if sid not in self.log_.open:
+                # ended while its start was being sent (a Work sign-in or a kiosk start meanwhile): it never opens
+                raise CtlError('busy', 'the session ended while it was starting', 409)
+            if policy is None:
+                # The company's server did not take the start: Personal never opens without its word.
+                self.log_.end(sid, 'unknown')
+                raise CtlError('no-answer', "the company's server did not answer; try again", 503)
+            if policy.get('allowed') is False:
+                self.log_.end(sid, 'sign-out')
+                raise CtlError('not-allowed', TEXT_NOT_YOURS, 403)
+            try:
+                self._prepare(sid, policy)
+            except CtlError:
+                self.log_.end(sid, 'unknown')
+                raise
+            return {'session_id': sid, 'profile': 'personal'}
+
+    def _end_starting(self, reason):
+        """A Guest session whose start is still waiting for the company's server (in the log, no browser yet): ended
+        in the log now, so the start opens nothing when the answer comes (review of 29 December 2026: a sign-out then
+        must not leave Guest to open in the name of somebody who has gone)."""
+        sid, _entry = self.log_.current('personal')
+        if not sid or self.personal:
+            return False
+        self.log_.end(sid, reason)
+        log(f'a personal session ended while it was starting ({reason})')
+        return True
 
     def _prepare(self, sid, policy):
         p = personal_settings(self.settings_path)
@@ -543,9 +652,15 @@ class Ctl:
             path = os.path.join(self.session, sub)
             os.makedirs(path, exist_ok=True)
             self._own(path, owner, gid if sub == 'wayland' else (gid if owner else 0), mode)
-        for sub in ('Downloads', '.run', '.wayland'):        # (.run and .wayland: where the unit mounts the two)
+        for sub in ('Downloads', '.run', '.wayland', '.config', '.config/gtk-3.0', '.config/gtk-4.0'):
+            # (.run and .wayland: where the unit mounts the two; .config: the GTK settings below)
             os.makedirs(os.path.join(self.session, 'home', sub), exist_ok=True)
             self._own(os.path.join(self.session, 'home', sub), uid, gid, 0o700)
+        for gtk in ('gtk-3.0', 'gtk-4.0'):
+            # items 177-177c: the window's own buttons in a fixed order, so End lies exactly over them
+            path = os.path.join(self.session, 'home', '.config', gtk, 'settings.ini')
+            self._write(path, tcpersonal.gtk_settings())
+            self._own(path, uid, gid, 0o644)
         hosts = tcpersonal.company_hosts(self.company_path, self._settings_url())
         self._write(os.path.join(self.base, 'company-names'), '\n'.join(hosts) + '\n')   # the DNS filter reads it
         v4, v6 = tcpersonal.split_addresses(sys_.resolve(hosts))
@@ -566,16 +681,31 @@ class Ctl:
             self.wipe(None, restart=False)
             raise CtlError('failed', 'the personal window could not be prepared', 500)
         ends_at, reason, warn = tcpersonal.plan(policy)
-        self.personal = {'sid': sid, 'ends_at': ends_at, 'end_reason': reason, 'warn': warn or tcpersonal.WARN_SECONDS,
+        self.personal = {'sid': sid, 'ends_at': ends_at, 'due': self._due(policy, ends_at), 'end_reason': reason,
+                         'warn': warn or tcpersonal.WARN_SECONDS,
                          'idle': clamp_idle(policy.get('idle_minutes')), 'warned': False, 'sandbox': sandbox,
-                         'running': False}
+                         'running': False, 'scale': s['display_scale']}
+        faults_tell(True)       # P198: before the personal browser opens
         if not sys_.start(UNIT):
             self.wipe(None, restart=False)
             raise CtlError('failed', 'the personal browser did not start', 500)
         self.personal['running'] = True
-        self.last_input, self.seat_idle = self.clock(), False
+        # 28 December 2026: the idle time counts from the start, and the seat's state is kept as swayidle last told it:
+        # swayidle says "idle" only once, so a session begun while the seat was already idle (no input after the
+        # start) was never ended for idleness when this was reset to "not idle" here.
+        self.last_input = self.clock()
         self.window.show_personal()
         log('a personal session started')
+
+    def _due(self, policy, ends_at):
+        """The planned end on the steady clock: ends_at less the server's "now" of the same answer, from this moment.
+        An ERP without "now" in its answer: the PC's own clock, as before."""
+        if ends_at is None:
+            return None
+        now = policy.get('now') if isinstance(policy, dict) else None
+        if not isinstance(now, int) or isinstance(now, bool):
+            now = self.clock()
+        return self.steady() + (ends_at - now)
 
     def _settings_url(self):
         try:
@@ -599,7 +729,7 @@ class Ctl:
         os.chmod(path, mode)
 
     def end(self, reason, note=None):
-        """The Desk's sign-out (Work), or "End Personal" on the bar. P172: `note` "other-computer" (the ERP ended the
+        """The Desk's sign-out (Work). P172: `note` "other-computer" (the ERP ended the
         Work session because the person signed in on another computer) is kept for the next kiosk start."""
         if reason not in tcsession.REASONS:
             raise CtlError('bad-request', 'reason: ' + ', '.join(tcsession.REASONS), 400)
@@ -608,11 +738,13 @@ class Ctl:
         if note and not self.personal:
             keep_signin_note(note)
         with self.lock:
+            self.ends += 1
             if self.personal:
                 self.wipe(reason)
                 return {'ended': True}
+            starting = self._end_starting(reason)
             sid, _entry = self.log_.current('work')
-            ended = bool(sid) and self.log_.end(sid, reason)
+            ended = (bool(sid) and self.log_.end(sid, reason)) or starting
             self.chosen = 'work'
             self.desk_seen = False          # P251: the Desk signed out; its sign-in page follows
         self.spawn(self.send)
@@ -621,6 +753,43 @@ class Ctl:
             # choose; without Personal, the kiosk is exactly as before (the Desk's sign-in page).
             self.system.restart_kiosk(RESTART_AFTER_SIGNOUT)
         return {'ended': ended}
+
+    def signout_stuck(self):
+        """P198 (design, 29 December 2026): a step of the Desk's sign-out was answered (an error page, e.g. 500) and no
+        sign-in page came within STUCK_SECONDS. Nothing comes with it, so it can only sign out: the open Work session
+        ends ("sign-out") and the kiosk restarts, which wipes the Desk's browser; the Desk's sign-in page follows.
+        Nothing is done while Personal is open (ending Personal wipes and restarts the kiosk anyway, so the former
+        person's Desk cannot come up after it), when a Work session began since that step (a new person), or within
+        STUCK_EVERY_SECONDS of the last restart for it."""
+        now = self.steady()
+        with self.lock:
+            if self.personal:
+                log('a sign-out step was answered without the sign-in page; Personal is open, nothing done')
+                return {'restarted': False}
+            if self.work_began is not None and now - self.work_began < STUCK_SECONDS + STUCK_SLACK:
+                log('a sign-out step was answered without the sign-in page; a Work session began since, nothing done')
+                return {'restarted': False}
+            if self.stuck_at is not None and now - self.stuck_at < STUCK_EVERY_SECONDS:
+                return {'restarted': False}
+            self.stuck_at = now
+            self.ends += 1                  # as end(): a Guest start still waiting opens nothing afterwards
+            starting = self._end_starting('sign-out')
+            sid, _entry = self.log_.current('work')
+            if sid:
+                self.log_.end(sid, 'sign-out')
+            self.chosen = 'work'
+            self.desk_seen = False
+        if sid or starting:
+            self.spawn(self.send)
+        log('a sign-out step was answered without the sign-in page within 15 s; the kiosk restarts')
+        self.system.restart_kiosk()
+        return {'restarted': True}
+
+    lock_state = tclock.STATE
+
+    def screen_locked(self):
+        """Whether the session lock is on (thinclient-lock's state file)."""
+        return tclock.locked_pid(self.lock_state) is not None
 
     def wipe(self, reason, restart=True):
         """Everything of the personal session goes: its browser, its name filter, every process of its user, its
@@ -639,6 +808,7 @@ class Ctl:
             self.system.umount(self.session)
             shutil.rmtree(self.session, ignore_errors=True)
             if p:
+                faults_tell(False)      # P198: nothing of it is left; what comes now is Work's or nobody's
                 self.window.end_personal()
                 if reason:
                     self.log_.end(p['sid'], reason)
@@ -652,6 +822,7 @@ class Ctl:
         """Every kiosk start: what was open ended with the kiosk (a restart); Personal never outlives it. The offer
         is asked again at once (not waited for), so the start page does not show a minute-old answer."""
         with self.lock:
+            self.ends += 1
             if self.personal:
                 self.wipe('restart', restart=False)
             else:
@@ -661,7 +832,13 @@ class Ctl:
             self.chosen = 'work'
             self.next_id = tcsession.new_id()
             self.answered, self.late = False, False   # this start page waits for a new answer
+            # 28 December 2026: sway and swayidle start again with the kiosk; a new swayidle says nothing until 30 s
+            # without input, so an "idle" from before the restart must not outlive it (it would end the next
+            # person's Guest session under their hands). The idle time counts from the restart.
+            self.seat_idle, self.last_input = False, self.clock()
             self._write_sign(False, self.checked_sign)
+        if self.phone is not None:
+            self.phone.page_opens()         # P422: the sign-in page follows: `offered` is asked at once
         self.spawn(self.refresh_offer)
         return {}
 
@@ -684,20 +861,31 @@ class Ctl:
             if not idle:
                 self.last_input = now
             self.seat_idle = bool(idle)
+        if not idle and self.phone is not None:
+            self.spawn(self.phone.woken)    # P422: a touch after the screen went dark asks for the numbers still heard
         return {}
+
+    def phone_place(self):
+        """P422: 'locked' (the session lock is on), 'out' (nobody signed in) or None (someone signed in and not
+        locked, or a PC that only hosts desks: nothing)."""
+        if self.hosting():
+            return None
+        if self.screen_locked():
+            return 'locked'
+        return None if self.presence()['signed_in'] else 'out'
 
     def tick(self):
         with self.lock:
-            now = self.clock()
+            now, steady = self.clock(), self.steady()
             p = self.personal
             if p:
                 if p['running'] and not self.system.active(UNIT):
                     self.wipe('sign-out')           # its last window was closed: the person ended it
                     return
-                if p['ends_at'] is not None and now >= p['ends_at']:
+                if p.get('due') is not None and steady >= p['due']:
                     self.wipe(p['end_reason'])      # restricted hours began, or the short session is over
                     return
-                if p['ends_at'] is not None and now >= p['ends_at'] - p['warn'] and not p['warned']:
+                if p.get('due') is not None and steady >= p['due'] - p['warn'] and not p['warned']:
                     p['warned'] = True
                     log(f"the personal session ends in {p['warn'] // 60 or 1} minute(s) ({p['end_reason']})")
                 if self.seat_idle and now - self.last_input >= p['idle'] * 60:
@@ -778,13 +966,19 @@ class Ctl:
         return due
 
     def send(self, force=False):
-        """Send what waits, unless the last try failed a moment ago (the wait grows to five minutes)."""
+        """Send what waits, unless the last try failed a moment ago (the wait grows to five minutes). The company's
+        server is waited for outside self.lock (items 177-177c review): End and the status stay answered meanwhile."""
+        with self.send_lock:
+            with self.lock:
+                if not force and self.clock() < self.next_send:
+                    return 0
+            sent, policies = self.log_.send(self.post, self.lock)
+            return self._after_send(sent, policies)
+
+    def _after_send(self, sent, policies):
         with self.lock:
             now = self.clock()
-            if not force and now < self.next_send:
-                return 0
-            sent, policies = self.log_.send(self.post)
-            if self.log_.queue:
+            if self.log_.stuck:
                 self.send_failures += 1
                 waits = tcsession.SEND_SECONDS
                 self.next_send = now + waits[min(self.send_failures - 1, len(waits) - 1)]
@@ -798,10 +992,10 @@ class Ctl:
                 return sent
             if p and p['sid'] in policies:           # a later answer: the restricted hours may have changed
                 ends_at, reason, warn = tcpersonal.plan(policies[p['sid']])
-                p['ends_at'] = ends_at
+                p['ends_at'], p['due'] = ends_at, self._due(policies[p['sid']], ends_at)
                 if ends_at is not None:
                     p['end_reason'], p['warn'] = reason, warn
-                if p['ends_at'] is None or p['ends_at'] - now > p['warn']:
+                if p['due'] is None or p['due'] - self.steady() > p['warn']:
                     p['warned'] = False
             return sent
 
@@ -813,6 +1007,13 @@ class Ctl:
             raise CtlError('bad-request', 'args must be an object', 400)
         if verb in ROOT_ONLY and uid != 0:
             raise CtlError('not-allowed', 'root only', 403)
+        if verb in tcphone.VERBS:           # P422: the page part's requests, and thinclient-desk's (root only)
+            if self.phone is None:
+                raise CtlError('unknown', 'unknown request', 404)
+            try:
+                return self.phone.request(verb, args, uid == 0)
+            except PermissionError:
+                raise CtlError('not-allowed', 'root only', 403) from None
         if verb == 'status':
             return self.status(args.get('desk') is True)
         if verb == 'presence':
@@ -829,10 +1030,16 @@ class Ctl:
             return self.begin(args.get('session_id'), args.get('ticket'), args.get('profile'), args.get('user', ''))
         if verb == 'end':
             return self.end(args.get('reason', 'sign-out'), args.get('note'))
-        if verb == 'personal-end':          # "End Personal" on the bar
+        if verb == 'personal-end':          # "End" over the personal browser's tab row (thinclient-personal-end)
             with self.lock:
+                if self.screen_locked():        # a click that still came while locked is refused, before anything
+                    raise CtlError('locked', 'the screen is locked', 409)
+                self.ends += 1
                 if not self.personal:
-                    return {'ended': False}
+                    starting = self._end_starting('sign-out')
+                    if starting:
+                        self.spawn(self.send)
+                    return {'ended': starting}
                 self.wipe('sign-out')
             return {'ended': True}
         if verb == 'update':                # P258: the notice's state (the kiosk's extension asks)
@@ -843,6 +1050,8 @@ class Ctl:
             return self.update_restart(args.get('signout'))
         if verb == 'switch-off':            # P198: the person's menu on the Desk (through the consent helper)
             return self.switch_off()
+        if verb == 'signout-stuck':         # P198: the consent helper; its args are never read
+            return self.signout_stuck()
         if verb == 'switch-off-cancel':     # P198: the consent helper got the yes too late for the Desk
             with self.lock:
                 was = self.switch.pending()
@@ -879,7 +1088,7 @@ def make_handler(ctl, allowed_uids):
             try:
                 tcweb.send_header(self.request, {'ok': True, **answer})
             except (BrokenPipeError, ConnectionResetError):
-                pass        # "End Personal" on the bar: the bar is restarted with the wipe and does not wait for the answer
+                pass        # "End": the person's press does not wait for the answer
     return Handler
 
 
@@ -919,6 +1128,14 @@ def serve(ctl, system):
                 log(f'tick failed: {type(exc).__name__}')
             time.sleep(TICK_SECONDS)
     threading.Thread(target=loop, daemon=True).start()
+    # P422: the phone's way (off unless phone_signin.sign_in and the ERP's `offered` say on). A PC that only hosts desks
+    # does not listen here: its host listens for its desks.
+    ctl.phone = tcphone.Phone(tcphone.Asker(), ctl.phone_place)
+    ctl.phone.start()
+    if not ctl.hosting():
+        listener = tcphone.LocalListener(ctl.phone.number, ctl.phone.wants_numbers)
+        ctl.phone.listeners.append(listener.listening)   # phone-offered's listening: no working radio, no line
+        listener.start()
     log(f'ready: {ctl.device}; {len(ctl.log_.queue)} log entries waiting')
     server.serve_forever()
 

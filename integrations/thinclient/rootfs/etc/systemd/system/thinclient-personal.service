@@ -26,6 +26,10 @@ Environment=XDG_CONFIG_HOME=/home/tcpersonal/.config XDG_CACHE_HOME=/home/tcpers
 ExecStart=/usr/local/bin/thinclient-personal-browser
 KillMode=control-group
 TimeoutStopSec=5
+# What the browser prints (page addresses, the person's own sign-in names in its messages) never reaches the journal,
+# which lives on the stick (review of a6c7cf359, 29 December 2026).
+StandardOutput=null
+StandardError=null
 Restart=no
 # MemoryMax comes from the signed settings (thinclient-personal.service.d/memory.conf, personal.memory_max_mb).
 MemoryMax=1500M
@@ -34,6 +38,9 @@ MemorySwapMax=0
 ProtectSystem=strict
 ProtectHome=tmpfs
 PrivateTmp=yes
+# Guest's own shared memory and semaphores (System V): the other users' shared sound (60-thinclient-shared.conf) is
+# out of its reach, and nothing of Guest's can stand in its way (28 December 2026).
+PrivateIPC=yes
 NoNewPrivileges=yes
 ProtectProc=invisible
 ProtectKernelTunables=yes

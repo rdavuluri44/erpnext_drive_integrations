@@ -1,20 +1,33 @@
 #!/usr/bin/python3
-"""Switch the PC's Bluetooth radio on at start, so phone sign-in can use it (P205, owner, 10 December 2026).
+"""Switch the PC's Bluetooth radio on at start, and again when it is switched off during use, so phone sign-in can use
+it (P205, owner, 10 December 2026; again during use: owner, 1 January 2027, "yes, turn Bluetooth back on by itself").
 
   thinclient-bluetooth-on [rfkillN]    lift the software block on that Bluetooth radio switch (all of them when no
                                        name is given), then ask BlueZ to power the adapter on
+  thinclient-bluetooth-on pairable-off turn pairing off once on every adapter BlueZ shows (after each BlueZ start:
+                                       thinclient-bluetooth-pairable.service, 1 January 2027)
 
 Why: on the Lenovo laptop the report showed the adapter, its driver and its firmware all fine, but both Bluetooth radio
 switches soft-blocked: the laptop keeps the switch state Windows left (Bluetooth off, or airplane mode), so BlueZ could
 not power it ("Failed to set mode: Blocked through rfkill") and the browser's "Turn on Bluetooth?" could not either. The
 image already lifts the same block for Wi-Fi (thinclient-wifi). A hard block (a key, a switch or the firmware's setup)
-cannot be lifted by software; it is said so in the journal and in the support report.
+cannot be lifted by software; it is said so in the journal (once per block) and in the support report.
 
 Started by udev for each Bluetooth radio switch as it appears (/etc/udev/rules.d/71-thinclient-bluetooth-on.rules ->
 thinclient-bluetooth-on@rfkillN.service), so a switch made late (the adapter's own, after its firmware loads) is
-covered too. Only in images built with Bluetooth on. Lifting the block on a laptop's own switch also switches
-Bluetooth on for the PC's other system (its firmware keeps the state).
+covered too, and again at every change of that switch (a flight-mode key during use). Only in images built with
+Bluetooth on. Lifting the block on a laptop's own switch also switches Bluetooth on for the PC's other system (its
+firmware keeps the state).
+
+No fight (1 January 2027): one lift per change. A switch blocked again within AGAIN_SECONDS of the last lift (by the
+firmware, or a key held down) is left blocked and said so once; the next block after that is lifted again. What was
+done per switch is kept in STATE (in memory, this start only). Wi-Fi is not lifted during use (not decided). The
+power step takes at most POWER_LIMIT seconds in all and one more look of LAST_LOOK, inside its unit's 30.
+
+Pairing (owner, 1 January 2027: "a"): the image's main.conf has PairableTimeout = 1 (customize.sh), and after each
+start of BlueZ pairing is turned off once (pairable-off).
 """
+import json
 import os
 import re
 import subprocess
@@ -22,10 +35,16 @@ import sys
 import time
 
 SYS = os.environ.get('THINCLIENT_SYS', '/sys')
+STATE = os.environ.get('THINCLIENT_BT_STATE', '/run/thinclient-bluetooth-on')
 BLUETOOTHCTL = os.environ.get('THINCLIENT_BLUETOOTHCTL', '/usr/bin/bluetoothctl')
 SYSTEMCTL = os.environ.get('THINCLIENT_SYSTEMCTL', '/usr/bin/systemctl')
+BUSCTL = os.environ.get('THINCLIENT_BUSCTL', '/usr/bin/busctl')
 POWER_TRIES = 5
 POWER_WAIT = 2
+POWER_LIMIT = 20        # seconds the power step may take in all (its unit stops at 30)
+PAIRABLE_OFF_LIMIT = 10  # seconds pairable-off waits for BlueZ to show the adapters
+AGAIN_SECONDS = 10      # blocked again this soon after a lift: left blocked, said once
+LAST_LOOK = 5           # seconds of one more look at the end of the power step, after POWER_LIMIT
 
 
 def read(path):
@@ -44,27 +63,82 @@ def switches(name=None):
             and read(os.path.join(base, r, 'type')) == 'bluetooth']
 
 
-def unblock(name=None):
-    """Lift the software block on each Bluetooth switch; one line per switch saying what was done or why not."""
+def load(r):
+    """What was done on switch `r` this start: {'lifted': monotonic time of the last lift, 'left': that lift's time
+    when a block right after it was said, 'hard': a hard block was said}; {} before the first run."""
+    try:
+        with open(os.path.join(STATE, r), encoding='utf-8') as handle:
+            state = json.load(handle)
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(r, state):
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        with open(os.path.join(STATE, r), 'w', encoding='utf-8') as handle:
+            json.dump(state, handle)
+    except OSError:
+        pass
+
+
+def unblock(name=None, now=time.monotonic):
+    """Lift the software block on each Bluetooth switch; one line per switch saying what was done or why not. A hard
+    block is said once per block; a switch blocked again right after a lift is left and said once."""
     lines = []
     for r in switches(name):
         base = os.path.join(SYS, 'class/rfkill', r)
         label = f'{r} ({read(os.path.join(base, "name")) or "?"})'
+        state = load(r)
+        first = not state
+        state['seen'] = True
+        lifted = state.get('lifted')
         if read(os.path.join(base, 'soft')) == '1':
-            try:
-                with open(os.path.join(base, 'soft'), 'w', encoding='ascii') as handle:
-                    handle.write('0')
-            except OSError as error:
-                lines.append(f'{label}: could not lift the software block ({error.strerror or error})')
-                continue
-            if read(os.path.join(base, 'soft')) == '1':
-                lines.append(f'{label}: software block still on after lifting it')
-                continue
-            lines.append(f'{label}: software block lifted')
-        else:
+            if isinstance(lifted, (int, float)) and now() - lifted < AGAIN_SECONDS:
+                if state.get('left') != lifted:     # said once; later changes in the same window say nothing
+                    lines.append(f'{label}: blocked again within {AGAIN_SECONDS} s of lifting it; left blocked')
+                    state['left'] = lifted
+            else:
+                try:
+                    with open(os.path.join(base, 'soft'), 'w', encoding='ascii') as handle:
+                        handle.write('0')
+                except OSError as error:
+                    lines.append(f'{label}: could not lift the software block ({error.strerror or error})')
+                else:
+                    state['lifted'] = now()           # a lift that did not hold counts too: no second try at once
+                    if read(os.path.join(base, 'soft')) == '1':
+                        lines.append(f'{label}: software block still on after lifting it')
+                        state['left'] = state['lifted']
+                    else:
+                        lines.append(f'{label}: software block lifted')
+        elif first:
             lines.append(f'{label}: no software block')
         if read(os.path.join(base, 'hard')) == '1':
-            lines.append(f'{label}: blocked in hardware (a key, a switch or the firmware setup); software cannot lift it')
+            if not state.get('hard'):
+                lines.append(f'{label}: blocked in hardware (a key, a switch or the firmware setup); '
+                             'software cannot lift it')
+            state['hard'] = True
+        elif state.pop('hard', False):
+            lines.append(f'{label}: hardware block gone')
+        save(r, state)
+    return lines
+
+
+def blocked_again(since, name=None):
+    """After the power step: the switches this run lifted (at or after `since`) that were blocked again meanwhile,
+    said once each and left blocked."""
+    lines = []
+    for r in switches(name):
+        base = os.path.join(SYS, 'class/rfkill', r)
+        state = load(r)
+        lifted = state.get('lifted')
+        if (read(os.path.join(base, 'soft')) == '1' and isinstance(lifted, (int, float)) and lifted >= since
+                and state.get('left') != lifted):
+            label = f'{r} ({read(os.path.join(base, "name")) or "?"})'
+            lines.append(f'{label}: blocked again right after lifting it; left blocked')
+            state['left'] = lifted
+            save(r, state)
     return lines
 
 
@@ -76,37 +150,92 @@ def run(*command, timeout=10):
         return 1, ''
 
 
-def powered():
-    code, out = run(BLUETOOTHCTL, '--timeout', '5', 'show')
+def powered(timeout=10):
+    code, out = run(BLUETOOTHCTL, '--timeout', '5', 'show', timeout=timeout)
     return code == 0 and re.search(r'^\s*Powered:\s*yes\s*$', out, re.M) is not None
 
 
-def power_on(sleep=time.sleep):
+def power_on(sleep=time.sleep, clock=time.monotonic):
     """Ask BlueZ to power the adapter on (it stays off when it was blocked as it started); a few tries while BlueZ
-    takes the change in. Nothing when BlueZ is not running: it powers the adapter on itself when it starts."""
-    if run(SYSTEMCTL, 'is-active', '--quiet', 'bluetooth.service')[0] != 0:
+    takes the change in, POWER_LIMIT seconds in all from the first call, then one more look of LAST_LOOK seconds.
+    Nothing when BlueZ is not running: it powers the adapter on itself when it starts."""
+    end = clock() + POWER_LIMIT
+
+    def left():
+        return end - clock()
+    if run(SYSTEMCTL, 'is-active', '--quiet', 'bluetooth.service', timeout=min(10, POWER_LIMIT))[0] != 0:
         return 'BlueZ not running yet: it switches the adapter on when it starts'
     for _ in range(POWER_TRIES):
-        if powered():
+        if left() <= 0:
+            break
+        if powered(timeout=min(10, max(1, left()))):
             return 'adapter powered on'
-        run(BLUETOOTHCTL, '--timeout', '5', 'power', 'on')
-        sleep(POWER_WAIT)
-    return 'adapter powered on' if powered() else 'BlueZ did not power the adapter on'
+        if left() <= 0:
+            break
+        run(BLUETOOTHCTL, '--timeout', '5', 'power', 'on', timeout=min(10, max(1, left())))
+        sleep(max(0, min(POWER_WAIT, left())))
+    if powered(timeout=LAST_LOOK):
+        return 'adapter powered on'
+    return 'BlueZ did not power the adapter on'
+
+
+def pairable_off(sleep=time.sleep, clock=time.monotonic):
+    """After each start of BlueZ: pairing turned off once on every adapter BlueZ shows (one line each). Looks for the
+    adapters again every half second for up to PAIRABLE_OFF_LIMIT seconds, while there is none yet or BlueZ does not
+    show one yet; an adapter it does not show (one the host lends to a desk) is left as it is."""
+    base = os.path.join(SYS, 'class/bluetooth')
+    done, lines, waiting, seen = set(), [], [], False
+    end = clock() + PAIRABLE_OFF_LIMIT
+    while True:
+        found = sorted(a for a in os.listdir(base) if re.fullmatch(r'hci\d+', a)) if os.path.isdir(base) else []
+        seen = seen or bool(found)
+        for a in found:
+            if a in done:
+                continue
+            prop = ('org.bluez', f'/org/bluez/{a}', 'org.bluez.Adapter1', 'Pairable')
+            code, out = run(BUSCTL, '--system', 'get-property', *prop, timeout=5)
+            value = out.split()
+            if code != 0 or len(value) != 2 or value[0] != 'b':
+                continue
+            done.add(a)
+            if value[1] != 'true':
+                lines.append(f'{a}: not pairable')
+            elif run(BUSCTL, '--system', 'set-property', *prop, 'b', 'false', timeout=5)[0] == 0:
+                lines.append(f'{a}: pairable after BlueZ started; turned off')
+            else:
+                lines.append(f'{a}: pairable after BlueZ started; could not turn it off')
+        waiting = [a for a in found if a not in done]
+        if (found and not waiting) or clock() >= end:
+            break
+        sleep(0.5)
+    if not seen:
+        return ['no Bluetooth adapter']
+    return lines + [f'{a}: not shown by BlueZ within {PAIRABLE_OFF_LIMIT} s; left as it is' for a in waiting]
 
 
 def main(argv):
+    if len(argv) == 2 and argv[1] == 'pairable-off':
+        lines = pairable_off()
+        for line in lines:
+            print(line, flush=True)
+        return 1 if any(line.endswith('could not turn it off') for line in lines) else 0
     name = argv[1] if len(argv) > 1 and re.fullmatch(r'rfkill\d+', argv[1]) else None
     if len(argv) > 1 and name is None:
         print(f'not a radio switch name: {argv[1]!r}', file=sys.stderr)
         return 2
+    since = time.monotonic()
     lines = unblock(name)
-    if not lines:
+    if not switches(name):
         print('no Bluetooth radio switch' + (f' named {name}' if name else ''))
         return 0
     for line in lines:
-        print(line)
-    if any(line.endswith('software block lifted') or line.endswith('no software block') for line in lines):
-        print(power_on())
+        print(line, flush=True)   # at once: the journal has them while the power step still runs
+    # the power step: at the first run of a switch, after a lift, and when a hardware block has gone; a change that
+    # needs nothing (the echo of our own lift) prints nothing
+    if any(line.endswith(('software block lifted', 'no software block', 'hardware block gone')) for line in lines):
+        print(power_on(), flush=True)
+        for line in blocked_again(since, name):
+            print(line, flush=True)
     return 0
 
 

@@ -1,0 +1,367 @@
+#!/usr/bin/python3
+"""The layer that keeps clicks off the website while a Desk popup is over the Web window (28 December 2026; tcabove.py
+says why and how).
+
+Started by thinclient-web-ctl as the kiosk user, on sway's main Wayland socket, while the Web window is in front. It
+reads one JSON object per line on its standard input:
+
+    {"serial": n, "top": the Desk bar's height (sway's pixels), "hole": [x, y, width, height], "show": true}
+    {"serial": n, "show": false}
+
+and keeps at most one wlr-layer-shell surface on sway's "top" layer (above every window, below full screen), anchored to
+every side of the screen below `top` (the Web window's area). It draws nothing: its picture is all see-through. Its
+input region is the whole surface less the hole (surface coordinates: the popup's window, below it, gets the clicks
+there), and it never takes the keyboard (the popup's window keeps it). It writes on its standard output:
+
+    shown N     the surface of line N is on the screen (after a round trip: sway has taken every request before it)
+    outside     a click or a touch landed on it, outside the popup (thinclient-web-ctl ends the popup)
+
+Nothing else: no page, no picture of a page, no position of the pointer. The end of the input ends the program.
+
+A small Wayland client on the wire protocol with the standard library only, as thinclient-web-mark (whose connection
+it uses): wl_compositor, wl_shm, wl_output (the screen's scale), wl_seat (pointer and touch) and zwlr_layer_shell_v1;
+wp_cursor_shape_manager_v1 where sway has it (sway 1.9 and later), so the pointer keeps the ordinary arrow over the
+layer instead of no picture at all.
+Written with AI assistance (Claude).
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import select
+import struct
+import sys
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+from tcwayland import _string, message, parse_string  # noqa: E402
+
+NAMESPACE = 'thinclient-over'
+TOP_LAYER = 2               # zwlr_layer_shell_v1.layer: background 0, bottom 1, top 2, overlay 3
+ANCHOR_ALL = 1 | 2 | 4 | 8  # top, bottom, left, right
+ARGB8888 = 0
+INPUT_MAX = 64 * 1024
+TOP_MIN, TOP_MAX = 0, 400
+COORD_MAX = 16384
+SEAT_POINTER, SEAT_TOUCH = 1, 4
+EVERYWHERE = 0x7fffffff
+CURSOR_DEFAULT = 1          # wp_cursor_shape_device_v1.shape: default (the arrow)
+
+
+def log(text):
+    print(f'thinclient-web-over: {text}', file=sys.stderr, flush=True)
+
+
+def _mark_module():
+    """thinclient-web-mark beside this program: its Wayland connection (Wire) and memory file are used as they are."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    path = os.environ.get('THINCLIENT_WEB_MARK', os.path.join(here, 'thinclient-web-mark'))
+    loader = importlib.machinery.SourceFileLoader('thinclient_web_mark_for_over', path)
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+_mark = _mark_module()
+Wire, WireError, shm_file = _mark.Wire, _mark.WireError, _mark.shm_file
+
+
+def clean_hole(hole):
+    if not isinstance(hole, list) or len(hole) != 4 or \
+            any(not isinstance(v, int) or isinstance(v, bool) or abs(v) > COORD_MAX for v in hole):
+        return None
+    return tuple(hole) if hole[2] > 0 and hole[3] > 0 else None
+
+
+class Catcher:
+    """The see-through surface. Requests go through `wire.send`; events come back through `event()`."""
+
+    def __init__(self, wire, make_file=shm_file):
+        self.wire, self.make_file = wire, make_file
+        self.registry = None
+        self.globals = {}           # interface -> (name, version)
+        self.compositor = self.shm = self.shell = self.seat = None
+        self.compositor_version = 1
+        self.outputs = {}           # wl_output id -> its scale
+        self.pointer = self.touch = None
+        self.cursor_shapes = self.cursor = None     # wp_cursor_shape_manager_v1 and the pointer's shape device
+        self.pointer_on = False     # the pointer is over our surface
+        self.surface = self.layer = self.buffer = None
+        self.size = None            # (width, height) in sway's pixels, from the last configure
+        self.top = 0
+        self.hole = None
+        self.serial = None          # the line whose surface is being put up
+        self.pending_sync = None
+        self.synced = False
+        self.shown_sync = {}        # wl_callback id -> serial to report as shown
+
+    # ---------- setup ----------
+
+    def start(self):
+        self.registry = self.wire.new_id()
+        self.wire.send(message(1, 1, struct.pack('=I', self.registry)))      # wl_display.get_registry
+        self.sync()
+
+    def sync(self):
+        self.pending_sync = self.wire.new_id()
+        self.synced = False
+        self.wire.send(message(1, 0, struct.pack('=I', self.pending_sync)))  # wl_display.sync
+
+    def bind(self, interface, version):
+        name, offered = self.globals[interface]
+        oid = self.wire.new_id()
+        self.wire.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                               struct.pack('=II', min(version, offered), oid)))
+        return oid, min(version, offered)
+
+    def ready(self):
+        """After the first round trip: the globals bound. False without a layer shell or a seat (nothing can be kept
+        off the website, so the popup is never shown over it)."""
+        if self.shell is not None:
+            return True
+        for need in ('wl_compositor', 'wl_shm', 'zwlr_layer_shell_v1', 'wl_seat'):
+            if need not in self.globals:
+                log(f'the compositor has no {need}: nothing is put up')
+                return False
+        self.compositor, self.compositor_version = self.bind('wl_compositor', 4)
+        self.shm, _ = self.bind('wl_shm', 1)
+        self.shell, _ = self.bind('zwlr_layer_shell_v1', 3)
+        self.seat, _ = self.bind('wl_seat', 5)
+        if 'wp_cursor_shape_manager_v1' in self.globals:
+            self.cursor_shapes, _ = self.bind('wp_cursor_shape_manager_v1', 1)
+        return True
+
+    def scale(self):
+        return max([s for s in self.outputs.values() if isinstance(s, int) and s > 0] or [1])
+
+    # ---------- the surface ----------
+
+    def mapped(self):
+        return self.layer is not None
+
+    def show(self, serial, top, hole):
+        """The surface over the Web window's area with a hole at the popup. A surface already there at the same top
+        only gets its new input region."""
+        if self.layer is not None and top != self.top:
+            self.hide()
+        self.serial, self.hole = serial, hole
+        if self.layer is not None:
+            if self.size is not None and self.buffer is not None:
+                self._region()
+                self.wire.send(message(self.surface, 6))                                       # commit
+                self._report_after_sync(serial)
+            return
+        self.top, self.size = top, None
+        self.surface = self.wire.new_id()
+        self.wire.send(message(self.compositor, 0, struct.pack('=I', self.surface)))       # create_surface
+        self.layer = self.wire.new_id()
+        self.wire.send(message(self.shell, 0, struct.pack('=III', self.layer, self.surface, 0) +
+                               struct.pack('=I', TOP_LAYER) + _string(NAMESPACE)))         # get_layer_surface
+        self.wire.send(message(self.layer, 0, struct.pack('=II', 0, 0)))                   # set_size: the anchors
+        self.wire.send(message(self.layer, 1, struct.pack('=I', ANCHOR_ALL)))              # set_anchor
+        self.wire.send(message(self.layer, 2, struct.pack('=i', -1)))                      # set_exclusive_zone
+        self.wire.send(message(self.layer, 3, struct.pack('=iiii', top, 0, 0, 0)))         # set_margin
+        self.wire.send(message(self.layer, 4, struct.pack('=I', 0)))                       # keyboard: none
+        self.wire.send(message(self.surface, 6))                                           # commit (no picture yet)
+
+    def _region(self):
+        """The input region: everywhere on the surface but the hole."""
+        region = self.wire.new_id()
+        self.wire.send(message(self.compositor, 1, struct.pack('=I', region)))             # create_region
+        self.wire.send(message(region, 1, struct.pack('=iiii', 0, 0, EVERYWHERE, EVERYWHERE)))   # add
+        if self.hole is not None:
+            self.wire.send(message(region, 2, struct.pack('=iiii', *self.hole)))           # subtract
+        self.wire.send(message(self.surface, 5, struct.pack('=I', region)))                # set_input_region
+        self.wire.send(message(region, 0))                                                 # wl_region.destroy
+
+    def _picture(self):
+        """An all see-through picture of the surface's size (a new memory file is all zeros: nothing is written)."""
+        scale = self.scale()
+        width, height = self.size[0] * scale, self.size[1] * scale
+        if width <= 0 or height <= 0:
+            return False
+        stride = width * 4
+        size = stride * height
+        fd, mem = self.make_file(size)
+        try:
+            pool = self.wire.new_id()
+            self.wire.send(message(self.shm, 0, struct.pack('=I', pool) + struct.pack('=i', size)), fds=(fd,))
+            buffer = self.wire.new_id()
+            self.wire.send(message(pool, 0, struct.pack('=IiiiiI', buffer, 0, width, height, stride, ARGB8888)))
+            self.wire.send(message(pool, 1))                                                   # pool.destroy
+        finally:
+            mem.close()
+            os.close(fd)
+        if self.compositor_version >= 3:
+            self.wire.send(message(self.surface, 8, struct.pack('=i', scale)))                 # set_buffer_scale
+        self.wire.send(message(self.surface, 1, struct.pack('=Iii', buffer, 0, 0)))            # attach
+        if self.buffer is not None:
+            self.wire.send(message(self.buffer, 0))
+        self.buffer = buffer
+        return True
+
+    def _report_after_sync(self, serial):
+        callback = self.wire.new_id()
+        self.wire.send(message(1, 0, struct.pack('=I', callback)))                            # wl_display.sync
+        self.shown_sync[callback] = serial
+
+    def hide(self):
+        if self.layer is not None:
+            self.wire.send(message(self.layer, 7))          # zwlr_layer_surface_v1.destroy
+            self.wire.send(message(self.surface, 0))        # wl_surface.destroy
+        if self.buffer is not None:
+            self.wire.send(message(self.buffer, 0))         # wl_buffer.destroy
+        self.layer = self.surface = self.buffer = self.size = None
+        self.pointer_on = False
+        self.serial = None
+
+    # ---------- events ----------
+
+    def event(self, obj, opcode, payload):
+        """One event. Returns 'shown N', 'outside', 'synced', or None."""
+        if obj == 1 and opcode == 0:                    # wl_display.error
+            _o, code = struct.unpack_from('=II', payload)
+            text, _ = parse_string(payload, 8)
+            raise WireError(f'the compositor refused a request (error {code}: {text[:120]})')
+        if obj == self.registry and opcode == 0:        # wl_registry.global
+            (name,) = struct.unpack_from('=I', payload)
+            interface, offset = parse_string(payload, 4)
+            (version,) = struct.unpack_from('=I', payload, offset)
+            if interface == 'wl_output':
+                oid = self.wire.new_id()
+                self.wire.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                                       struct.pack('=II', min(version, 2), oid)))
+                self.outputs[oid] = 1
+            else:
+                self.globals.setdefault(interface, (name, version))
+            return None
+        if obj == self.pending_sync and opcode == 0:     # wl_callback.done
+            self.pending_sync, self.synced = None, True
+            return 'synced'
+        if obj in self.shown_sync and opcode == 0:       # wl_callback.done after a surface went up
+            serial = self.shown_sync.pop(obj)
+            return f'shown {serial}' if self.layer is not None and serial == self.serial else None
+        if obj in self.outputs and opcode == 3:          # wl_output.scale
+            (scale,) = struct.unpack_from('=i', payload)
+            self.outputs[obj] = scale
+            return None
+        if self.seat is not None and obj == self.seat and opcode == 0:     # wl_seat.capabilities
+            (caps,) = struct.unpack_from('=I', payload)
+            if caps & SEAT_POINTER and self.pointer is None:
+                self.pointer = self.wire.new_id()
+                self.wire.send(message(self.seat, 0, struct.pack('=I', self.pointer)))        # get_pointer
+                if self.cursor_shapes is not None:
+                    self.cursor = self.wire.new_id()
+                    self.wire.send(message(self.cursor_shapes, 1, struct.pack('=II', self.cursor, self.pointer)))
+            if caps & SEAT_TOUCH and self.touch is None:
+                self.touch = self.wire.new_id()
+                self.wire.send(message(self.seat, 2, struct.pack('=I', self.touch)))          # get_touch
+            return None
+        if self.pointer is not None and obj == self.pointer:
+            if opcode == 0:                              # enter(serial, surface, x, y)
+                serial, surface = struct.unpack_from('=II', payload)
+                self.pointer_on = self.surface is not None and surface == self.surface
+                if self.pointer_on and self.cursor is not None:
+                    self.wire.send(message(self.cursor, 1, struct.pack('=II', serial, CURSOR_DEFAULT)))  # set_shape
+            elif opcode == 1:                            # leave
+                self.pointer_on = False
+            elif opcode == 3:                            # button(serial, time, button, state)
+                _serial, _time, _button, state = struct.unpack_from('=IIII', payload)
+                if state == 1 and self.pointer_on and self.layer is not None:
+                    return 'outside'
+            return None
+        if self.touch is not None and obj == self.touch and opcode == 0:   # down(serial, time, surface, id, x, y)
+            _serial, _time, surface = struct.unpack_from('=III', payload)
+            if self.surface is not None and surface == self.surface:
+                return 'outside'
+            return None
+        if self.layer is not None and obj == self.layer:
+            if opcode == 0:                              # configure(serial, width, height)
+                serial, width, height = struct.unpack_from('=III', payload)
+                self.wire.send(message(self.layer, 6, struct.pack('=I', serial)))     # ack_configure
+                self.size = (width, height)
+                if self.serial is not None and self._picture():
+                    self._region()
+                    self.wire.send(message(self.surface, 6))                           # commit
+                    self._report_after_sync(self.serial)
+                return None
+            if opcode == 1:                              # closed
+                self.hide()
+        return None
+
+
+class Program:
+    """What is put up, from the lines on standard input."""
+
+    def __init__(self, catcher):
+        self.catcher = catcher
+
+    def take(self, raw):
+        """One line from thinclient-web-ctl. Anything that cannot be read takes the surface away (never a surface
+        left up by mistake)."""
+        try:
+            msg = json.loads(raw)
+        except ValueError:
+            msg = None
+        if not isinstance(msg, dict) or msg.get('show') is not True:
+            self.catcher.hide()
+            return
+        serial, top, hole = msg.get('serial'), msg.get('top'), clean_hole(msg.get('hole'))
+        if not isinstance(serial, int) or isinstance(serial, bool) or not isinstance(top, int) or \
+                isinstance(top, bool) or hole is None:
+            self.catcher.hide()
+            return
+        self.catcher.show(serial, max(TOP_MIN, min(TOP_MAX, top)), hole)
+
+
+def say(text):
+    sys.stdout.write(text + '\n')
+    sys.stdout.flush()
+
+
+def main():
+    display = os.environ.get('WAYLAND_DISPLAY', '')
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    path = display if display.startswith('/') else os.path.join(runtime, display or 'wayland-1')
+    try:
+        wire = Wire.connect(path)
+    except OSError as exc:
+        log(f'sway does not answer ({type(exc).__name__})')
+        return 2
+    catcher = Catcher(wire)
+    program = Program(catcher)
+    stdin = sys.stdin.fileno()
+    pending = b''
+    try:
+        catcher.start()
+        while not catcher.synced:
+            for event in wire.read():
+                catcher.event(*event)
+        if not catcher.ready():
+            return 2
+        catcher.sync()              # the outputs' scales and the seat's devices arrive before this round trip ends
+        while True:
+            readable, _, _ = select.select([stdin, wire], [], [])
+            if wire in readable:
+                for event in wire.read():
+                    what = catcher.event(*event)
+                    if what and what != 'synced':
+                        say(what)
+            if stdin in readable:
+                chunk = os.read(stdin, INPUT_MAX)
+                if not chunk:
+                    return 0        # thinclient-web-ctl let go: the surface goes with the connection
+                pending += chunk
+                if len(pending) > INPUT_MAX:
+                    pending = b''
+                while b'\n' in pending:
+                    raw, pending = pending.split(b'\n', 1)
+                    program.take(raw.decode('utf-8', 'replace'))
+    except (WireError, OSError) as exc:
+        log(f'stopped: {exc if isinstance(exc, WireError) else type(exc).__name__}')
+        return 3
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

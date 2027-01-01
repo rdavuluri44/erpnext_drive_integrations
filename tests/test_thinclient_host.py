@@ -360,6 +360,38 @@ class Seats(unittest.TestCase):
         self.assertEqual(seats[tchost.device_key(dongle)], 2, 'on desk 2\'s hub: desk 2')
         self.assertEqual(seats[tchost.device_key(headset)], 2, "desk 1 has the PC's own sound")
 
+    def test_cameras_follow_the_seat_rule(self):
+        # 27 December 2026: a USB camera goes to its desk by the rule of headsets; the PC's own (built-in, fixed
+        # port) camera goes to desk 1 like the PC's own keyboard, touchpad and sound; a pin wins
+        builtin = dict(dev('camera', '1-5'), fixed=True)
+        on_hub2 = dict(dev('camera', '1-3.4'), fixed=False)
+        loose = dict(dev('camera', '1-7'), fixed=False)
+        kbds = [dev('keyboard', '1-2.1'), dev('mouse', '1-2.2'), dev('keyboard', '1-3.1'), dev('mouse', '1-3.2')]
+        previous = {tchost.device_key(kbds[0]): 1, tchost.device_key(kbds[2]): 2}
+        seats = tchost.assign_seats(kbds + [builtin, on_hub2], 2, (), previous)
+        self.assertEqual(seats[tchost.device_key(builtin)], 1, "the PC's own camera: desk 1")
+        self.assertEqual(seats[tchost.device_key(on_hub2)], 2, "on desk 2's hub: desk 2")
+        seats = tchost.assign_seats(kbds + [loose], 2, (), previous)
+        self.assertEqual(seats[tchost.device_key(loose)], 1, 'a loose camera: the first desk with a keyboard and none')
+        seats = tchost.assign_seats(kbds + [builtin, loose], 2, (), previous)
+        self.assertEqual(seats[tchost.device_key(loose)], 2, 'desk 1 has the built-in one: the loose one is desk 2\'s')
+        seats = tchost.assign_seats(kbds + [builtin], 2, [{'desk': 2, 'usb': '1-5'}], previous)
+        self.assertEqual(seats[tchost.device_key(builtin)], 2, 'a pin (host.seats) gives the built-in camera to desk 2')
+        seats = tchost.assign_seats(kbds[:2] + [loose], 2, (), {tchost.device_key(kbds[0]): 1})
+        self.assertEqual(seats[tchost.device_key(loose)], 1)
+        usb = tchost.usb_device(dict(on_hub2, bus=1, addr=9))
+        self.assertEqual((usb['driver'], usb['hostbus'], usb['hostport'], usb['id']),
+                         ('usb-host', 1, '3.4', 'tc-camera-1-3-4'), 'passed whole, as headsets are')
+
+    def test_cameras_found_with_the_fixed_mark(self):
+        sysusb = os.path.join(self.root, 'usb')
+        self.usb(sysusb, '1-5', [('0e', '01', '00', False), ('0e', '02', '00', False)], removable='fixed')
+        self.usb(sysusb, '1-3.4', [('0e', '01', '00', False), ('0e', '02', '00', False), ('01', '01', '00', False),
+                                   ('01', '02', '00', False)])
+        found = tchost.usb_devices(sysusb)
+        self.assertEqual([(d['usb'], d['kind'], d['fixed']) for d in found],
+                         [('1-3.4', 'camera', False), ('1-5', 'camera', True)])
+
     def test_prompts_on_the_screen(self):
         self.assertEqual(tchost.TEXT_PRESS_KEY.format(n=2), 'Desk 2: press any key on the keyboard for this screen.')
         self.assertEqual(tchost.TEXT_PLUG_KEYBOARD.format(n=2), 'Desk 2: plug in a keyboard and mouse for this screen.')

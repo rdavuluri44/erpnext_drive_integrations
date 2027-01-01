@@ -79,6 +79,8 @@ import json
 import os
 import re
 import shutil
+import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -96,6 +98,7 @@ import tcothers  # noqa: E402  P265/P266: the other systems on the PC, for the s
 import tcown  # noqa: E402  P274: the partitions of the device this start came from
 import tcshort  # noqa: E402  P296 follow-up: the short numbers (v1.N) the start screens show
 import tcphoneupdate  # noqa: E402  an update approved on an administrator's phone (off unless the image turns it on)
+import tcfaults  # noqa: E402  P198 fault reports: a refused start's code words (REFUSED_CODES, refused_at)
 
 CONF = os.environ.get('THINCLIENT_UPDATE_CONF', '/etc/thinclient/update.json')
 KEYRING = os.environ.get('THINCLIENT_UPDATE_KEYRING', '/etc/thinclient/update-keyring.gpg')
@@ -297,6 +300,10 @@ def good():
                     os.unlink(gave_way_path(efi))
         except (OSError, ValueError):
             pass
+        try:   # 31 December 2026: why a start before this one was refused, to the log, then deleted
+            refused_note(efi)
+        except (OSError, ValueError) as exc:   # never stops the good mark
+            print(f'the note of a refused start was not handled: {exc}', file=sys.stderr)
     try:   # 20 December 2026: a line written from a stick has done its work once its slot is the good one
         if stick_lines_remove():
             print('the line a stick wrote for this version is removed: this slot\'s own lines start it now')
@@ -1904,6 +1911,104 @@ def gave_way_note(folder, what, slot, version):
         handle.flush()
         os.fsync(handle.fileno())
     os.replace(path + '.new', path)
+
+
+# A refused start (owner, 31 December 2026): the start-up image (0031-thinclient-verify) leaves its technical reason
+# beside the boot state, one line of at most REFUSED_MOST printable ASCII characters (its first word a fixed code,
+# tcfaults.REFUSED_CODES, then the reason), and shows the person only that the PC did not start. The good mark of the
+# next start that works logs the line, asks thinclient-faults for one fault report with the code alone (start_failed,
+# part start) and deletes the note once that report is safely queued. Anybody can write the stick's boot partition, so
+# the note is foreign text: read here only, never run, never shown on the screen, nothing of it but the code (by an
+# exact match of its first word) goes to the report, and nothing in the start reads it. An administrator can also read
+# it with the stick plugged into another PC.
+REFUSED = 'start-refused.txt'
+REFUSED_MOST = 512
+FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', os.path.join(RUN, 'faults.sock'))
+FAULTS_WAIT = 15   # seconds for thinclient-faults' answer: it writes and syncs its queue first
+
+
+def refused_path(folder):
+    return os.path.join(os.path.dirname(state_path(folder)), REFUSED)
+
+
+def refused_read(path):
+    """(the note's one line, its time): the line is None when it is not one line of 1 to REFUSED_MOST printable ASCII
+    characters (a line ending after it is allowed). A link, a folder or any other file that is not a plain file is not
+    read (None, None)."""
+    fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > REFUSED_MOST + 2:
+            return None, None
+        data = os.read(fd, REFUSED_MOST + 3)
+    finally:
+        os.close(fd)
+    if data.endswith(b'\r\n'):
+        data = data[:-2]
+    elif data.endswith(b'\n'):
+        data = data[:-1]
+    if not data or len(data) > REFUSED_MOST or any(byte < 0x20 or byte > 0x7e for byte in data):
+        return None, info.st_mtime
+    return data.decode('ascii'), info.st_mtime
+
+
+def refused_code(line):
+    """The report's code: the line's first word when it is exactly one of tcfaults.REFUSED_CODES, else ''."""
+    word = (line or '').split(' ', 1)[0]
+    return word if word in tcfaults.REFUSED_CODES else ''
+
+
+def faults_tell(code, at, path=None):
+    """Ask thinclient-faults (root) for the refused start's one report: the code and the time only. True once its
+    one-byte answer says the report is in its queue on TC_DATA, written and synced (or made already in this start)."""
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
+            conn.settimeout(FAULTS_WAIT)
+            conn.connect(path or FAULTS_SOCK)
+            conn.sendall(json.dumps({'what': 'refused', 'code': code, 'at': at}).encode() + b'\n')
+            return conn.recv(1) == b'1'
+    except OSError:
+        return False
+
+
+def refused_note(folder, now=None):
+    """The note of a refused start: logged; its code, when it has one, to one fault report; then deleted, unless the
+    report was not taken (it waits for the next good start). Its line, '' when it was not one we read, None without a
+    note."""
+    path = refused_path(folder)
+    if not os.path.lexists(path):
+        return None
+    try:
+        line, mtime = refused_read(path)
+    except OSError:
+        line, mtime = None, None
+    if line is None:
+        print('a start before this one was refused; its note on the stick is not one line of at most '
+              f'{REFUSED_MOST} printable characters, so it is not read', file=sys.stderr)
+    else:
+        print(f'a start before this one was refused: "{line}"')
+    code = refused_code(line)
+    if code:
+        if not faults_tell(code, tcfaults.refused_at(mtime, time.time() if now is None else now)):
+            print('the fault report of the refused start was not taken: the note stays for the next good start',
+                  file=sys.stderr)
+            return line
+        print(f'the fault report of the refused start is queued ({code})')
+    refused_remove(path)
+    return line or ''
+
+
+def refused_remove(path):
+    """The note goes: a file or a link is deleted, an empty folder of its name removed; a folder that is not empty stays
+    (said in the log at each good start, an administrator removes it)."""
+    try:
+        if stat.S_ISDIR(os.lstat(path).st_mode):
+            os.rmdir(path)
+        else:
+            os.unlink(path)
+    except OSError as exc:
+        print(f'the note of a refused start could not be removed ({exc.__class__.__name__}): a folder of its name that '
+              'is not empty stays until an administrator removes it', file=sys.stderr)
 
 
 def gave_way_line(folder):

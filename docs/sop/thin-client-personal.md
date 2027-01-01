@@ -57,7 +57,7 @@ this SOP must not be used to look for more.
    kinds of rows.
 4. Save. A refusal names what to correct (`tc_bad_time`, `tc_bad_days`, `tc_bad_level`, `tc_duplicate_site`, `tc_setting_out_of_range`).
 5. Check on one thin client of the site, inside the hours: without short sessions it shows only Work; with them,
-   Guest opens with "Guest ends in" on its bar one minute before its end.
+   Guest opens, and its red End reads "End (1 min)" one minute before its end.
 6. Normal sessions open when restricted hours begin get the five-minute warning and end at their start; hours added
    while a session runs give it five minutes from the next beat.
 

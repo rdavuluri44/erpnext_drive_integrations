@@ -11,7 +11,10 @@
                                (tcdesks), and keeps the host's answers where they wait; tells the host whether the desk
                                has joined its private network or shows its approval code; P198: tells the host whether
                                someone is signed in on the desk, and carries thinclient-profile-ctl's "Switch off" asks
-                               (/run/thinclient/desk-power.sock, root only) to the host and its answers back
+                               (/run/thinclient/desk-power.sock, root only) to the host and its answers back;
+                               P422: while thinclient-profile-ctl takes phones' numbers (phone-listen), asks the host
+                               for them ({"phone": "listen"}) and hands each number the host heard to it
+                               (phone-number), never to a log, and whether the host scans now (phone-host)
   thinclient-desk bt           thinclient-desk-bt.service: while the host lends this desk the PC's Bluetooth, the desk
                                has a Bluetooth controller of its own (tcbt.DeskRelay, /dev/vhci)
   thinclient-desk label        the label's status command (the kiosk's sway bar "desk"), the owner's agreed text
@@ -28,11 +31,13 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 import tcbt  # noqa: E402
 import tcdesks  # noqa: E402  the PC's enrolment (P295) and the PC's node name, from the host
+import tcphone  # noqa: E402  P422: phones' numbers from the host
 import tchost  # noqa: E402
 import tcpower  # noqa: E402  P198: Switch off (the socket thinclient-profile-ctl asks on)
 import tcweb  # noqa: E402  P198: thinclient-profile-ctl's presence
@@ -57,6 +62,7 @@ POWER_SOCK = tcpower.DESK_POWER_SOCK
 PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profile-ctl.sock')
 HOST_ANSWER_SECONDS = tcpower.HOST_ANSWER_SECONDS   # the host's answer to a Switch off ask; none by then: "failed"
 PRESENCE_EVERY = 2        # seconds between two looks at whether someone is signed in on this desk
+PHONE_LOOK_EVERY = 3      # P422: seconds between two looks at whether this desk takes phones' numbers
 
 
 def desk_number():
@@ -220,6 +226,72 @@ class Presence:
         self.sent, self.sent_at = json.loads(msg)['signed_in'], self.clock()
 
 
+class PhoneAsks:
+    """P422 (owner, 1 January 2027): while thinclient-profile-ctl takes phones' numbers (nobody signed in here, or the
+    screen locked with unlocking on, and the way is on), the host is asked for them every tcphone.LISTEN_EVERY seconds;
+    it listens while a desk asked within tcphone.LISTEN_FRESH. The numbers it sends go to thinclient-profile-ctl
+    (root only), on a thread of their own, never to a log."""
+
+    def __init__(self, call=None, clock=time.monotonic):
+        self.call = call or (lambda verb, args: tcweb.Client(PROFILE_SOCK, timeout=3).call(verb, args)[0])
+        self.clock = clock
+        self.looked_at, self.sent_at = -1e9, -1e9
+        self.numbers = []
+        self.ready = threading.Event()
+
+    def due(self):
+        """{"phone": "listen"} when it is time to ask the host, else None."""
+        now = self.clock()
+        if now - self.looked_at < PHONE_LOOK_EVERY or now - self.sent_at < tcphone.LISTEN_EVERY:
+            return None
+        self.looked_at = now
+        try:
+            answer = self.call('phone-listen', {})
+        except (tcweb.CtlError, OSError, ValueError):
+            return None
+        if not (isinstance(answer, dict) and answer.get('listen') is True):
+            return None
+        self.sent_at = now
+        return tchost.agent_message('phone', 'listen')
+
+    def from_host(self, value):
+        got = tcphone.read_desk_message(value)
+        if got is not None:
+            self.numbers.append(got)
+            del self.numbers[:-32]
+            self.ready.set()
+            return
+        on = tcphone.read_host_listening(value)     # whether the host scans now (the page's line)
+        if on is not None:
+            self.numbers.append(on)
+            self.ready.set()
+
+    def run(self):
+        while True:
+            self.ready.wait()
+            self.ready.clear()
+            numbers, self.numbers = self.numbers, []
+            for got in numbers:
+                try:
+                    if isinstance(got, bool):
+                        self.call('phone-host', {'listening': got})
+                    else:
+                        self.call('phone-number', {'n': got[0].hex(), 'rssi': got[1]})
+                except (tcweb.CtlError, OSError, ValueError):
+                    pass
+
+
+def host_phone(line):
+    """P422: the value of the host's {"phone": {"n", "rssi"}} or {"phone": {"listening"}}, or None."""
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        return None
+    if isinstance(msg, dict) and len(msg) == 1 and isinstance(msg.get('phone'), dict):
+        return msg['phone']
+    return None
+
+
 class PowerAsks:
     """P198: thinclient-profile-ctl's Switch off asks, carried to the host. A line {"switch-off": "ask"} waits for the
     host's answer ({"switch-off": one of tchost.SWITCH_OFF_ANSWERS}; "failed" after HOST_ANSWER_SECONDS or when the
@@ -350,6 +422,8 @@ def cmd_run():
             print(f'Bluetooth asks ({who}): no socket ({exc})', flush=True)
     host_buf = b''
     presence, power = Presence(), PowerAsks()       # P198
+    phone = PhoneAsks()                             # P422
+    threading.Thread(target=phone.run, daemon=True).start()
     try:
         power_sock = power_listener()
     except OSError as exc:
@@ -387,6 +461,9 @@ def cmd_run():
                 continue
         due = [m for m in news() if not last_sent.get(m) or time.monotonic() - last_sent[m] >= RESEND]
         due += [m for m in wants() if not last_sent.get(m) or time.monotonic() - last_sent[m] >= WANT_RESEND]
+        listen = phone.due()                        # P422: this desk takes phones' numbers now
+        if listen:
+            pending.append(listen)
         told = presence.due()                       # P198: someone signed in here, or nobody
         if told:
             try:
@@ -430,6 +507,10 @@ def cmd_run():
                 off = host_switch_off(line)         # P198
                 if off:
                     power.from_host(off)
+                    continue
+                number = host_phone(line)           # P422: a phone's number the host heard
+                if number is not None:
+                    phone.from_host(number)
                     continue
                 got = host_answer(line)
                 if got:

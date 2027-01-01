@@ -6245,6 +6245,11 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
     process's address to the running browser of the same profile (the Desk address handed over by
     `thinclient-web-ctl`), honours an extension's `commands` (Alt+PageUp / Alt+PageDown) in app windows, and lets the
     more specific host in `URLBlocklist` (the Desk's) win over a site's allowed domain.
+  - (Dialogs, owner, 28 December 2026; guide thin-clients.md, "Dialog windows stay above their window") sway sending
+    a window's `new` event before it floats it (the event says `con`), and floating GTK's dialogs that name their
+    parent (xdg-foreign) by itself; Chromium 156 naming its own windows by `--class` or `chrome-...` for an app window,
+    and GTK's dialogs inside it `chromium`. Seen in the virtual PC: Guest's and the Desk's file chooser floated by
+    sway, the Web app's left tiled (likely timing, not proven), so `tcwindow.Sway.note_dialog` also takes the name.
 - **Known limits:** sway 1.10.1 has no window criteria for the security context, so windows are placed by the user
   their process runs as (`tcwindow.Sway.place`), after they appear; a window is moved within a moment, not before it
   maps. The Debian 13 wlroots carries CVE-2026-121604 (an out-of-bounds read in its Xwayland window manager, fixed in
@@ -6264,7 +6269,11 @@ Chromium, cage, CUPS and BlueZ as packaged there, and the dnsmasq in the same De
   `is_privileged`, the IPC tree's `pid`, `srvrkeys` handling, floating and scratchpad commands, and how floating windows
   are drawn over full-screen ones. (P276) A page the Desk opens in a new window, then "Web": the Desk bar keeps the
   screen's full width, nothing is tiled beside the Desk; Alt+PageUp / Alt+PageDown switch the Web browser's tabs; a link
-  to the Desk's address from a Web page opens in the Desk. **Silent:** a sway that showed a
+  to the Desk's address from a Web page opens in the Desk. (Dialogs) **Before any Chromium upgrade**, and at a sway
+  change: newer Chromium names app windows by `--class` instead of `chrome-...`, which would make the second sign take
+  a site's window for a dialog or miss one; in the virtual PC (`testing/tcend_pc.py record`) record the `new` event
+  and tree of a site's window and of the file chooser in Guest, the Desk and the Web app, and check that each dialog
+  floats centred with the keyboard and no site window does. **Silent:** a sway that showed a
   privileged global to sandboxed clients would let the Web browser capture or drive the Desk with no error: the
   `wayland-info` check is the only guard. Advisories: security-tracker.debian.org (sway, swayidle, swaybg, wlroots) and
   OSV (`Debian:13`), recorded in the release record.
@@ -6541,7 +6550,18 @@ read from the trial server that day).
     person's own Google sign-in), `ExtensionInstallBlocklist`, `ExtensionInstallAllowlist`, `ExtensionInstallSources`,
     `BlockExternalExtensions`, `PrintingEnabled`, `FullscreenAllowed`, `DownloadRestrictions`,
     `SafeBrowsingProtectionLevel`, `DownloadDirectory`; and the Web Store installing into `--user-data-dir`;
-  - swaybar's i3bar protocol with `click_events` (`tcpersonal-bar`) and the IPC command `bar <id> mode dock|invisible`;
+  - (items 177-177c, owner, 28 December 2026, replacing swaybar's i3bar protocol and `bar personal` of 13 December
+    2026) wlr-layer-shell on sway's top layer for our red End (`tcpersonal-end`: anchored top and right, no exclusive
+    zone, no keyboard; `wp_cursor_shape_v1` for the hand), drawn over the right end of Chromium's tab row; Chromium
+    on Wayland drawing its own title bar (client-side decorations) with its tab strip stopping short of its three window
+    buttons, whose order and width follow GTK's `gtk-decoration-layout` (`:minimize,maximize,close`, written into the
+    session's `.config/gtk-3.0` and `gtk-4.0`); sway's scene order, which draws a full-screen-global window (our lock)
+    above the top layer;
+  - Chromium's `--load-extension` (with `--disable-features=DisableLoadExtensionCommandLineSwitch`, which the pinned Chromium
+    (156) needs; tried 28 December 2026) for our MV3 extension `personal-extension` (its id fixed by the key in its manifest, kept in
+    `ExtensionInstallAllowlist` and out of the admin's blocklist): a content script in the page's own world wraps
+    `window.open` so a popup opens as a tab (opener kept), and `chrome.tabs.move` moves a stray window's tabs into the
+    first;
   - systemd-resolved's stub at 127.0.0.53:53, to which the personal user's lookups are sent before the `nat output`
     chain moves them to the filter at 127.0.0.1:5353; nftables' `meta skuid` in `output` and `nat` chains;
   - systemd's `BindPaths`, `BindReadOnlyPaths`, `InaccessiblePaths`, `ProtectHome=tmpfs`, `MemoryMax` and
@@ -6552,17 +6572,23 @@ read from the trial server that day).
 - **How:** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcpersonal.py` (`policy`, `flags`,
   `firewall_rules`), `rootfs/usr/local/sbin/thinclient-profile-ctl`, `thinclient-personal-dns`,
   `rootfs/etc/systemd/system/thinclient-personal.service`, `thinclient-personal-dns.service`,
-  `rootfs/usr/local/lib/thinclient/tcpersonal-bar`, `rootfs/usr/share/thinclient/sway/config` (`bar personal`).
+  `rootfs/usr/local/lib/thinclient/tcpersonal-end`, `rootfs/usr/share/thinclient/personal-extension/`,
+  `rootfs/usr/share/thinclient/sway/config` (`exec ... tcpersonal-end`).
 - **Upgrade:** **re-check** at every move of `debian.snapshot` that changes chromium, sway, systemd or nftables, on the
   virtual PC: a blocked name does not open in Personal; the Desk's address and an office address do not open;
   `chrome://policy` lists the policies above with no errors; an extension installs from the Web Store (or the test
-  source); the bar's "End Personal" ends the session. Read Chromium's release notes for policy deprecations
+  source); with one tab and with 60 tabs, at display scale 1, 1.25 and 1.5, End covers the three window buttons and
+  no tab's close mark (`testing/tcend_try.py`, screenshots); End ends the session while every browser process is
+  stopped (SIGSTOP); a page's sign-in popup and a payment popup open as tabs and post back to their opener; the lock
+  screen covers End. **Silent:** a Chromium whose tab strip ran under the window buttons, or ignored the GTK layout,
+  would put End over a tab with no error; a Chromium that dropped `--load-extension` would let popups open as
+  windows again (floating over the first, End over them): the screenshots are the only guard. Read Chromium's release notes for policy deprecations
   (`DnsOverHttpsMode`, `BrowserSignin`, the extension policies). **Silent:** a Chromium that ignored
   `DnsOverHttpsMode` would bypass the block list with no error; the virtual-PC check of a blocked name is the only
   guard.
 - **Retire:** none.
-- **Tests:** `tests/test_thinclient_personal.py` (the policy, the flags, the firewall rule, the DNS filter, the bar's
-  protocol); the virtual PC in the pull request.
+- **Tests:** `tests/test_thinclient_personal.py` (the policy, the flags, the firewall rule, the DNS filter, End's
+  words, size and drawing); the virtual PC in the pull request (`testing/tcend_try.py`, `testing/tcend_pc.py`).
 
 ### HEADSCALE-1 The Devices page relies on Headscale's REST API
 
@@ -6896,3 +6922,53 @@ Found on 26 November 2026 and reported to the owner; none of them is changed by 
   **Upgrade: re-check** at full browser width that only our chevron shows (no up/down glyph) and that opening one
   group closes the others, at desktop and phone width. **Silent** if Paperless renames the heading or draws the
   glyph as the heading's own text.
+
+### THINCLIENT-25 The name over the Web window relies on sway's wlr-layer-shell overlay layer and an empty input region
+
+- **What and why (owner, 27 December 2026: "yes, add the name on the screen"; the Web window part of it the same
+  evening):** the name and the time are drawn over the thin client's Web window in a layer of our own, never inside a
+  page: one wlr-layer-shell surface (`zwlr_layer_shell_v1`) on the overlay layer, which sway draws above every window,
+  full-screen ones included; its input region is empty (`wl_surface.set_input_region` with a region nothing was added
+  to), so sway gives every click, scroll and touch to the window under it; keyboard interactivity none. We rely on sway
+  not offering layer-shell or screen capture to the Web browser's sandboxed socket (`tcwayland.py`, sway's
+  `filter_global`).
+- **How:** `integrations/thinclient/rootfs/usr/local/sbin/thinclient-web-mark` (the Wayland client, the standard
+  library only), started by `thinclient-web-ctl`; `tcmark.py` reads the image's DejaVu Sans Bold (fonts-dejavu-core)
+  itself. Guide: `docs/guides/thin-client-web.md`, section 7.
+- **Upstream version:** sway 1.10.1 (Debian 13), wlr-layer-shell-unstable-v1 as wlroots 0.18 serves it.
+- **Upgrade:** **re-check** at every sway or wlroots upgrade: the overlay layer still above full-screen windows, an
+  empty input region still lets clicks through, and layer-shell still hidden from a security-context socket.
+- **Test:** `tests/test_thinclient_web_mark.py` (the requests at the wire). On a thin client: the line over the Web
+  window and a full-screen video in it; a click on a link under the line opens it; typing in a site's field works; the
+  line goes with another app, the lock and the sign-out.
+- **Upstream issue:** none (documented behaviour).
+- **Workaround to retire:** no.
+
+### THINCLIENT-27 ALSA's "default" made shared (dmix and dsnoop) on every card, and the SOF laptops' microphone chosen by us
+
+- **What and why (28 December 2026):** the image runs no sound server; ALSA's own definitions make "default" shared only
+  for cards it knows (HDA-Intel, USB-Audio) and leave it the bare device for the rest, among them Intel's SOF audio DSP
+  (`sof-hda-dsp`), where only one stream could play ("Device or resource busy"). We override `pcm.default` for card 0:
+  dmix (playing; group `audio`, mode 0660) and dsnoop (recording; a memory per user, mode 0600, no group), and replace
+  the recording device with the built-in
+  microphones ("DMIC Raw", device 6, as `alsa-ucm-conf`'s `ucm2/Intel/sof-hda-dsp/HiFi.conf` names it) while no
+  microphone is in a jack. We rely on alsa-lib's dmix and dsnoop sharing their state between users of one group (SysV
+  shared memory and semaphores with `ipc_gid`, `ipc_perm`; for recording `ipc_key_add_uid`, one memory per user), on
+  its `@hooks` load of `/etc/asound.conf` skipping a
+  missing file (the link before `thinclient-sound` wrote it), and on the SOF topology's device and control names
+  (`Dmic0`, or `PGA10.0 10 Master` with older firmware).
+- **How:** `integrations/thinclient/rootfs/etc/alsa/conf.d/60-thinclient-shared.conf`; the link `/etc/asound.conf` ->
+  `/run/thinclient-sound/asound.conf` (`customize.sh`); `tcsound.py` (`Share`; `clear_ipc_orphans` at every kiosk
+  start, relying on the kernel's attach count in `/proc/sysvipc/shm`). Guide: `docs/guides/thin-clients.md`,
+  section 23.
+- **Upstream version:** alsa-lib 1.2.14 (Debian 13, `libasound2t64`), SOF firmware and topologies of
+  `firmware-sof-signed` 2025.01-1, kernel 6.12 (Debian 13).
+- **Upgrade:** **re-check** at every alsa-lib, kernel or `firmware-sof-signed` upgrade: two programs and two users play
+  at once, recording works next to playing, a second user's recording is refused while one records, the DMIC
+  device's name and number on an SOF laptop.
+- **Test:** `tests/test_thinclient_sound.py` (`SharedSound`). In a virtual PC (Intel HD Audio): two users and two
+  streams play at once; one user's streams record at once, another user's recording is refused meanwhile. On an SOF
+  laptop: the speaker, the headphones, the built-in microphones, a headset.
+- **Upstream issue:** none (documented configuration).
+- **Workaround to retire:** when a sound server comes (with screen sharing, P140), this file goes and the server's UCM
+  handling takes over.

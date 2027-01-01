@@ -760,6 +760,22 @@ class CasesTest(unittest.TestCase):
         self.assertEqual(lines, [['release-unchanged', 'PASS'], ['release-unchanged', 'FAIL']])
 
 
+# The one named exception to "no unit of the test shell's own in the harness" (29 December 2026, from the review of the
+# dialog cases): tcend_pc.py lockon writes a runtime drop-in of the image's own lock unit (thinclient-lock.service.d,
+# under /run, one start only) so that the lock asks the test's stand-in of thinclient-profile-ctl. One section, and only
+# in the file that also names that drop-in (LOCK_DROPIN).
+SERVICE_EXCEPTIONS = {'tcend_pc.py': 1}
+
+
+def service_sections(path):
+    """The "[Service]" sections a harness file writes; the excepted file's count only while it is the lock drop-in."""
+    text = Path(path).read_text()
+    count = text.count('[Service]')
+    if Path(path).name in SERVICE_EXCEPTIONS and count and ('LOCK_DROPIN' not in text or 'ExecStart' in text):
+        return count + 100          # not the drop-in it was excepted for: never equal to the exception
+    return count
+
+
 class ScriptsTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which('bash') and os.name != 'nt', 'bash')
     def test_shell_syntax(self):
@@ -780,7 +796,18 @@ class ScriptsTest(unittest.TestCase):
         self.assertIsNone(re.search(r'^test_addition\(\)', script, re.M))
         for f in TESTING.rglob('*'):
             if f.is_file() and '__pycache__' not in f.parts and f.suffix in ('.py', '.sh'):
-                self.assertNotIn('[Service]', f.read_text(), f)   # no unit of the test shell's own in the harness
+                self.assertEqual(service_sections(f), SERVICE_EXCEPTIONS.get(f.name, 0), f)   # no unit of the test shell's own
+
+    def test_any_other_service_section_is_still_refused(self):
+        # the named exception covers that one file's one drop-in, nothing else
+        self.assertEqual(sorted(SERVICE_EXCEPTIONS), ['tcend_pc.py'])
+        self.assertEqual(SERVICE_EXCEPTIONS['tcend_pc.py'], 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, text in (('tcend_pc.py', 'LOCK_DROPIN\n[Service]\nA\n[Service]\nB\n'),
+                               ('other.py', 'x = "[Service]"\n'), ('tcend_pc.py', '[Service]\nExecStart=x\n')):
+                f = Path(tmp, name)
+                f.write_text(text)
+                self.assertNotEqual(service_sections(f), SERVICE_EXCEPTIONS.get(f.name, 0), text)
 
     def test_build_once_steps(self):
         build = (TESTING / 'tc-round.sh').read_text().split('build(){', 1)[1].split('\n}\n', 1)[0]
@@ -986,7 +1013,8 @@ class AddonWiringTest(unittest.TestCase):
                          'on (next to another system: 1 systemd-boot lines on TC_DATA load it)')
         data = self.tcpc._part(self.ta, img, 1048576)
         self.assertEqual(data.read(self.ta.ESP_PATH), b'ADDON')
-        self.assertIn(f'initrd /live/initrd.img\ninitrd /{self.ta.ESP_PATH}\n',
+        # the add-on is the FIRST initrd on systemd-boot's lines (test_addon.sd_with_addon, 84f01762d, 23 Dec)
+        self.assertIn(f'initrd /{self.ta.ESP_PATH}\ninitrd /live/initrd.img\n',
                       data.read('loader/entries/a.conf').decode())
         self.assertEqual(self.tcpc.addon_disk(img, 'off', b'ADDON', self.ta),
                          'off (next to another system: 0 systemd-boot lines on TC_DATA still load it)')
@@ -998,6 +1026,27 @@ class AddonWiringTest(unittest.TestCase):
         with mock.patch('os.path.exists', return_value=False), redirect_stdout(out):
             self.tcpc.inner_addon({'addon': 'on'}, [('stick', '/w/disks/s.qcow2')])
         self.assertIn('none in this version folder', out.getvalue())
+
+
+@unittest.skipUnless(shutil.which('bash'), 'bash is needed to read the line')
+class FreezeSeriesTest(unittest.TestCase):
+    """series' background command, as the test shell gets it (p.sh adds "; printf ..."), is a line bash can read:
+    "( ... ) &; printf" is a syntax error, and in live run B (31 December 2026) the command never ran."""
+
+    def test_the_background_command_is_valid_bash_with_the_end_mark(self):
+        import tcfreeze
+        sent = []
+
+        class P:
+            def sh(self, command, timeout=120):
+                sent.append(command)
+                return ''
+
+        tcfreeze.series(P(), "0 0.25 m1 python3 /x.py mark m1; python3 /x.py lock menu")
+        line = sent[0] + "; printf '\\n__%s%s__ %s\\n' ab cd \"$?\""
+        check = subprocess.run(['bash', '-n', '-c', line], capture_output=True, text=True)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertIn('/run/tc-test/series-m1.txt', sent[0])
 
 
 if __name__ == '__main__':
