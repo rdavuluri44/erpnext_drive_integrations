@@ -356,6 +356,9 @@ the headings on top; and a renamed table keeps the filters of every sheet view (
 `source/` holds our changes to ONLYOFFICE's own source (AGPL v3; every changed place says so, with the date): `10-filter-follows.patch` (register OFFICE-22, with OFFICE-19),
 `15-hidden-rows-stay.patch` (register OFFICE-23), `17-only-removed-rows.patch` (register OFFICE-26) and `18-hidden-rows-keep-theirs.patch` (register OFFICE-38). `follow_trial.py` and `hidden_rows_trial.py` try them, and show the faults on the untouched editor (`editor-source-trial.yml`).
 `49-cut-names-the-sheet.patch` (register OFFICE-40): cells cut to another sheet take their sheet's name along in formulas, names and charts; `cut_trial.py` tries it.
+`51-arrays-stay-whole.patch` (register OFFICE-42): what would change only a part of an array formula is refused, also when a filter hides the other part; `array_trial.py` tries it.
+
+`52-joining-frees-locks.patch` (register OFFICE-44): somebody who opens a file while a colleague works in it is not shut out of the place where the colleague was; `join_trial.py` tries it.
 
 `stress_trial.py` lets two made-up people work at random in one workbook and prints the shortest list of steps to a fault (`editor-stress-trial.yml`; its head says how to start and replay it).
 
@@ -365,6 +368,13 @@ the headings on top; and a renamed table keeps the filters of every sheet view (
 `undo_trial.py` tries it in the editor we pin (`editor-source-trial.yml`): `cases`, `tables`, `attached`, `more` (the notice, redo, one person with the published script), `notes` (comments, and what a colleague puts into new rows, columns and cells), `speed` (2,499 blocks in one step, and up to 1,000 blocks with formulas beside them), and `random SEED MINUTES`: two people
 at random, each undo compared with a model of the sheet. Its last line is `RESULT ... all right`, `wrong: ...`, or `not known: ...` when a page of the editor did not start.
 `lock_trial.py` tries an undo and a colleague's step that cross (`locks`), requests at the same moment, late answers, links, charts and drop-down lists (`asked`), hides the undo's request from the server to see that the cases notice it (`fault`), and counts refusals while a colleague types (`count`).
+
+## The formula of a coloured rule goes along (register OFFICE-28)
+
+`source/45-rules-follow.patch`: when cells move, the text of a rule's formula moves with them. `undo_trial.py rule` asks each person's window, the saved file and that file opened again.
+A relative formula is written for what more than half of the rule's cells look at; without a majority it does what the untouched editor does. `node source/rule_oracle.js SDKJS` tries that with
+20,000 random moves, without a browser (SDKJS: ONLYOFFICE's source with our patches; the build job runs it).
+With others in the file, a step that reaches a rule with a formula is taken back only when nobody has moved cells since on that rule's sheets. `model_trial/rules.js` tries that, `model_trial/rule-cells.js` single cells put in or deleted.
 
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 

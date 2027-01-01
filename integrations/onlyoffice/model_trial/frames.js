@@ -16,7 +16,6 @@ const trial = (n, isRow, isAdd, lock, right, table) => {
 		wb.dependencyFormulas.addDefName('Mine', 'Sheet1!' + spot(last, true), null, false);
 	}
 	if (table) {
-		s.autoFilters.handlers = s.handlers = wb.handlers = {trigger: () => {}};
 		s.getRange2('A3').setValue('No');
 		s.autoFilters.addAutoFilter(table === 'table' ? 'TableStyleLight9' : null, new A.Range(0, 2, 0, 2 * n + 10));
 	}
