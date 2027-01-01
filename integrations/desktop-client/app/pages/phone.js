@@ -3,7 +3,7 @@
 'use strict';
 (() => {
   const wc = window.wcPage, $ = (id) => document.getElementById(id), field = $('field'), time = $('time'), bar = time.firstElementChild;
-  let code = '', id = '', sent = false, pressed = 0;
+  let code = '', id = '', sent = false, pressed = {};
   const clean = (t) => t.toUpperCase().replace(/[^2-9A-HJKMNP-Z]/g, '').slice(0, 2);
 
   field.addEventListener('input', (e) => {
@@ -14,15 +14,15 @@
     wc.act('typed', t);
   });
   for (const [b, name] of [['line', 'press'], ['qr', 'qr']]) $(b).addEventListener('click', (e) => {
-    if (!e.isTrusted || performance.now() < pressed) return;
-    pressed = performance.now() + 3000;      // one press, one word, until the app says something new
+    if (!e.isTrusted || performance.now() < (pressed[name] || 0)) return;
+    pressed[name] = performance.now() + 3000;      // one press, one word, until the app says something new; the other button is free
     wc.act(name);
   });
 
   function show(s) {
     s = s && typeof s === 'object' ? s : {};
     const anew = s.code === 'type' && (code !== 'type' || id !== s.id);
-    pressed = 0;
+    pressed = {};
     code = String(s.code || 'rest');
     id = String(s.id || '');
     const open = code === 'type' || code === 'busy';

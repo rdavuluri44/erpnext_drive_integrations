@@ -185,6 +185,20 @@ test('"Load again" takes no click in the first second, nor one that began there;
   await p.close();
 });
 
+test('a press on the line does not hold back Show QR', async () => {
+  const p = await open('phone', {code: 'rest', hears: true}, {width: 380, height: 260});
+  const click = async (text) => {
+    const [x, y] = await p.run(`(()=>{const r=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+    for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1});
+  };
+  await click('Initiate login on your phone');
+  await click('Initiate login on your phone');
+  await click('Show QR');
+  await click('Show QR');
+  assert.deepEqual(await p.run('said'), ['press', 'qr']);
+  await p.close();
+});
+
 test('the two characters from the phone: the second one sends, once, and only those a code can have', async () => {
   const at = {code: 'type', hears: true, id: 'aabbccddeeff0011', left: 15}, size = {width: 380, height: 260};
   const p = await open('phone', at, size), type = async (t) => { for (const c of t) await p.s('Input.insertText', {text: c}); };
