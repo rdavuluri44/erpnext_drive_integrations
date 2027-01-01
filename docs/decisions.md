@@ -63,6 +63,8 @@ discussion that led to a decision is not repeated here.
 - **Looking for the places of an undo may take 3 seconds** (register OFFICE-24; 1.5 before). **Why:** a right undo after a few seconds is better for people than a refusal. The search itself was made faster too.
 - **An undo that would have to write too many formulas anew is refused before it starts** (register OFFICE-24): more than 20,000, each counted once for each deleted block. **Why:** the page stood still for minutes and
   then refused all the same. The number can go up when deleting many blocks writes fewer notes.
+- **A formula that an undo writes again from the middle of a step is checked by playing the step forward** (register OFFICE-24): it has to end at the text that was noted, or the undo is refused. **Why:** a wrong formula that nobody is told of is the worst outcome of all; one had come back that way.
+- **An undo of more than 25 blocks of whole rows or columns asks for one lock around them all** (register OFFICE-24). **Why:** the colleague's page draws everything again for each lock and stood still for two minutes with 2,499 blocks. Refusing the undo while a colleague works between the blocks is the smaller harm; there is no refusal by size.
 - **On a site:** server and browsers change together, with no file open, every tab loaded anew. **Way back:** the script of before, in the same way.
 - **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
 - **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.
