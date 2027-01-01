@@ -86,6 +86,13 @@ class SourcePatches(unittest.TestCase):
         self.assertEqual([], renamed('+heights[key]', '50-own-rules.patch'))
         self.assertEqual(['heights[key]'], renamed('+heights[key]', '10-filter-follows.patch'))      # allowed there, not here
 
+    def test_our_page_and_our_script_mean_the_same_views(self):
+        """Stored private views are left out when a file opens (OFFICE-16): the script knows them by the name our page gives."""
+        script = (ROOT / 'integrations/onlyoffice/source/50-own-rules.patch').read_text(encoding='utf-8')
+        page = (ROOT / 'integrations/onlyoffice/editor-wopi.ejs').read_text(encoding='utf-8')
+        self.assertIn('indexOf("Private - ")', script)
+        self.assertIn("var name = 'Private - ' + (", page)
+
     def test_the_undo_goes_only_with_the_copy_that_keeps_to_itself(self):
         # without 38, what the undo works out on a copy moves the notes on the page too (OFFICE-24)
         names = {path.name for path in (ROOT / 'integrations/onlyoffice/source').glob('*.patch')}

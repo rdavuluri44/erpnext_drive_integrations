@@ -27,6 +27,15 @@ discussion that led to a decision is not repeated here.
   larger build; Drive's page already shows and restores versions).
 - **Where:** `docs/guides/office-editor.md`, register OFFICE-31. Drive's script is now served as `workspace-20261231-versions.js`, so that no browser keeps the old one.
 
+### Opening a file while a colleague works in it shuts nobody out (1 January 2027, P61)
+
+- **Repair:** who opens a spreadsheet while a colleague is at a cell, a coloured rule, a protected range or the list of views can work there as soon as the colleague is done. Before, that place
+  stayed shut until somebody's next change was saved.
+- **What doesn't change:** nobody gets in before the colleague's change is in their page, and what a third person still holds stays held.
+- **Way not taken:** our page asking the server again after opening. It would repair our page only, and not the cause; this one can be offered to ONLYOFFICE.
+- **State:** built, tried in the real editor on GitHub with made-up files; not in the first packed version, and not on a site.
+- **Where:** `integrations/onlyoffice/source/52-joining-frees-locks.patch`; register OFFICE-44; guide `docs/guides/office-editor.md`.
+
 ### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** one comprehensive patch for each ONLYOFFICE release, kept up to date until the next one, planned on the latest release, and "always try to find a
@@ -212,7 +221,7 @@ discussion that led to a decision is not repeated here.
 - **Not repaired:** files the first fault has already been at, also one sorted and saved but not opened since. The record is in Drive's version from before the sort.
 - **On a site:** one restart for both, only with no file open, every tab loaded again. **Way back:** the script of before, in the same way.
 - **State:** built; tried in the real editor on GitHub with made-up files, not on the test site.
-- **Where:** `integrations/onlyoffice/patch_sdkjs.py`, `table_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-20 and OFFICE-21.
+- **Where:** `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), `table_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-20 and OFFICE-21.
 
 ### One limit of 5 days for what comes later (owner, 30 December 2026)
 
@@ -290,7 +299,7 @@ discussion that led to a decision is not repeated here.
 - **On a site:** only with no file open; the editor's container made anew, every tab loaded again. Server and browsers read the same script and must have the same one.
   `tools/editor_safety.py open` refuses (exit 2) while a tab has a file open or when it cannot be told; it is a step of the promotion plan.
 - **State:** built; tried in the real editor on GitHub with made-up files, not on the test site.
-- **Where:** `integrations/onlyoffice/patch_sdkjs.py`, `filter_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-15 to OFFICE-19.
+- **Where:** `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), `filter_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-15 to OFFICE-19.
 
 ### A filter in one's own sheet view no longer stops the editor, and an error never passes unseen (owner, 29 December 2026, P61)
 
@@ -306,7 +315,7 @@ discussion that led to a decision is not repeated here.
 - **On a site:** only with no file open; every tab is loaded again, because an open tab keeps the old script and would stop at another person's filter.
 - **Way back:** the editor's two files of before and a container made anew, with no file open and tabs loaded again; files saved in between stay good.
 - **State:** built; tried in the real editor on GitHub with a made-up file, not on the test site.
-- **Where:** guide `docs/guides/office-editor.md`; SOP `docs/sop/file-will-not-open.md`; `integrations/onlyoffice/patch_sdkjs.py`, `editor-wopi.ejs`,
+- **Where:** guide `docs/guides/office-editor.md`; SOP `docs/sop/file-will-not-open.md`; `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), `editor-wopi.ejs`,
   `filter_trial.py`; `tools/editor_safety.py`; register OFFICE-15.
 
 ### A person without mail gets a file through the Telegram bot as our recorded link, never as the file (owner, 29 December 2026, P178, P181)
@@ -551,7 +560,7 @@ discussion that led to a decision is not repeated here.
 - **Alternatives:** a command of our own beside theirs (two that do nearly the same); fitting every such row by itself (files would change
   just by opening them); leaving it.
 - **Way back:** if an update changes ONLYOFFICE's code, the correction stays out by itself, the start log says so, and the editor works as they made it.
-- **Where:** guide `docs/guides/office-editor.md`; `integrations/onlyoffice/patch_sdkjs.py`; register OFFICE-14.
+- **Where:** guide `docs/guides/office-editor.md`; `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`); register OFFICE-14.
 
 ### Nothing is shared with a reader from outside (design, 29 December 2026, P414)
 
@@ -7177,7 +7186,8 @@ own phone; the server decides the match as below.)*
 
 - **Owner (3 December 2026):** relying on people to clear filters or to make views correctly is a "deal breaker";
   "go" for correcting the fault itself.
-- **What:** one statement of ONLYOFFICE's built spreadsheet script is corrected when the editor starts
+- **What** (replaced on 31 December 2026: the same correction is now a patch to ONLYOFFICE's source, `integrations/onlyoffice/source/20-filters-kept.patch`, register
+  OFFICE-25): one statement of ONLYOFFICE's built spreadsheet script is corrected when the editor starts
   (`integrations/onlyoffice/patch_sdkjs.py`, register OFFICE-8). Automatic private views stay. Replaces, once
   released, the practice of clearing filters before upload (entry below).
 - **Measured on the test host:** with the correction, uploaded date filters (table and sheet; by year, month, day,
@@ -7189,7 +7199,7 @@ own phone; the server decides the match as below.)*
   screen (a file that never loads is left with the browser's Back); Drive's ⋮, larger, sits between
   the file name and that ✕. All editors.
 
-*Where:* `docs/guides/office-editor.md`, `docs/sop/spreadsheet-upload.md`, `integrations/onlyoffice/patch_sdkjs.py`,
+*Where:* `docs/guides/office-editor.md`, `docs/sop/spreadsheet-upload.md`, `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`),
 `integrations/onlyoffice/editor-wopi.ejs`, `integrations/drive/workspace.js`,
 `deployment/stacks/editor-onlyoffice.compose.json`. AI-assisted by Claude Code.
 
@@ -17651,14 +17661,14 @@ check themselves in keep their existing workflows.
   dd-mmm-yy would show two-digit years while editing, so retyping a 2045 date would turn it into 1945, and files
   would carry it as Excel's "system short date". A TODAY() cell therefore shows 22-12-2026 unless formatted.
   A cell or column already formatted in a file keeps its format.
-- **How:** `integrations/onlyoffice/patch_sdkjs.py` changes two statements of ONLYOFFICE's built spreadsheet script at
+- **How** (until 31 December 2026; since then patches to ONLYOFFICE's source, register OFFICE-25): `patch_sdkjs.py` changes two statements of ONLYOFFICE's built spreadsheet script at
   the editor's start, only when each is found exactly once; otherwise it logs "NOT applied (register OFFICE-11)" and
   the editor starts unpatched. It now also writes the compressed copy browsers receive (`sdk-all.js.gz`) again when it
   no longer matches, which a correction applied at a later start (OFFICE-8 too) otherwise missed.
 - **Alternatives:** change en-IN's short date (breaks editing of years, above); a deployment setting for the format
   (ONLYOFFICE has none: the date given to typed text comes from its code).
-- **Where:** `integrations/onlyoffice/patch_sdkjs.py`, register OFFICE-11, guide `docs/guides/office-editor.md`, tests
-  `tests/test_onlyoffice_sdk_correction.py`. AI-assisted by Claude Code.
+- **Where:** `integrations/onlyoffice/source/` (until 31 December 2026 `patch_sdkjs.py`), register OFFICE-11, guide `docs/guides/office-editor.md`; tried in the
+  real editor by `integrations/onlyoffice/rules_trial.py`. AI-assisted by Claude Code.
 
 ### Desks: desk 2 from 16 GB, swap, a faster start, the PC's own touchpad, desk 2 plugged in later (P281, owner, 21 December 2026)
 

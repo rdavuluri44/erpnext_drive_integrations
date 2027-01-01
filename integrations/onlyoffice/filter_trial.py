@@ -4,10 +4,9 @@
 GitHub runs it (`.github/workflows/editor-source-trial.yml`); nothing of ours is reached. A small file host stands in for
 Drive, a headless browser for the people.
 
-    filter_trial.py clean | view | made | excel | several    the editor with every correction of patch_sdkjs.py: each case must filter and save
-    filter_trial.py fault    the same page, the corrections of the views (OFFICE-15 to 17) taken out again (`uncorrect`): the
-                             editor stops, the person must see it, cannot type on, and the server's log has the error
-    filter_trial.py uncorrect <sdk-all.js>    inside the container, before the start: puts ONLYOFFICE's own code back
+    filter_trial.py clean | view | made | excel | several    the editor with our build of its script (`source/`): each case must filter and save
+    filter_trial.py fault    our page with the image's own script: the editor stops, the person must see it, cannot type on,
+                             and the server's log has the error
 """
 import io
 import json
@@ -1278,21 +1277,6 @@ FAULT = {
 }
 
 
-def uncorrect(path):
-    import patch_sdkjs
-    script = Path(path)
-    text = script.read_text(encoding='utf-8', errors='surrogateescape')
-    for old, new in patch_sdkjs.CLEAN_CHANGES + patch_sdkjs.VIEW_CHANGES + patch_sdkjs.WORDS_CHANGES:
-        assert text.count(new) == 1, 'the correction is not in the script'
-        text = text.replace(new, old)
-    script.chmod(0o644)
-    script.write_text(text, encoding='utf-8', errors='surrogateescape')
-    patch_sdkjs.refresh_gzip(script, script.read_bytes())
-    for suffix in ('.bin', '.cache'):
-        script.with_suffix(suffix).unlink(missing_ok=True)
-    print('OFFICE-15 to 17 taken out again')
-
-
 def main(which, cases=None):
     from playwright.sync_api import sync_playwright
     OUT.mkdir(exist_ok=True)
@@ -1324,4 +1308,4 @@ def main(which, cases=None):
 
 
 if __name__ == '__main__':
-    sys.exit(uncorrect(sys.argv[2]) if sys.argv[1] == 'uncorrect' else main(sys.argv[1]))
+    sys.exit(main(sys.argv[1]))
