@@ -1348,11 +1348,12 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   `phone-result` once a second), which answers the note and N, then POST `{component: "ak-stage-prompt", browser,
   note, number}`. `xak-flow-redirect`: on to the flow page's own `next` (the Desk's ordinary sign-in). A refusal: the
   page loads anew and says "Wrong code. Start again on your phone." or "Not signed in. Start again on your phone.".
-  A time-out (20 s), an error or an unreadable answer: the page first asks who is signed in in that browser
-  (`/api/v3/core/users/me/`, 5 s at most; no answer by then counts as not known); somebody: on to the Desk (`end` `signed_in`); nobody or not known: the page itself
-  ends that half login in the same browser (GET `/api/v3/flows/executor/default-invalidation-flow/`, as the lock
-  ends its own; no `cookies` permission), then "Not signed in" and today's sign-in page anew. N and the
-  note are in no address, history, log or console.
+  The page asks who is signed in in that browser (`/api/v3/core/users/me/`, 5 s at most; no answer by then counts
+  as not known) just before the POST, and again after a time-out (20 s), an error or an unreadable answer: nobody
+  before and somebody after: on to the Desk (`end` `signed_in`); anything else: the page itself ends that half login
+  in the same browser (GET `/api/v3/flows/executor/default-invalidation-flow/`, as the lock ends its own; no
+  `cookies` permission), then "Not signed in" and today's sign-in page anew. N and the note are in no address,
+  history, log or console.
 - **The background** (`background.js`) passes the requests above between those pages and `thinclient-consent-host`,
   for the top frame of our sign-in host's flow pages only, and gives the page only what it uses: {sign_in,
   listening}, {show, seconds_left, quiet} (the field for place `out` only), {note, number} | {wait} | {code}.

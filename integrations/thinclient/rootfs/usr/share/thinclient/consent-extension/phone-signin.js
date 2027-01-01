@@ -26,11 +26,12 @@
 //   ordinary sign-in (the flow page's own "next"). A refusal: the page loads anew (today's sign-in page) and says
 //   "Wrong code. Start again on your phone." or "Not signed in. Start again on your phone." at rest.
 // - The POST timed out (POST_MS), failed or gave an unreadable answer (server's review, 1 January 2027): the page never
-//   says "Not signed in" while a login stands behind it. It first asks the sign-in service in this browser who is
-//   signed in (ME_PATH, ME_MS at most; no answer by then counts as not known). Somebody (the logged-out desk had nobody before): end "signed_in", on to the Desk's ordinary
-//   sign-in. Nobody, or it cannot be told: the sign-in service's own end of a session (END_PATH, its invalidation
-//   flow, as thinclient-lock ends its own login) in this browser with its cookies, so no half login stays behind;
-//   then end "failed" and today's sign-in page anew.
+//   says "Not signed in" while a login stands behind it. It asks the sign-in service in this browser who is signed in
+//   (ME_PATH, ME_MS at most; no answer by then counts as not known) just before the POST and again after it.
+//   Nobody before and somebody after: end "signed_in", on to the Desk's ordinary sign-in. Anything else (nobody
+//   after, not known, or somebody already before): the sign-in service's own end of a session (END_PATH, its
+//   invalidation flow, as thinclient-lock ends its own login) in this browser with its cookies, so no half login
+//   stays behind; then end "failed" and today's sign-in page anew.
 // - The line "Initiate login on your phone" is plain text (no button, not focusable), so nobody thinks it starts
 //   something on the phone. Only while the PC keeps quiet (phone-window's quiet: three windows with nothing typed
 //   within 5 minutes, contract draft 6) it is a real button with the same words (Tab and Enter reach it); a press
@@ -419,6 +420,7 @@
     let ok = false;
     let wrong = false;
     let unclear = false;              // the last step gave no readable answer: who is signed in is asked
+    let before = 'unknown';           // who was signed in here just before the last step
     try {
       const browser = browserOf(await step(null));
       if (browser) {
@@ -431,6 +433,7 @@
           wrong = true;
         } else if (a && typeof a.note === 'string' && a.note.length >= 1 && a.note.length <= 1000 &&
                    typeof a.number === 'string' && /^[0-9a-f]{16}$/.test(a.number)) {
+          before = await whoIsIn();   // only "nobody" now lets "someone" after an unclear last step count
           let last = null;
           try {
             last = await step({component: 'ak-stage-prompt', browser, note: a.note, number: a.number}, POST_MS);
@@ -445,8 +448,10 @@
       ok = false;   // nothing of it is written anywhere
     }
     if (unclear) {
-      if (await whoIsIn() === 'someone') ok = true;          // the login stands: on to the Desk
-      else await endHere();                                   // nobody, or not known: no half login stays behind
+      // the login stands, and nobody was signed in before it: on to the Desk. Anything else (nobody now, not known,
+      // or somebody already before the last step, so not this one's login): no half login stays behind.
+      if (before === 'nobody' && await whoIsIn() === 'someone') ok = true;
+      else await endHere();
     }
     chrome.runtime.sendMessage({type: 'phone-end', end: ok ? 'signed_in' : 'failed'}, () => void chrome.runtime.lastError);
     if (ok) { goOn(); return; }

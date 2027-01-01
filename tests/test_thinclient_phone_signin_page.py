@@ -11,8 +11,9 @@ was heard, takes only the code's 31 characters and no keys after its seconds; th
 characters; N comes with the note from the helper; N and the note go only in a request's body, never in an address,
 the history, a log or the console; no field while the QR shows. The helper pushes nothing: the page asks
 "phone-window" once a second while its line stands, and "phone-result" after a "wait". After a time-out or an
-unreadable answer to the flow's last step, the page asks who is signed in in this browser: somebody, on to the Desk;
-nobody or not known, the sign-in service's own end of a session (its invalidation flow) in this browser, then "Not
+unreadable answer to the flow's last step, the page asks who is signed in in this browser (it asked just before that
+step too, 5 s at most each time): nobody before and somebody after, on to the Desk; anything else, the sign-in
+service's own end of a session (its invalidation flow) in this browser, then "Not
 signed in". The line "Initiate login on your phone" is plain text, and a real button (same words) only while the PC
 keeps quiet; a press ends the quiet (phone-wake). The JS is read from the image's files and run in Node with a small
 fake page (as test_thinclient_bt_share.py does). Written with AI assistance (Claude).
@@ -215,13 +216,19 @@ const fetch = (url, init) => {
     out.ended = (out.ended || 0) + 1;
     return Promise.resolve({status: 200, json: () => Promise.resolve({component: 'xak-flow-redirect', to: '/'})});
   }
-  if (url.endsWith('/api/v3/core/users/me/')) {     // who is signed in, after an unclear last step
-    if (how === 'post-timeout-someone') return Promise.resolve({status: 200, json: () => Promise.resolve({user: {pk: 7}})});
+  if (url.endsWith('/api/v3/core/users/me/')) {     // who is signed in, before the last step and after an unclear one
+    const someone = {status: 200, json: () => Promise.resolve({user: {pk: 7}})};
+    const nobody = {status: 403, json: () => Promise.resolve({})};
+    if (how === 'post-timeout-someone') return Promise.resolve(out.posted ? someone : nobody);
+    if (how === 'someone-before') return Promise.resolve(someone);
     if (how === 'post-unreadable-nobody') return Promise.resolve({status: 403, json: () => Promise.resolve({})});
     if (how === 'me-hangs') return new Promise(() => {});    // never answers: the page's own time limit ends it
     return Promise.reject(new Error('gone'));
   }
-  if (init.method === 'POST' && how === 'post-timeout-someone') return Promise.reject(new Abort('aborted', 'AbortError'));
+  if (init.method === 'POST') out.posted = true;
+  if (init.method === 'POST' && (how === 'post-timeout-someone' || how === 'someone-before')) {
+    return Promise.reject(new Abort('aborted', 'AbortError'));
+  }
   if (init.method === 'POST' && (how === 'post-unreadable-nobody' || how === 'me-hangs')) {
     return Promise.resolve({status: 200, json: () => Promise.reject(new SyntaxError('not JSON'))});
   }
@@ -324,7 +331,7 @@ const type = (text) => { const f = card().children[I.field]; f.value = text; f.d
     out.fieldAfter = !card().children[I.field].hidden;
   }
   if (['typed', 'refused', 'wrong', 'late', 'wait', 'post-timeout-someone', 'post-unreadable-nobody',
-       'post-500-unknown', 'me-hangs'].includes(how)) {
+       'post-500-unknown', 'me-hangs', 'someone-before'].includes(how)) {
     await openWindow();
     out.fieldShown = !card().children[I.field].hidden;
     out.fetchedBeforeTyping = out.fetched.length;
@@ -425,13 +432,15 @@ class Page(unittest.TestCase):
     def test_the_note_after_wait_comes_from_the_result(self):
         out = self.run_page('wait')
         self.assertEqual(out['results'], 2)
-        self.assertEqual(json.loads(out['fetched'][1]['body'])['note'], NOTE)
+        post = [f for f in out['fetched'] if f['method'] == 'POST']
+        self.assertEqual(json.loads(post[0]['body'])['note'], NOTE)
         self.assertEqual(out['end'], 'signed_in')
 
     def test_an_unclear_last_step_with_somebody_signed_in_goes_on(self):
         out = self.run_page('post-timeout-someone')
         self.assertEqual([f['url'].rsplit('/api/v3/', 1)[1] for f in out['fetched']],
-                         ['flows/executor/computer-signin/', 'flows/executor/computer-signin/', 'core/users/me/'])
+                         ['flows/executor/computer-signin/', 'core/users/me/', 'flows/executor/computer-signin/',
+                          'core/users/me/'])                 # nobody before the last step, somebody after it
         self.assertEqual(out['end'], 'signed_in')
         self.assertEqual(out['assigned'], ['/application/o/authorize/?a=1'])
         self.assertEqual(out['reloads'], 0)
@@ -454,6 +463,17 @@ class Page(unittest.TestCase):
         self.assertEqual(out['end'], 'failed')
         self.assertEqual(out['reloads'], 1)
 
+    def test_somebody_signed_in_before_the_last_step_is_no_proof_after_an_unclear_one(self):
+        out = self.run_page('someone-before')
+        self.assertEqual([f['url'].rsplit('/api/v3/', 1)[1] for f in out['fetched']],
+                         ['flows/executor/computer-signin/', 'core/users/me/', 'flows/executor/computer-signin/',
+                          'flows/executor/default-invalidation-flow/'])
+        self.assertEqual(out['ended'], 1)                    # no half login stays behind
+        self.assertEqual(out['end'], 'failed')
+        self.assertEqual(out['store'], {'thinclient-phone-said': 'failed'})
+        self.assertEqual(out['reloads'], 1)
+        self.assertEqual(out['assigned'], [])
+
     def test_who_is_in_that_never_answers_counts_as_not_known(self):
         out = self.run_page('me-hangs')
         self.assertIn('core/users/me/', [f['url'].rsplit('/api/v3/', 1)[1] for f in out['fetched']])
@@ -461,10 +481,11 @@ class Page(unittest.TestCase):
         self.assertEqual(out['end'], 'failed')
         self.assertEqual(out['reloads'], 1)
 
-    def test_a_clear_refusal_asks_nobody_who_is_in(self):
+    def test_a_clear_refusal_asks_who_is_in_only_before_the_last_step(self):
         out = self.run_page('refused')
         self.assertNotIn('ended', out)
-        self.assertEqual(len(out['fetched']), 2)
+        self.assertEqual([f['url'].rsplit('/api/v3/', 1)[1] for f in out['fetched']],
+                         ['flows/executor/computer-signin/', 'core/users/me/', 'flows/executor/computer-signin/'])
 
     def test_at_rest_the_line_is_plain_text(self):
         out = self.run_page('on')
@@ -492,9 +513,11 @@ class Page(unittest.TestCase):
         out = self.run_page('typed')
         self.assertTrue(out['fieldShown'])
         self.assertEqual((out['fetchedBeforeTyping'], out['fetchedAfterOne']), (0, 0))   # the GET after both only
-        get, post = out['fetched']
+        get, me, post = out['fetched']
         executor = 'https://sso.example.org/api/v3/flows/executor/computer-signin/'
         self.assertEqual((get['method'], get['url'], get['body']), ('GET', executor, None))
+        self.assertEqual((me['method'], me['url'], me['body']),
+                         ('GET', 'https://sso.example.org/api/v3/core/users/me/', None))   # before the POST
         self.assertEqual((post['method'], post['url'], post['csrf']), ('POST', executor, 'c1'))
         self.assertEqual(json.loads(post['body']), {'component': 'ak-stage-prompt',
                                                     'browser': '0123456789abcdef0123456789abcdef',
