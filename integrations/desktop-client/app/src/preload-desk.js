@@ -15,12 +15,12 @@ const say = (name, ...args) => { send(name, stringify(args)); };
 const run = (fn, value) => { try { fn(value); } catch (_) {} };
 const later = (fn, value) => { P.resolve().then(() => run(fn, value)); };
 const names = ['helper', 'open', 'visible', 'update', 'key', 'open-link', 'web', 'support', 'rights', 'download', 'report', 'frame'], waits = (name) => name === 'open' || name === 'open-link';
-let files = [];      // that came before the page listened: every one, not only the last
+const kept = {download: [], report: []};      // that came before the page listened: every one, not only the last
 function fire(name, value) { const all = listeners[name] || []; for (const fn of [...all]) run(fn, value); return all.length; }
 function on(name, fn) {
   if (!names.includes(name) || typeof fn !== 'function') return;
   (listeners[name] || (listeners[name] = [])).push(fn);
-  if (name === 'download') { for (const f of files) later(fn, f); files = []; }
+  if (kept[name]) for (const v of kept[name].splice(0)) later(fn, v);
   if (name in last) { later(fn, last[name]); if (waits(name)) delete last[name]; }
 }
 let helper = null, locks = [];
@@ -52,7 +52,7 @@ const take = (name, value) => {
   if (name === 'key' && !document.hasFocus() && value !== 'ctrl-up' && value !== 'cancel') return taken(value && value.id);
   if (name === 'locked') { const done = locks.shift(); if (done) done(freeze(value)); return; }
   if (fire(name, value)) return;
-  if (waits(name)) last[name] = value; else if (name === 'download') files.push(value);
+  if (waits(name)) last[name] = value; else if (kept[name]) kept[name].push(value);
 };
 // Calls that the app answers: {ok: true} or {ok: false, code}.
 const asks = new Map();

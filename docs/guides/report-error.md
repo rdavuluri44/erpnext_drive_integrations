@@ -8,7 +8,7 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 ## Workflow
 
 1. A person is stopped: a page does not open, or the sign-in does not work. The page says so, with the button "Report error".
-2. The person presses. The client takes a picture, covers what is private, adds its cleaned log and sends a case. The person reads "Sent. Case T-1042.", or "Will be sent." without a connection.
+2. The person presses. The client takes a picture, covers what is private, adds its cleaned log and sends a case. The person reads "Sent. Case T-1042.", or "Will be sent." without a connection (in a browser "Not sent yet. Keep this page open.").
 3. The administrators get an alert, read the case with the picture and the log, and solve it.
 4. The person reads "Case T-1042 solved." and can open the same case again.
 
@@ -18,22 +18,26 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 |:--|:--|
 | The button, and under it when a picture and a log go along | "Report error"; "Sends a picture with private parts covered, and a log." |
 | Under it, when neither goes (the Desk in a browser, an older client) | "Sends this message and the page's name." |
-| The ERP has it / not yet / will never take it | "Sent. Case T-1042." / "Will be sent." / "Not sent. Tell your administrator." |
-| The fixed place for messages, as long as one waits | "1 report not sent yet." |
-
+| The ERP has it / a client keeps it until then / it will never be taken, or five wait already | "Sent. Case T-1042." / "Will be sent." / "Not sent. Tell your administrator." |
+| Not yet, and no client keeps it (a browser, Field Attendance) | "Not sent yet. Keep this page open." |
+| The fixed place for messages, as long as one waits, also after the Desk has loaded again | "1 report not sent yet." |
+| The same place, when the button is no longer in sight | "Report sent. Case T-1042." / "Report not sent. Tell your administrator." |
+| At a sign-out, while one waits | "1 report not sent yet." and "It goes when you sign in here again." (Windows client) or "If you sign out now, it will be lost." (only this page has it) |
 | An application, a tab of ERPNext, or a file's tab that did not open | "Mail didn't open." with "Try again" and "Report error" |
 | A server error in ERPNext or in Field Attendance | "Didn't work." with "Report error" |
 
 **Where the button stands**
 
 1. The button stands on a page inside the Desk that did not open: an application, a tab of ERPNext, a file's tab, a page for administrators. The Desk knows it from the page's own answer (ERPNext) or from the Windows client or the thin client (every other page).
-2. In a browser nobody tells the Desk. Mail, Chat, Drive and Documents say when they are there; one that has finished loading and says nothing for 20 seconds counts as not open. That is no proof, so the sentence is a bar below the page and covers nothing. It goes as soon as the page speaks, and is away while another page is in front.
+2. In a browser nobody tells the Desk. Mail, Chat, Drive and Documents say when they are there; one that has finished loading and says nothing for 20 seconds counts as not open. That is no proof, so the sentence is a bar with a row of its own: the page gets shorter by it, nothing is covered, and × closes it for this page. It goes as soon as the page speaks, and is away while another page is in front.
 3. A slow line is not a fault: the 20 seconds begin only when the page has finished loading, and the sentence comes only if the ERP answers within 2 seconds at that moment. Otherwise the page gets 20 seconds more.
 4. The button stands in the box of a server error (500) inside ERPNext. It is the only button there. While `offer` says no, Frappe's box stays as it is, with its copy button.
 5. The button stands on Field Attendance after a server error, in the Desk and on a page of its own. The page sends by itself, without a picture or a log.
 6. The button stands only where somebody is signed in and the ERP answers. The sign-in, start and lock pages have none while reports without a sign-in aren't possible.
 7. The button never stands beside a rule's refusal ("Under 18"), nor beside something that reports itself: a numbered problem, a file that was not saved, a report on its way.
-8. What failed is reported once: a second failure of the same page is the same one until the page is opened again.
+8. A page that works is never covered. The Windows client says which frame failed. A client that knows only the site's address is believed only when a single frame of that address has never opened; a broken page of Admin says nothing about ERPNext.
+9. Field Attendance says at once that it didn't work. The button takes the message's place when the ERP answers within 3 seconds that it takes reports.
+10. What failed is reported once: a second failure of the same page is the same one until the page is opened again.
 
 ## Logic
 
@@ -47,6 +51,10 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 | Somebody who is not signed in reports with an SMS from their own phone. It proves a number, not a person, and changes nothing by itself | owner, 29 December 2026 |
 | Administrators don't see people's data, so a page that shows a person's name, attendance or doings is private, also their own pages | owner, 27 December 2026 |
 | Every page of ours is named as open or private in one file. Without a name it counts as private, so a forgotten page shows nothing | design, 1 January 2027 |
+| The Windows client takes no picture of a page: for now every picture is grey, with the error's sentence and the fixed buttons drawn on it, also for a page that is named as open. The Desk shows people's data on nearly every page | design, 1 January 2027 |
+| A sixth waiting report is refused, and the person reads it; one that waits already is never dropped for it, whoever it belongs to | design, 1 January 2027 |
+| The person hears the end of every report: what was sent or refused while no Desk was open is told after the next one has loaded, only to the person it belongs to | design, 1 January 2027 |
+| In a browser nothing of a report is stored, because the next person at the PC could find it | design, 1 January 2027 |
 | On a grey page buttons and sentence are drawn again as text from a fixed list, never cut out of the picture | design, 1 January 2027 |
 
 ## Code
@@ -55,8 +63,8 @@ are kept and how their number looks, so no client shows a button yet. Not built:
 - `api.py` (the calls), `rules.py` (what a report may hold), `service.py` (who, how many, once or twice), `files.py` (the encrypted picture and log), `cases.py` (the store of the cases: the one
   file that the open decision changes). Proxy: `deployment/config/proxy/cloud-native-clients.yaml`, three routes for the thin client.
 - `integrations/desktop-client/CONTRACT.md`, section 24: the Desk and the Windows client.
-- `integrations/desktop-client/app/src/report.js`: the Windows client's part (picture, cover, keeping, sending); its tests are `app/tests/unit/report.test.js` and `report_error` in `app/tests/e2e/check.py`.
-- `erpnext_drive_integrations/www/place_holder.html`, block P107: the Desk's button, what it tells a client, and the sending without one. `deskStopped` in it decides which page did not open. Its test is `tests/test_desk_report.py`. Every page in such a tab is private, so the Desk always says `all: true`.
+- `integrations/desktop-client/app/src/report.js`: the Windows client's part (the grey picture, keeping, sending, telling again); its tests are `app/tests/unit/report.test.js` and `report_error` in `app/tests/e2e/check.py`.
+- `erpnext_drive_integrations/www/place_holder.html`, block P107: the Desk's button, what it tells a client, and the sending without one. `deskStopped` in it decides which page did not open; `deskReport.leaving` gives the sign-out its sentence. Its test is `tests/test_desk_report.py`. Every page in such a tab is private, so the Desk always says `all: true`.
 - `erpnext_drive_integrations/public/custom_hr/field.js`, `faultReport`: the button on Field Attendance; the same test file.
 - Tests: `tests/test_error_reports.py` (the calls with a store in memory). `tests/test_grey_rule.py` with `tests/grey_examples.js`. They run every example in both languages, take each rule out once, and fail when a page of ours is not named.
 
@@ -152,7 +160,7 @@ After `open` said `ok`. One call for each part: `{"id", "part": "picture" | "log
 - The cover is painted **before the picture is written to a disk or sent**. An uncovered picture is never kept. If it can't be covered, no picture goes; the case is opened all the same.
 - Accepted until 24 hours after `open`. A part that fails does not undo the case.
 - **On the server:** encrypted in a private folder, never in the public files. Administrators read both on their page; nobody else, and no other call gives them out.
-- **Kept:** picture and log 14 days, the case 1 year (both are settings). **On the client:** unsent reports 7 days, 5 at most, readable only by the client's own service; a sent one is deleted at once. What can't survive a restart of a thin client is lost with it, and that is not reported as sent.
+- **Kept:** picture and log 14 days, the case 1 year (both are settings). **On the client:** unsent reports 7 days, 5 at most of one person (a sixth is refused), readable only by the client's own service; a sent one is deleted at once. What can't survive a restart of a thin client is lost with it, and that is not reported as sent.
 - **Whose report it is.** A kept report belongs to the person who pressed and is sent only in a session of the same person, never in another's.
   - Beside it stands `HMAC-SHA256(key, sign-in name in lower case)`, never the name and never a plain hash, because a plain hash of a name can be guessed.
   - `key`: 32 random bytes that the client makes itself on that PC, in a file of its own that only the client's own service reads. It never leaves the PC and is in no report and no log.
@@ -230,11 +238,11 @@ Running it again changes nothing that is covered already; a test shows it for ev
   - Both may come with `all: false` too; the client uses them only when it covers everything.
 - `names`: at most 200 texts of up to 80 characters, for cleaning the log and for nothing else; never kept, never sent.
 - **Units** are those of section 17: pixels of the whole screen, that is the Desk window's position plus CSS pixels, times `devicePixelRatio`, rounded outwards.
-- **The Windows client** has the same under its own names: `report` in `desktopClient.can`, `desktopClient.report({...})` in place of the message and of `report-taken`, and the events `report` for the state and `frame` for a page that did not open. Its picture is its own window's page area, as in section 17.
+- **The Windows client** has the same under its own names: `report` in `desktopClient.can`, `desktopClient.report({...})` in place of the message and of `report-taken`, and the events `report` for the state and `frame` for a page that did not open. Its `frame` event also says which of the Desk's frames it was. Its picture is always grey, of the size of its window's page area, whatever `page`, `all` and `boxes` say.
 
 A page of the thin client's own (start, sign-in, no connection) needs no Desk: the thin client fills the report itself. Where such a page shows a person's name, that place is grey.
 
-Texts for these states: "Sent. Case T-1042.", "Will be sent.", "No SMS yet." with "Send again".
+Texts for these states: "Sent. Case T-1042.", "Will be sent.", "Not sent yet. Keep this page open.", "No SMS yet." with "Send again".
 
 ## 7. Re-opening
 

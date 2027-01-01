@@ -269,8 +269,8 @@ def bridge(wc):
 
 
 def report_error(wc):
-    """"Report error": a picture of the Desk with its boxes grey, and for a private page a grey one with the fixed words drawn again. The ERP is a stand-in."""
-    main.run("""(() => { it.reported = []; it.postReportWas = it.postReport;
+    """"Report error": a grey picture with the fixed words drawn again, whatever the Desk says of the page, and no picture of the page is taken. The ERP is a stand-in."""
+    main.run("""(() => { it.photos = 0; const w = it.desk.webContents, was = w.capturePage.bind(w); w.capturePage = (...a) => { it.photos++; return was(...a); }; it.reported = []; it.postReportWas = it.postReport;
       it.postReport = async (call, body) => { it.reported.push([call, body]); return call === 'open' ? { ok: true, case: 'W-1042', state: 'open', joined: false } : { ok: true }; }; })()""")
     desk("""(() => { const d = document.createElement('div'); d.id = 'seen'; d.style = 'position:fixed;left:100px;top:100px;width:200px;height:100px;background:#f00;z-index:2147483647'; document.body.append(d);
       window.reports = []; desktopClient.on('report', e => window.reports.push(e)); })()""")
@@ -292,20 +292,31 @@ def report_error(wc):
         main.run("it.reported.length = 0")
         return points
     near = lambda point, want: all(abs(a - b) < 25 for a, b in zip(point, want))
-    grey, red = [0x9a] * 3, [0, 0, 255]
-    points = sent("a", "desk.not_opened", "false")
-    check("an open page: the box is grey, the rest is the page", near(points[0], grey) and near(points[1], red), points)
-    points = sent("b", "desk.mail", "false")
-    check("a private page is grey, whatever the Desk says", all(near(p, grey) for p in points), points)
+    grey = [0x9a] * 3
+    for number, page in (("a", "windows.start"), ("b", "desk.not_opened"), ("c", "desk.mail")):
+        points = sent(number, page, "false")
+        check(f"{page}: the picture is grey, whatever the Desk says", all(near(p, grey) for p in points), points)
+    check("no picture of the page was taken", main.run("it.photos") == 0, main.run("it.photos"))
     check("nothing of a sent report stays", until(lambda: main.run("require('node:fs').readdirSync(it.reports.folder)") == ["key"], 5))
+    # one that waits is told to the Desk that is loaded again, and then its case
+    main.run("(() => { it.reported.length = 0; it.postReport = async () => null; })()")
+    check("one that waits is taken", desk(ask % ("d" * 32, "desk.mail", sites.user, "true")) == {"ok": True})
+    hear = "window.reports = window.reports || (() => { const all = []; desktopClient.on('report', e => all.push(e)); return all; })()"
+    check("it waits", until(lambda: {"id": "d" * 32, "state": "waiting", "case": ""} in desk(hear), 10), desk(hear))
+    main.run("(() => { it.loadDesk() })()")
+    check("the Desk that was loaded again hears that it waits", until(lambda: desk("!document.getElementById('seen')") and {"id": "d" * 32, "state": "waiting", "case": ""} in desk(hear), 20), desk(hear))
+    main.run("(() => { it.postReport = async call => call === 'open' ? { ok: true, case: 'W-1043' } : { ok: true }; it.reports.soon(); })()")
+    check("and then its case", until(lambda: {"id": "d" * 32, "state": "sent", "case": "W-1043"} in desk(hear), 10), desk(hear))
     main.run("(() => { it.postReport = it.postReportWas; })()")
     desk("""(() => { window.failed = []; desktopClient.on('frame', e => window.failed.push(e));
-      for (const src of ['https://other.example.com/f', 'https://app.example.com/late?after=0&name=a&value=b', 'https://app.example.com/down?secret=1']) { const f = document.createElement('iframe'); f.className = 'down'; f.src = src; document.body.append(f); } })()""")
-    check("a page inside the Desk that answers 502 is told, without its path", until(lambda: desk("window.failed") == [{"origin": "https://app.example.com", "code": "SERVER_ERROR"}], 10), desk("window.failed"))
+      for (const [name, src] of [['other', 'https://other.example.com/f'], ['works', 'https://app.example.com/late?after=0&name=a&value=b'], ['down', 'https://app.example.com/down?secret=1'], ['gone', 'https://app.example.com/gone?secret=1']])
+        { const f = document.createElement('iframe'); f.className = 'down'; f.name = 'place-holder-' + name; f.src = src; document.body.append(f); } })()""")
+    want = [{"origin": "https://app.example.com", "code": "SERVER_ERROR", "frame": "place-holder-down"}, {"origin": "https://app.example.com", "code": "NO_ANSWER", "frame": "place-holder-gone"}]
+    failed = lambda: sorted(desk("window.failed"), key=lambda f: f["frame"])
+    check("a page inside the Desk that answers 502 and one without an answer are told: which frame, never the path", until(lambda: failed() == want, 15), failed())
     time.sleep(2)
-    check("one that works and one that we refused are not", len(desk("window.failed")) == 1, desk("window.failed"))
+    check("one that works and one that we refused are not", failed() == want, failed())
     desk("document.querySelectorAll('iframe.down').forEach(f => f.remove())")
-    desk("document.getElementById('seen').remove()")
 
 
 def strip(wc):
