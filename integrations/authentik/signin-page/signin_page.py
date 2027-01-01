@@ -303,8 +303,11 @@ def _read(p):
             problems.append(f"{text[r['policy']].name} on the passkey step reads the request: name it in answer_rules only when it reads the key's answer and does not ask who the person is")
     if [r for r in asked if r['expiring']]:
         problems.append('a rule on the passkey step has an end date: turned round it would let in after that day')
-    before = [_step(r) for r in rows if second[0].order < r.order < login[0].order]
-    before += [_step(r) for r in rows if first[0].order < r.order < second[0].order]
+    # The one place that decides the order, for the new page and for the phone's code (phone-signin/). What stands between the name and the passkey and refuses
+    # nobody (a step that leads aside) comes first: browser-block/ keeps its refusal behind every such step. A refusal from there comes after the others.
+    denies = set(DenyStage.objects.values_list('pk', flat=True))
+    between = [_step(r) for r in rows if first[0].order < r.order < second[0].order]
+    before = [s for s in between if s['stage'] not in denies] + [_step(r) for r in rows if second[0].order < r.order < login[0].order] + [s for s in between if s['stage'] in denies]
     for rule in asked:
         # The same question, turned round: "no" there skipped the key and so led to a refusal; here "no" is the refusal itself, and so is an error.
         before.append({'stage': None, 'evaluate_on_plan': False, 're_evaluate_policies': True, 'policy_engine_mode': 'all',
