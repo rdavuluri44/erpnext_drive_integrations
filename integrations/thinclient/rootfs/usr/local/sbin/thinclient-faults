@@ -603,6 +603,7 @@ class Service:
             if tcreport.who(self.reports.work(), self.reports.key) != tcreport.who(work, self.reports.key):
                 taken = None
                 log('a report was not kept: somebody else signed in meanwhile')
+                self.reports.not_taken(request['id'], tcreport.who(work, self.reports.key))   # told to its person only
                 conn.sendall(b'{"state": "failed"}\n')
                 return
             # the names this PC knows (the person signed in, the Desk's): for cleaning only, never kept or sent
@@ -630,21 +631,33 @@ class Service:
         finally:
             conn.close()
 
+    def signed_in(self):
+        """(the keyed person, the session) signed in to Work now, or None (nobody, or Personal runs)."""
+        work = None if self.faults.quiet else self.reports.work()
+        person = tcreport.who(work, self.reports.key)
+        return (person, str((work or {}).get('session_id') or ''), work) if person else None
+
     def report_word(self, conn, raw):
         """P107 (contract section 24, 1 January 2027), one line back, only of the person signed in to Work now:
         {what: "report_state", id} -> {"state", "case"}; "other" when the report is another person's (or nobody is
         signed in), so a Desk is never told of another person's report; "failed" when it is not known here.
         {what: "report_back"} -> {"reports": [{id, state, case}]}: after the Desk has loaded, each of the person's
         reports that waits and each whose end no Desk of theirs heard yet.
-        {what: "report_heard", ids} -> {"heard": n}: a Desk page of the person was told these ends."""
+        {what: "report_heard", ids} -> {"heard": n}: a Desk page of the person was told these ends.
+
+        Who is signed in is asked before the report is read and again after it (a late answer, 1 January 2027: A's
+        report is being sent, A's session ends, B signs in, then the ERP's answer comes): the same person in the same
+        session both times, or nothing is told ("other", no reports) and nothing is marked heard. The end stays kept
+        under its own person and is told after that person's next Desk has loaded."""
         try:
             what = raw.get('what')
-            work = None if self.faults.quiet else self.reports.work()   # Personal runs: nobody is signed in to Work
+            before = self.signed_in()
+            work = before[2] if before else None
             if what == 'report_state':
                 rid = raw.get('id')
                 got = self.reports.state(rid) if isinstance(rid, str) and tcreport.ID.match(rid) else None
                 owner = self.reports.whose(rid) if got else None
-                other = owner is not None and owner != tcreport.who(work, self.reports.key)
+                other = owner is not None and (before is None or owner != before[0])
                 state, case = ('other', '') if other else got or ('failed', '')
                 answer = {'state': state, 'case': case}
             elif what == 'report_back':
@@ -652,7 +665,17 @@ class Service:
             else:
                 ids = raw.get('ids') if isinstance(raw.get('ids'), list) else []
                 ids = [i for i in ids[:HEARD_MOST] if isinstance(i, str) and tcreport.ID.match(i)]
-                answer = {'heard': self.reports.heard(ids, work) if ids else 0}
+                answer = {'heard': 0}
+                if ids and before is not None:
+                    after = self.signed_in()   # marked heard only while the same session is still signed in
+                    if after is not None and after[:2] == before[:2]:
+                        answer = {'heard': self.reports.heard(ids, work)}
+            tells = answer.get('reports') if what == 'report_back' else what == 'report_state' and state != 'other'
+            if tells:                      # asked again after the report was read: a sign-in meanwhile tells nothing
+                after = self.signed_in()
+                if after is None or before is None or after[:2] != before[:2]:
+                    log('a report\'s state was not told: who is signed in changed meanwhile')
+                    answer = {'state': 'other', 'case': ''} if what == 'report_state' else {'reports': []}
             conn.sendall(json.dumps(answer).encode() + b'\n')
         except OSError:
             pass

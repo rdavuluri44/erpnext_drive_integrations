@@ -7610,9 +7610,21 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   of the person signed in to Work then. An end that reached no such page is told again after the next load.
 - **Only the person's own reports.** `thinclient-faults` answers the asks of a report's state, the list after a
   load and the ends heard only for the person signed in to Work at that moment (it asks who that is; nothing while
-  Personal runs). A report of somebody else is `other`: the helper stops asking and tells the Desk nothing, so a
-  person who signed in after another never hears of the other's report; its own person hears it after their next
-  load.
+  Personal runs). A report of somebody else is `other`: the helper tells the Desk nothing and stops asking after
+  three `other` in a row (`REPORT_OTHER_MOST`; one can be the ticket service not answering once), so a person who
+  signed in after another never hears of the other's report; its own person hears it after their next load.
+- **A late answer** (the server side's readers, 1 January 2027). A's report is being sent, A's session ends, B signs
+  in, then the ERP's answer comes: the case is kept on disk under A, never told to B's Desk, and told to A's Desk
+  after A has signed in again and the Desk has loaded. So `thinclient-faults` asks who is signed in before it reads a
+  report and again after (`Service.signed_in`): the same person in the same session both times, or nothing is told
+  (`other`, an empty list) and nothing is marked heard. After a press the helper asks the state once more before it
+  tells `waiting` (the press's answer can come 30 seconds later). A press that was not kept (five wait already, or
+  somebody else signed in by the picture) is remembered for an hour with its person (`Reports.not_taken`), so its
+  `failed` is told to that person only.
+- **No answer is no `failed`** (the same readers). When `thinclient-faults` does not answer the helper (it is starting
+  again, or slower than 25 seconds), the report may still go: while following, nothing is told and it is asked
+  again; `failed` is told only when `thinclient-faults` says so, or when the press itself got no answer at all.
+  **Replaced:** until 1 January 2027 no answer was told as `failed`, and a later `sent` was then lost on the Desk.
 - **This PC's key** (`tcreport.report_key`): 32 random bytes, made once on the PC and kept root only (0600 in a 0700
   folder) in its vault, `/run/thinclient-vault/error-reports/key`, which only this PC opens (sealed to its TPM, or bound
   to its hardware), so a copy of the stick does not carry it. The key is in no report, no log and no queue; the queue
@@ -7755,13 +7767,13 @@ The thin client draws nothing of its own in this step: its own pages get no butt
 unused for now: `capture`, `looked_frame`, `tccapture.py`: `capture`, `focused_output`,
 `kiosk_display`, `to_rgb`), `call`, `read_offer`, `button_shown`,
 `report_key`, `key_id`, `who`,
-`Reports` (the queue and the ERP's answers; `unsent`, `back`, `heard`, `whose`, `ends`). `thinclient-faults`: `work`,
-`journal_units`, `journal_lines`, `Service.report` (a press, on its own thread), `Service.report_word` (the words
+`Reports` (the queue and the ERP's answers; `unsent`, `back`, `heard`, `whose`, `ends`, `not_taken`). `thinclient-faults`: `work`,
+`journal_units`, `journal_lines`, `Service.report` (a press, on its own thread), `Service.signed_in`, `Service.report_word` (the words
 `report_state`, `report_back` and `report_heard`, `REPORT_WORDS`, each on its own thread, at most `HEARD_MOST` 64
 ids), `last_fault`, `report_log`, the word `report` on its
 socket (at most `WORD_MOST` bytes, 128 KB, for 200 names), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:
 `REPORT_CAPABILITY`, `report_word`, `KNOWN_NAME`, `report_tell`, `report_state`, `report_follow` (one thread for each
-waiting report), `report_back`, `report_heard`, `REPORT_WORD_SECONDS` 15, `REPORT_BACK_MOST` 64, `IN_MOST` (one message from the
+waiting report; no answer is no `failed`), `REPORT_OTHER_MOST` 3, `report_back`, `report_heard`, `REPORT_WORD_SECONDS` 25 (who is signed in is asked twice), `REPORT_BACK_MOST` 64, `IN_MOST` (one message from the
 extension, 128 KB). `consent-extension/background.js` (`reportShape`, `DESK_ONLY`, `toDeskPage`, `reportToDesk`,
 `report-back`, `frameFailed`, `FRAME_NAME`) and `desk-support.js` (`reportShape`, `toDesk`, `frameAt`, the first
 `hello`, `{posted: true}`), `frame-status.js` (the frame's own name). Limits, as constants in `tcreport` from the server side's

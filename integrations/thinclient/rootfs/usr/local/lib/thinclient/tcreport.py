@@ -879,6 +879,7 @@ class Reports:
                 return 'failed'
             if self.unsent(person) >= KEPT:   # one too many: not taken; nothing that waits is dropped for it
                 log(f'a report was not kept: {KEPT} of this person wait already')
+                self.not_taken(request['id'], person)
                 return 'failed'
             entry = {'id': request['id'], 'at': float(self.clock()), 'kind': request['kind'], 'page': request['page'],
                      'who': person, 'parts': []}
@@ -898,6 +899,13 @@ class Reports:
             self._keep()
         self.soon()
         return 'waiting'
+
+    def not_taken(self, report_id, person):
+        """A press that was not kept (`failed`) is remembered for DONE_KEPT with its person, so it is told to that
+        person's Desk only ("other" to anybody else signed in by the time it is asked)."""
+        if isinstance(report_id, str) and ID.match(report_id) and person:
+            with self.lock:
+                self.done.setdefault(report_id, ('failed', '', self.clock(), person))
 
     def state(self, report_id):
         """(state, case) of a report: ('sent', case) once its case is open, ('waiting', ''), ('failed', ''); None when

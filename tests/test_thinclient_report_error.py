@@ -614,7 +614,9 @@ class Queue(unittest.TestCase):
         for n in range(5):
             self.assertEqual(self.press(r, rid=f'{n:032x}'), 'waiting')
         self.assertEqual(self.press(r, rid=f'{5:032x}'), 'failed', 'one too many')
-        self.assertIsNone(r.state(f'{5:032x}'), 'it was not taken')
+        self.assertEqual(r.state(f'{5:032x}'), ('failed', ''), 'it was not taken')
+        self.assertEqual(r.whose(f'{5:032x}'), tcreport.who(WORK, KEY), 'remembered with its person only')
+        self.assertNotIn(f'{5:032x}', json.dumps(json.loads(r.read(r._path(tcreport.STORE)))), 'not kept on disk')
         self.assertEqual(r.waiting, tcreport.KEPT)
         for n in range(5):
             self.assertEqual(r.state(f'{n:032x}'), ('waiting', ''), 'the oldest is not dropped for it')
@@ -980,6 +982,55 @@ class FaultsService(unittest.TestCase):
         self.assertEqual(self.word({'what': 'report_state', 'id': 'b' * 32}), {'state': 'failed', 'case': ''},
                          'not known here')
 
+    def test_a_late_answer_is_told_to_its_own_person_only(self):
+        # reader, 1 January 2027: A's report is being sent, A's session ends, B signs in, then the ERP's answer comes
+        self.press(desk())
+        a, b = dict(WORK), dict(WORK, user='someone-else@example.org', ticket='U' * 40, session_id='s9')
+        signed = {'now': a}
+        self.svc.reports.work = lambda: dict(signed['now'])
+
+        def erp(origin, name, body=None):
+            signed['now'] = b                    # while the call is on its way
+            return 200, {'ok': True, 'case': 'T-77'}
+        self.svc.reports.call = erp
+        self.svc.reports.send_one()
+        self.assertEqual(self.svc.reports.state(RID), ('sent', 'T-77'))
+        self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'other', 'case': ''}, 'nothing to B')
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': []})
+        self.assertEqual(self.word({'what': 'report_heard', 'ids': [RID]}), {'heard': 0}, "B's Desk can't end it")
+        self.svc.reports.call = Network()
+        self.svc.reports.send_one()              # B's session sends nothing of A's
+        kept = tcreport.Reports(str(self.dir), '20270101-abc1234', lambda: ORIGIN, lambda: dict(a), key=KEY)
+        self.assertEqual(kept.back(), [(RID, 'sent', 'T-77')], 'kept on disk under A')
+        signed['now'] = dict(a, session_id='s2')  # A signs in again, and A's Desk loads
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': [{'id': RID, 'state': 'sent', 'case': 'T-77'}]})
+        self.assertEqual(self.word({'what': 'report_heard', 'ids': [RID]}), {'heard': 1})
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': []}, 'heard: not told again')
+
+    def test_a_sign_in_while_the_state_is_read_tells_nothing(self):
+        # who is signed in is asked before the report is read and again after it: the same session both times
+        self.press(desk())
+        a, b = dict(WORK), dict(WORK, user='someone-else@example.org', ticket='U' * 40, session_id='s9')
+        for after in (b, dict(a, session_id='s2'), {}):
+            turns = iter([a, after])
+            self.svc.reports.work = lambda: dict(next(turns, after))
+            self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'other', 'case': ''}, after)
+            turns = iter([a, after])
+            self.assertEqual(self.word({'what': 'report_back'}), {'reports': []}, after)
+            turns = iter([a, after])
+            self.assertEqual(self.word({'what': 'report_heard', 'ids': [RID]}), {'heard': 0}, after)
+        self.svc.reports.work = lambda: dict(a)
+        self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'waiting', 'case': ''})
+
+    def test_a_press_not_kept_is_told_to_its_person_only(self):
+        a, b = dict(WORK), dict(WORK, user='someone-else@example.org', ticket='U' * 40, session_id='s9')
+        turns = iter([a, b])
+        self.svc.reports.work = lambda: dict(next(turns, b))
+        self.assertEqual(self.press(desk())[-1], {'state': 'failed'}, 'somebody else signed in by the picture')
+        self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'other', 'case': ''})
+        self.svc.reports.work = lambda: dict(a)
+        self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'failed', 'case': ''})
+
     def test_the_words_are_answered_on_their_own_thread(self):
         text = (SBIN / 'thinclient-faults').read_text(encoding='utf-8')
         self.assertIn("REPORT_WORDS = ('report_state', 'report_back', 'report_heard')", text)
@@ -1137,14 +1188,50 @@ class ConsentHost(unittest.TestCase):
     def test_another_persons_report_is_not_followed(self):
         told = []
         lines = (x for x in [{'taken': True}, {'state': 'waiting'}])
-        states = iter([('waiting', ''), ('other', '')])
+        states = iter([('waiting', '')] + [('other', '')] * self.host.REPORT_OTHER_MOST)
         with mock.patch.object(self.host, '_faults_lines', return_value=lines), \
                 mock.patch.object(self.host, 'report_state', side_effect=lambda rid, path=None: next(states)):
             self.host.report_tell(desk(), told.append, sleep=lambda s: None)
         self.assertEqual(told, [{'type': 'report-taken', 'id': RID},
                                 {'type': 'report-state', 'id': RID, 'state': 'waiting', 'case': ''}],
                          'somebody else signed in: nothing more is told; its person hears it after their next Desk')
+        self.assertEqual(next(states, 'asked no more'), 'asked no more')
         self.assertEqual(self.host.FOLLOWED, set())
+
+    def tell(self, press, states):
+        """A press whose lines from thinclient-faults are `press`, then report_state answers `states` in turn; what the
+        Desk is told, and the answers not asked."""
+        told, states = [], iter(states)
+        with mock.patch.object(self.host, '_faults_lines', return_value=iter(press)), \
+                mock.patch.object(self.host, 'report_state',
+                                  side_effect=lambda rid, path=None: next(states, ('waiting', ''))):
+            self.host.report_tell(desk(), told.append, sleep=lambda s: None)
+        return [(m['state'], m['case']) for m in told if m['type'] == 'report-state'], list(states)
+
+    def test_no_answer_while_following_is_still_waiting(self):
+        # reader, 1 January 2027: thinclient-faults starting again, or slow, is no `failed`; a later `sent` is told
+        told, _ = self.tell([{'taken': True}, {'state': 'waiting'}], [('waiting', ''), None, None, ('sent', 'T-1')])
+        self.assertEqual(told, [('waiting', ''), ('sent', 'T-1')])
+        told, _ = self.tell([{'taken': True}, {'state': 'waiting'}], [None, None, ('waiting', ''), ('sent', 'T-2')])
+        self.assertEqual(told, [('waiting', ''), ('sent', 'T-2')], 'no answer right after the press: told once known')
+        with mock.patch.object(self.host, '_faults_lines', return_value=iter([])):
+            self.assertIsNone(self.host.report_state(RID), 'no answer: nothing known, never failed')
+        with mock.patch.object(self.host, '_faults_lines', return_value=iter([{'what': 'x'}])):
+            self.assertIsNone(self.host.report_state(RID))
+
+    def test_right_after_the_press_the_person_is_asked_again(self):
+        # reader, 1 January 2027: the press's answer can come 30 s later; somebody else may be signed in by then
+        other = [('other', '')] * self.host.REPORT_OTHER_MOST
+        told, left = self.tell([{'taken': True}, {'state': 'waiting'}], other + [('sent', 'T-9')])
+        self.assertEqual((told, left), ([], [('sent', 'T-9')]), 'nothing told; asked no more after a few "other"')
+        told, _ = self.tell([{'taken': True}, {'state': 'waiting'}], [('other', ''), ('waiting', ''), ('sent', 'T-3')])
+        self.assertEqual(told, [('waiting', ''), ('sent', 'T-3')], 'one "other" (the ticket service once): asked on')
+        told, left = self.tell([{'taken': True}, {'state': 'failed'}], [('other', ''), ('sent', 'T-4')])
+        self.assertEqual((told, left), ([], [('sent', 'T-4')]), "a failed press of another person: nothing told")
+        told, _ = self.tell([{'taken': True}, {'state': 'failed'}], [('failed', '')])
+        self.assertEqual(told, [('failed', '')])
+        told, _ = self.tell([{'taken': True}, {'state': 'failed'}], [None])
+        self.assertEqual(told, [('failed', '')], 'not taken, and no answer since: it did not go')
 
     def test_other_from_thinclient_faults(self):
         with mock.patch.object(self.host, '_faults_lines', return_value=iter([{'state': 'other', 'case': 'T-1'}])):
