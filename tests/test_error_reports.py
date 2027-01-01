@@ -110,7 +110,7 @@ class Base(unittest.TestCase):
         # The ticket's own check is tried in test_fault_logs; here: this ticket is Dev's, on this thin client.
         load('fault_logs.service')._by_ticket = lambda found, ticket: (('thinclient-1', SECOND) if (found.get('client'), found.get('name'), ticket) == ('thin', 'thinclient-1', 'good') else (None, None))
 
-    def call(self, name, user=FIRST, **body):
+    def call(self, name, user=FIRST, /, **body):
         raw = json.dumps(body).encode()
         self.frappe.session.user = user
         self.frappe.request = types.SimpleNamespace(content_length=len(raw), get_data=lambda: raw)
