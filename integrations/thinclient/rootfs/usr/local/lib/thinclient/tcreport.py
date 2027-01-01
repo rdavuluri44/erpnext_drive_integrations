@@ -901,11 +901,17 @@ class Reports:
         return 'waiting'
 
     def not_taken(self, report_id, person):
-        """A press that was not kept (`failed`) is remembered for DONE_KEPT with its person, so it is told to that
-        person's Desk only ("other" to anybody else signed in by the time it is asked)."""
-        if isinstance(report_id, str) and ID.match(report_id) and person:
-            with self.lock:
-                self.done.setdefault(report_id, ('failed', '', self.clock(), person))
+        """A press that was not kept (`failed`) is kept as an end of its person (`ends`, no log, no picture), so its
+        `failed` is told to that person's Desk only ("other" to anybody else signed in by the time it is asked), and
+        after that person's next load when no Desk of theirs heard it at the press."""
+        if not (isinstance(report_id, str) and ID.match(report_id) and person):
+            return
+        with self.lock:
+            if self._known(report_id) is not None:
+                return
+            self.ends.append({'id': report_id, 'who': person, 'state': 'failed', 'case': '', 'at': float(self.clock())})
+            del self.ends[:-ENDS_MOST]
+            self._keep()
 
     def state(self, report_id):
         """(state, case) of a report: ('sent', case) once its case is open, ('waiting', ''), ('failed', ''); None when

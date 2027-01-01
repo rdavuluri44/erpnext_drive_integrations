@@ -642,7 +642,8 @@ class Service:
         {what: "report_state", id} -> {"state", "case"}; "other" when the report is another person's (or nobody is
         signed in), so a Desk is never told of another person's report; "failed" when it is not known here.
         {what: "report_back"} -> {"reports": [{id, state, case}]}: after the Desk has loaded, each of the person's
-        reports that waits and each whose end no Desk of theirs heard yet.
+        reports that waits and each whose end no Desk of theirs heard yet; "again": true when who is signed in could
+        not be told (the ticket service did not answer, nobody is, or it changed meanwhile): the helper asks once more.
         {what: "report_heard", ids} -> {"heard": n}: a Desk page of the person was told these ends.
 
         Who is signed in is asked before the report is read and again after it (a late answer, 1 January 2027: A's
@@ -662,6 +663,8 @@ class Service:
                 answer = {'state': state, 'case': case}
             elif what == 'report_back':
                 answer = {'reports': [{'id': i, 'state': s, 'case': c} for i, s, c in self.reports.back(work)]}
+                if before is None:
+                    answer['again'] = True     # who is signed in could not be told (or nobody is): the helper asks once more
             else:
                 ids = raw.get('ids') if isinstance(raw.get('ids'), list) else []
                 ids = [i for i in ids[:HEARD_MOST] if isinstance(i, str) and tcreport.ID.match(i)]
@@ -675,7 +678,7 @@ class Service:
                 after = self.signed_in()
                 if after is None or before is None or after[:2] != before[:2]:
                     log('a report\'s state was not told: who is signed in changed meanwhile')
-                    answer = {'state': 'other', 'case': ''} if what == 'report_state' else {'reports': []}
+                    answer = {'state': 'other', 'case': ''} if what == 'report_state' else {'reports': [], 'again': True}
             conn.sendall(json.dumps(answer).encode() + b'\n')
         except OSError:
             pass

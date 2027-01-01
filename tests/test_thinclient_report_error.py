@@ -616,7 +616,12 @@ class Queue(unittest.TestCase):
         self.assertEqual(self.press(r, rid=f'{5:032x}'), 'failed', 'one too many')
         self.assertEqual(r.state(f'{5:032x}'), ('failed', ''), 'it was not taken')
         self.assertEqual(r.whose(f'{5:032x}'), tcreport.who(WORK, KEY), 'remembered with its person only')
-        self.assertNotIn(f'{5:032x}', json.dumps(json.loads(r.read(r._path(tcreport.STORE)))), 'not kept on disk')
+        kept = json.loads(r.read(r._path(tcreport.STORE)))
+        self.assertEqual([(e['id'], e['state'], e['case']) for e in kept['ends']], [(f'{5:032x}', 'failed', '')],
+                         'kept as an end of its person until a Desk of theirs hears it')
+        self.assertFalse(list(self.dir.glob(f'{5:032x}.*')), 'no log and no picture of it')
+        self.assertEqual(r.back(), [(f'{n:032x}', 'waiting', '') for n in range(5)] + [(f'{5:032x}', 'failed', '')])
+        self.assertEqual(r.heard([f'{5:032x}']), 1)
         self.assertEqual(r.waiting, tcreport.KEPT)
         for n in range(5):
             self.assertEqual(r.state(f'{n:032x}'), ('waiting', ''), 'the oldest is not dropped for it')
@@ -975,7 +980,8 @@ class FaultsService(unittest.TestCase):
         self.assertEqual(self.word({'what': 'report_heard', 'ids': [RID]}), {'heard': 0})
         self.svc.faults.quiet = 'personal'
         self.svc.reports.work = lambda: dict(WORK)
-        self.assertEqual(self.word({'what': 'report_back'}), {'reports': []}, 'Personal runs: nobody is in Work')
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': [], 'again': True},
+                         'Personal runs: nobody is in Work (the helper asks once more)')
         self.svc.faults.quiet = False
         self.assertEqual(self.word({'what': 'report_heard', 'ids': [RID, 'x', 7]}), {'heard': 1})
         self.assertEqual(self.word({'what': 'report_back'}), {'reports': []}, 'heard: not told again')
@@ -1016,7 +1022,7 @@ class FaultsService(unittest.TestCase):
             self.svc.reports.work = lambda: dict(next(turns, after))
             self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'other', 'case': ''}, after)
             turns = iter([a, after])
-            self.assertEqual(self.word({'what': 'report_back'}), {'reports': []}, after)
+            self.assertEqual(self.word({'what': 'report_back'}), {'reports': [], 'again': True}, after)
             turns = iter([a, after])
             self.assertEqual(self.word({'what': 'report_heard', 'ids': [RID]}), {'heard': 0}, after)
         self.svc.reports.work = lambda: dict(a)
@@ -1030,6 +1036,17 @@ class FaultsService(unittest.TestCase):
         self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'other', 'case': ''})
         self.svc.reports.work = lambda: dict(a)
         self.assertEqual(self.word({'what': 'report_state', 'id': RID}), {'state': 'failed', 'case': ''})
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': [{'id': RID, 'state': 'failed', 'case': ''}]},
+                         'kept for its person until a Desk of theirs hears it')
+        self.assertEqual(self.word({'what': 'report_heard', 'ids': [RID]}), {'heard': 1})
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': []})
+
+    def test_the_ticket_service_not_answering_as_the_desk_loads(self):
+        self.press(desk())
+        self.svc.reports.work = lambda: {}
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': [], 'again': True}, 'asked once more')
+        self.svc.reports.work = lambda: dict(WORK)
+        self.assertEqual(self.word({'what': 'report_back'}), {'reports': [{'id': RID, 'state': 'waiting', 'case': ''}]})
 
     def test_the_words_are_answered_on_their_own_thread(self):
         text = (SBIN / 'thinclient-faults').read_text(encoding='utf-8')
@@ -1231,7 +1248,33 @@ class ConsentHost(unittest.TestCase):
         told, _ = self.tell([{'taken': True}, {'state': 'failed'}], [('failed', '')])
         self.assertEqual(told, [('failed', '')])
         told, _ = self.tell([{'taken': True}, {'state': 'failed'}], [None])
-        self.assertEqual(told, [('failed', '')], 'not taken, and no answer since: it did not go')
+        self.assertEqual(told, [], 'not taken, and who is signed in cannot be asked: nothing told')
+        told, _ = self.tell([], [None])
+        self.assertEqual(told, [], 'no answer at all: nothing told (its person hears it after a load, if it was kept)')
+
+    def back(self, answers):
+        """report_back with thinclient-faults answering `answers` in turn (None: no answer); what the Desk is told,
+        the asks, and the waits."""
+        told, asks, waits, answers = [], [], [], list(answers)
+
+        def lines(word, seconds, path=None):
+            asks.append(word)
+            got = answers.pop(0) if answers else None
+            return iter([got] if got is not None else [])
+        with mock.patch.object(self.host, '_faults_lines', side_effect=lines):
+            self.host.report_back(told.append, sleep=waits.append)
+        return [(m['id'], m['state']) for m in told], len(asks), waits
+
+    def test_after_a_load_the_list_is_asked_once_more(self):
+        # reader, 1 January 2027: the ticket service not answering once, just as the Desk loads
+        one = {'reports': [{'id': RID, 'state': 'sent', 'case': 'T-1'}]}
+        self.assertEqual(self.back([{'reports': [], 'again': True}, one]),
+                         ([(RID, 'sent')], 2, [self.host.REPORT_BACK_AGAIN]))
+        self.assertEqual(self.back([None, one]), ([(RID, 'sent')], 2, [self.host.REPORT_BACK_AGAIN]), 'no answer')
+        self.assertEqual(self.back([{'reports': [], 'again': True}, {'reports': [], 'again': True}, one]),
+                         ([], 2, [self.host.REPORT_BACK_AGAIN]), 'once more only, for this load')
+        self.assertEqual(self.back([{'reports': []}, one]), ([], 1, []), 'nothing to tell: not asked again')
+        self.assertEqual(self.back([one]), ([(RID, 'sent')], 1, []))
 
     def test_other_from_thinclient_faults(self):
         with mock.patch.object(self.host, '_faults_lines', return_value=iter([{'state': 'other', 'case': 'T-1'}])):
@@ -1279,12 +1322,12 @@ class ConsentHost(unittest.TestCase):
         self.assertIn("msg.get('type') == 'report-back'", text)
         self.assertIn("msg.get('type') == 'report-heard'", text)
 
-    def test_without_thinclient_faults_it_failed(self):
+    def test_without_thinclient_faults_nothing_is_told(self):
         told = []
         with mock.patch.object(self.host, 'FAULTS_SOCK', str(Path(tempfile.gettempdir()) / 'no-such-faults.sock')):
             self.host.report_tell(desk(), told.append, sleep=lambda s: None)
-        self.assertEqual(told, [{'type': 'report-taken', 'id': RID},
-                                {'type': 'report-state', 'id': RID, 'state': 'failed', 'case': ''}])
+        self.assertEqual(told, [{'type': 'report-taken', 'id': RID}],
+                         'who is signed in cannot be asked: no failed is told (the Desk shows what it shows without it)')
 
 
 class Extension(unittest.TestCase):

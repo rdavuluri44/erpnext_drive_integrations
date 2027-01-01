@@ -103,7 +103,8 @@ to thinclient-faults on the same socket, on a thread of its own. Back to the Des
 once the picture is taken, and {"type": "report-state", id, state, case}: "waiting" (kept, it goes by itself), "sent"
 with the case, or "failed"; a waiting one is asked again (REPORT_ASK) and told when it changes, as long as it is the
 report of the person signed in (asked again right after the press too). A press with no answer of thinclient-faults at
-all: report-taken, then failed; while a report is followed, no answer tells nothing (never failed). After the Desk has
+all: report-taken, and nothing more (who is signed in can't be asked); while a report is followed, no answer tells
+nothing (never failed). After the Desk has
 loaded (the extension's "report-back", contract section 24), the same "report-state" for each report of the person
 signed in whose end no Desk heard yet; the extension's "report-heard" {ids} says which ends a Desk page took."""
 import json
@@ -205,6 +206,7 @@ REPORT_TAKEN_SECONDS = 5       # the picture: the Desk paints nothing new for 2 
 REPORT_KEPT_SECONDS = 30       # the log read and the report kept
 REPORT_ASK = ((5, 12), (60, 60))   # a waiting report asked again: every 5 s for a minute, then every minute for an hour
 REPORT_WORD_SECONDS = 25       # thinclient-faults asks who is signed in to Work before and after (10 s each at most)
+REPORT_BACK_AGAIN = 5          # seconds before the list after a load is asked once more (no answer, or "again")
 REPORT_OTHER_MOST = 3          # "other" answers in a row before a waiting report is no longer followed
 REPORT_BACK_MOST = 64          # reports told after the Desk has loaded, and ends heard in one word, at most
 FOLLOWED, FOLLOW_LOCK = set(), threading.Lock()   # the waiting reports being asked again (report_follow)
@@ -479,6 +481,15 @@ def report_state(report_id, path=None):
     return None
 
 
+def report_note(line):
+    """One line for the browser's log (never a name, a case or a ticket)."""
+    try:
+        sys.stderr.write(f'thinclient-consent-host: {line}\n')
+        sys.stderr.flush()
+    except (OSError, ValueError):
+        pass
+
+
 def _following(rid, add):
     """A waiting report is asked again by one thread only (a press, or the Desk loaded again): True when this one
     may."""
@@ -523,16 +534,23 @@ def report_follow(rid, state, send, path=None, sleep=time.sleep, others=0):
         _following(rid, False)
 
 
-def report_back(send, path=None, sleep=time.sleep):
+def report_back(send, path=None, sleep=time.sleep, again=True):
     """P107 (contract section 24, 1 January 2027): the Desk has loaded. It is told the state of each report of the
     person signed in whose end no Desk of theirs heard yet ("report-state": waiting, sent with its case, failed); a
     waiting one is then asked again as after a press. The ends are marked heard only when a Desk page took them
-    (the extension's "report-heard")."""
-    reports = []
+    (the extension's "report-heard"). No answer, or thinclient-faults could not tell who is signed in ("again": the
+    ticket service did not answer once, just as the Desk loaded): asked once more after REPORT_BACK_AGAIN seconds,
+    then nothing more for this load."""
+    reports, retry = [], again
     for answer in _faults_lines({'what': 'report_back'}, REPORT_WORD_SECONDS, path):
         if isinstance(answer, dict) and isinstance(answer.get('reports'), list):
             reports = answer['reports']
+            retry = again and answer.get('again') is True
         break
+    if not reports and retry:
+        sleep(REPORT_BACK_AGAIN)
+        report_back(send, path, sleep, again=False)
+        return
     waiting = []
     for r in reports[:REPORT_BACK_MOST]:
         if not (isinstance(r, dict) and isinstance(r.get('id'), str) and tcreport.ID.match(r['id'])
@@ -581,8 +599,9 @@ def report_tell(msg, send, path=None, sleep=time.sleep):
     if got is None:
         if state in ('waiting', 'sent'):
             report_follow(rid, None, send, path, sleep)   # taken: told once thinclient-faults answers
-        else:                                             # not taken, or no answer at all: it did not go
-            send({'type': 'report-state', 'id': rid, 'state': 'failed', 'case': ''})
+        else:   # not taken, or no answer at all, and who is signed in can't be asked: nothing is told (thinclient-faults
+            # keeps a press it did not take for its own person, Reports.not_taken, told after that person's next load)
+            report_note(f'report: {rid[:8]}: no answer of thinclient-faults; nothing told')
         return
     was, (state, case) = state, got
     if state == 'other':                          # somebody else signed in meanwhile: told to its person later; or

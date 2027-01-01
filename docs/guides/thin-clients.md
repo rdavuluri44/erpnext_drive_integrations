@@ -7619,12 +7619,17 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   report and again after (`Service.signed_in`): the same person in the same session both times, or nothing is told
   (`other`, an empty list) and nothing is marked heard. After a press the helper asks the state once more before it
   tells `waiting` (the press's answer can come 30 seconds later). A press that was not kept (five wait already, or
-  somebody else signed in by the picture) is remembered for an hour with its person (`Reports.not_taken`), so its
-  `failed` is told to that person only.
+  somebody else signed in by the picture) is kept as an end of its person (`Reports.not_taken`, no log, no picture),
+  so its `failed` is told to that person only, at the press or after their next load.
 - **No answer is no `failed`** (the same readers). When `thinclient-faults` does not answer the helper (it is starting
   again, or slower than 25 seconds), the report may still go: while following, nothing is told and it is asked
-  again; `failed` is told only when `thinclient-faults` says so, or when the press itself got no answer at all.
-  **Replaced:** until 1 January 2027 no answer was told as `failed`, and a later `sent` was then lost on the Desk.
+  again; `failed` is told only when `thinclient-faults` says so, after its check of who is signed in. A press that
+  got no answer at all is told nothing more than `report-taken` (who is signed in can't be asked; the helper logs
+  it); what `thinclient-faults` kept of it is told to its person after their next load. **Replaced:** until
+  1 January 2027 no answer was told as `failed`, and a later `sent` was then lost on the Desk.
+- **The list after a load, asked once more** (the same readers). When `thinclient-faults` does not answer, or can't
+  tell who is signed in (the ticket service did not answer once just as the Desk loaded; its answer then says
+  `again`), the helper asks once more after 5 seconds (`REPORT_BACK_AGAIN`), then nothing more for that load.
 - **This PC's key** (`tcreport.report_key`): 32 random bytes, made once on the PC and kept root only (0600 in a 0700
   folder) in its vault, `/run/thinclient-vault/error-reports/key`, which only this PC opens (sealed to its TPM, or bound
   to its hardware), so a copy of the stick does not carry it. The key is in no report, no log and no queue; the queue
@@ -7773,7 +7778,7 @@ unused for now: `capture`, `looked_frame`, `tccapture.py`: `capture`, `focused_o
 ids), `last_fault`, `report_log`, the word `report` on its
 socket (at most `WORD_MOST` bytes, 128 KB, for 200 names), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:
 `REPORT_CAPABILITY`, `report_word`, `KNOWN_NAME`, `report_tell`, `report_state`, `report_follow` (one thread for each
-waiting report; no answer is no `failed`), `REPORT_OTHER_MOST` 3, `report_back`, `report_heard`, `REPORT_WORD_SECONDS` 25 (who is signed in is asked twice), `REPORT_BACK_MOST` 64, `IN_MOST` (one message from the
+waiting report; no answer is no `failed`), `REPORT_OTHER_MOST` 3, `report_back` (`REPORT_BACK_AGAIN` 5), `report_note`, `report_heard`, `REPORT_WORD_SECONDS` 25 (who is signed in is asked twice), `REPORT_BACK_MOST` 64, `IN_MOST` (one message from the
 extension, 128 KB). `consent-extension/background.js` (`reportShape`, `DESK_ONLY`, `toDeskPage`, `reportToDesk`,
 `report-back`, `frameFailed`, `FRAME_NAME`) and `desk-support.js` (`reportShape`, `toDesk`, `frameAt`, the first
 `hello`, `{posted: true}`), `frame-status.js` (the frame's own name). Limits, as constants in `tcreport` from the server side's
