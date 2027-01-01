@@ -367,6 +367,13 @@ the headings on top; and a renamed table keeps the filters of every sheet view (
 at random, each undo compared with a model of the sheet. Its last line is `RESULT ... all right`, `wrong: ...`, or `not known: ...` when a page of the editor did not start.
 `lock_trial.py` tries an undo and a colleague's step that cross (`locks`), requests at the same moment, late answers, links, charts and drop-down lists (`asked`), hides the undo's request from the server to see that the cases notice it (`fault`), and counts refusals while a colleague types (`count`).
 
+## The formula of a coloured rule goes along (register OFFICE-28)
+
+`source/45-rules-follow.patch`: when cells move, the text of a rule's formula moves with them. `undo_trial.py rule` asks each person's window, the saved file and that file opened again.
+A relative formula is written for what more than half of the rule's cells look at; without a majority it does what the untouched editor does. `node source/rule_oracle.js SDKJS` tries that with
+20,000 random moves, without a browser (SDKJS: ONLYOFFICE's source with our patches; the build job runs it).
+With others in the file, a step that reaches a rule with a formula is taken back only when nobody has moved cells since on that rule's sheets. `model_trial/rules.js` tries that, `model_trial/rule-cells.js` single cells put in or deleted.
+
 ## India: typed dates read dd-mmm-yy (register OFFICE-11)
 
 With the India region (en-IN), a date typed as numbers (22-12-26, 22/12/2026, 2026-12-22) gets the

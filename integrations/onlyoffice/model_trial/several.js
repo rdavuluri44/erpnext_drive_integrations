@@ -231,6 +231,13 @@ const round = (title, items, plan, undos, isAgain) => {
 			if (list.some(o => o.kind === 'cut' && me.S.sheets[o.sheet]._prepareMoveRange(...fromTo(me, o), me.S.sheets[o.toSheet]) === -2)) return void count['left out: a step that the window refuses']++;
 			const s = me.act(() => list.forEach(o => { const m = mean(now, o); run(me, m); apply(now, m); ops.push(m); }));
 			sent.push(...s);
+			const mine = log.filter(x => x.mine && !x.isUndone && !x.isGivenUp);
+			if (!step.mine && mine.length && does.length % 2) {          // I press undo while the step is on its way to me: refused, and nothing may stay behind
+				const before = seen(B);
+				does.push('undo without a lock');
+				if (!B.denied()) mine.pop().isGivenUp = true;
+				if (seen(B) !== before) throw new Error('an undo without its locks has changed the page');
+			}
 			you.get(s);
 			log.push({mine: step.mine, ops});
 			does.push((step.mine ? 'I: ' : 'colleague: ') + ops.map(o => [o.sheet ? 'sheet 2' : '', o.kind, o.kind === 'in' || o.kind === 'out' ? (o.isRow ? 'rows ' + (o.at + 1) : 'columns ' + L(o.at)) + ' ' + o.names.length : name(o.box), o.by ? 'by ' + o.by : ''].filter(Boolean).join(' ')).join(', '));
@@ -280,7 +287,7 @@ const round = (title, items, plan, undos, isAgain) => {
 			if (!step.isBack) doStep(step);
 			else if (log.some(x => !x.mine && !x.isUndone) && takeBack(A, B) === 'WRONG') return;
 		}
-		open = log.filter(x => x.mine);
+		open = log.filter(x => x.mine && !x.isGivenUp);
 		for (let i = 0; i < undos && open.length; i++) if (takeBack() === 'WRONG') return;
 		if (isAgain && plan.some(x => x.mine)) {
 			const first = plan.find(x => x.mine);

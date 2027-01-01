@@ -40,6 +40,8 @@ BRACKETS = {
                               'lists, by a counted place': ['all[index - 1]', 'formulas[index]', 'starts[index + 1]'],
                               'pairs, first for rows, then for columns': ['reach[axis]', 'isFixed[axis]', 'isOwn[axis]']},
     '47-heading-filled.patch': {'a list by a counted place': ['names[index]'], 'a map by a heading\'s text': ['used[" " + name.toLowerCase()]']},
+    '45-rules-follow.patch': {'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']"], 'lists, by a counted place': ['before[index]', 'after[index]', 'all[index]', 'all[index - 1]', 'starts[index + 1]', 'Points[History.Index]'],
+                              'maps by an id': ['ruleIds[key]', 'listeners[parsed.getListenerId()]', 'listeners[listenerId]', 'listenerId in listeners']},
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
 }
 PLACE = re.compile(r'\d+|[ijkz]|[ijkz] [-+] 1|[\w.]+\.length - 1')

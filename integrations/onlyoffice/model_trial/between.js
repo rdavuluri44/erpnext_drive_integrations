@@ -34,7 +34,7 @@ for (const [name, text, mine, theirs, want] of [
 	['sorted by me, a list in the block', '$C$3:$C$8', [sort('A1:H9')], null, 'done'],
 	['sorted by me, its source in the block', '$A$2:$A$6', [sort('A1:B9')], null, 'done'],
 	['sorted by me, a list in the block, his row above', '$C$3:$C$8', [sort('A1:H9')], line({add: true, at: 0, n: 1}), 'any'],
-	['a row in by me, sorted by him beside it', '$C$3:$C$8', [line({add: true, at: 11, n: 1})], sort('A1:H8'), 'any']]) {
+	['a row in by me, sorted by him beside it', '$C$3:$C$8', [line({add: true, at: 11, n: 1})], sort('A1:H8'), 'any']]) for (const [isBack, isDenied] of theirs ? [[false, false], [true, false], [false, true]] : [[false, false], [false, true]]) {       // isBack: the colleague takes it back before my undo; isDenied: I have pressed once before, without a lock
 	try {
 		const [A, B] = [0, 1].map(T.make);
 		for (const p of [A, B]) {
@@ -46,13 +46,16 @@ for (const [name, text, mine, theirs, want] of [
 		const was = show(B);
 		A.get(B.act(() => mine.forEach(f => f(B))));
 		const mid = show(B);
-		if (theirs) B.get(A.act(() => theirs(A)));
+		const change = theirs ? A.act(() => theirs(A)) : null;
+		if (isDenied) { B.denied(); if (show(B) !== mid) throw new Error('an undo without its locks has changed the page'); }
+		if (change) B.get(change);
+		if (isBack) { const s = A.undo(); if (!s.length) { console.log('right |', name, '| he could not take it back'); continue; } B.get(s); }
 		const before = show(B), u = B.undo();
 		A.get(u);
 		const got = u.length ? 'done' : 'refused';
-		const ok = show(A) === show(B) && !twice(A) && !twice(B) && (want === 'any' || got === want) && (u.length ? theirs || show(B) === was : show(B) === before);
+		const ok = show(A) === show(B) && !twice(A) && !twice(B) && (want === 'any' || isBack || got === want) && (u.length ? (theirs && !isBack) || show(B) === was : show(B) === before);
 		if (!ok) bad++;
-		console.log(ok ? 'right' : 'WRONG', '|', name, '|', got, '|', [was, mid, before, show(B)].join(' -> '), u.length ? '' : (B.log.slice(-1)[0] || '').slice(0, 110));
+		console.log(ok ? 'right' : 'WRONG', '|', name + (isBack ? ', taken back by him' : isDenied ? ', pressed once before' : ''), '|', got, '|', [was, mid, before, show(B)].join(' -> '), u.length ? '' : (B.log.slice(-1)[0] || '').slice(0, 110));
 	} catch (e) {
 		bad++;
 		console.log('threw', name, String(e.stack).split('\n').slice(0, 5).join(' ').slice(0, 420));

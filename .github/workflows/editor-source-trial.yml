@@ -32,7 +32,7 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet arrays'
+          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet arrays undo-rule undo-onto undo-sign rule-speed'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault versions start'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           counted = [(way, part) for part in ('loads1', 'loads2', 'loads3') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
@@ -86,6 +86,9 @@ jobs:
           cp -r integrations/onlyoffice/editor "$RUNNER_TEMP/kit"
           python3 integrations/onlyoffice/source/build_cell.py pack "$RUNNER_TEMP/built" "$RUNNER_TEMP/own" "$RUNNER_TEMP/kit" "${PATCHES[@]}"
           cat "$RUNNER_TEMP/kit/build.json"
+      - name: A coloured rule says what most of its cells say, 20,000 random moves
+        run: |
+          [ ! -e integrations/onlyoffice/source/45-rules-follow.patch ] || node integrations/onlyoffice/source/rule_oracle.js "$RUNNER_TEMP/sdkjs" 20000 28 3
       - name: The files kept for the sites are what source and patches give
         run: |
           [ -e integrations/onlyoffice/editor/build.json ] || { echo "none kept in this revision"; exit 0; }
@@ -96,7 +99,7 @@ jobs:
           path: ${{ runner.temp }}/kit
           retention-days: 5
       # Without a browser, on the source with our patches: fixed cases, and other random rounds in each run. After the upload, so that the trials go on when it is red.
-      - name: The undo in the editor's model, with drop-down lists and what it asks for while a colleague types
+      - name: The undo in the editor's model, with drop-down lists, coloured rules and what it asks for while a colleague types
         run: |
           D=integrations/onlyoffice/model_trial
           node $D/throws.js "$RUNNER_TEMP/sdkjs"
@@ -121,6 +124,8 @@ jobs:
           node $D/several.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER,43,45,603,611"
           node $D/lists.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/lists-since.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER"
+          node $D/rules.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
+          node $D/rule-cells.js "$RUNNER_TEMP/sdkjs"
 
   # The swap in the real image, without a browser: stopped at any moment, started again, and an image that is not ours to change.
   swap:
@@ -179,6 +184,7 @@ jobs:
             lists) $FAULTS start "$WAY"; $PY $IN/stress_trial.py play "$(cat $IN/failed_lists_trial.json)" ;;      # each once made the editor go wrong
             near|follow-speed) $FAULTS start "$WAY-bare"; $PY $IN/follow_trial.py "${PART#follow-}" "$WAY" ;;             # they tell, and are read by a person
             undo-speed) $FAULTS start "$WAY-bare"; if [ "$WAY" = image ]; then $PY $IN/undo_trial.py speed || echo 'KNOWN in the untouched image: OFFICE-24'; else $PY $IN/undo_trial.py speed; fi ;;
+            rule-speed) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py rulespeed ;;      # it tells, and is read by a person
             undo[0-9]) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py random "${PART#undo}" 15 ;;
             lock-count) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py count ;;             # it tells, and is read by a person
             lock-fault) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py fault ;;

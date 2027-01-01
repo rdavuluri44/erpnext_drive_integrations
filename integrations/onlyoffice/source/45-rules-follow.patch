@@ -1,0 +1,1184 @@
+diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
+index ce7a22b..20d8343 100644
+--- a/cell/model/CollaborativeEditing.js
++++ b/cell/model/CollaborativeEditing.js
+@@ -1296,6 +1296,9 @@
+ 			let param   = this.CoEditing.oRedoObjectParam;
+ 			if (trace.IsTooMuch(step[0] && step[0].Attached) || !trace.CheckValidations())
+ 				return null;
++			// Changed by Unformat, 2026-12-31: the formulas of rules
++			if (!trace.AreRulesSure(step[0] && step[0].Attached))
++				return null;
+ 			let isPlain = step.every(function(change) {
+ 				return !change || AscCommonExcel.g_oUndoRedoCell === change.oClass || AscCommonExcel.g_oUndoRedoAutoFilters === change.oClass
+ 					|| (AscCommonExcel.g_oUndoRedoWorksheet === change.oClass && AscCH.historyitem_Worksheet_RemoveCell === change.nActionType);
+diff --git a/cell/model/ConditionalFormatting.js b/cell/model/ConditionalFormatting.js
+index 31ffb4e..0231ede 100644
+--- a/cell/model/ConditionalFormatting.js
++++ b/cell/model/ConditionalFormatting.js
+@@ -31,6 +31,8 @@
+  * Public License v3.
+  *
+  * SPDX-License-Identifier: AGPL-3.0-only
++ *
++ * Modified by Unformat on 2026-12-31: the formulas of a rule go along when cells move. Same licence.
+  */
+ 
+ "use strict";
+@@ -74,6 +76,11 @@
+ 	};
+ 
+ 	//todo need another approach
++	// Changed by Unformat, 2026-12-31
++	function isCellsMove(type) {
++		let types = AscCommon.c_oNotifyType;
++		return types.Shift === type || types.Move === type || types.Delete === type;
++	}
+ 	function CConditionalFormattingFormulaParent(ws, rule, isDefName) {
+ 		this.ws = ws;
+ 		this.rule = rule;
+@@ -85,6 +92,18 @@
+ 			return {bbox: this.rule.getBBox(), ranges: this.rule.ranges};
+ 		} else if (AscCommon.c_oNotifyParentType.Change === type) {
+ 			this.ws.setDirtyConditionalFormatting(new AscCommonExcel.MultiplyRange(this.rule.ranges));
++		} else if (AscCommon.c_oNotifyParentType.ProcessNotify === type && this.ws.workbook.isPlainRedo && isCellsMove(eventData.notifyData.type)) {
++			// Changed by Unformat, 2026-12-31: a redo puts the noted formula back, see historyitem_CFRule_ChangeFormulaUndo
++			return true;
++		} else if (AscCommon.c_oNotifyParentType.ProcessNotify === type && this.isDefName) {
++			// Changed by Unformat, 2026-12-31: a formula that goes along from cell to cell of the rule
++			return this.rule.shiftRelativeFormula(eventData.formula, eventData.notifyData, this.ws);
++		} else if (AscCommon.c_oNotifyParentType.ChangeFormula === type) {
++			// Changed by Unformat, 2026-12-31: what is shown in the panel and saved is the text, so it goes along
++			if (this.ws.workbook.isPlainRedo && isCellsMove(eventData.notifyData && eventData.notifyData.type)) {
++				return;
++			}
++			this.rule.onChangeFormula(eventData.formula, eventData.assemble, this.ws);
+ 		}
+ 	};
+ 	CConditionalFormattingFormulaParent.prototype.clone = function () {
+@@ -118,6 +137,11 @@
+ 
+ 		this.isLock = null;
+ 
++		// see shiftRelativeFormula and onChangeFormula
++		this.rewritten = null;
++		this.isFirstGone = false;
++		this.record = null;
++
+ 		return this;
+ 	}
+ 
+@@ -508,12 +532,17 @@
+ 
+ 
+ 		if (!compareElements(this.aRuleElements, val.aRuleElements)) {
++			this.closeRecord();
+ 			if (addToHistory) {
+ 				History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_SetRuleElements,
+-					ws.getId(), this.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(this.id, this.aRuleElements, val.aRuleElements));
++					ws.getId(), this.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(this.id, this.cloneRuleElements(), this.cloneRuleElements(val.aRuleElements)));
+ 			}
+ 
++			this.stopListening();
+ 			this.aRuleElements = val.aRuleElements;
++			if (ws) {
++				ws.workbook.dependencyFormulas.addToBuildDependencyRule(ws, this);
++			}
+ 		}
+ 
+ 		if ((this.dxf && val.dxf && !this.dxf.isEqual(val.dxf)) || (this.dxf && !val.dxf) || (!this.dxf && val.dxf)) {
+@@ -544,7 +573,7 @@
+ 			History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_SetRanges,
+ 				ws.getId(), this.getUnionRange(location), new AscCommonExcel.UndoRedoData_CF(this.id, getUndoRedoRange(this.ranges), getUndoRedoRange(location)));
+ 		}
+-		this.ranges = location;
++		this.changeRanges(location);
+ 		if (ws) {
+ 			ws.cleanConditionalFormattingRangeIterator();
+ 		}
+@@ -561,7 +590,8 @@
+ 		return propOld;
+ 	};
+ 
+-	CConditionalFormattingRule.prototype.setOffset = function (offset, range, ws, addToHistory) {
++	// Changed by Unformat, 2026-12-31: counted apart: the formula has to know which cell is the first one afterwards
++	CConditionalFormattingRule.prototype.getShiftedRanges = function (offset, range, ws) {
+ 		var newRanges = [];
+ 		var isChange = false;
+ 
+@@ -582,7 +612,13 @@
+ 						_newRanges.push(intersection);
+ 						_offset = new AscCommon.CellBase(offset.row > 0 ? diff : -diff, 0);
+ 						otherPart = _newRanges[0].difference(_range);
+-						_newRanges[0].setOffset(_offset);
++						// Changed by Unformat, 2026-12-31: the deleted cells are gone, they do not move along
++						if (offset.row < 0) {
++							_newRanges = range.intersection(intersection) ? range.intersection(intersection).difference(intersection) : _newRanges;
++						}
++						_newRanges.forEach(function (moved) {
++							moved.setOffset(_offset);
++						});
+ 						//exclude shifted part from the range
+ 						_newRanges = _newRanges.concat(otherPart);
+ 
+@@ -598,7 +634,13 @@
+ 						_newRanges.push(intersection);
+ 						_offset = new AscCommon.CellBase(0, offset.col > 0 ? diff : -diff, 0);
+ 						otherPart = _newRanges[0].difference(_range);
+-						_newRanges[0].setOffset(_offset);
++						// Changed by Unformat, 2026-12-31: the deleted cells are gone, they do not move along
++						if (offset.col < 0) {
++							_newRanges = range.intersection(intersection) ? range.intersection(intersection).difference(intersection) : _newRanges;
++						}
++						_newRanges.forEach(function (moved) {
++							moved.setOffset(_offset);
++						});
+ 						//exclude shifted part from the range
+ 						_newRanges = _newRanges.concat(otherPart);
+ 					}
+@@ -610,6 +652,13 @@
+ 
+ 		for (var i = 0; i < this.ranges.length; i++) {
+ 			var newRange = this.ranges[i].clone();
++			// Changed by Unformat, 2026-12-31: single cells are deleted over the whole width (or height) of this part: what comes into the gap gets the rule, as in
++			// Excel. Also at its first or last cell
++			if (range.getType() === Asc.c_oAscSelectionType.RangeCells && !range.containsRange(newRange) && range.isIntersect(newRange) &&
++				((offset.col < 0 && range.c1 <= newRange.c1 && newRange.c2 <= range.c2) || (offset.row < 0 && range.r1 <= newRange.r1 && newRange.r2 <= range.r2))) {
++				newRanges.push(newRange);
++				continue;
++			}
+ 			if (range.isIntersectForShift(newRange, offset)) {
+ 				if (newRange.forShift(range, offset)) {
+ 					if (ws.autoFilters.isAddTotalRow && newRange.containsRange(this.ranges[i])) {
+@@ -617,6 +666,10 @@
+ 					} else {
+ 						isChange = true;
+ 					}
++				} else if (offset.row < 0 || offset.col < 0) {
++					// Changed by Unformat, 2026-12-31: its cells are deleted. It stayed, and coloured the cells that came there
++					isChange = true;
++					continue;
+ 				}
+ 				newRanges.push(newRange);
+ 			} else {
+@@ -633,7 +686,11 @@
+ 				}
+ 			}
+ 		}
+-		if (isChange) {
++		return isChange && newRanges.length > 0 ? newRanges : null;
++	};
++	CConditionalFormattingRule.prototype.setOffset = function (offset, range, ws, addToHistory) {
++		let newRanges = this.getShiftedRanges(offset, range, ws);
++		if (newRanges) {
+ 			this.setLocation(newRanges, ws, addToHistory);
+ 			if (ws) {
+ 				ws.setDirtyConditionalFormatting(new AscCommonExcel.MultiplyRange(newRanges))
+@@ -646,7 +703,7 @@
+ 			for (let i = 0; i < this.aRuleElements.length; i++) {
+ 				let _formula = this.aRuleElements[i] && this.aRuleElements[i]._f && this.aRuleElements[i].getFormula && this.aRuleElements[i].getFormula(ws);
+ 				if (_formula && _formula.Formula && this.aRuleElements[i] && this.aRuleElements[i].Text && this.aRuleElements[i].Text !== _formula.Formula) {
+-					this.aRuleElements[i].Text = this.aRuleElements[i].getFormulaStr();
++					this.aRuleElements[i].Text = _formula.assemble(true);
+ 				}
+ 			}
+ 		}
+@@ -670,6 +727,7 @@
+ 					var cfvo = elem.aCFVOs[j];
+ 					if (cfvo && cfvo.formula) {
+ 						cfvo.formula.setOffset(offset, ws);
++						cfvo.Val = cfvo.formula.Text;
+ 					}
+ 				}
+ 			}
+@@ -975,6 +1033,417 @@
+ 			}
+ 		}
+ 	};
++	// Changed by Unformat, 2026-12-31: the formulas of a rule listen from the moment it belongs to a sheet, also when it is never evaluated (no colour, a
++	// sheet that is not open), and what they become is kept as their text. Before, only the parsed formula moved: the panel, the saved file and a
++	// second evaluation still had the old cell.
++	/**
++	 * @param {function} callback - gets the formula, and the value of a scale, a bar or a set of icons that it belongs to
++	 */
++	CConditionalFormattingRule.prototype.forEachFormula = function (callback) {
++		(this.aRuleElements || []).forEach(function (elem) {
++			if (elem instanceof CFormulaCF) {
++				callback(elem, null);
++			} else if (elem && elem.aCFVOs) {
++				elem.aCFVOs.forEach(function (value) {
++					if (value && value.formula) {
++						callback(value.formula, value);
++					}
++				});
++			}
++		});
++	};
++	/**
++	 * What its cells look at, all of them together, and its cells themselves. None: its formulas look at nothing
++	 * @returns {[]} areas {s: the sheet, or null: a name, a table or #REF!, which can be anywhere; isOne: each cell looks at one cell there}
++	 */
++	CConditionalFormattingRule.prototype.getLookedAt = function (ws) {
++		let types = AscCommonExcel.cElementType, res = [], first = this.getBBox(), ranges = this.ranges;
++		if (!first) {
++			return res;
++		}
++		let rows = 0, cols = 0;
++		ranges.forEach(function (range) {
++			rows = Math.max(rows, range.r2 - first.r1);
++			cols = Math.max(cols, range.c2 - first.c1);
++		});
++		this.forEachFormula(function (formula) {
++			(formula._f ? formula._f.outStack : []).forEach(function (elem) {
++				let isPlain = types.cell === elem.type || types.cellsRange === elem.type || types.cell3D === elem.type;
++				let range = (isPlain || (types.cellsRange3D === elem.type && elem.isSingleSheet())) && elem.isValid() && elem.getBBox0();
++				if (range) {
++					let isRow = range.isAbsRow(range.refType1) && range.isAbsRow(range.refType2), isCol = range.isAbsCol(range.refType1) && range.isAbsCol(range.refType2);
++					res.push({s: isPlain ? elem.getWsId() : elem.wsFrom.getId(), r1: range.r1, c1: range.c1, r2: range.r2 + (isRow ? 0 : rows), c2: range.c2 + (isCol ? 0 : cols),
++						isOne: range.r1 === range.r2 && range.c1 === range.c2});
++				} else if (isPlain || types.cellsRange3D === elem.type || types.name === elem.type || types.name3D === elem.type || types.table === elem.type || types.error === elem.type) {
++					res.push({s: null, isOne: true});
++				}
++			});
++		});
++		return !res.length ? res : res.concat(ranges.map(function (range) {
++			return {s: ws.getId(), r1: range.r1, c1: range.c1, r2: range.r2, c2: range.c2, isOne: true};
++		}));
++	};
++	CConditionalFormattingRule.prototype.startListening = function (ws) {
++		this.stopListening();
++		if (!ws || !this.ranges) {
++			return;
++		}
++		let t = this;
++		(this.aRuleElements || []).forEach(function (elem) {
++			if (elem instanceof CFormulaCF) {
++				if (null != elem.Text) {
++					elem.init(ws, new CConditionalFormattingFormulaParent(ws, t, true));
++				}
++			} else if (elem && elem.aCFVOs) {
++				elem.aCFVOs.forEach(function (value) {
++					if (value && value.Val && !isNumeric(value.Val)) {
++						value.formulaParent = new CConditionalFormattingFormulaParent(ws, t, false);
++						value.formula = new CFormulaCF();
++						value.formula.Text = value.Val;
++						value.formula.init(ws, value.formulaParent);
++					}
++				});
++			}
++		});
++	};
++	CConditionalFormattingRule.prototype.stopListening = function () {
++		this.forEachFormula(function (formula, value) {
++			if (formula._f) {
++				formula._f.removeDependencies();
++				formula._f = null;
++			}
++			if (value) {
++				value.formula = null;
++				value.formulaParent = null;
++			}
++		});
++	};
++	CConditionalFormattingRule.prototype.changeRanges = function (ranges) {
++		// a relative formula listens to one place for each cell of the rule
++		let listening = [];
++		this.forEachFormula(function (formula) {
++			if (formula._f && formula._f.isInDependencies) {
++				formula._f.removeDependencies();
++				listening.push(formula._f);
++			}
++		});
++		this.ranges = ranges;
++		listening.forEach(function (parsed) {
++			parsed.buildDependencies();
++		});
++	};
++	CConditionalFormattingRule.prototype.cloneRuleElements = function (elements) {
++		return (elements || this.aRuleElements || []).map(function (elem) {
++			return elem ? elem.clone() : elem;
++		});
++	};
++	CConditionalFormattingRule.prototype.onChangeFormula = function (parsed, text, ws) {
++		// a relative one can keep its text and still stand for other cells: undo has to know
++		let t = this, isRewritten = this.rewritten === parsed;
++		this.rewritten = null;
++		this.forEachFormula(function (formula, value) {
++			if (formula._f !== parsed || (formula.Text === text && !isRewritten)) {
++				return;
++			}
++			// for undo here only, never sent: the others shift by themselves. Once for a step, however many blocks of rows it has: undo takes
++			// back the first change last
++			let point = History.CanAddChanges() ? History.Points[History.Index] : null;
++			if (point && (!t.record || t.record.point !== point)) {
++				t.closeRecord();
++				let data = new AscCommonExcel.UndoRedoData_CF(t.id, t.cloneRuleElements(), null);
++				data.rule = t;
++				t.record = {point: point, data: data};
++				History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_ChangeFormulaUndo, ws.getId(), null, data, true);
++			}
++			if (point && isRewritten && t.isFirstGone) {
++				t.record.data.isFirstGone = true;
++			}
++			formula.Text = text;
++			if (value) {
++				value.Val = text;
++			}
++		});
++	};
++	/**
++	 * The step is over: what the formulas are after it. Several steps can be sent together, so also before the next one changes them
++	 */
++	CConditionalFormattingRule.prototype.closeRecord = function () {
++		if (this.record) {
++			this.record.data.to = this.cloneRuleElements();
++			this.record.data.rule = null;
++			this.record = null;
++		}
++	};
++	/**
++	 * For whole rows (or columns) that come or go: only a cell that has them between itself and what it looks at, or that looks at them, can look another way
++	 * afterwards. In each column of the rule these are at most as many as it looks far, and those that go. None, when each looks into its own row
++	 * @returns {boolean} true: more than half of the cells surely look as far as before. false: not known, they have to be counted
++	 */
++	CConditionalFormattingRule.prototype._isMostlyKept = function (parsed, area, offset) {
++		let types = AscCommonExcel.cElementType, first = this.getBBox(), isRow = 0 !== offset.row, n = Math.abs(isRow ? offset.row : offset.col);
++		let max = isRow ? AscCommon.gc_nMaxRow0 : AscCommon.gc_nMaxCol0, start = isRow ? first.r1 : first.c1;
++		if (isRow ? 0 !== area.c1 || area.c2 < AscCommon.gc_nMaxCol0 || area.r1 <= start : 0 !== area.r1 || area.r2 < AscCommon.gc_nMaxRow0 || area.c1 <= start) {
++			return false;
++		}
++		let changed = 0, low = 0, high = 0;
++		let isKnown = parsed.outStack.every(function (elem) {
++			if (types.number === elem.type || types.string === elem.type || types.bool === elem.type || types.func === elem.type || types.operator === elem.type) {
++				return true;
++			}
++			let range = (types.cell === elem.type || types.cellsRange === elem.type) && elem.isValid() && elem.getBBox0();
++			if (!range || (isRow ? range.isAbsRow(range.refType1) || range.isAbsRow(range.refType2) : range.isAbsCol(range.refType1) || range.isAbsCol(range.refType2))) {
++				return false;
++			}
++			let from = Math.min(0, (isRow ? range.r1 : range.c1) - start), to = Math.max(0, (isRow ? range.r2 : range.c2) - start);
++			low = Math.min(low, from);
++			high = Math.max(high, to);
++			changed += from < to ? to - from + 1 + n : 0;
++			return true;
++		});
++		if (!isKnown) {
++			return false;
++		}
++		let left = 0, other = 0, isInside = true;
++		this.ranges.forEach(function (range) {
++			let across = isRow ? range.c2 - range.c1 + 1 : range.r2 - range.r1 + 1, from = isRow ? range.r1 : range.c1, to = isRow ? range.r2 : range.c2;
++			left += across * Math.max(0, to - from + 1 - n);
++			other += across * Math.min(changed, to - from + 1);
++			// over the edge of the sheet it goes on at the other end
++			isInside = isInside && from >= start && from + low >= 0 && to + high + n <= max;
++		});
++		return !changed || (isInside && 2 * other < left);
++	};
++	/**
++	 * A relative reference of a rule is written for its first cell and goes along for the others. Cells can move under some of them only, and
++	 * then they no longer look equally far. A rule has one formula: it is written for the way of looking that more than half of the cells have
++	 * afterwards. Without such a majority it follows for the first cell, as any formula does
++	 * @returns {boolean} true: done here
++	 */
++	CConditionalFormattingRule.prototype.shiftRelativeFormula = function (parsed, data, ws) {
++		let types = AscCommon.c_oNotifyType, type = data.type, bbox = this.getBBox(), area = data.bbox, offset = data.offset;
++		let isShift = types.Shift === type, isMove = types.Move === type;
++		if ((!isShift && !isMove && types.Delete !== type) || data.isTableCreated || !bbox || !area || !parsed.hasRelativeRefs()) {
++			return false;
++		}
++		// whole rows (or columns) of this sheet behind the first one: the text stays without a count when most cells surely look as far as before
++		if (isShift && data.sheetId === ws.getId() && this._isMostlyKept(parsed, area, offset)) {
++			return true;
++		}
++		let isOwn = data.sheetId === ws.getId(), isOtherSheet = isMove && !!data.sheetIdTo && data.sheetIdTo !== data.sheetId;
++		// where an area is afterwards; null: gone
++		let follow = function (range) {
++			let res = range.clone();
++			if (isShift) {
++				return !area.isIntersectForShift(range, offset) || res.forShift(area, offset, ws.workbook.bUndoChanges) ? res : null;
++			}
++			if (area.containsRange(range)) {
++				if (!isMove) {
++					return null;
++				}
++				res.setOffset(offset);
++			} else if (!isMove && !ws.workbook.bUndoChanges && area.isIntersect(range)) {
++				// cells are pasted over one side of it: that side is cut off, as parserFormula.shiftCells does
++				let lt = area.contains(range.c1, range.r1), rt = area.contains(range.c2, range.r1);
++				let lb = area.contains(range.c1, range.r2), rb = area.contains(range.c2, range.r2);
++				if (lt && rt && area.r1 !== range.r1) {
++					res.setOffsetFirst(new AscCommon.CellBase(area.r2 - range.r1 + 1, 0));
++				} else if (rt && rb && area.c2 !== range.c2) {
++					res.setOffsetLast(new AscCommon.CellBase(0, area.c1 - range.c2 - 1));
++				} else if (rb && lb && area.r2 !== range.r2) {
++					res.setOffsetLast(new AscCommon.CellBase(area.r1 - range.r2 - 1, 0));
++				} else if (lb && lt && area.c1 !== range.c1) {
++					res.setOffsetFirst(new AscCommon.CellBase(0, area.c2 - range.c1 + 1));
++				}
++			}
++			return res;
++		};
++		let followPlace = function (place) {
++			// cells that go to another sheet leave the rule
++			return !isOwn ? place : isOtherSheet && area.containsRange(place) ? null : isOtherSheet ? place : follow(place);
++		};
++		let isAllRows = function (range) {
++			return 0 === range.r1 && AscCommon.gc_nMaxRow0 === range.r2;
++		};
++		let isAllCols = function (range) {
++			return 0 === range.c1 && AscCommon.gc_nMaxCol0 === range.c2;
++		};
++		let elemTypes = AscCommonExcel.cElementType, refs = [];
++		parsed.outStack.forEach(function (elem) {
++			let isPlain = elemTypes.cell === elem.type || elemTypes.cellsRange === elem.type || elemTypes.cell3D === elem.type;
++			let isRange3D = elemTypes.cellsRange3D === elem.type && elem.isSingleSheet();
++			let range = (isPlain || isRange3D) && elem.isValid() && elem.getBBox0();
++			if (range) {
++				// whole columns stay whole in every row, whatever they are written like
++				refs.push({range: range, isHere: data.sheetId === (isPlain ? elem.getWsId() : elem.wsFrom.getId()), isPlain: isPlain,
++					isAllRows: isAllRows(range), isAllCols: isAllCols(range)});
++			}
++		});
++		let rowCount = AscCommon.gc_nMaxRow0 + 1, colCount = AscCommon.gc_nMaxCol0 + 1;
++		// where something changes: at the area, at the edge of the sheet and where cells are pushed over it
++		let rows = [area.r1, area.r2 + 1], cols = [area.c1, area.c2 + 1];
++		if (isShift) {
++			rows.push(rowCount - Math.abs(offset.row));
++			cols.push(colCount - Math.abs(offset.col));
++		}
++		let rowEdges = rows.concat(0, rowCount - 1), colEdges = cols.concat(0, colCount - 1);
++		refs.forEach(function (ref) {
++			let range = ref.range;
++			(ref.isAllRows ? [] : [range.isAbsRow(range.refType1) ? null : range.r1, range.isAbsRow(range.refType2) ? null : range.r2]).forEach(function (row) {
++				if (null !== row) {
++					rowEdges.forEach(function (edge) {
++						rows.push(edge - row + bbox.r1, edge - row + bbox.r1 + rowCount);
++					});
++				}
++			});
++			(ref.isAllCols ? [] : [range.isAbsCol(range.refType1) ? null : range.c1, range.isAbsCol(range.refType2) ? null : range.c2]).forEach(function (col) {
++				if (null !== col) {
++					colEdges.forEach(function (edge) {
++						cols.push(edge - col + bbox.c1, edge - col + bbox.c1 + colCount);
++					});
++				}
++			});
++		});
++		let cut = function (places, from, to) {
++			let starts = places.filter(function (place) {
++				return from < place && place <= to;
++			}).concat(from).sort(function (a, b) {
++				return a - b;
++			}).filter(function (place, index, all) {
++				return !index || all[index - 1] !== place;
++			});
++			return starts.map(function (start, index) {
++				return {from: start, to: index + 1 < starts.length ? starts[index + 1] - 1 : to};
++			});
++		};
++		// how far away; over the edge of the sheet it goes on at the other end, as when the rule is worked out for a cell
++		let rowFrom = function (row, isAbs, place) {
++			return isAbs ? "$" + row : (row - place.r1 + rowCount) % rowCount;
++		};
++		let colFrom = function (col, isAbs, place) {
++			return isAbs ? "$" + col : (col - place.c1 + colCount) % colCount;
++		};
++		// what the cell looks at afterwards, seen from where it is then
++		let getWay = function (place, placeTo) {
++			return refs.map(function (ref) {
++				let range = ref.range.clone();
++				range.setOffsetWithAbs(new AscCommon.CellBase(place.r1 - bbox.r1, place.c1 - bbox.c1), false, true);
++				let sheetTo = isOtherSheet && ref.isHere && area.containsRange(range) ? data.sheetIdTo : "";
++				range = ref.isHere ? follow(range) : range;
++				if (!range) {
++					return "#";
++				}
++				let allRows = isAllRows(range), allCols = isAllCols(range);
++				// A$5:A7 and A7:A$5 are the same cells: an area is said by its corners, in whatever order they stand for this cell
++				let rowsOf = [rowFrom(range.r1, allRows || range.isAbsRow(range.refType1), placeTo), rowFrom(range.r2, allRows || range.isAbsRow(range.refType2), placeTo)];
++				let colsOf = [colFrom(range.c1, allCols || range.isAbsCol(range.refType1), placeTo), colFrom(range.c2, allCols || range.isAbsCol(range.refType2), placeTo)];
++				return rowsOf.sort().concat(colsOf.sort(), sheetTo).join();
++			}).join("|");
++		};
++		let ways = new Map(), best = null, total = 0;
++		// the cells of a block mostly look the same way; where each row or column differs, its first and last ones are counted on their own
++		let count = function (r1, c1, r2, c2, depth) {
++			let place = new Asc.Range(c1, r1, c1, r1), placeTo = followPlace(place);
++			if (!placeTo) {
++				return;
++			}
++			let way = getWay(place, placeTo), cells = (r2 - r1 + 1) * (c2 - c1 + 1);
++			if (cells > 1) {
++				let last = new Asc.Range(c2, r2, c2, r2), lastTo = followPlace(last);
++				if (!lastTo || getWay(last, lastTo) !== way) {
++					if (!depth) {
++						total += cells;
++					} else if (r1 < r2) {
++						count(r1, c1, r1, c2, depth - 1);
++						count(r2, c1, r2, c2, depth - 1);
++						if (r1 + 1 < r2) {
++							count(r1 + 1, c1, r2 - 1, c2, depth - 1);
++						}
++					} else {
++						count(r1, c1, r1, c1, depth - 1);
++						count(r1, c2, r1, c2, depth - 1);
++						if (c1 + 1 < c2) {
++							count(r1, c1 + 1, r1, c2 - 1, depth - 1);
++						}
++					}
++					return;
++				}
++			}
++			total += cells;
++			let found = ways.get(way);
++			if (!found) {
++				found = {count: 0, place: place, placeTo: placeTo};
++				ways.set(way, found);
++			}
++			found.count += cells;
++			if (!best || found.count > best.count) {
++				best = found;
++			}
++		};
++		this.ranges.forEach(function (range) {
++			let bands = cut(cols, range.c1, range.c2);
++			cut(rows, range.r1, range.r2).forEach(function (rowBand) {
++				bands.forEach(function (colBand) {
++					count(rowBand.from, colBand.from, rowBand.to, colBand.to, 3);
++				});
++			});
++		});
++		this.rewritten = parsed;
++		this.isFirstGone = true;
++		if (!best || best.count * 2 <= total) {
++			parsed.processNotify(data);
++			return true;
++		}
++		let ranges = this.ranges;
++		if (isOwn && isShift) {
++			ranges = this.getShiftedRanges(offset, area, ws) || ranges;
++		} else if (isOwn && isMove) {
++			ranges = ranges.reduce(function (res, range) {
++				let part = range.intersection(area);
++				if (!part) {
++					return res.concat(range);
++				}
++				part.setOffset(offset);
++				return res.concat(area.difference(range), isOtherSheet ? [] : part);
++			}, []);
++		}
++		let row = ranges[0].r1, col = ranges[0].c1;
++		ranges.forEach(function (range) {
++			row = Math.min(row, range.r1);
++			col = Math.min(col, range.c1);
++		});
++		let firstTo = followPlace(new Asc.Range(bbox.c1, bbox.r1, bbox.c1, bbox.r1));
++		// false: an area over the edge of the sheet would read as whole rows or columns, no text can say it
++		let write = function (rowOffset, colOffset) {
++			let to = new AscCommon.CellBase(rowOffset, colOffset);
++			let getAll = function (elem) {
++				let isRange = elemTypes.cellsRange === elem.type || elemTypes.cellsRange3D === elem.type;
++				let range = isRange && elem.isValid() && elem.getBBox0();
++				return range ? (isAllRows(range) ? 1 : 0) + (isAllCols(range) ? 2 : 0) : 0;
++			};
++			let all = parsed.outStack.map(getAll);
++			parsed.outStack = parsed.outStack.map(function (elem) {
++				return parsed.applyOffset(elem, to);
++			});
++			return parsed.outStack.every(function (elem, index) {
++				return getAll(elem) === all[index];
++			});
++		};
++		let before = parsed.outStack.map(function (elem) {
++			return elem.clone ? elem.clone() : elem;
++		});
++		let isWritten = write(best.place.r1 - bbox.r1, best.place.c1 - bbox.c1);
++		if (isWritten) {
++			parsed.processNotify(data);
++			isWritten = write(row - best.placeTo.r1, col - best.placeTo.c1);
++		}
++		if (!isWritten) {
++			parsed.outStack = before;
++			parsed.processNotify(data);
++			return true;
++		}
++		this.isFirstGone = !firstTo || firstTo.r1 !== row || firstTo.c1 !== col;
++		return true;
++	};
+ 	CConditionalFormattingRule.prototype.getBBox = function () {
+ 		var bbox = null;
+ 		if (this.ranges && this.ranges.length > 0) {
+@@ -2214,8 +2683,9 @@
+ 			}
+ 		} else {
+ 			if (opt_parent && !this._f.parent) {
+-				this._f.buildDependencies();
++				// the parent first: it says for which cells a relative reference stands
+ 				this._f.parent = opt_parent;
++				this._f.buildDependencies();
+ 			}
+ 		}
+ 	};
+diff --git a/cell/model/History.js b/cell/model/History.js
+index d576fd7..601d74f 100644
+--- a/cell/model/History.js
++++ b/cell/model/History.js
+@@ -31,6 +31,8 @@
+  * Public License v3.
+  *
+  * SPDX-License-Identifier: AGPL-3.0-only
++ *
++ * Modified by Unformat on 2026-12-31: the formulas of a rule go along when cells move. Same licence.
+  */
+ 
+ "use strict";
+@@ -386,6 +388,7 @@ function (window, undefined) {
+ 	window['AscCH'].historyitem_CFRule_SetRuleElements = 16;
+ 	window['AscCH'].historyitem_CFRule_SetDxf = 17;
+ 	window['AscCH'].historyitem_CFRule_SetRanges = 18;
++	window['AscCH'].historyitem_CFRule_ChangeFormulaUndo = 19; // Changed by Unformat, 2026-12-31: local, never sent
+ 
+ 	window['AscCH'].historyitem_Protected_SetSqref = 1;
+ 	window['AscCH'].historyitem_Protected_SetName = 2;
+@@ -560,6 +563,12 @@ CHistory.prototype.Undo = function(Options)
+ 	if (this.Index === this.Points.length - 1)
+ 		this.LastState = this.workbook.handlers.trigger("getSelectionState");
+ 
++	// Changed by Unformat, 2026-12-31: a redo needs the formulas of rules as they are now, before anything is taken back
++	this.workbook.aWorksheets.forEach(function (ws) {
++		ws.forEachConditionalFormattingRules(function (rule) {
++			rule.closeRecord();
++		});
++	});
+ 	var oRedoObjectParam = this.oRedoObjectParam = new AscCommonExcel.RedoObjectParam();
+ 	this.UndoRedoPrepare(oRedoObjectParam, true);
+ 
+diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
+index 3a96afd..cede4a6 100644
+--- a/cell/model/UndoRedo.js
++++ b/cell/model/UndoRedo.js
+@@ -2777,6 +2777,9 @@ function (window, undefined) {
+ 		this.id = id;
+ 		this.from = from;
+ 		this.to = to;
++		// Changed by Unformat, 2026-12-31: not sent, see CConditionalFormattingRule.onChangeFormula
++		this.rule = null;
++		this.isFirstGone = false;
+ 	}
+ 	UndoRedoData_CF.prototype.CreateReverseChangeSpreadsheet = function () {
+ 		return new UndoRedoData_CF(this.id, this.to, this.from);
+@@ -6117,14 +6120,29 @@ function (window, undefined) {
+ 						return ascRanges;
+ 					};
+ 
+-					cfRule.ranges = toAscRanges(value);
++					cfRule.changeRanges(toAscRanges(value));
+ 					if (oModel) {
+ 						oModel.cleanConditionalFormattingRangeIterator();
+ 					}
+ 					break;
+ 				}
+ 				case AscCH.historyitem_CFRule_SetRuleElements: {
+-					cfRule.aRuleElements = value;
++					// Changed by Unformat, 2026-12-31: a copy, so that what the rule becomes later does not change the record
++					cfRule.closeRecord();
++					cfRule.stopListening();
++					cfRule.aRuleElements = cfRule.cloneRuleElements(value);
++					oModel.workbook.dependencyFormulas.addToBuildDependencyRule(oModel, cfRule);
++					break;
++				}
++				case AscCH.historyitem_CFRule_ChangeFormulaUndo: {
++					// what the opposite shift does not bring back, #REF! above all. A redo has the cells of the rule at their new place before
++					// the rows go, so it can not follow again: it takes the formula from here too
++					if (value && (bUndo || oModel.workbook.isPlainRedo)) {
++						cfRule.stopListening();
++						cfRule.aRuleElements = cfRule.cloneRuleElements(value);
++						oModel.workbook.dependencyFormulas.addToBuildDependencyRule(oModel, cfRule);
++						oModel.setDirtyConditionalFormatting(new AscCommonExcel.MultiplyRange(cfRule.ranges));
++					}
+ 					break;
+ 				}
+ 			}
+diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
+index 3ce06e7..709276e 100644
+--- a/cell/model/UndoTrace.js
++++ b/cell/model/UndoTrace.js
+@@ -1605,6 +1605,13 @@
+ 			this.Blocker = null;
+ 			return null;
+ 		}
++		// Changed by Unformat, 2026-12-31: a formula of its own that comes back would still say where the cells were
++		let old = !isRule ? data.from && data.from.aRuleElements : CH.historyitem_CFRule_SetRuleElements === type && data.from;
++		if (old && this.GetRuleTexts(old).some(function (text) {
++			return /[A-Za-z]/.test(String(null == text ? "" : text).replace(/"[^"]*"/g, ""));
++		}) && this.IsMoved(null, seq, false)) {
++			return null;
++		}
+ 		let follow = function (ranges) {
+ 			let places = ranges.map(function (range) {
+ 				let place = t.FollowRigid(s, range, seq, 0);
+@@ -2062,9 +2069,6 @@
+ 						continue;
+ 					return null;
+ 				}
+-				// the rule itself went away after other blocks: its formula has gone along with those already
+-				if (!isShrunkRule && attached[i].count > 1 && hasReference(data.from))
+-					return null;
+ 				let ranges = before.map(function (range) {
+ 					return follow(s, range);
+ 				});
+@@ -2100,6 +2104,15 @@
+ 				let rule = data.from.clone();
+ 				rule.id = data.id;
+ 				rule.ranges = ranges;
++				// Changed by Unformat, 2026-12-31: its formulas had gone along already when it was taken off with its cells
++				let first = formulas.filter(function (elem) {
++					return AscCommonExcel.g_oUndoRedoCF === elem.item.Class && elem.item.SheetId === s && elem.item.Data.id === data.id;
++				})[0];
++				if (first) {
++					if (this.IsMoved(null, start + count - 1, false))
++						return null;
++					rule.aRuleElements = rule.cloneRuleElements(first.item.Data.from);
++				}
+ 				this.Expected.push({kind: "rule", s: s, id: data.id, ranges: ranges});
+ 				res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Worksheet_CFRuleAdd, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, rule), false));
+ 				continue;
+@@ -2238,6 +2251,67 @@
+ 			});
+ 		}, this);
+ 	};
++	/**
++	 * Changed by Unformat, 2026-12-31: the text of a rule says what most of its cells look at, so it depends on which cells it has at that moment. A step that
++	 * reaches a rule with such a formula is taken back only when nobody has moved cells since on a sheet of that rule: its own and those it looks at. Nothing is
++	 * counted here. Nor is a cut taken back that took a part of an area that a rule looks at: the cells that come back would be taken for a paste over one side of it
++	 * @param {[]} attached - what the step has noted: see Workbook._joinAttached
++	 * @returns {boolean}
++	 */
++	CUndoTrace.prototype.AreRulesSure = function (attached) {
++		let mine = [], later = [], cuts = [], slack = 0, t = this;
++		this.Steps.forEach(function (step) {
++			let change = step.change, isStep = step.seq >= t.Start && step.seq < t.End;
++			if (step.seq < t.Start || step.seq >= t.Count || step.zones.places || (!isStep && (change.ReverseOf || change.IsReverted())))
++				return;
++			let line = t.GetLineChange(change) || {s: change.nSheetId, to: change.oData && change.oData.sheetIdTo};
++			(isStep ? mine : later).push(line);
++			slack += line.n || 0;
++			if (isStep && isWorksheet(change) && CH.historyitem_Worksheet_MoveRange === change.nActionType)
++				cuts.push({s: line.s, box: change.oData.from});
++		});
++		if (!mine.length || (!later.length && !cuts.length))
++			return true;
++		let refuse = function () {
++			t.Reason = "a rule with a formula";
++			return false;
++		};
++		// one that went away with its cells is not there any more to be asked
++		if (later.length > 0 && (attached || []).some(function (elem) {
++			let data = elem.item.Data;
++			return data && data.from && data.from.aRuleElements && t.GetRuleTexts(data.from.aRuleElements).some(function (text) {
++				return /[A-Za-z]/.test(String(null == text ? "" : text).replace(/"[^"]*"/g, "").replace(/\b(TRUE|FALSE)\b/gi, ""));
++			});
++		}))
++			return refuse();
++		// the places are those of now: one can have moved by all these lines at most
++		let isReached = function (area) {
++			return null === area.s || mine.some(function (line) {
++				return area.s === line.s ? undefined === line.n || line.at <= (line.isRow ? area.r2 : area.c2) + slack : area.s === line.to;
++			});
++		};
++		let isPart = function (area) {
++			return !area.isOne && cuts.some(function (cut) {
++				let box = cut.box;
++				return cut.s === area.s && box.r1 <= area.r2 + slack && area.r1 - slack <= box.r2 && box.c1 <= area.c2 + slack && area.c1 - slack <= box.c2 &&
++					!(box.r1 <= area.r1 - slack && area.r2 + slack <= box.r2 && box.c1 <= area.c1 - slack && area.c2 + slack <= box.c2);
++			});
++		};
++		let isMovedSince = function (area) {
++			return later.some(function (line) {
++				return null === area.s || area.s === line.s || area.s === line.to;
++			});
++		};
++		let isSure = true;
++		window["Asc"]["editor"].wbModel.forEach(function (ws) {
++			isSure && ws.forEachConditionalFormattingRules(function (rule) {
++				let areas = isSure ? rule.getLookedAt(ws) : [];
++				if (areas.some(isPart) || (areas.some(isReached) && areas.some(isMovedSince)))
++					isSure = false;
++			});
++		});
++		return isSure || refuse();
++	};
+ 	/**
+ 	 * The last check, before anything is sent: all changes of the undo are done on a copy of the areas that stand on cells (merged cells, links,
+ 	 * coloured rules), with the code that moves the real ones. Everything the undo puts back has to stand exactly where it is expected, a change
+@@ -2849,6 +2923,21 @@
+ 		}
+ 		// one formula can be rewritten several times in a step: what it was at first, and at last
+ 		let chains = [], places = {}, t = this;
++		// Changed by Unformat, 2026-12-31: the formulas of a rule, all of them together
++		let rules = [], ruleIds = {};
++		formulas = formulas.filter(function (elem) {
++			let item = elem.item, data = item.Data;
++			if (AscCommonExcel.g_oUndoRedoCF !== item.Class)
++				return true;
++			let key = item.SheetId + '|' + data.id;
++			if (!ruleIds[key]) {
++				ruleIds[key] = {id: data.id, s: item.SheetId, before: data.from, after: data.to, isFirstGone: false};
++				rules.push(ruleIds[key]);
++			}
++			ruleIds[key].after = data.to;
++			ruleIds[key].isFirstGone = ruleIds[key].isFirstGone || data.isFirstGone;
++			return false;
++		});
+ 		let paths = new CCellPaths(this, WRITE.Value);
+ 		// cells that the step itself has written: their opposite changes bring back what stood there, and the notes after that are of the step's own text
+ 		let written = new Map(), others = 0, isPutBack = false;
+@@ -2928,6 +3017,17 @@
+ 			// cells that were taken out get their first text in any case
+ 			return chain.isRemoved || chain.isWritten ? null : getProbe(chain, chain.after);
+ 		});
++		rules.forEach(function (rule) {
++			rule.probes = t.GetRuleTexts(rule.after).map(function (text) {
++				let value = new AscCommonExcel.UndoRedoData_CellValueData();
++				value.formula = null == text ? "" : String(text);
++				let probe = new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCell, CH.historyitem_Cell_ChangeValue, rule.s,
++					null, new AscCommonExcel.UndoRedoData_CellSimpleData(0, 0, null, value), false);
++				if (value.formula)
++					probes.push(probe);
++				return probe;
++			});
++		});
+ 		let isOtherSheet = false;
+ 		let numbers = [];
+ 		let opposite = step.map(function (item) {
+@@ -3019,6 +3119,36 @@
+ 			this.Formulas.push({change: change, seq: start - 1});
+ 			res.push(change);
+ 		}
++		let isMoved = step.some(function (item) {
++			return CH.historyitem_Worksheet_MoveRange === item.change.nActionType;
++		});
++		for (let i = 0; i < rules.length; ++i) {
++			let rule = rules[i], before = this.GetRuleTexts(rule.before);
++			// the same way of looking from the same first cell: it comes back by itself. Not where cells were cut: the rule has its cells back
++			// before the pasted ones move away again, and its formula would be written for a first cell that is there only in between
++			if (!isMoved && !rule.isFirstGone && plain(before.join("|")) === plain(this.GetRuleTexts(rule.after).join("|")))
++				continue;
++			if (!isMoved && !rule.isFirstGone && rule.probes.every(function (probe, index) {
++				return plain(probe.oData.oNewVal.formula) === plain(before[index]);
++			}))
++				continue;
++			let live = window["Asc"]["editor"].wbModel.getWorksheetById(rule.s);
++			live = live && live.getCFRuleById(rule.id);
++			// somebody has changed it since (their own undo of a row through it is such a change too): its formula can't come back. When somebody has deleted
++			// it, that stays. When it went away with this step, it comes back with its own formulas
++			if (this.Later.some(function (later) {
++				return later.seq >= start + count && later.change.oData && later.change.oData.id === rule.id && !later.change.IsReverted();
++			})) {
++				if (live)
++					return null;
++				continue;
++			}
++			if (this.IsMoved(null, start + count - 1, false))
++				return null;
++			if (live)
++				res.push(new AscCommonExcel.UndoRedoItemSerializable(AscCommonExcel.g_oUndoRedoCF, CH.historyitem_CFRule_SetRuleElements, rule.s, null,
++					new AscCommonExcel.UndoRedoData_CF(rule.id, rule.after, live.cloneRuleElements(rule.before)), false));
++		}
+ 		return res;
+ 	};
+ 	/**
+@@ -3228,15 +3358,6 @@
+ 		return isWorksheet(change) && (CH.historyitem_Worksheet_DataValidationChange === change.nActionType || CH.historyitem_Worksheet_DataValidationDelete === change.nActionType ||
+ 			CH.historyitem_Worksheet_DataValidationAdd === change.nActionType);
+ 	}
+-	// does a rule look at cells? In doubt yes
+-	function hasReference(rule) {
+-		return (rule.aRuleElements || []).some(function (element) {
+-			return (element.aCFVOs || [element]).some(function (part) {
+-				let text = null != part.Text ? part.Text : part.Val;
+-				return null != text && /[a-z]/i.test(String(text).replace(/"[^"]*"/g, "").replace(/\b(TRUE|FALSE)\b/gi, ""));
+-			});
+-		});
+-	}
+ 	/**
+ 	 * How many of the deleted rows or columns a validation has: with its cells, and with each area that its formulas look at
+ 	 * @param {?{}} line - null: as if none of them were its own
+diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
+index e4d7695..c98b8dd 100644
+--- a/cell/model/Workbook.js
++++ b/cell/model/Workbook.js
+@@ -646,6 +646,7 @@
+ 		this.buildShared = {};
+ 		this.buildArrayFormula = [];
+ 		this.buildPivot = [];
++		this.buildRule = [];
+ 		this.cleanCellCache = {};
+ 		//lock
+ 		this.lockCounter = 0;
+@@ -949,6 +950,9 @@
+ 			for (var i = 0; i < formulas.length; ++i) {
+ 				formulas[i].removeDependencies();
+ 			}
++			ws.forEachConditionalFormattingRules(function(rule) {
++				rule.stopListening();
++			});
+ 			//defnames
+ 			this._foreachDefNameSheet(sheetId, function(defName){
+ 				if (!defName.type !== Asc.c_oAscDefNameType.table) {
+@@ -1619,6 +1623,10 @@
+ 		addToBuildDependencyPivot: function(f) {
+ 			this.buildPivot.push(f);
+ 		},
++		// Changed by Unformat, 2026-12-31: the formulas of a rule of conditional formatting. Not at once: the sheet they point to can come a change later
++		addToBuildDependencyRule: function(ws, rule) {
++			this.buildRule.push({ws: ws, rule: rule});
++		},
+ 		addToCleanCellCache: function(sheetId, row, col) {
+ 			var sheetArea = this.cleanCellCache[sheetId];
+ 			if (sheetArea) {
+@@ -1692,6 +1700,14 @@
+ 			this.buildShared = {};
+ 			this.buildArrayFormula = [];
+ 			this.buildPivot = [];
++			let rules = this.buildRule;
++			this.buildRule = [];
++			for (let i = 0; i < rules.length; ++i) {
++				let ws = rules[i].ws, rule = rules[i].rule;
++				if (this.wb.getWorksheetById(ws.getId()) === ws && ws.getCFRuleById(rule.id) === rule) {
++					rule.startListening(ws);
++				}
++			}
+ 		},
+ 		calcTree: function(callback, forceRecal) {
+ 			if (this.lockCounter > 0) {
+@@ -2354,6 +2370,19 @@
+ 		_shiftMoveDelete: function(notifyType, sheetId, bbox, offset, sheetIdTo, isTableCreated) {
+ 			var listeners = {};
+ 			var res = {changed: listeners, shiftedShared: {}};
++			// Changed by Unformat, 2026-12-31: a relative formula of a rule also changes when only the cells of the rule move
++			let wsRules = this.wb.getWorksheetById(sheetId);
++			let areaRules = c_oNotifyType.Shift === notifyType ? AscCommonExcel.shiftGetBBox(bbox, 0 !== offset.col) : bbox;
++			wsRules && wsRules.forEachConditionalFormattingRules(function(rule) {
++				if (rule.ranges && rule.ranges.some(function(range) {return areaRules.isIntersect(range);})) {
++					rule.forEachFormula(function(formula, value) {
++						let parsed = formula._f;
++						if (!value && parsed && parsed.isInDependencies && parsed.hasRelativeRefs()) {
++							listeners[parsed.getListenerId()] = parsed;
++						}
++					});
++				}
++			});
+ 			// Changed by Unformat, 2026-12-31: the formulas of lists and conditions, for all of their cells
+ 			this.wb.followValidations({type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, isTableCreated: isTableCreated});
+ 			var sheetContainer = this.sheetListeners[sheetId];
+@@ -2391,12 +2420,12 @@
+ 						}
+ 					}
+ 				}
+-				var notifyData = {
+-					type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, shiftedShared: res.shiftedShared, isTableCreated: isTableCreated
+-				};
+-				for (var listenerId in listeners) {
+-					listeners[listenerId].notify(notifyData);
+-				}
++			}
++			var notifyData = {
++				type: notifyType, sheetId: sheetId, sheetIdTo: sheetIdTo, bbox: bbox, offset: offset, shiftedShared: res.shiftedShared, isTableCreated: isTableCreated
++			};
++			for (var listenerId in listeners) {
++				listeners[listenerId].notify(notifyData);
+ 			}
+ 			return res;
+ 		},
+@@ -3387,7 +3416,7 @@
+ 			elem && elem.initPostOpen && elem.initPostOpen();
+ 		});
+ 		this.forEach(function (ws) {
+-			ws.initConditionalFormattingFormulas();
++			ws.initConditionalFormattingFormulas(bNoBuildDep);
+ 		});
+ 		if (bSnapshot) {
+ 			this.snapshot = this._getSnapshot();
+@@ -4179,6 +4208,10 @@
+ 		this._insertTablePartsName(sheet);
+ 		//restore the list of cells with formulas for sheet
+ 		sheet._BuildDependencies(sheet.getCwf());
++		let graph = this.dependencyFormulas;
++		sheet.forEachConditionalFormattingRules(function (rule) {
++			graph.addToBuildDependencyRule(sheet, rule);
++		});
+ 		this.sortDependency();
+ 	};
+ 	Workbook.prototype._insertTablePartsName = function (sheet) {
+@@ -4633,6 +4666,9 @@
+ 						aResData.push(data);
+ 						aResSerializable.push(AscCommon.History.Item_ToSerializable(item));
+ 					} else if (this._getAttachedKind(item) || this._isFormulaShift(item) || this._isValidationText(item)) {
++						if (item.Data.rule) {
++							item.Data.rule.closeRecord();
++						}
+ 						attached.push({item: item, before: aResSerializable.length - firstChange});
+ 					}
+ 				}
+@@ -4657,6 +4693,9 @@
+ 		if (AscCommonExcel.g_oUndoRedoWorkbook === item.Class) {
+ 			return AscCH.historyitem_Workbook_DefinedNamesChangeUndo === item.Type && !!data.from && !!data.from.ref && !!data.to;
+ 		}
++		if (AscCommonExcel.g_oUndoRedoCF === item.Class) {
++			return AscCH.historyitem_CFRule_ChangeFormulaUndo === item.Type;
++		}
+ 		return AscCommonExcel.g_oUndoRedoSharedFormula === item.Class && AscCH.historyitem_SharedFormula_ChangeFormula === item.Type;
+ 	};
+ 	/**
+@@ -4766,13 +4805,20 @@
+ 				return sum + (range.r2 - range.r1 + 1) * (range.c2 - range.c1 + 1);
+ 			}, 0);
+ 		};
++		// Changed by Unformat, 2026-12-31: it stayed as it was over deleted cells; the cells that come back would push it away
++		let isSame = function(before, after) {
++			return before.length === after.length && before.every(function(range, index) {
++				let to = after[index];
++				return range.r1 === to.r1 && range.c1 === to.c1 && range.r2 === to.r2 && range.c2 === to.c2;
++			});
++		};
+ 		let data = item.Data;
+ 		if (this._isFormulaShift(item) || this._isValidationText(item)) {
+ 			return true;
+ 		}
+ 		if (AscCommonExcel.g_oUndoRedoCF === item.Class) {
+ 			return AscCH.historyitem_CFRule_SetRanges === item.Type && !!data.from && !!data.to &&
+-				(getArea(data.to) < getArea(data.from) || (!isFewer && data.to.length > 1));
++				(getArea(data.to) < getArea(data.from) || (!isFewer && (data.to.length > 1 || isSame(data.from, data.to))));
+ 		}
+ 		if (AscCommonExcel.g_oUndoRedoWorksheet !== item.Class) {
+ 			return false;
+@@ -7674,7 +7720,12 @@
+ 		if (wsFrom.isConditionalFormattingRules()) {
+ 			let t = this;
+ 			wsFrom.forEachConditionalFormattingRules(function (val) {
+-				t.addConditionalFormattingRule(val);
++				// Changed by Unformat, 2026-12-31: its own rule under the same id. Shared with the first sheet, a row put in on one moved the rule of both
++				let rule = val.clone();
++				rule.id = val.id;
++				rule.activePresent = val.activePresent;
++				t.addConditionalFormattingRule(rule);
++				t.workbook.dependencyFormulas.addToBuildDependencyRule(t, rule);
+ 			})
+ 		}
+ 		if (wsFrom.sheetPr)
+@@ -10575,11 +10626,13 @@
+ 		var prepared = this._moveMergedAndHyperlinksPrepare(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset);
+ 		this._movePivots(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
+ 		this._moveCleanRanges(oBBoxFrom, oBBoxTo, copyRange, wsTo);
++		// Changed by Unformat, 2026-12-31: the formulas of the cells that stay are written anew next; those that go need the old ones
++		var rulesBefore = this === wsTo || copyRange ? null : this._getRulesBeforeCut(oBBoxFrom);
+ 		this._moveFormulas(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset, isTableCreated);
+ 		this._moveCells(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset, isTableCreated);
+ 		this._moveMergedAndHyperlinks(prepared, oBBoxFrom, oBBoxTo, copyRange, wsTo, offset);
+ 		this._moveDataValidation(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
+-		this.moveConditionalFormatting(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
++		this.moveConditionalFormatting(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo, undefined, undefined, rulesBefore);
+ 		this.moveSparklineGroup(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
+ 		this.moveProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
+ 		this._moveUserProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
+@@ -14416,10 +14469,14 @@
+ 		}
+ 		this.aConditionalFormattingRules[rule.id] = rule;
+ 	};
+-	Worksheet.prototype.initConditionalFormattingFormulas = function () {
++	Worksheet.prototype.initConditionalFormattingFormulas = function (bNoBuildDep) {
+ 		var t = this;
+ 		this.forEachConditionalFormattingRules(function (oRule) {
+-			oRule.initRuleElements && oRule.initRuleElements(t);
++			if (bNoBuildDep) {
++				oRule.initRuleElements(t);
++			} else {
++				oRule.startListening(t);
++			}
+ 		});
+ 	};
+ 
+@@ -14462,6 +14519,7 @@
+ 
+ 		val.recalcInterfaceFormula(this);
+ 		this.addConditionalFormattingRule(val);
++		this.workbook.dependencyFormulas.addToBuildDependencyRule(this, val);
+ 		this.cleanConditionalFormattingRangeIterator();
+ 		if (addToHistory) {
+ 			AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleAdd, this.getId(), val.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(val.id, null, val.clone ? val.clone() : val));
+@@ -14515,6 +14573,8 @@
+ 		let oRule = this.getCFRuleById(id);
+ 		if (oRule) {
+ 			delete this.aConditionalFormattingRules[id];
++			oRule.closeRecord();
++			oRule.stopListening();
+ 			this.cleanConditionalFormattingRangeIterator();
+ 			if (addToHistory) {
+ 				AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleDelete, this.getId(), oRule.getUnionRange(),
+@@ -14550,24 +14610,46 @@
+ 	Worksheet.prototype.setConditionalFormattingOffset = function (range, offset) {
+ 		let t = this;
+ 		this.forEachConditionalFormattingRules(function (oRule) {
+-			// Changed by Unformat, 2026-12-31: a part whose cells are all deleted stays where it is, without a record. An undo would push it away with the
++			// Changed by Unformat, 2026-12-31: a part whose cells are all deleted, or some over its whole width, stays where it is, without a record. An undo would push it away with the
+ 			// cells that come back, so its place is noted here; not sent
+ 			let before = oRule.ranges, isTaken = (offset.row < 0 || offset.col < 0) && before.some(function (part) {
+-				return range.containsRange(part);
++				return range.isIntersect(part);
+ 			});
+ 			oRule.setOffset(offset, range, t, true);
+ 			if (isTaken && before === oRule.ranges)
+ 				oRule.setLocation(before.slice(), t, true);
+ 		});
+ 	};
+-	Worksheet.prototype.moveConditionalFormatting = function (oBBoxFrom, oBBoxTo, copyRange, offset, wsTo, wsFrom, bTransposeTo) {
++	/**
++	 * Changed by Unformat, 2026-12-31: the rules with cells in an area, as they are before it is cut to another sheet
++	 * @returns {Map} by id: the elements, and the first cell that their relative references are written for
++	 */
++	Worksheet.prototype._getRulesBeforeCut = function (area) {
++		let res = new Map();
++		this.forEachConditionalFormattingRules(function (rule) {
++			let bbox = rule.getIntersections(area) && rule.getBBox();
++			if (bbox) {
++				res.set(rule.id, {elements: rule.cloneRuleElements(), r1: bbox.r1, c1: bbox.c1});
++			}
++		});
++		return res;
++	};
++	Worksheet.prototype.moveConditionalFormatting = function (oBBoxFrom, oBBoxTo, copyRange, offset, wsTo, wsFrom, bTransposeTo, rulesBefore) {
+ 		var t = this;
+ 		if (!wsTo) {
+ 			wsTo = this;
+ 		}
+ 		if (false === this.workbook.bUndoChanges && false === this.workbook.bRedoChanges) {
+ 			//clean the area we're moving to
+-			wsTo.clearConditionalFormattingRulesByRanges([oBBoxTo], oBBoxFrom);
++			// Changed by Unformat, 2026-12-31: cells that are cut take nothing out of the rules they are put on; only those from another sheet that has rules do (as Excel does)
++			let isCleared = copyRange;
++			if (!copyRange && wsTo !== this) {
++				this.forEachConditionalFormattingRules(function () {
++					return isCleared = true;
++				});
++			}
++			if (isCleared)
++				wsTo.clearConditionalFormattingRulesByRanges([oBBoxTo], copyRange ? oBBoxFrom : undefined);
+ 
+ 			if (!wsFrom) {
+ 				wsFrom = this;
+@@ -14612,6 +14694,13 @@
+ 							if (_moveRanges.length) {
+ 								_newRule = _rule.clone();
+ 								_newRule.ranges = _moveRanges;
++								let before = rulesBefore && rulesBefore.get(_rule.id);
++								if (before) {
++									let first = _newRule.getBBox();
++									_newRule.aRuleElements = before.elements;
++									_newRule.startListening(wsTo);
++									_newRule.changeFormulaOffset(new AscCommon.CellBase(first.r1 - before.r1, first.c1 - before.c1), wsTo);
++								}
+ 								wsTo.addCFRule(_newRule, true);
+ 							}
+ 							if (_constantRanges.length) {

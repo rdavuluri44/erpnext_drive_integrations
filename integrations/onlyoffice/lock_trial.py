@@ -780,7 +780,7 @@ def cut_between(where, to, gone, back):
     return steps
 
 
-def meanwhile(step, other, back):
+def meanwhile(step, other, back, source='$C$5:$C$8'):
     """A list in F10:F14; `step`: what B does; `other`: what A does then; B undoes. `back`: does the undo happen? No cell may ever have two lists."""
     def steps(people, ask, tell):
         b = openpyxl.Workbook()
@@ -788,7 +788,8 @@ def meanwhile(step, other, back):
         a.title = 'Sheet1'
         for r in range(1, 21):
             a.append(['%s%d' % (c, r) for c in 'abcdef'])
-        a.add_data_validation(DataValidation(type='list', formula1='$C$5:$C$8', sqref='F10:F14'))
+        b.defined_names['Places'] = DefinedName('Places', attr_text='Sheet1!$C$5:$C$8')
+        a.add_data_validation(DataValidation(type='list', formula1=source, sqref='F10:F14'))
         out = io.BytesIO()
         b.save(out)
         U.FILE.update(data=out.getvalue(), version=U.FILE['version'] + 1, saved=None)
@@ -797,7 +798,7 @@ def meanwhile(step, other, back):
         def state():
             return [(p.read()[0], p.js(SOURCES)) for p in both]
         before = state()
-        ask('at first', before[0][1], ['F%d $C$5:$C$8' % r for r in range(10, 15)])
+        ask('at first', before[0][1], ['F%d %s' % (r, source) for r in range(10, 15)])
         second.call(*step)
         second.p.wait_for_timeout(4000)
         after = state()
@@ -889,6 +890,9 @@ def the_sources():
     yield 'a list cleared, the other puts his own there, undo', meanwhile(('F10:F14', clear), ('F10:F14', theirs), False)
     yield 'a list made shorter, the other puts his own on the rest, undo', meanwhile(('F12:F14', clear), ('F12:F14', theirs), False)
     # a sort moves what the cells hold, and neither the list nor what it looks at
+    yield 'a list cleared, the other renames the sheet it looks at, undo', meanwhile(('F10:F14', clear), ('A1', "()=>{Asc.editor.asc_renameWorksheet('Other')}"), False, 'Sheet1!$C$5:$C$8')
+    rename = "()=>{Asc.editor.asc_editDefinedNames(new Asc.asc_CDefName('Places','Sheet1!$C$5:$C$8',null),new Asc.asc_CDefName('Towns','Sheet1!$C$5:$C$8',null))}"
+    yield 'a list cleared, the other renames the name it looks at, undo', meanwhile(('F10:F14', clear), ('A1', rename), False, 'Places')
     yield 'a list in a block that is sorted, two people, undo', meanwhile(('A1:F20', U.SORT), None, True)
     # the first and the last cell keep theirs: they don't speak for the ones between them
     yield 'a list and its source, most of the cells it looks at cut by the other before the undo', cut_between('C11:C13', 'H11', '$H10', False)
