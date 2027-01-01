@@ -20,7 +20,9 @@ ERPNext calls the day that counts in the books "Posting Date". On a Purchase Rec
 5. Stock Settings: "Allow Negative Stock" off, or ERPNext lets material be issued that isn't there, waiting or not; keep both quality inspection actions on "Stop", "Allow to make quality inspection after purchase" off, and "Freeze stocks older than (days)" empty:
    a receipt is accepted on a later day than it arrived.
 6. Payment Terms Template: "For purchases, count from" is the arrival date. Choose the document date only for terms agreed that way.
-7. Try one: save a receipt, look that the stock is unchanged, make the inspection, submit, make the bill, look at its due date.
+7. Buying Settings: "Bill for rejected quantity in Purchase Invoice" is on as ERPNext comes: a bill made from the receipt then proposes everything that arrived, and the rejected
+   part comes off with the return. Switched off, it proposes the accepted part only.
+8. Try one: save a receipt, look that the stock is unchanged, make the inspection, submit, make the bill, look at its due date.
 
 ## The workflow
 

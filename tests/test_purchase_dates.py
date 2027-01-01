@@ -394,15 +394,20 @@ class TheBill(Base):
             def set_payment_schedule(self):
                 seen.append(self.bill_date)
 
+            def set_due_date(self):
+                self.last += 1
+
             def validate_due_date(self):
                 seen.append(self.bill_date)
                 if self.fails:
                     raise Refused('ERPNext')
         kind = type('Invoice', (self.bill.CountsFromArrival, Erpnext), {})
-        doc = kind(self.made())
+        doc = kind(self.made(), last=0)
         doc.set_payment_schedule(), doc.validate_due_date()
+        self.assertEqual(1, doc.last)                                                                           # the last instalment, once they are there
         doc.update(due_date_agreed=1, due_date='2027-02-01')
         doc.set_payment_schedule(), doc.validate_due_date()
+        self.assertEqual(1, doc.last)                                                                           # agreed: stays as typed
         doc.due_date = '2026-12-28'                                                                             # agreed: before the arrival
         doc.validate_due_date()
         day, vendors = date(2027, 1, 5), '2026-12-20'

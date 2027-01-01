@@ -107,6 +107,10 @@ class CountsFromArrival:
     def set_payment_schedule(self):
         with self._arrival_as_bill_date(not cint(self.get('due_date_agreed'))):
             super().set_payment_schedule()
+        # ERPNext sets the bill's day to its last instalment before it makes the instalments. Until the next save a bill that came without them would
+        # be due on the sum of its terms: 10 and 30 days make 40.
+        if _counts(self) and not cint(self.get('due_date_agreed')):
+            self.set_due_date()
 
     def validate_due_date(self):
         # Agreed otherwise and before the arrival (paid in advance): ERPNext's own rule, which counts from the vendor's date.
