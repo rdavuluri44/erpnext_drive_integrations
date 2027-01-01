@@ -7457,7 +7457,8 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   the same way; it is neither kept nor sent to the ERP (the contract is unchanged). When `thinclient-faults` reads
   the press, its age is `time.time()` less `at` (`tcreport.press_arrived`), and the 1.7 seconds count from that
   moment less the age, so the time on the way from the Desk's click to `faults.sock` counts too. No `at`, an age
-  below 0, or over 1.7 seconds: no picture, and the case goes all the same.
+  below 0, or over 1.7 seconds: no picture, and the case goes all the same. A clock set back while the press is on its
+  way moves the limit by that much; accepted, because it must happen within that same moment.
 - **The road.** The Desk's page posts `{source: 'desk', type: 'report', ...}` on its own window; `desk-support.js` (top
   frame) and the background take it only from the Desk's own address and top frame, rebuild it with its own fields
   (`names` too), and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's
