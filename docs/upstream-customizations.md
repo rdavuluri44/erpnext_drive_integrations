@@ -3839,6 +3839,8 @@ on the pinned image 26 November 2026).
 - **Server and browsers must run the same script:** same bytes in the change record, but another set of views. On a site only with no file open, every tab loaded
   again; the same on the way back. After the way back, views left out and saved since then are gone from the file (Drive keeps the earlier versions).
 - **Upgrade:** **re-apply** with the other patches (OFFICE-25).
+- **Seen on the untouched script (1 January 2027, GitHub run 53076780472):** a person filters in the own view, and the file is saved and opened again: the own view was open again with its rows hidden, 3 of 3; with ours 0 of 3.
+  The random trial calls that "rows are hidden at the opening". It names only the views of the sheet in front, so a view on another sheet is not in its message.
 - **Tests:** `filter_trial.py` (part `clean`).
 - **Workaround to retire:** no; it is our own rule.
 
@@ -4428,6 +4430,22 @@ Only the last one is reported to ONLYOFFICE.
   ones were left out, because it had not filled. That clearing causes it is a guess. `start_trial.py loads` now counts three ways in turn (cleared just before, cleared and five seconds waited, not cleared), names way and
   reason for each opening, and says beforehand what decides: a failure without clearing, on whichever side, means that a repair is due; failures only just after clearing are the trial's own doing, if each way had at least
   100 chosen openings on that side; anything else is not decided. The job `count` reads all the counting jobs together. Until then nothing is repaired.
+- **Counted again on 1 January 2027,** the spreadsheet and the presentation editor, `start_trial.py broken` (GitHub run 53069843704, three jobs a side; on request only):
+
+  | The worker's cache filled, Chrome's own cache | with ours | untouched |
+  |---|---|---|
+  | cleared just before: a script broken off | 3 of 876 | 3 of 756 |
+  | cleared, five seconds waited: a script broken off | 7 of 876 | 2 of 756 |
+  | both ways: a script broken off | 10 of 1,752 | 5 of 1,512 |
+  | both ways: a script came too early (the fault above) | 0 | 26 |
+  | files that stayed shut in all | 10 | 31 |
+
+  **Small counts.** 10 against 5 can well be chance (p = 0.44; 7 against 2 alone p = 0.19), and seven of the ten fell in one job. They show that it is not clearly more often with ours, **not** that it is
+  exactly as often. By the rule above this is "not decided" for the broken-off scripts. What is clear: fewer files stay shut with ours.
+  Seen the same on both sides: all scripts concerned are broken off at one instant, by the browser itself (`net::ERR_ABORTED`, cancelled), 0.1 to 0.4 seconds after the editor's page began; the worker was active before, and the
+  editor's page was not loaded a second time. **The cause is not known.**
+- **How a person gets past a broken-off start:** the editor stays empty and did not open by itself within 40 more seconds in any of the 15. Our page does not try again. The person loads the page again or opens the file again; in the round
+  before (GitHub run 53055201612) the next opening worked each time, in this count it was not written down. Nothing was typed yet, so nothing is lost.
 - **How:** `integrations/onlyoffice/editor/start/` holds our copies of those ten files, for the spreadsheet, text, presentation and PDF editors. Each is the image's own with two additions: the missing names at the end of its list, and one line that
   says it was changed (AGPL v3). `source/start_files.py` has the list, makes them (`make`) and proves that there is nothing else in them (`proves`, also in the tests); `start/files.json` has the checksums.
 - **Taken into use** by the same `use.py`, after the spreadsheet script: all ten or none, with the packed copies for browsers. The image's own stay beside them. A stop half-way is put right at the next start. If one of the
