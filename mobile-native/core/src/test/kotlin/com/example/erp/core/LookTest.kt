@@ -230,7 +230,7 @@ class PaletteTest {
                 "a road" to map.road,
                 "water" to map.water,
                 "a green area" to map.green,
-            ) + map.shades.flatMap { listOf("block $it" to mixed(it, map.blockAlpha, map.ground, 1.0), "the lit roof of $it" to mixed(it, map.blockAlpha, map.ground, 1.5)) }) for ((what, ink) in listOf("the fence" to look.accent, "the problem line" to look.bad, "a block's edge" to map.blockEdge)) {
+            ) + map.shades.flatMap { listOf("block $it" to mixed(it, map.blockAlpha, map.ground, 1.0), "the lit roof of $it" to mixed(it, map.blockAlpha, map.ground, 1.5)) }) for ((what, ink) in listOf("the fence" to look.accent, "the problem line" to look.bad, "a block's edge" to map.blockEdge, "the marked building's edge" to look.text)) {
                 assertTrue("${look.name}: $what on $where", Contrast.ratio(ink, under) >= 3.0)
             }
             // A block's wall in the tilted view: the engine shades it down to 0.42 of the colour. There the line's casing carries
@@ -248,6 +248,7 @@ class PaletteTest {
             for ((one, next) in steps.zipWithNext()) assertTrue("${look.name}: the shades differ", Contrast.ratio(one, next) in 1.1..1.6)
             // The phone's place: a dot and its ring, each on the same casing as the fence's line.
             assertTrue("${look.name}: the phone's place on its casing", Contrast.ratio(map.here, casing) >= 3.0)
+            assertTrue("${look.name}: the marked building's edge on its casing", Contrast.ratio(look.text, casing) >= 3.0)
             // The site's saved point: a pin in a round card, and dots on the casing.
             assertTrue("${look.name}: the saved point's dots on their casing", Contrast.ratio(look.text, casing) >= 3.0)
             assertTrue("${look.name}: the pin on its card", Contrast.ratio(look.text, look.surface) >= 7.0)

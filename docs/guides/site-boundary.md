@@ -25,6 +25,9 @@
 10. **Draw on the map (P298):** whoever may walk the edge (the admin, or a person with an invitation) may instead draw
    the zone's corners on the site's map, with a generous margin (the picture is 10 m per dot and may sit up to 20 m
    off). The drawing is signed by the phone key and goes to the zone approver as any proposal.
+   **"Use this building" (P379):** with the cross on a building of the drawn map (or at most 10 m from it) one tap makes the
+   building's outer edge the corners; they are then checked, moved and signed as corners tapped by hand. The outline comes from older
+   satellite pictures and can lie 10 to 20 m off, so the extra room and the check on site stay.
 11. **Confirm on site (P298):** a drawn zone starts "not confirmed on site". Someone walks its corners (a walk that
    confirms it; the walked corners replace the drawn ones and the approver approves the new shape), or its drawer or
    the project manager checks in inside it with a good GPS fix. Until then, by default, it does not count for
@@ -34,8 +37,8 @@
    file from the newest clear Sentinel-2 picture, open building outlines, the ground's relief, and roads, water and green
    areas from our own copy of OpenStreetMap (on the test site also Google's estimated building heights), and sends it to the
    server; in the monsoon the last clear map stays. Only the admin and the site's people can open it.
-   The app opens on the buildings' outlines, seen from above; tilted they are blocks (6 m high where the height is not
-   known), and corners are drawn on the flat view only. The picture is one tap away, and shown first at a site without buildings.
+   The app opens on the buildings' outlines, seen from above; tilted they are blocks (where the height is not
+   known: 4, 6.5 or 9.5 m, guessed from the size), and corners are drawn on the flat view only. The picture is one tap away, and shown first at a site without buildings.
    **Privacy:** to build a site's map the map-maker sends that site's area (a box around it) to Earth Search (run
    on AWS) to find the pictures, and fetches the picture, relief and building tiles of the area from public storage on
    AWS S3 and Microsoft Azure. The roads come from our own copy: Protomaps (Cloudflare) sees only the large area the copy
@@ -66,6 +69,7 @@
 | A direction picked by hand only up to 15 m (a setting, 5–30 m), checked on the server too; the source (`compass`, `hand`) is kept and signed | owner's agent (P302 texts review) | 19 Dec 2026 | Eight directions are about ±22°: beyond 15 m the compass is needed |
 | A refused typed corner never throws the walk away: the server names the corners (`bad`), the app asks only for those again, in their places | owner's agent (P302 texts review) | 19 Dec 2026 | One changed limit must not cost the whole walk |
 | A zone may be drawn on the map by those who may walk the edge; the zone approver approves | MD, owner (yes on #225) | 19 Dec 2026 | Drawing is faster than walking a large site; the same people and approval as a walk |
+| The outline of the building at the cross may be used as the corners; it is never simplified, and one that breaks a limit is refused in words (P379) | owner (#225, 8030625296) | 24 Dec 2026 | Faster than tapping each corner, and the fence is exactly what the person saw |
 | A drawn zone counts only once confirmed on site (corner walk, or a check-in inside it by its drawer or the PM); per-site setting `drawn_needs_site_confirm`, default on | MD (recommendation adopted), owner | 19 Dec 2026 | A line drawn on a 10 m picture can be 10 to 20 m off; it must not decide pay before someone stood there. **Changed on 24 December 2026:** until then this said 20-40 m (owner, #225, 8032500598) |
 | A drawing is signed once by the phone key (context `unformat-drawn-zone-v1`) and kept once per request ID | agent | 19 Dec 2026 | Same proof as a walk; a resend after a lost answer makes no second zone |
 | A person who may approve zones gives one fingerprint for a new zone and its approval: the signed drawing or walk also names the zone, the reason and the time, under a first line of its own; too late, the zone waits | owner (#225) | 24 Dec 2026 | One touch instead of two, and nothing is approved that the person did not see and sign |

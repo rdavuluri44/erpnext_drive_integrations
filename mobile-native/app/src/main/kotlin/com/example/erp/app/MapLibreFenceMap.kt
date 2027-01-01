@@ -53,6 +53,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.erp.core.Area
+import com.example.erp.core.Building
 import com.example.erp.core.Drawing
 import com.example.erp.core.DrawnFence
 import com.example.erp.core.FenceShape
@@ -85,7 +86,7 @@ import org.maplibre.android.style.sources.GeoJsonSource
  * is picked and comes to the middle, under the page's cross (the page then offers "Delete corner N" and "Move"). Corners change on the flat view only: there a building is its plain
  * outline on the ground, tilted it is a block, and a touch on its roof would land metres behind it. 52 dp zoom, tilt and "Where am I" buttons: no pinch
  * with gloves. Two fingers turn the map; then a button turns it back to north. The phone's place is a small blue dot in a white disc with a blue rim, and a thin blue ring for how exact it is; the
- * site's saved point is a pin in a round card, its radius a circle of dots.
+ * site's saved point is a pin in a round card, its radius a circle of dots. The building at the cross has a thick edge (P379).
  * Left out: corner numbers and place names on the map (an offline map carries no font; the page counts the corners).
  */
 internal object MapLibreFenceMap : FenceMap {
@@ -158,6 +159,7 @@ internal object MapLibreFenceMap : FenceMap {
         val dark = look.name == "dark"
         val casing = hex(if (dark) look.ground else 0xFFFFFF)
         val line = if (outdoor) 4.0 else 3.0
+        val mark = if (outdoor) 8.0 else 6.0
         val layers = JSONArray()
             .put(layer("site", "raster", "site", JSONObject()))
             .put(JSONObject().put("id", "ground").put("type", "background").put("paint", JSONObject().put("background-color", hex(map.ground))))
@@ -172,11 +174,13 @@ internal object MapLibreFenceMap : FenceMap {
             .put(layer("outlines", "fill", "blocks", JSONObject().put("fill-color", hex(map.block)).put("fill-opacity", map.blockAlpha)))
             .put(
                 layer(
-                    "blocks", "fill-extrusion", "blocks",
+                    "blocks", "fill-extrusion", "blocks-apart",
                     JSONObject().put("fill-extrusion-color", shaded(map.shades)).put("fill-extrusion-opacity", map.blockAlpha)
                         .put("fill-extrusion-height", JSONArray().put("get").put("height")),
                 ),
             )
+            .put(layer("mark-casing", "line", "mark", JSONObject().put("line-color", casing).put("line-width", mark + 4.0)))
+            .put(layer("mark", "line", "mark", JSONObject().put("line-color", hex(look.text)).put("line-width", mark)))
             .put(layer("band", "fill", "band", JSONObject().put("fill-color", rgba(look.soft, if (outdoor) 0.52 else if (dark) 0.45 else 0.42))))
             .put(layer("band-casing", "line", "band", JSONObject().put("line-color", casing).put("line-width", if (outdoor) 5.0 else 4.0)))
             .put(
@@ -226,17 +230,18 @@ internal object MapLibreFenceMap : FenceMap {
             )
         val sources = JSONObject()
             .put("site", JSONObject().put("type", "raster").put("url", "pmtiles://file://" + file.absolutePath).put("tileSize", 256))
+            .put("mark", JSONObject().put("type", "geojson").put("data", empty()))
             .put("band", JSONObject().put("type", "geojson").put("data", empty()))
             .put("saved", JSONObject().put("type", "geojson").put("data", empty()))
             .put("here", JSONObject().put("type", "geojson").put("data", empty()))
             .put("fence", JSONObject().put("type", "geojson").put("data", empty()))
-        for (source in listOf("green", "water", "roads", "blocks") - given) sources.put(source, JSONObject().put("type", "geojson").put("data", empty()))
+        for (source in listOf("green", "water", "roads", "blocks", "blocks-apart") - given) sources.put(source, JSONObject().put("type", "geojson").put("data", empty()))
         return JSONObject().put("version", 8).put("light", light()).put("sources", sources).put("layers", layers).toString()
     }
 
     /** The file's own shapes by the source that draws them. */
     private fun given(site: SiteMapGot.Ready): Map<String, String> = site.shapes.let { all ->
-        listOf("green" to all?.green, "water" to all?.water, "roads" to all?.roads, "blocks" to all?.buildings).mapNotNull { (source, shape) -> shape?.let { source to it } }.toMap()
+        listOf("green" to all?.green, "water" to all?.water, "roads" to all?.roads, "blocks" to all?.buildings, "blocks-apart" to all?.blocks).mapNotNull { (source, shape) -> shape?.let { source to it } }.toMap()
     }
 
     /** One light from the south-west, high up, fixed to the ground: walls that face different ways differ, at every look at the map. */
@@ -266,8 +271,9 @@ internal object MapLibreFenceMap : FenceMap {
         return JSONObject().put("type", "FeatureCollection").put("features", features).toString()
     }
 
-    private fun band(margin: List<FenceShape.Corner>): String =
-        if (margin.size < 3) empty().toString() else JSONObject().put("type", "FeatureCollection").put("features", JSONArray().put(feature("Polygon", JSONArray().put(ring(margin))))).toString()
+    /** One shape alone: the extra-room band, or the outer edge of the building at the cross. */
+    internal fun shape(corners: List<FenceShape.Corner>): String =
+        if (corners.size < 3) empty().toString() else JSONObject().put("type", "FeatureCollection").put("features", JSONArray().put(feature("Polygon", JSONArray().put(ring(corners))))).toString()
 
     private fun round() = JSONObject().put("line-cap", "round")
 
@@ -303,7 +309,7 @@ internal object MapLibreFenceMap : FenceMap {
     @SuppressLint("ClickableViewAccessibility")
     @Composable
     override fun Show(
-        modifier: Modifier, site: SiteMapGot.Ready, photo: Boolean, here: PlaceRead.Fix?, saved: DrawnFence.SavedPoint?, drawing: Drawing, margin: List<FenceShape.Corner>, wrong: Boolean, picked: Int?,
+        modifier: Modifier, site: SiteMapGot.Ready, photo: Boolean, here: PlaceRead.Fix?, saved: DrawnFence.SavedPoint?, drawing: Drawing, margin: List<FenceShape.Corner>, wrong: Boolean, picked: Int?, marked: Building?,
         middle: MapMiddle, onTap: (Double, Double) -> Unit, onMove: (Int, Double, Double) -> Unit, onPick: (Int) -> Unit, onWhere: () -> Unit,
     ) {
         val context = LocalContext.current
@@ -358,6 +364,10 @@ internal object MapLibreFenceMap : FenceMap {
                 is MapTouch.Act.Drop -> m.projection.fromScreenLocation(PointF(x, y)).let { move(what.corner, it.latitude, it.longitude) }
             }
         }
+        // The camera's own target: the middle of the flat, open map, whatever its size.
+        fun cross(m: MapLibreMap) {
+            middle.cross = m.cameraPosition.target?.let { FenceShape.Corner(it.latitude, it.longitude) }
+        }
         // The sources whose shapes are still being read; null: none handed over yet. [whole]: the last picture had everything.
         var waits by remember { mutableStateOf<Set<String>?>(null) }
         var whole by remember { mutableStateOf(false) }
@@ -383,7 +393,9 @@ internal object MapLibreFenceMap : FenceMap {
                     flat = isFlat(m.cameraPosition.tilt)
                     bearing = m.cameraPosition.bearing.toFloat()
                     middle.bearing = m.cameraPosition.bearing
+                    cross(m)
                 }
+                m.addOnCameraIdleListener { cross(m) } // while it moves the engine tells the place of the frame before
                 m.addOnCameraMoveStartedListener { why -> if (why == MapLibreMap.OnCameraMoveStartedListener.REASON_API_GESTURE) settled = true }
                 m.addOnMapClickListener { _ ->
                     act(m, touch.tap())
@@ -392,6 +404,17 @@ internal object MapLibreFenceMap : FenceMap {
                 middle.at = { use ->
                     settled = true
                     onFlat(m.cameraPosition.tilt, { m.animateCamera(CameraUpdateFactory.tiltTo(0.0)) }) { m.projection.fromScreenLocation(PointF(view.width / 2f, view.height / 2f)).let { use(it.latitude, it.longitude) } }
+                }
+                middle.show = { corners ->
+                    // Whole in the middle of the view, clear of the panels where the map is large enough. The room is the same on both
+                    // sides and not kept by the camera, so the middle stays under the cross.
+                    settled = true
+                    val dp = view.resources.displayMetrics.density
+                    val aside = minOf(88 * dp, view.width / 4f).toInt()
+                    val above = minOf(maxOf(88 * dp, middle.covered + 28 * dp), view.height / 3f).toInt()
+                    val box = LatLngBounds.Builder().includes(corners.map { LatLng(it.latitude, it.longitude) }).build()
+                    val to = m.getCameraForLatLngBounds(box, intArrayOf(aside, above, aside, above), m.cameraPosition.bearing, 0.0)
+                    if (to != null) to.target?.let { m.animateCamera(CameraUpdateFactory.newLatLngZoom(it, to.zoom)) }
                 }
                 map = m
             }
@@ -432,6 +455,7 @@ internal object MapLibreFenceMap : FenceMap {
                 // On the last corner when there is a drawing already: the phone was turned, or a kept fence came back.
                 val at = shown.corners.lastOrNull() ?: DrawnFence.opensAt(site.map, here, saved)
                 m.cameraPosition = CameraPosition.Builder().target(LatLng(at.latitude, at.longitude)).zoom(16.0).tilt(0.0).bearing(middle.bearing).build()
+                cross(m)
             }
             style = null
             m.setStyle(Style.Builder().fromJson(styleJson(site.file, look, given(site).keys)).withImage("pin", pin(context, look))) { style = it }
@@ -440,7 +464,7 @@ internal object MapLibreFenceMap : FenceMap {
             // Read by the engine off the main thread.
             val s = style ?: return@LaunchedEffect
             val shapes = given(site)
-            waits = shapes.keys
+            waits = shapes.keys - "blocks-apart" // for the tilted view only: the first picture is flat
             for ((source, shape) in shapes) s.addSource(GeoJsonSource(source, shape))
             if (whole && shapes.isEmpty()) middle.drawn = true
         }
@@ -477,8 +501,9 @@ internal object MapLibreFenceMap : FenceMap {
         LaunchedEffect(style, drawing, margin, wrong, picked) {
             val s = style ?: return@LaunchedEffect
             s.getSourceAs<GeoJsonSource>("fence")?.setGeoJson(fence(drawing, wrong, picked))
-            s.getSourceAs<GeoJsonSource>("band")?.setGeoJson(band(margin))
+            s.getSourceAs<GeoJsonSource>("band")?.setGeoJson(shape(margin))
         }
+        LaunchedEffect(style, marked) { style?.getSourceAs<GeoJsonSource>("mark")?.setGeoJson(shape(marked?.outline.orEmpty())) }
         Box(modifier) {
             AndroidView({ view }, Modifier.matchParentSize().onSizeChanged { size = it })
             // None over a closed shape: it is shown whole, in what room the sheet leaves.

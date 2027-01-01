@@ -1500,8 +1500,33 @@ discussion that led to a decision is not repeated here.
 - **The full-screen drawing page and its texts (agreed: owner, 24 December 2026 (#225, 8030625296)):** on a phone the map fills
   the page; what is said and done stands in a dock under it. A thin cross in the middle marks where "Add corner" puts a corner;
   a tap on a corner only picks it, for "Delete corner N", "Move" or "Cancel". Corners change on the flat map only.
-  Above "Save with your fingerprint" stands "A line drawn on this picture can be 10 to 20 m off." (agreed: owner,
-  24 December 2026 (#225, 8032500598)).
+  Above the signing button stands "Can be 10–20 m off." (agreed: owner,
+  24 December 2026 (#225, 8032500598); shortened 28 December 2026 (#225, 8145928105)).
+- **The buttons always stay in sight, and the short sentences (agreed: owner, 28 December 2026 (#225, 8145928105)):** the buttons of the
+  drawing page stay in sight, also with the phone held sideways and the largest letters; text that does not fit scrolls. The page's
+  sentences while drawing and before signing are the short ones of that comment.
+  **The developer's proposal, not agreed by the owner:**
+  - After "Done" the two buttons stand beside each other, with the short names "Sign and save" and "Change shape" (proposed on #586); where
+    large letters leave no room for that, in two lines each, else one under the other.
+  - A refusal stands before the title and scrolls in what the buttons leave. On a page under 480 dp the field typed in, or a refusal, comes
+    before the map; under 380 dp with large letters both buttons do too.
+  - Open, for the owner to decide: with the keyboard open on a page too low for the buttons and one line of the field, the buttons stand at
+    the end of the words until the keyboard is closed.
+  - On the saved page "Back" stays in sight under the words.
+- **"Use this building" (P379; agreed with its texts: owner, 24 December 2026 (#225, 8029565549, 8030625296)):** the building at
+  the cross, on it or at most 10 m from its edge, has a thick edge, and one tap makes its outer edge the corners of the drawing;
+  corners already there only after a question, and one "Undo" brings them back. It is never simplified: a limit it breaks is said
+  and nothing changes. No change on the server; it checks the sent fence as any other. Our own choices, to be tried on a phone:
+  - "Equally near" is less than 1 m apart when the cross is beside both; on a building it is that one.
+  - The words give the button its room, not the map, so that at the start the credit's sentence stays as whole as without it.
+    On a page under 480 dp lying down, Back stands on the map and the title after the words.
+  - The tap takes the building with the thick edge, also while the map still glides.
+  - After the tap the map zooms so that the whole building is in view, its middle under the cross. In a U-shaped building that middle may lie
+    outside the walls, and then the building is marked only when the cross is near one of them.
+- **Gaps and guessed heights in the tilted view (agreed: owner, 24 December 2026 (#225, 8030625296)):** a tilted block is drawn a little
+  inside its outline (12 % of its half width, at most 0.53 m a side), so that a gap shows between buildings wall to wall. The flat map, a
+  block's edge on the ground and "Use this building" keep the true outline. A height the file does not give is guessed from the ground
+  covered: under 60 m² 4 m, under 250 m² 6.5 m, else 9.5 m; "Map data" says so. Until then it was drawn 6 m high.
 - **The map can be turned (agreed: owner, 24 December 2026 (#225, 8032846936)):** two fingers turn it; while it is turned a
   button, "Turn the map back to north", shows where north is and turns it back. Two fingers never change a corner.
 - **Screenshots in test builds (agreed: owner, 24 December 2026 (#225, 8029228636)):** the fence drawing, the site zones, the

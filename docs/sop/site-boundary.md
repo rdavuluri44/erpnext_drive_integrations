@@ -41,8 +41,9 @@ boundary changes.
 ## Drawing a zone on the map instead (P298)
 1. The admin opens the site's zones and taps "Draw a new zone on the map"; an invited person opens Walk a site and
    taps "Draw a new zone of <site> on the map". The site's map must have been made first (below).
-2. Tap the map at each corner, all the way round, with extra room: the picture can be 10 to 20 m off. Close the
-   shape, give the zone a name and save with your fingerprint. It goes to the zone approver as any new zone. The
+2. Tap the map at each corner, all the way round, with extra room: the picture can be 10 to 20 m off. For one building, move
+   the map until the cross is on it (it gets a thick edge), tap "Use this building", then check and move its corners. Close the
+   shape, give the zone a name, tap "Sign and save" and give your fingerprint. It goes to the zone approver as any new zone. The
    admin's setting "Largest zone drawn on the map (m²)" in Phone App Settings limits a drawing: it may be at most the
    limit in that setting (20 hectares by default). Draw a larger place as several zones, or walk its edge.
 3. The approver checks the area shown on the approve step against the place of work, then approves or refuses.

@@ -68,6 +68,14 @@ import kotlin.math.cos
  * |     |                                                            | corner off the middle is dragged, and none while one is    |
  * |     |                                                            | picked; let go outside the map in view, nothing moves; two |
  * |     |                                                            | fingers turn and zoom, and never change a corner           |
+ * | F24 | which building is at the cross ([Building.near])           | the one the cross is on, else the nearest at most 10 m     |
+ * |     |                                                            | from its edge; beside them, every one less than 1 m farther |
+ * |     |                                                            | is equally near; in an open yard its edge is the nearest   |
+ * | F25 | "Use this building" ([DrawnFence.noUse])                   | its outer edge as the corners, never simplified; none, two |
+ * |     |                                                            | equally near, the same corners already, too many, too      |
+ * |     |                                                            | small, too large, crossing or damaged: said, nothing       |
+ * |     |                                                            | changes                                                    |
+ * | F26 | the corners of a building in the drawing                   | instead of all corners; one undo brings those back         |
  */
 
 /** The shape rules of a fence, walked or drawn: the server's site_boundary.validate, so the phone says it first. */
@@ -80,8 +88,8 @@ object FenceShape {
     val DEFAULT_LIMITS = Limits(100.0, 50_000_000.0, 500)
 
     const val TOO_FEW = "A fence needs at least 3 corners."
-    const val CROSSES = "Two sides of the fence cross. Move a corner so that no sides cross."
-    const val TOO_SMALL = "The fence is too small for a place of work. Draw it around the whole place."
+    const val CROSSES = "Sides cross. Move a corner."
+    const val TOO_SMALL = "Too small. Draw around the whole place."
     const val TOO_LARGE = "The fence is larger than one site may be. Draw a smaller one, or split it into zones."
 
     /** F6 (owner, 22 December 2026, #476): a drawing over the largest drawn area; the server's site_boundary.DRAWN_TOO_LARGE. */
@@ -97,7 +105,7 @@ object FenceShape {
 
     fun tooMany(limit: Int) = "A fence may have at most $limit corners."
 
-    private const val EARTH_M = 6_371_000.0
+    internal const val EARTH_M = 6_371_000.0
 
     /** The corners on a local flat map around their middle, in metres (the server's `_projector`). */
     private fun flat(corners: List<Corner>): List<Pair<Double, Double>> {
@@ -188,16 +196,86 @@ object FenceShape {
 
     private fun same(a: Corner, b: Corner) = abs(a.latitude - b.latitude) <= 1e-7 && abs(a.longitude - b.longitude) <= 1e-7
 
-    /** F4-F7, F16: what is wrong with the shape, in words; null when the server would take it. [drawn]: on the map, not walked. */
-    fun problem(corners: List<Corner>, limits: Limits, drawn: Boolean = false): String? {
+    enum class Wrong { FEW, MANY, CROSSING, SMALL, LARGE }
+
+    /** F4-F7, F16: the first check of the shape that fails; null when the server would take it. */
+    fun wrong(corners: List<Corner>, limits: Limits): Wrong? {
         val shape = kept(corners)
         return when {
-            shape.size < 3 -> TOO_FEW
-            shape.size > limits.maxPoints -> tooMany(limits.maxPoints)
-            crosses(shape) -> CROSSES
-            areaM2(shape) < limits.minAreaM2 -> TOO_SMALL
-            areaM2(shape) > limits.maxAreaM2 -> if (drawn) drawnTooLarge(limits.maxAreaM2) else TOO_LARGE
+            shape.size < 3 -> Wrong.FEW
+            shape.size > limits.maxPoints -> Wrong.MANY
+            crosses(shape) -> Wrong.CROSSING
+            areaM2(shape) < limits.minAreaM2 -> Wrong.SMALL
+            areaM2(shape) > limits.maxAreaM2 -> Wrong.LARGE
             else -> null
+        }
+    }
+
+    /** [wrong] in words. [drawn]: on the map, not walked. */
+    fun problem(corners: List<Corner>, limits: Limits, drawn: Boolean = false): String? = when (wrong(corners, limits)) {
+        null -> null
+        Wrong.FEW -> TOO_FEW
+        Wrong.MANY -> tooMany(limits.maxPoints)
+        Wrong.CROSSING -> CROSSES
+        Wrong.SMALL -> TOO_SMALL
+        Wrong.LARGE -> if (drawn) drawnTooLarge(limits.maxAreaM2) else TOO_LARGE
+    }
+}
+
+/** P379: one building of the site's map: its outer edge [outline] as the file gives it, and the open [yards] inside. */
+class Building(val outline: List<FenceShape.Corner>, val yards: List<List<FenceShape.Corner>> = emptyList()) {
+    /** F25: the outer edge as the fence's corners, the closing one not twice. */
+    val corners: List<FenceShape.Corner> get() = FenceShape.kept(outline.map { DrawnFence.corner(it.latitude, it.longitude) })
+
+    // The box around it: a file holds thousands, and each is looked at whenever the map moves. Without a place it is near nothing.
+    private val south = outline.minOfOrNull { it.latitude } ?: Double.NaN
+    private val north = outline.maxOfOrNull { it.latitude } ?: Double.NaN
+    private val west = outline.minOfOrNull { it.longitude } ?: Double.NaN
+    private val east = outline.maxOfOrNull { it.longitude } ?: Double.NaN
+
+    /** F24: metres from [at] to the nearest edge; 0 on the building itself. */
+    private fun metresFrom(at: FenceShape.Corner): Double {
+        val outer = ring(outline, at)
+        val inner = yards.map { ring(it, at) }
+        return if (outer.second && inner.none { it.second }) 0.0 else (inner + outer).minOf { it.first }
+    }
+
+    companion object {
+        /** F24: this far from its edge a building still counts as at the cross. */
+        const val AT_CROSS_M = 10.0
+
+        /** F24: with the cross beside them, two that differ by less are equally near (our own number; to be tried on a phone). */
+        const val SAME_M = 1.0
+
+        /** F24: the building at the cross [at]; none: empty; several: equally near, or one drawn over the other. */
+        fun near(all: List<Building>, at: FenceShape.Corner): List<Building> {
+            val up = Math.toDegrees((AT_CROSS_M + 1) / FenceShape.EARTH_M)
+            val aside = up / cos(Math.toRadians(at.latitude))
+            val found = all.filter { at.latitude in it.south - up..it.north + up && at.longitude in it.west - aside..it.east + aside }
+                .map { it to it.metresFrom(at) }.filter { it.second <= AT_CROSS_M }
+            val nearest = found.minOfOrNull { it.second } ?: return emptyList()
+            // On one building it is that one, however near the next wall is; both only where one is drawn over the other.
+            return found.filter { if (nearest == 0.0) it.second == 0.0 else it.second - nearest < SAME_M }.map { it.first }
+        }
+
+        /** Metres from [at] to the line of the ring [corners], and whether [at] is inside it; on a flat map around [at]. */
+        private fun ring(corners: List<FenceShape.Corner>, at: FenceShape.Corner): Pair<Double, Boolean> {
+            val up = Math.toRadians(1.0) * FenceShape.EARTH_M
+            val aside = up * cos(Math.toRadians(at.latitude))
+            var metres = Double.MAX_VALUE
+            var inside = false
+            for (i in corners.indices) {
+                val next = corners[(i + 1) % corners.size]
+                val x = (corners[i].longitude - at.longitude) * aside
+                val y = (corners[i].latitude - at.latitude) * up
+                val dx = (next.longitude - at.longitude) * aside - x
+                val dy = (next.latitude - at.latitude) * up - y
+                val length = dx * dx + dy * dy
+                val along = if (length == 0.0) 0.0 else (-(x * dx + y * dy) / length).coerceIn(0.0, 1.0)
+                metres = minOf(metres, kotlin.math.hypot(x + along * dx, y + along * dy))
+                if ((y > 0) != (y + dy > 0) && x - y * dx / dy > 0) inside = !inside
+            }
+            return metres to inside
         }
     }
 }
@@ -223,6 +301,9 @@ data class Drawing(val corners: List<FenceShape.Corner> = emptyList(), val close
 
     /** All corners taken away (undo brings them back). */
     fun clear(): Drawing = if (corners.isEmpty()) this else Drawing(emptyList(), false, this)
+
+    /** F26: the corners of [building] instead of all there are; nothing once closed. */
+    fun follow(building: Building): Drawing = if (closed) this else Drawing(building.corners, false, this)
 
     /** F3: back to the drawing before the last change; a closed shape with nothing before it (kept on the phone, then refused) opens again. */
     fun undo(): Drawing = before ?: if (closed) Drawing(corners) else this
@@ -352,9 +433,41 @@ object DrawnFence {
     const val SITE_MAP = "erpnext_drive_integrations.custom_hr.site_map.site_map"
 
     const val MAP_NOT_READY = "The site map is not ready yet. Walk the edge instead."
-    const val CONFIRM_ON_SITE = "Drawn on the map. It counts for attendance only after it is approved and you or the project manager check in inside it once."
-    const val ROUGH_OFF = "A line drawn on this picture can be 10 to 20 m off."
-    const val ROUGH = "$ROUGH_OFF Draw around the whole working area with extra room."
+    const val CONFIRM_ON_SITE = "Counts after approval and one check-in inside by you or the project manager."
+    const val ROUGH_OFF = "Can be 10–20 m off."
+    const val ROUGH = "$ROUGH_OFF Leave extra room."
+
+    // ---- F24-F26: "Use this building" (P379); the sentences word for word as agreed (owner, 24 December 2026, #225, 8029565549, 8030625296; the short ones 28 December 2026, 8145928105).
+
+    const val USE_BUILDING = "Use this building"
+    const val USE_HOW = "Or put the cross on a building."
+    const val USE_YARD = "Inner yard included."
+    const val USE_REPLACE = "Replace my corners"
+    const val USE_KEEP = "Keep my corners"
+    const val USE_ALREADY = "The fence already follows this building."
+    const val USE_NONE = "No building here. Move the cross or tap the corners."
+    const val USE_SEVERAL = "Two buildings here. Move the cross closer to one."
+    const val USE_SMALL = "This building is too small for a fence. Nothing was changed. Draw the fence around the whole place."
+    const val USE_DAMAGED = "The outline of this building cannot be used. Nothing was changed. Tap the corners yourself."
+    const val USE_FLAT_NOW = "The map is flat now. Tap Use this building again."
+
+    fun useFollows(corners: Int) = "$corners corners set. Check them."
+    fun useQuestion(corners: Int) = "Replace your $corners ${if (corners == 1) "corner" else "corners"}?"
+    fun useLarge(limitM2: Double) = "This building is larger than ${FenceShape.hectares(limitM2)}, the most that may be drawn on the map. Nothing was changed."
+    fun useMany(limit: Int) = "This building has more than $limit corners, so it cannot be used. Nothing was changed. Tap the corners yourself."
+
+    /** F25: why the tap changes nothing, in words, [near] being what is at the cross; null: its one building can be the fence. */
+    fun noUse(near: List<Building>, drawing: Drawing, limits: FenceShape.Limits): String? {
+        val corners = (near.singleOrNull() ?: return if (near.isEmpty()) USE_NONE else USE_SEVERAL).corners
+        if (corners.isNotEmpty() && corners == drawing.corners) return USE_ALREADY
+        return when (FenceShape.wrong(corners, limits)) {
+            null -> null
+            FenceShape.Wrong.FEW, FenceShape.Wrong.CROSSING -> USE_DAMAGED
+            FenceShape.Wrong.MANY -> useMany(limits.maxPoints)
+            FenceShape.Wrong.SMALL -> USE_SMALL
+            FenceShape.Wrong.LARGE -> useLarge(limits.maxAreaM2)
+        }
+    }
 
     /** The largest site map the phone takes (a site's file is a few MB). */
     const val MAP_MAX_BYTES = 64L * 1024 * 1024
@@ -495,7 +608,8 @@ object DrawnFence {
 
     /** What one answer to the proposal means (F13, F14). */
     sealed interface Sent {
-        data class Done(val sentence: String) : Sent
+        /** [confirm]: [CONFIRM_ON_SITE] is said too, unless the server says that the zone counts already or needs no check on site. */
+        data class Done(val sentence: String, val confirm: Boolean = true) : Sent
 
         data class Refused(val sentence: String) : Sent
 
@@ -513,7 +627,8 @@ object DrawnFence {
         reply is Reply.Answer && (reply.status == 429 || reply.status == 408 || (reply.status == 409 && reply.fields["code"] == null) ||
             (reply.status == 404 && !reply.frappe)) -> Sent.Again
         reply is Reply.Answer && reply.status in 200..299 && reply.fields["ok"] != "false" ->
-            Sent.Done(Zones.approveIt(reply.fields["status"], reply.fields["may_decide"]) ?: Zones.answered(reply.fields) ?: Zones.ANSWER_UNREADABLE)
+            Sent.Done(Zones.approveIt(reply.fields["status"], reply.fields["may_decide"]) ?: Zones.answered(reply.fields) ?: Zones.ANSWER_UNREADABLE,
+                confirm = reply.fields["counts"] != "true" && reply.fields["needs_site_confirm"] != "false")
         // F6: the limit may be lower than when the page opened: the server's own number. Without it, the general refusal.
         reply is Reply.Answer && reply.fields["code"] == "area_too_large" ->
             Sent.Refused(reply.fields["max_area_m2"]?.toDoubleOrNull()?.takeIf { it.isFinite() && it > 0 }?.let(FenceShape::drawnTooLarge) ?: REFUSED)
@@ -530,11 +645,11 @@ object DrawnFence {
         "site_unknown" -> "This site is not known. Go back and open the site list again."
         "request_id_mismatch" -> "This fence was already sent with other corners. Look at the site's zones before drawing it again."
         "request_id_needed" -> "This app is too old to send a drawn fence. Update the app."
-        "point_invalid", "points_invalid" -> "A corner could not be read. Tap Change the shape, then save it again."
+        "point_invalid", "points_invalid" -> "A corner could not be read. Tap Change shape, then save it again."
         "not_allowed" -> "Only the admin, or someone the admin invited, may draw a zone of this site."
         "token_invalid", "token_not_yours", "token_expired" -> "This invitation cannot be used. Ask the admin for a new one."
         // The walk's words that name a walk, said for a drawn fence.
-        "signature_needed", "signature_invalid", "signature_mismatch" -> "The fence's signature was not accepted. Tap Change the shape, then save it again."
+        "signature_needed", "signature_invalid", "signature_mismatch" -> "The fence's signature was not accepted. Tap Change shape, then save it again."
         "signature_unavailable" -> "This phone's key is not set up on the company system for signing fences. Ask the admin."
         "token_cancelled" -> "The admin cancelled this invitation, so the fence cannot be saved."
         "token_used" -> "This invitation has already been used. Ask the admin for a new one if more is needed."

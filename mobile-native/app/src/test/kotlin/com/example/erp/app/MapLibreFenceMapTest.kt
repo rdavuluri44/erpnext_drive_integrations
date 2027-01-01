@@ -2,6 +2,7 @@ package com.example.erp.app
 
 import android.view.MotionEvent
 import android.view.View
+import com.example.erp.core.FenceShape
 import com.example.erp.core.Palettes
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -55,6 +56,17 @@ class MapLibreFenceMapTest {
         for (flat in listOf(true, false)) assertFalse("site" in on(photo = false, flat = flat))
     }
 
+    /** What the source "mark" gets (tests/test_mobile_native.py holds that it gets the marked building's outline): its outer edge; none: nothing. */
+    @Test
+    fun theMarkedBuildingIsDrawnByItsOuterEdge() {
+        fun features(corners: List<FenceShape.Corner>) = JSONObject(MapLibreFenceMap.shape(corners)).getJSONArray("features")
+        assertEquals(0, features(emptyList()).length())
+        val ring = features(listOf(FenceShape.Corner(20.0, 10.0), FenceShape.Corner(20.0, 10.1), FenceShape.Corner(20.1, 10.1))).getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates").getJSONArray(0)
+        assertEquals("closed", 4, ring.length())
+        assertEquals("longitude first", 10.1, ring.getJSONArray(1).getDouble(0), 0.0)
+        assertEquals(20.0, ring.getJSONArray(1).getDouble(1), 0.0)
+    }
+
     /** What is drawn comes after the blocks (so over them when tilted, seen on an emulator) and is never switched off. */
     @Test
     fun theFenceIsDrawnOverTheBlocksAndNeverSwitchedOff() {
@@ -65,6 +77,14 @@ class MapLibreFenceMapTest {
             // own line, its problem line and the ring of a picked corner were missing on phones.
             assertFalse(look.name, "\$type" in style)
             val order = JSONObject(style).getJSONArray("layers").let { all -> (0 until all.length()).map { all.getJSONObject(it).getString("id") } }
+            assertTrue("${look.name}: the marked building's edge over the buildings, under the fence", order.indexOf("mark") in order.indexOf("blocks")..order.indexOf("band"))
+            fun paint(id: String) = JSONObject(style).getJSONArray("layers").getJSONObject(order.indexOf(id)).getJSONObject("paint")
+            fun source(id: String) = JSONObject(style).getJSONArray("layers").getJSONObject(order.indexOf(id)).getString("source")
+            assertEquals("only the tilted blocks are smaller", listOf("blocks-apart", "blocks", "blocks", "mark"), listOf("blocks", "outlines", "block-edge", "mark").map(::source))
+            assertTrue("every layer has its source", JSONObject(style).getJSONObject("sources").has("blocks-apart"))
+            fun wide(id: String) = paint(id).getDouble("line-width")
+            if (look == Palettes.OUTDOOR) assertEquals("black outdoors", "#000000", paint("mark").getString("line-color"))
+            assertTrue("${look.name}: twice as thick as any building's own edge (3, outdoors 4)", wide("mark") >= if (look == Palettes.OUTDOOR) 8.0 else 6.0)
             for (id in fence) assertTrue("${look.name}: $id", order.indexOf(id) > order.indexOf("blocks"))
         }
         for (photo in listOf(true, false)) for (flat in listOf(true, false)) assertTrue(MapLibreFenceMap.layersOn(photo, flat).keys.none { it in fence })
