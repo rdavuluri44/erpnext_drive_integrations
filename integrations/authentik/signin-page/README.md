@@ -22,8 +22,12 @@ on 28 December 2026 ("A it is"), and took two lines off every page of the sign-i
 - **A login still held in the browser:** opening the page ends nothing, whatever its address says. When nobody is signed in at the business system (`anybody=1`), or with
   `prompt=login`, anybody's key is asked for. Another person's proven key ends the held login, with its sessions in the applications, and starts a new one; the same
   person's goes on. Closed or refused: all stays as it was. Asked again on purpose (`max_age` alone), only the same person's keys count.
-- **Outside readers:** the business system marks their browser at the first sign-in (`way=email`), and "sign in" there opens the page with the name. In a browser without the mark
-  (a new one, or its cookies gone) they see the QR; their key is refused there, and "Use email instead" leads them to their own way.
+- **Outside readers** (`outside_readers`) type no name either, and go on in the flow of their own tool ([outside-reader](../outside-reader/README.md)), which alone asks everything about them:
+  - on their own laptop the business system marks the browser at the first sign-in (`way=email`, the word is older than this); "sign in" there asks for the laptop's own passkey at once;
+  - on our own computers they scan the same QR as the staff. Right behind the key one rule of their tool knows it as an outside reader's and leads on, without a second scan;
+  - the list of the kinds of passkey on this page stays the staff's: Windows Hello opens nothing here. So in a browser without the mark the laptop's own Windows Hello is refused, and "Use email instead" leads on;
+  - on an error in one of the two rules the step is left out: the marked browser gets the page with the name, and the scanned key meets the refusals of the staff.
+  Without the setting a marked browser gets the page with the name, as before.
 - **A page that stood open:** authentik keeps it for a day. After that the first scan brings a new question, the second one signs in. The business system
   starts a sign-in once more by itself when its own ten minutes are over; Guest on a thin client stays Guest then, and is asked for the passkey once more.
 
@@ -41,6 +45,7 @@ on 28 December 2026 ("A it is"), and took two lines off every page of the sign-i
 | `name` | `cloud-signin` | small letters, digits, `-`, `_` |
 | `refusal` | `cloud-recovery-deny` | the deny stage whose words our own refusal (`cloud-signin-refused`) says; without such a stage it says authentik's own |
 | `answer_rules` | `["app-keys-handle"]` | names of the rules on the old passkey step that read the key's answer and do not ask who the person is (nobody is known yet at that moment); one that reads the request and is not named here stops the tool |
+| `outside_readers` | `""` | the `name` in the profile of `outside-reader/outside_reader.py` (`outside-reader`), once that tool was applied; `""`: there are none. It can be changed later with the same receipt |
 | `login_rules` | `{}` | `{name: sha256 of its text}` for each expression policy on the old login step, once somebody has read it; any other text stops the tool |
 
 Only an operator with a shell on the sign-in service changes them.
@@ -62,7 +67,7 @@ The business system's part (`portal/sso.py`) goes first or together: without it 
 | --- | --- | --- | --- |
 | 1. The rules for the phones' keys (`app-keys`) | nothing new to install; run its `check` | no way in without its rules, each policy current | its own `rollback` with the receipt of its first `apply` (one of step 5 holds the state with the rules already in) |
 | 2. The claim (`login-claim`) | `apply` with today's flow in `login_flows` | its `check` is `[]`; a sign-in has the claim | its `rollback` |
-| 3. This page, nobody sent there yet | `plan`, `apply` | `check` names at most other tools ("run its own tool with both"), also a claim that does not name both flows | `rollback` |
+| 3. This page, nobody sent there yet | with outside readers: first `outside-reader` (`apply`), then its name into `outside_readers`; `plan`, `apply` | `check` names at most other tools ("run its own tool with both"), also a claim that does not name both flows | `rollback` |
 | 4. The claim again | `apply` with **both** flows, `["cloud-passkey-login", "cloud-signin"]`: only now does the new one exist. Without it Guest on a thin client keeps nothing | its `check` is `[]` | `apply` with today's flow only |
 | 5. The other tools again | `app-keys`, `browser-block`, `thinclient-only`, `outside-reader`, the fingerprint of `full-rights` | each one's `check`; `app-keys` names `cloud-signin` as gated; then `check(profile)` here is `[]`; when it names the steps, `apply` here again, so that no refusal stands behind the end of somebody's login | each its own |
 | 6. Try it alone | `https://<sign-in service>/if/flow/cloud-signin/` in a private window, with a phone | signed in | close it |
@@ -109,6 +114,7 @@ Whoever has the page open during `apply` may have to start again.
 ## Tests
 
 - `tests/test_signin_page.py`: the rules, the texts and the business system's part.
+- `../outside-reader/test_native.py`: both tools together, outside readers without a name.
 - `test_native.py` on the pinned authentik, `test_page.py` in Chromium, WebKit and Firefox: `.github/workflows/full-rights-real.yml`.
 
 ## Limits
@@ -121,7 +127,8 @@ Whoever has the page open during `apply` may have to start again.
 - The link "Use email instead" stands in the footer of the whole service: another brand without our style sheet shows it on its pages too. It leads to the page with the name.
 - An administrator who acts as somebody: any proven key ends that login too.
 - The rules for the phones' keys (`app-keys`) are stood in for by rules of the same places and forms in the test; the first real check is `plan` and that tool's own `check` on the test site.
-- Not tried by a test: a real phone, and the QR itself.
+- Not tried by a test: a real phone, and the QR itself; the outside readers' page in a real browser ("Use email instead" has to show there too).
+- The outside readers' page that stood open for more than a day, or over a restart, does not ask again: it says that it cannot go on, and the person starts at the business system again.
 
 authentik is MIT licensed (https://github.com/goauthentik/authentik); it stays named in "About" and in `docs/open-source.md`.
 

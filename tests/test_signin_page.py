@@ -18,6 +18,10 @@ PROFILE = {'expect_base_url': 'https://sso.example.com', 'brand_domain': 'authen
 ns = types.SimpleNamespace
 
 
+def page_kept():
+    return 'unformat/signin_next'
+
+
 class Gone(Exception):
     pass
 
@@ -67,6 +71,30 @@ class Rules(unittest.TestCase):
     def test_an_outside_readers_browser_gets_the_name(self):
         self.assertTrue(rule(page.WAY, '/application/o/authorize/?a=1&way=email')[0])
         self.assertFalse(rule(page.WAY, 'https://evil.example/?way=email')[0])
+
+    def test_an_outside_readers_browser_goes_into_their_own_flow(self):
+        session = {}
+        self.assertTrue(rule(page.READER, '/application/o/authorize/?a=1&way=email', session=session)[0])
+        self.assertEqual(session[page_kept()], '/application/o/authorize/?a=1&way=email', 'for "Use email instead" there')
+        for query, agent, site in (('/a?a=1', 'Mozilla/5.0', 'same-origin'), ('https://evil.example/?way=email', 'Mozilla/5.0', 'same-origin'), ('/a?way=email', 'okhttp/4.12', 'same-origin'),
+                                   ('/a?way=email', 'Mozilla/5.0', None), ('/a?way=email', 'Mozilla/5.0', 'cross-site'), ('/a?way=email&way=x', 'Mozilla/5.0', 'same-origin')):
+            session = {}
+            self.assertFalse(rule(page.READER, query, agent, site, session=session)[0], (query, agent, site))
+            self.assertNotIn(page_kept(), session)
+
+    def test_the_outside_readers_steps_stand_only_where_their_tool_is_named(self):
+        without, named = page.checked(PROFILE), page.checked({**PROFILE, 'outside_readers': 'outside-reader'})
+        self.assertNotIn('reader', page._sources(without))
+        self.assertIn('reader', page._sources(named))
+        one = lambda pk: ns(pk=pk)
+        rules, behind = {k: one(k) for k in page.RULES}, {'key': [], 'before': [{'stage': None, 'rules': []}], 'login': [{'stage': 'login', 'rules': []}]}
+        old = page._wanted('page', one('key'), one('lead'), one('refused'), rules, behind)
+        new = page._wanted('page', one('key'), one('lead'), one('refused'), rules, behind, (one('theirs'), one('proven')))
+        self.assertEqual([s['stage'] for s in old], ['lead', 'key', 'refused', 'refused', 'login'])
+        self.assertEqual([s['stage'] for s in new], ['theirs', 'lead', 'key', 'theirs', 'refused', 'refused', 'login'])
+        self.assertEqual([s for i, s in enumerate(new) if i not in (0, 3)], old, 'every step for the staff is as it was')
+        for step, policy in ((new[0], 'reader'), (new[3], 'proven')):
+            self.assertEqual([(r['policy'], r['negate'], r['failure_result']) for r in step['rules']], [(policy, False, False)], 'on an error the step is left out')
 
     def test_opening_the_page_ends_no_login(self):
         for query, anybody in (('/a?anybody=1', True), ('/a?prompt=login', True), ('/a?max_age=600', False), ('/a', False), ('//evil/?anybody=1', False)):
@@ -143,6 +171,13 @@ class Words(unittest.TestCase):
         self.assertEqual(css.count('{'), css.count('}'))
         self.assertNotRegex(css, '[<>&]', 'authentik escapes these in the page: the rule would be lost')
 
+    def test_the_link_shows_on_the_outside_readers_page_too(self):
+        line = 'body:not(:has(ak-flow-executor[slug="cloud-signin"]%s)) ak-brand-links'
+        self.assertIn(line % '', page.css(page.checked(PROFILE)))
+        css = page.css(page.checked({**PROFILE, 'outside_readers': 'outside-reader'}))
+        self.assertIn(line % ', ak-flow-executor[slug="outside-reader-signin"]', css)
+        self.assertNotRegex(css, '[<>&]')
+
     def test_the_block_comes_and_goes(self):
         block = page.css(page.checked(PROFILE))
         once = page.css_with_block('.a {}', block)
@@ -151,7 +186,7 @@ class Words(unittest.TestCase):
         self.assertEqual(page.css_with_block(None, ''), '')
 
     def test_a_bad_profile_is_refused(self):
-        for bad in ({'expect_base_url': 'http://x'}, {'brand_domain': ''}, {'signin_flow': 'Bad Slug'}, {'name': 'acme-login'}, {'name': 'x"'}, {'other': 1}, {'answer_rules': 'x'}, {'answer_rules': ['']}, {'signin_flow': 'cloud-signin-email'}):
+        for bad in ({'expect_base_url': 'http://x'}, {'brand_domain': ''}, {'signin_flow': 'Bad Slug'}, {'name': 'acme-login'}, {'name': 'x"'}, {'other': 1}, {'answer_rules': 'x'}, {'outside_readers': 'Bad Name'}, {'outside_readers': None}, {'answer_rules': ['']}, {'signin_flow': 'cloud-signin-email'}):
             with self.assertRaises(ValueError, msg=bad):
                 page.checked(PROFILE | bad)
 

@@ -11,8 +11,9 @@ An outside reader is an account that all of this says: made by this tool's own c
 the outside readers, with the period on it (`unformat_outside`), and in no staff or administrators' group. Anything else is an
 ordinary account, and nothing here gives an ordinary account anything.
 
-* **The way in is a flow of its own.** The ordinary sign-in page asks for the name; one step after that leads an outside reader into
-  `<name>-signin`. The ordinary flow's own checks and its list of passkeys stay as they are, so a laptop's own key (Windows Hello) opens
+* **The way in is a flow of its own,** `<name>-signin`, and nobody has to type a name. Three ways lead there: the page that asks for the passkey at once
+  (`../signin-page`), at once in a browser the ERP knows as an outside reader's, and behind the key when the one proven there is an outside reader's; and the
+  ordinary page that asks for the name, one step after that. Whichever it was, only the one key made for this person and place counts (`key`). The ordinary flow's own checks and its list of passkeys stay as they are, so a laptop's own key (Windows Hello) opens
   nothing for anybody else. In the own flow only one key counts: the one made with the invitation.
 * **Our own computers** (P415), for whom the ERP says so (`ways`): through a gate of ours only a passkey in the person's phone counts. The first time, the
   ERP's own page checks the computer and the code from the mail, and only then asks for a link for that place; the laptop's own never counts there, and the phone's never outside a gate. The phone's key hangs on an account of its own, the holder: switched
@@ -201,6 +202,12 @@ def lead(request):
     return outside(plan_of(request).get("pending_user")) is not None
 
 
+def proven(request):
+    """On the page that asks for the passkey at once, right after it: whether the key proven there is an outside reader's, who goes on in the own flow."""
+    user = plan_of(request).get("pending_user")
+    return whose(user) is not None and key_of(request, user) is not None
+
+
 def ways_of(mark):
     """Where this person may read: "laptop", "office" or both. One let in before there was a choice reads on the own laptop."""
     return mark.get("ways") or ["laptop"]
@@ -232,6 +239,11 @@ def person_of(holder):
     return row if mark and mark.get("holder") == holder.pk else None
 
 
+def whose(user):
+    """The outside reader of a passkey that hangs on this account: the person, or the one whose phone's passkey the holder has. None for everybody else."""
+    return user if outside(user) is not None else person_of(user)
+
+
 def runs(request, user):
     """The period, for `begin`, and once more after the passkey."""
     mark = outside(user)
@@ -246,10 +258,17 @@ def runs(request, user):
 def begin(request):
     """First in the own flow: the period, and the place, by the address the sign-in service itself sees. True: go on."""
     context = plan_of(request)
-    user = context.get("pending_user")
+    user, place = context.get("pending_user"), "office" if through_a_gate(request.http_request) else "laptop"
+    context.update(outside_place=place, outside_person=None, outside_first=False, outside_proven=False)
+    if user is None:
+        return True         # nobody typed a name: the passkey of this place says who it is, and `key` asks everything then
+    if proven(request):     # on the page before: it is not asked for twice
+        user = whose(user)
+        context.update(outside_person=user.pk, outside_proven=True)
+        return runs(request, user)
     if not runs(request, user):
         return False
-    mark, place = outside(user), "office" if through_a_gate(request.http_request) else "laptop"
+    mark = outside(user)
     if place not in ways_of(mark):
         return stop(request, "outside_only_laptop" if place == "office" else "outside_only_office", user)
     holder = holder_of(user, mark) if place == "office" and mark.get("phone") else None
@@ -263,18 +282,31 @@ def begin(request):
 def at(request, place, first=False):
     """Whether a step of this place belongs to this sign-in. An error leaves the step out, and `key` refuses then."""
     context = plan_of(request)
-    return context.get("outside_place") == place and (not first or context.get("outside_first") is True)
+    if context.get("outside_proven") is True or context.get("outside_place") != place or first and context.get("outside_first") is not True:
+        return False
+    if context.get("pending_user") is None:
+        # A login may still be held in this browser, and authentik would ask for that person's keys only. This one question is put as if nobody were here.
+        from django.contrib.auth.models import AnonymousUser
+        request.http_request.user = AnonymousUser()
+    return True
 
 
-def key_of(request, user, kinds="keys"):
-    """The one passkey this flow has just checked, when it is the person's and of an allowed kind, else None."""
+def key_of(request, user, kinds=None):
+    """The one passkey this sign-in has just checked, when it is the account's and of the allowed kind (None: of any kind), else None."""
     from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
     args = plan_of(request).get("auth_method_args") or {}
     used = [d for d in [*(args.get("mfa_devices") or []), args.get("device")] if d is not None]
     if not used or any(not isinstance(d, WebAuthnDevice) for d in used) or len({str(d.pk) for d in used}) != 1:
         return None
     row = WebAuthnDevice.objects.filter(pk=used[0].pk, user=user, confirmed=True).first()
-    return row if row is not None and str(row.aaguid).lower() in SETTINGS[kinds] else None
+    return row if row is not None and (kinds is None or str(row.aaguid).lower() in SETTINGS[kinds]) else None
+
+
+def came_from(request):
+    """Where this sign-in goes back to: an address of this service, or nothing."""
+    from authentik.flows.views.executor import SESSION_KEY_GET
+    to = (request.http_request.session.get(SESSION_KEY_GET) or {}).get("next")
+    return to if isinstance(to, str) and 0 < len(to) < 8000 and to[0] == "/" and to[1:2] != "/" and "\\\\" not in to and to.isprintable() and " " not in to else None
 
 
 def key(request):
@@ -282,15 +314,22 @@ def key(request):
     from django.db import transaction
     from authentik.core.models import User
     context = plan_of(request)
-    place, used = context.get("outside_place"), context.get("pending_user")
+    place, used, person = context.get("outside_place"), context.get("pending_user"), context.get("outside_person")
+    if person is None:
+        found = whose(used)
+        if found is None:       # somebody else's key: it opens nothing here, and the text says no more
+            return stop(request, "outside_key_phone" if place == "office" else "outside_key")
+        person = found.pk
     with transaction.atomic():
-        user = User.objects.select_for_update().filter(pk=context.get("outside_person"), is_active=True).first()
+        user = User.objects.select_for_update().filter(pk=person, is_active=True).first()
         if not runs(request, user):
             return False
         mark = outside(user)
+        if place not in ways_of(mark):
+            return stop(request, "outside_only_laptop" if place == "office" else "outside_only_office", user)
         gate = through_a_gate(request.http_request)
         if place == "laptop":
-            row = key_of(request, user)
+            row = key_of(request, user, "keys")
             good = row is not None and bool(mark.get("key")) and str(row.pk) == mark["key"] and not gate and used == user
         else:
             holder = holder_of(user, mark)
@@ -299,6 +338,8 @@ def key(request):
         if not good:
             return stop(request, "outside_key_phone" if place == "office" else "outside_key", user)
         context["pending_user"] = user
+    if came_from(request):      # kept beside the session: when another person's login was held here, it ends now and the address would be lost with it
+        context.setdefault("redirect", came_from(request))
     note(request.http_request, user, result="accepted", where="signin", place=place)
     return True
 
@@ -677,6 +718,7 @@ def command(request, message):
 # The policies: the call at the end of each.
 CALLS = {
     'lead': 'return lead(request)\n',
+    'proven': 'return proven(request)\n',
     'begin': 'return begin(request)\n',
     'key': 'return key(request)\n',
     'laptop': 'return at(request, "laptop")\n',
@@ -849,7 +891,7 @@ def _stage_wants(p):
         n['make']: (AuthenticatorWebAuthnStage, {'user_verification': 'required', 'resident_key_requirement': 'required',
                                                  'authenticator_attachment': 'platform', 'hints': ['client-device'], 'max_attempts': 5}),
         n['use']: (AuthenticatorValidateStage, {'device_classes': ['webauthn'], 'not_configured_action': 'deny', 'last_auth_threshold': 'seconds=0',
-                                                'webauthn_user_verification': 'required'}),
+                                                'webauthn_user_verification': 'required', 'webauthn_hints': ['client-device']}),
         n['first_page']: (RedirectStage, {'mode': 'static', 'target_static': f'https://{p["site"]}/outside-office', 'keep_context': False}),
         n['make_phone']: (AuthenticatorWebAuthnStage, {'user_verification': 'required', 'resident_key_requirement': 'required',
                                                        'authenticator_attachment': 'cross-platform', 'hints': ['hybrid'], 'max_attempts': 5}),

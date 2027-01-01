@@ -5,7 +5,7 @@ name: Real authentik
 on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
-    branches: ['p198/**', main]
+    branches: ['p198/**', 'p414/**', main]
     paths: &paths ['integrations/authentik/browser-block/**', 'integrations/authentik/app-passwords/**', 'erpnext_drive_integrations/custom_hr/app_passwords.py', 'tests/test_app_passwords.py', 'integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
   pull_request:
     paths: *paths

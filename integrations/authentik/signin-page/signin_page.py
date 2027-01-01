@@ -10,12 +10,14 @@ Run in `ak shell` with a private profile (README.md):
     guards(profile)                # the guards of both flows side by side
     rollback(receipt_path)         # back to the old one, and all of this is gone
 
-* **The old flow is not touched.** It stays the way with a name: for "Use email instead", for the phone app and for the outside readers.
+* **The old flow is not touched.** It stays the way with a name: for "Use email instead", and for the phone app.
 * **`<name>`** asks for a passkey with nobody known before it: authentik finds the person by the key. Every other step of the old flow is taken
   over behind it, with the same stage, policies and settings. What the old flow asks at its passkey step stands here right after the key, as a
   refusal: a policy there would skip the key, and nobody is known yet. What stands on its login step stays there, and is asked once more just
   before, so that a "no" comes while nobody's login has ended.
 * **`<name>-email`** is what "Use email instead" opens: it leads into the old flow and says where the person was going.
+* **Outside readers** (`outside_readers`) go on in the flow of their own tool: at once in a browser the ERP knows as theirs, and behind the key when the one proven here is
+  theirs. That flow asks everything about them; what stands here for the staff, also the list of the kinds of passkey, is not widened.
 * **The page** is authentik's own. The style sheet of the brand hides two lines and says two things in our words (AUTHENTIK-27).
 
 Written with AI assistance (Claude).
@@ -60,6 +62,15 @@ def going():
 WAY = COMMON + '''
 page = str(http.META.get("HTTP_USER_AGENT", "")).startswith("Mozilla/") and http.META.get("HTTP_SEC_FETCH_SITE") == "same-origin"
 return not page or going()[1].get("way") == ["email"]
+'''
+
+# A browser the ERP knows as an outside reader's goes into their own flow, which asks for the laptop's own passkey. Without `outside_readers`, or on an error here, WAY sends it to the old flow.
+READER = COMMON + '''
+to, asked = going()
+if not str(http.META.get("HTTP_USER_AGENT", "")).startswith("Mozilla/") or http.META.get("HTTP_SEC_FETCH_SITE") != "same-origin" or asked.get("way") != ["email"]:
+    return False
+http.session[KEPT] = to         # for "Use email instead" there
+return True
 '''
 
 BEGIN = COMMON + '''
@@ -147,13 +158,13 @@ return True
 def names(p):
     n = p['name']
     return {'page': n, 'email': f'{n}-email', 'key': f'{n}-passkey', 'lead': f'{n}-by-name',
-            'way': f'{n}-way', 'begin': f'{n}-begin', 'back': f'{n}-back', 'room': f'{n}-room', 'refused': f'{n}-refused'}
+            'way': f'{n}-way', 'reader': f'{n}-reader', 'begin': f'{n}-begin', 'back': f'{n}-back', 'room': f'{n}-room', 'refused': f'{n}-refused'}
 
 
 def checked(profile):
     """The profile with its defaults, or ValueError naming every problem."""
-    p, problems = {'name': 'cloud-signin', 'refusal': REFUSAL, 'answer_rules': ['app-keys-handle'], 'login_rules': {}, **profile}, []
-    known = {'expect_base_url', 'brand_domain', 'signin_flow', 'name', 'refusal', 'answer_rules', 'login_rules'}
+    p, problems = {'name': 'cloud-signin', 'refusal': REFUSAL, 'answer_rules': ['app-keys-handle'], 'login_rules': {}, 'outside_readers': '', **profile}, []
+    known = {'outside_readers', 'expect_base_url', 'brand_domain', 'signin_flow', 'name', 'refusal', 'answer_rules', 'login_rules'}
     if set(p) - known:
         problems.append('not known: ' + ', '.join(sorted(set(p) - known)))
     if not str(p.get('expect_base_url', '')).startswith('https://'):
@@ -164,6 +175,8 @@ def checked(profile):
     for key in ('signin_flow', 'name'):
         if not isinstance(p.get(key), str) or not SLUG.fullmatch(p[key]):
             problems.append(f'{key}: small letters, digits, - and _')
+    if p['outside_readers'] != '' and not (isinstance(p['outside_readers'], str) and SLUG.fullmatch(p['outside_readers'])):
+        problems.append('outside_readers: the `name` of outside-reader/outside_reader.py\'s profile, or "" when there are none')
     if not isinstance(p['answer_rules'], list) or not all(isinstance(name, str) and name for name in p['answer_rules']):
         problems.append('answer_rules: a list of names')
     if not isinstance(p['login_rules'], dict) or not all(re.fullmatch('[0-9a-f]{64}', str(read)) for read in p['login_rules'].values()):
@@ -182,14 +195,15 @@ def link(p):
 def css(p):
     """No ">" in it, nor "<" or "&": authentik writes them as an escape into the page, and the rule is lost."""
     n, to = names(p), link(p)['href']
+    others = f', ak-flow-executor[slug="{p["outside_readers"]}-signin"]' if p['outside_readers'] else ''
     here, key = f'ak-flow-executor[slug="{n["page"]}"]', ':host(ak-stage-authenticator-validate-webauthn)'
     return '\n'.join([
         CSS_BEGIN,
         '/* On every page of the sign-in: no "Powered by authentik" and no language choice (the language follows the browser). */',
         'ak-brand-links li:last-child { display: none !important; }',
         ':host(ak-flow-executor) [part="locale-select"] { display: none !important; }',
-        '/* The way with a name: offered on the passkey page only. */',
-        f'body:not(:has({here})) ak-brand-links li:has(a[href="{to}"]) {{ display: none !important; }}',
+        '/* The way with a name: offered on the pages that ask for the passkey at once. */',
+        f'body:not(:has({here}{others})) ak-brand-links li:has(a[href="{to}"]) {{ display: none !important; }}',
         '/* Our words on the passkey page. The values reach the inside of the page; where they are missing, it stays as authentik made it. */',
         f'{here} {{ --uf-off: none; --uf-small: 0; --uf-said: "{SAID}"; --uf-ask: "{ASK}"; }}',
         f'{key} ak-form-static {{ display: var(--uf-off, flex); }}',
@@ -238,6 +252,8 @@ def _read(p):
         problems.append('no deny stage ' + p['refusal'])
     if flow.authentication not in ('none', 'require_unauthenticated'):
         problems.append(f'{flow.slug} is only for some requests ({flow.authentication}): the new flow would be for all')
+    if p['outside_readers'] and None in _outside(p):
+        problems.append(f'{p["outside_readers"]}: its flow, the step that leads there or the rule that knows its keys is not there: apply outside-reader/outside_reader.py first')
     asks = {s.pk: s for s in IdentificationStage.objects.all()}
     keys = {s.pk: s for s in AuthenticatorValidateStage.objects.all()}
     logins = set(UserLoginStage.objects.values_list('pk', flat=True))
@@ -292,6 +308,21 @@ def _read(p):
     return problems, {'key': stay, 'before': before, 'login': [_step(r) for r in rows if r.order >= login[0].order]}, use, flow
 
 
+def _outside(p):
+    """(the step that leads into the outside readers' own flow, the rule that knows their keys), made by their tool; None for what is not there."""
+    from authentik.policies.expression.models import ExpressionPolicy
+    from authentik.stages.redirect.models import RedirectStage
+    name = p['outside_readers']
+    return (RedirectStage.objects.filter(name=name + '-lead', mode='flow', keep_context=True, target_flow__slug=name + '-signin').first(),
+            ExpressionPolicy.objects.filter(name=name + '-proven').first())
+
+
+def _aside(stage, policy):
+    """A step that leads aside; on an error it is left out, and what stands behind it speaks."""
+    step = _own_step(stage, policy)
+    return {**step, 'rules': [{**r, 'failure_result': False} for r in step['rules']]}
+
+
 def _own_rule(policy):
     return [{'policy': policy.pk, 'group': None, 'user': None, 'negate': False, 'enabled': True, 'failure_result': True, 'timeout': 30, 'expiring': False,
              'expires': None, 'order': 0}]
@@ -302,20 +333,21 @@ def _own_step(stage, policy):
             'rules': _own_rule(policy)}
 
 
-def _wanted(kind, key, lead, refused, rules, behind):
+def _wanted(kind, key, lead, refused, rules, behind, outside=None):
     if kind == 'email':
         return [_own_step(lead, rules['back'])]
     room = _own_step(refused, rules['room'])
     ask = _own_step(key, rules['begin'])
-    return [_own_step(lead, rules['way']), {**ask, 'rules': ask['rules'] + behind['key']}, *[{**s, 'stage': s['stage'] or refused.pk} for s in behind['before']],
+    known, proven = ([_aside(outside[0], rules['reader'])], [_aside(*outside)]) if outside else ([], [])
+    return [*known, _own_step(lead, rules['way']), {**ask, 'rules': ask['rules'] + behind['key']}, *proven, *[{**s, 'stage': s['stage'] or refused.pk} for s in behind['before']],
             room, *behind['login']]
 
 
-RULES = {'way': WAY, 'begin': BEGIN, 'room': ROOM, 'back': BACK}
+RULES = {'reader': READER, 'way': WAY, 'begin': BEGIN, 'room': ROOM, 'back': BACK}
 
 
 def _sources(p):
-    return {kind: HEAD + source.replace('OLD-FLOW', p['signin_flow']) for kind, source in RULES.items()}
+    return {kind: HEAD + source.replace('OLD-FLOW', p['signin_flow']) for kind, source in RULES.items() if kind != 'reader' or p['outside_readers']}
 
 
 KEPT_OF_FLOW = ('title', 'background', 'policy_engine_mode', 'compatibility_mode', 'layout', 'denied_action')
@@ -402,10 +434,10 @@ def _look(p):
         changes.append('stage ' + n['key'])
     if lead is None or (lead.mode, lead.keep_context, lead.target_flow_id) != ('flow', True, old.pk):
         changes.append('stage ' + n['lead'])
-    ready = all(have[k] is not None for k in ('key', 'lead', 'refused', *RULES))
+    ready = all(have[k] is not None for k in ('key', 'lead', 'refused', *_sources(p)))
     for kind in ('page', 'email'):
         flow = have[kind]
-        wanted = [] if not ready else _wanted(kind, key, lead, have['refused'], have, behind)
+        wanted = [] if not ready else _wanted(kind, key, lead, have['refused'], have, behind, p['outside_readers'] and _outside(p))
         if flow is None or (flow.designation, flow.authentication) != ('authentication', 'none') or any(getattr(flow, f) != getattr(old, f) for f in KEPT_OF_FLOW):
             changes.append('flow ' + n[kind])
         elif not ready or not _same(_steps(flow), wanted):
@@ -517,9 +549,10 @@ def apply(profile, receipt_path):
     if problems:
         raise RuntimeError('nothing was changed: ' + '; '.join(problems))
     receipt, n = Path(receipt_path), names(p)
-    mine = {k: v for k, v in p.items() if k != 'login_rules'}          # which texts were read changes with the rules; the way back does not need it
+    later = ('login_rules', 'outside_readers')         # these change with the rules and with what is installed beside; the way back does not need them
+    mine = {k: v for k, v in p.items() if k not in later}
     if receipt.exists():
-        if {k: v for k, v in json.loads(receipt.read_text(encoding='utf-8'))['profile'].items() if k != 'login_rules'} != mine:
+        if {k: v for k, v in json.loads(receipt.read_text(encoding='utf-8'))['profile'].items() if k not in later} != mine:
             raise RuntimeError('nothing was changed: the receipt was written for another profile')
     else:
         there = [n[k] for k, row in _have(p).items() if row is not None]
@@ -540,7 +573,7 @@ def apply(profile, receipt_path):
             flow, _ = Flow.objects.update_or_create(slug=n[kind], defaults={
                 'name': n[kind], 'designation': 'authentication', 'authentication': 'none', **{f: getattr(old, f) for f in KEPT_OF_FLOW}})
             _put(flow, _rules(old))
-            _put_steps(flow, _wanted(kind, key, lead, refused, rules, behind))
+            _put_steps(flow, _wanted(kind, key, lead, refused, rules, behind, p['outside_readers'] and _outside(p)))
         brand = _brand(p)
         brand.branding_custom_css = css_with_block(brand.branding_custom_css, css(p))
         brand.save(update_fields=['branding_custom_css'])
