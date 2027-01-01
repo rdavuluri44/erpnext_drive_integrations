@@ -13,7 +13,7 @@ index ce7a22b..20d8343 100644
  				return !change || AscCommonExcel.g_oUndoRedoCell === change.oClass || AscCommonExcel.g_oUndoRedoAutoFilters === change.oClass
  					|| (AscCommonExcel.g_oUndoRedoWorksheet === change.oClass && AscCH.historyitem_Worksheet_RemoveCell === change.nActionType);
 diff --git a/cell/model/ConditionalFormatting.js b/cell/model/ConditionalFormatting.js
-index 31ffb4e..9c899a9 100644
+index 31ffb4e..0231ede 100644
 --- a/cell/model/ConditionalFormatting.js
 +++ b/cell/model/ConditionalFormatting.js
 @@ -31,6 +31,8 @@
@@ -620,40 +620,6 @@ index 31ffb4e..9c899a9 100644
  			}
  		}
  	};
-@@ -2260,7 +2730,11 @@
- 		}
- 		var f = this.getFormula(ws);
- 		if (f) {
--			this.Text = f.changeOffset(offset, null, true).assemble(true);
-+			// Changed by Unformat, 2027-01-01: in the A1 style, also while the page shows R1C1
-+			let t = this;
-+			AscCommonExcel.executeInR1C1Mode(false, function () {
-+				t.Text = f.changeOffset(offset, null, true).assemble(true);
-+			});
- 			//drop the parsed formula so it is re-parsed (against the rule bbox anchor) on the next init
- 			this._f = null;
- 		}
-diff --git a/cell/model/FormulaObjects/parserFormula.js b/cell/model/FormulaObjects/parserFormula.js
-index 7ce79e3..ae6e897 100644
---- a/cell/model/FormulaObjects/parserFormula.js
-+++ b/cell/model/FormulaObjects/parserFormula.js
-@@ -7629,9 +7629,13 @@ function parserFormula( formula, parent, _ws ) {
- 		} else {
- 			this.removeDependencies();
- 			var needAssemble = true;
--			if (this.parent && this.parent.onFormulaEvent && !this.parent.onFormulaEvent(AscCommon.c_oNotifyParentType.ProcessNotify, eventData)) {
--				needAssemble = this.processNotify(data);
--			}
-+			// Changed by Unformat, 2027-01-01: the text is kept in the A1 style, also while the page shows R1C1
-+			let t = this;
-+			AscCommonExcel.executeInR1C1Mode(false, function () {
-+				if (t.parent && t.parent.onFormulaEvent && !t.parent.onFormulaEvent(AscCommon.c_oNotifyParentType.ProcessNotify, eventData)) {
-+					needAssemble = t.processNotify(data);
-+				}
-+			});
- 			if (needAssemble) {
- 				eventData.assemble = this.assemble(true);
- 			} else {
 diff --git a/cell/model/History.js b/cell/model/History.js
 index d576fd7..601d74f 100644
 --- a/cell/model/History.js
@@ -689,10 +655,10 @@ index d576fd7..601d74f 100644
  	this.UndoRedoPrepare(oRedoObjectParam, true);
  
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index d3ca06b..91c08a7 100644
+index 3a96afd..cede4a6 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
-@@ -2768,6 +2768,9 @@ function (window, undefined) {
+@@ -2777,6 +2777,9 @@ function (window, undefined) {
  		this.id = id;
  		this.from = from;
  		this.to = to;
@@ -702,7 +668,7 @@ index d3ca06b..91c08a7 100644
  	}
  	UndoRedoData_CF.prototype.CreateReverseChangeSpreadsheet = function () {
  		return new UndoRedoData_CF(this.id, this.to, this.from);
-@@ -6108,14 +6111,29 @@ function (window, undefined) {
+@@ -6117,14 +6120,29 @@ function (window, undefined) {
  						return ascRanges;
  					};
  
@@ -940,7 +906,7 @@ index 3ce06e7..709276e 100644
  	 * How many of the deleted rows or columns a validation has: with its cells, and with each area that its formulas look at
  	 * @param {?{}} line - null: as if none of them were its own
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 1109cb4..9a7c725 100644
+index e4d7695..c98b8dd 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -646,6 +646,7 @@
@@ -1102,7 +1068,7 @@ index 1109cb4..9a7c725 100644
  			})
  		}
  		if (wsFrom.sheetPr)
-@@ -10566,11 +10617,13 @@
+@@ -10575,11 +10626,13 @@
  		var prepared = this._moveMergedAndHyperlinksPrepare(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset);
  		this._movePivots(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this._moveCleanRanges(oBBoxFrom, oBBoxTo, copyRange, wsTo);
@@ -1117,7 +1083,7 @@ index 1109cb4..9a7c725 100644
  		this.moveSparklineGroup(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this.moveProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this._moveUserProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
-@@ -14405,10 +14458,14 @@
+@@ -14416,10 +14469,14 @@
  		}
  		this.aConditionalFormattingRules[rule.id] = rule;
  	};
@@ -1134,7 +1100,7 @@ index 1109cb4..9a7c725 100644
  		});
  	};
  
-@@ -14451,6 +14508,7 @@
+@@ -14462,6 +14519,7 @@
  
  		val.recalcInterfaceFormula(this);
  		this.addConditionalFormattingRule(val);
@@ -1142,7 +1108,7 @@ index 1109cb4..9a7c725 100644
  		this.cleanConditionalFormattingRangeIterator();
  		if (addToHistory) {
  			AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleAdd, this.getId(), val.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(val.id, null, val.clone ? val.clone() : val));
-@@ -14504,6 +14562,8 @@
+@@ -14515,6 +14573,8 @@
  		let oRule = this.getCFRuleById(id);
  		if (oRule) {
  			delete this.aConditionalFormattingRules[id];
@@ -1151,7 +1117,7 @@ index 1109cb4..9a7c725 100644
  			this.cleanConditionalFormattingRangeIterator();
  			if (addToHistory) {
  				AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleDelete, this.getId(), oRule.getUnionRange(),
-@@ -14539,24 +14599,46 @@
+@@ -14550,24 +14610,46 @@
  	Worksheet.prototype.setConditionalFormattingOffset = function (range, offset) {
  		let t = this;
  		this.forEachConditionalFormattingRules(function (oRule) {
@@ -1202,7 +1168,7 @@ index 1109cb4..9a7c725 100644
  
  			if (!wsFrom) {
  				wsFrom = this;
-@@ -14601,6 +14683,13 @@
+@@ -14612,6 +14694,13 @@
  							if (_moveRanges.length) {
  								_newRule = _rule.clone();
  								_newRule.ranges = _moveRanges;
