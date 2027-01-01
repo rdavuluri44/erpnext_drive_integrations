@@ -84,6 +84,7 @@ POST_SECONDS = 30
 GIVE_UP = ('bad_request', 'too_big', 'id_taken')
 STORE = 'error-reports.json'
 PART_FILES = {'log': '.log.b64', 'picture': '.png.b64'}
+PART_FILE = re.compile(r'^[0-9a-f]{32}\.(?:log|png)\.b64(?:\.new)?\Z')
 DONE_KEPT = 3600                     # how long a finished report's state can still be asked (seconds)
 VAULT = os.environ.get('THINCLIENT_VAULT', '/run/thinclient-vault')
 KEY_PATH = os.path.join(VAULT, 'error-reports', 'key')   # the key that binds a kept report to its person
@@ -691,6 +692,22 @@ class Reports:
             log(f'{len(self.queue)} kept report(s) dropped: this PC\'s key is new, they can\'t be matched to a person')
             for entry in list(self.queue):
                 self._drop(entry, 'failed')
+        self._tidy()
+
+    def _tidy(self):
+        """A log or a picture that belongs to no kept report (a stop between writing it and the queue, a half-written
+        .new) is deleted at the start."""
+        kept = {e['id'] + PART_FILES[p] for e in self.queue for p in e['parts']}
+        try:
+            names = os.listdir(self.folder)
+        except OSError:
+            return
+        for name in names:
+            if PART_FILE.match(name) and name not in kept:
+                try:
+                    os.unlink(self._path(name))
+                except OSError:
+                    pass
 
     def _path(self, name):
         return os.path.join(self.folder, name)

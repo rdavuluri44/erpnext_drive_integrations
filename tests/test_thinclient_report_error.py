@@ -608,6 +608,15 @@ class Queue(unittest.TestCase):
         self.key = KEY
         self.assertEqual(self.reports().waiting, 0, 'the old key back does not bring them back')
 
+    def test_stray_parts_are_deleted_at_the_start(self):
+        self.press(self.reports())
+        for name in ('b' * 32 + '.log.b64', 'c' * 32 + '.png.b64', RID + '.png.b64.new', RID + '.log.b64.new'):
+            (self.dir / name).write_text('x')
+        (self.dir / 'reports.json').write_text('{}')        # the fault queue's own file stays
+        self.reports()
+        self.assertEqual(sorted(p.name for p in self.dir.iterdir()),
+                         sorted(['error-reports.json', RID + '.log.b64', 'reports.json']))
+
     def test_the_key_of_this_pc(self):
         path = self.dir / 'vault' / 'error-reports' / 'key'
         vault = str(self.dir / 'vault')

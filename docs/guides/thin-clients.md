@@ -7371,7 +7371,9 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   vault), a new key is made for this start only, in memory. **A new key** (none was kept, the vault is new, or the PC
   started again with the key in memory) can't match the kept reports: they are dropped at once, with their log and
   picture, and their state is `failed`. They are never sent with no owner binding: they would then go with whoever
-  signs in next, under that person's name. At most 5 reports are lost, and the person can press again. The ERP's refusals:
+  signs in next, under that person's name. At most 5 reports are lost, and the person can press again.
+- **Stray files:** at the start, a log or a picture of no kept report (a stop between writing it and the queue, a
+  half-written `.new`) is deleted. The ERP's refusals:
   `bad_request`, `too_big`, `id_taken`: given up (for a log or a picture: that part only, the case stays);
   `not_known`: it waits until the person signs in again; `off`: an hour; `too_many`: as long as `wait_s` says;
   anything else or no answer: after 1, 5 and 15 minutes, then every hour. A sent report is deleted at once. "Sent" is
