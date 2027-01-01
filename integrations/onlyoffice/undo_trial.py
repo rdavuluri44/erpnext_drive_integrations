@@ -280,6 +280,8 @@ class Person:
     def type(self, where, text, sheet=0):
         self.go(where, sheet)
         self.p.keyboard.type(text)
+        if text.startswith('='):                           # ONLYOFFICE shows its list of function names a moment late, also when the cell is done by then, and the next Enter takes =DATE() from it
+            self.p.wait_for_timeout(1000)                  # (run 53103782373; web-apps, onFormulaCompleteMenu); the whole formula typed, it closes by itself
         self.p.keyboard.press('Enter')
 
     def call(self, where, code, sheet=0):
