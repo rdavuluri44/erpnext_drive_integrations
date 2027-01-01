@@ -1018,6 +1018,29 @@
           "result": "posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-cut-to-other-sheet",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4071",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "Cells are cut to another sheet, and formulas, names and charts that look at them keep the old sheet's name and show 0 (our correction OFFICE-40)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-40"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T23:01:15Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted"
+        }
+      ]
     }
   ]
 }
