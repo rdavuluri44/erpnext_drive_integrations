@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.os.SystemClock
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.util.Base64
 import android.util.Log
@@ -16,7 +17,6 @@ import com.example.erp.core.PassEnd
 import com.example.erp.core.Reply
 import com.example.erp.core.Requests
 import com.example.erp.core.Transport
-import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
@@ -28,7 +28,8 @@ import kotlin.concurrent.thread
  * replaces the one planned), kept across a restart, backoff 30 s doubling, **no extras**: the system's job file holds
  * the job's ID and its condition, never an entry, a token or a person. It sends only the outbox's own items, with the
  * send-only token alone, and only the calls the token takes; it shows, reads, downloads and decides nothing, posts no
- * notification, and touches neither the open app's session nor the fingerprint lock's clocks or misses.
+ * notification, and touches neither the open app's session nor the fingerprint lock's clocks or misses, but for one thing: below Android 12
+ * its look locks an open app when the lock's key is not found ([PhoneLock.look]).
  */
 class SendJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
@@ -94,8 +95,8 @@ class SendJob : JobService() {
         internal var clock: (Context) -> com.example.erp.core.ClockMark = { OutboxStore.of(it).phoneClock() }
 
         /**
-         * One pass. K7: a lock key gone or destroyed (a fingerprint added, the screen lock removed, the key erased) sends
-         * nothing and empties this safe; the open app shows why at its next opening. No token, nothing it may send: done.
+         * One pass. K7: a lock key destroyed or erased (a fingerprint added, the screen lock removed) sends nothing and empties
+         * this safe, one only "not found" below Android 12 empties nothing, but locks an open app ([PhoneLock.look]), whose lock page says why. No token, nothing it may send: done.
          */
         internal fun runOnce(context: Context): PassEnd {
             // P331 (the owner's agent's review of a697b1608) and P323 (Opus re-review of a508a5c75, 2): a sign-out is asked for
@@ -189,17 +190,31 @@ class SendJob : JobService() {
             if (SendBox.token(context)?.user == user && (SendBox.items(context)?.items?.isNotEmpty() == true || com.example.erp.app.fence.FenceWatch.waiting(context))) plan(context)
         }
 
-        private fun lockKeyNow(context: Context): Boolean? = try {
-            val wrapped = PhoneLock.keyId(context)?.let { Base64.decode(it, Base64.NO_WRAP) }
-            val key = KeyStore.getInstance(PhoneLock.STORE).apply { load(null) }.getKey(PhoneLock.ALIAS, null) as? SecretKey
-            if (wrapped == null || wrapped.size <= PhoneLock.IV_BYTES || key == null) false
+        /**
+         * The lock's key without a fingerprint, for [lockKey]; the look is the lock's own ([PhoneLock.look]), so below Android 12 "not
+         * found" is no answer here too: nothing is sent and nothing emptied. An erase already begun counts as gone.
+         */
+        internal fun lockKeyNow(context: Context): Boolean? = try {
+            val wrapped = PhoneLock.keyId(context)?.let { Base64.decode(it, Base64.NO_WRAP) }?.takeIf { it.size > PhoneLock.IV_BYTES && !PhoneLock.eraseBegun(context) }
+            val key = if (wrapped == null) null else PhoneLock.look() as? SecretKey
+            if (wrapped == null || key == null) false
             else {
-                // Opening for decryption needs no fingerprint; the chip refuses a key it destroyed.
-                Cipher.getInstance(PhoneLock.AES_GCM).init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, wrapped, 0, PhoneLock.IV_BYTES))
-                true
+                val id = PhoneLock.keyId(context)
+                var alive: Boolean? = null // also when the key was changed or a sign-out asked for in the pause: nothing is decided
+                ChipKey.use(
+                    // Opening for decryption needs no fingerprint; the chip refuses a key it destroyed.
+                    look = { Cipher.getInstance(PhoneLock.AES_GCM).init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, wrapped, 0, PhoneLock.IV_BYTES)) },
+                    pause = { again ->
+                        SystemClock.sleep(ChipKey.LOOK_AGAIN_MS) // the job's own thread
+                        if (!Account.signOutDue(context) && PhoneLock.keyId(context) == id) again()
+                    },
+                ) { looked ->
+                    val error = looked.exceptionOrNull()
+                    if (error != null && error !is KeyPermanentlyInvalidatedException) Log.e(TAG, "the lock's key did not answer", error)
+                    alive = if (error == null) true else if (error is KeyPermanentlyInvalidatedException) false else null
+                }
+                alive
             }
-        } catch (e: KeyPermanentlyInvalidatedException) {
-            false
         } catch (e: Exception) { // the phone's key store throws more kinds than it documents: not a destroyed key
             Log.e(TAG, "the lock's key did not answer", e)
             null

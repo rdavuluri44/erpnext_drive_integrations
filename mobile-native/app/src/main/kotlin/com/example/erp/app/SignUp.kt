@@ -266,7 +266,8 @@ class SignupDesk internal constructor(
     /**
      * The last sign-in showed that the key on this phone can never sign in again (its count or its record is lost:
      * [AppKey.NO_COUNT], [AppKey.DAMAGED]), or the sign-in service said the account has no key it accepts
-     * ([FlowRefusal.NO_KEY]) or asked for other keys than this phone's ([KeyOutcome.NotNamed]), so "Ask for a new key" is offered and the person decides. Never after a failure the key
+     * ([FlowRefusal.NO_KEY]) or asked for other keys than this phone's ([KeyOutcome.NotNamed]), so "Ask for a new key" is offered and the person decides.
+     * Below Android 12 also when the look for an enrolled key got no answer ([KeyOutcome.Trouble.mayBeLost]): a lost key looks the same there. Else never after a failure the key
      * survives (no connection, suspended, an ended session, a rejected step, a full phone: [AppKey.NOT_KEPT]): giving
      * up an enrolled key locks the person out until an administrator removes it at the sign-in service (second review, B1).
      */
@@ -902,7 +903,9 @@ class SignupDesk internal constructor(
                     }
                     is KeyOutcome.Trouble -> {
                         KeyFlow.note("sign-in key: trouble")
-                        newKey = outcome.sentence == AppKey.NO_COUNT || outcome.sentence == AppKey.DAMAGED
+                        // Below Android 12 a lost key and a silent key store look the same (ChipKey.held): the person decides. By the mark,
+                        // never by the sentence: a key that was found says the same one and is good.
+                        newKey = outcome.sentence == AppKey.NO_COUNT || outcome.sentence == AppKey.DAMAGED || (outcome.mayBeLost && store.enrolled)
                         stopSignIn(outcome.sentence)
                     }
                     KeyOutcome.AlreadyRegistered, KeyOutcome.NotSupported -> stopSignIn(NOT_SIGNED)

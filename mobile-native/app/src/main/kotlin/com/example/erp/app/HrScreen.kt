@@ -398,7 +398,7 @@ internal fun UnansweredView(facts: HrFacts, today: LocalDate, form: LeaveForm, t
     Text("Ask for leave", style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
     Notice(
         StatusKind.WARN,
-        "This request was sent, but no answer came, so it may already have arrived. Try again sends exactly the same request; look in My requests first: if it is there, discard this one. " +
+        "This request is kept on this phone. It may not have been sent, or it may already have arrived. Try again sends exactly the same request; look in My requests first: if it is there, discard this one. " +
             "Discard forgets it on this phone only: the first request may still exist, so check My requests.",
     )
     val type = facts.types.orEmpty().firstOrNull { it.name == form.type }
@@ -408,7 +408,7 @@ internal fun UnansweredView(facts: HrFacts, today: LocalDate, form: LeaveForm, t
         Text("This asked for ${MyHr.days(MyHr.count(form, type, facts.holidays.orEmpty().map { it.date }.toSet()))}.", style = MaterialTheme.typography.bodyLarge)
         if (form.reason.isNotBlank()) Text(form.reason.trim(), style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
     }
-    if (trouble != null) RefusalNotice(trouble)
+    if (trouble != null && trouble != UNSENT) RefusalNotice(trouble) // UNSENT: the page above says it already
     when {
         sending -> Status(StatusKind.WAIT, "Sending. It counts as sent only when the company system answers.")
         !facts.online -> Notice(StatusKind.NONE, "No connection: you can send it when you have signal.")

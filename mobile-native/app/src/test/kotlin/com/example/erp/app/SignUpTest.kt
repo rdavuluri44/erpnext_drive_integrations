@@ -149,6 +149,9 @@ class SignUpTest {
         var confirmAnswer = true
         var cancelMaking = false
         var signTrouble: String? = null
+
+        /** The look for the key got no answer below Android 12 ([KeyOutcome.Trouble.mayBeLost]). */
+        var mayBeLost = false
         var notNamed = false
         var gone = false
         var asked = 0
@@ -189,7 +192,7 @@ class SignUpTest {
             }
             asked++
             if (gone) return done(KeyOutcome.Gone)
-            signTrouble?.let { return done(KeyOutcome.Trouble(it)) }
+            signTrouble?.let { return done(KeyOutcome.Trouble(it, mayBeLost)) }
             if (notNamed) return done(KeyOutcome.NotNamed)
             val (name, pair) = pairs.entries.single().toPair()
             val id = Base64.getUrlDecoder().decode(name)
@@ -1609,6 +1612,50 @@ class SignUpTest {
         assertFalse(desk.hasKey)
         assertTrue(desk.form)
         assertFalse(desk.newKey)
+    }
+
+    /** Below Android 12 a lost sign-in key looks like a silent key store: it is kept, and the person may ask for a new one at once. */
+    @Test
+    fun belowAndroid12AKeyWithoutAnAnswerIsKeptAndANewOneOffered() = onAndroid(30) {
+        keys.signTrouble = AppKey.CHIP
+        keys.mayBeLost = true
+        approve()
+        assertEquals(AppKey.CHIP, desk.trouble)
+        assertTrue("kept until the person says so", desk.hasKey)
+        assertTrue(desk.newKey)
+    }
+
+    /** A key that was found is good: the same sentence at its making ready, or a fault after the match, offers nothing. */
+    @Test
+    fun belowAndroid12AFoundKeyThatFailsOffersNoNewOne() = onAndroid(30) {
+        for (sentence in listOf(AppKey.CHIP, "The phone's secure chip did not answer. Try again.")) {
+            keys.signTrouble = sentence
+            if (sentence == AppKey.CHIP) approve() else desk.signIn(keys)
+            assertEquals(sentence, desk.trouble)
+            theKeyStays()
+        }
+    }
+
+    /** A key no sign-in service has confirmed yet is not the one to replace there: no "Ask for a new key" for it. */
+    @Test
+    fun belowAndroid12AnUnconfirmedKeyWithoutAnAnswerOffersNoNewOne() = onAndroid(30) {
+        val key = linkOpenedAgain()
+        keys.signTrouble = AppKey.CHIP
+        keys.mayBeLost = true
+        desk.signIn(keys)
+        assertEquals(AppKey.CHIP, desk.trouble)
+        assertFalse(SignupStore(app).enrolled)
+        assertFalse(desk.newKey)
+        assertEquals("the key stays", key, SignupStore(app).keyId?.let { WebAuthn.b64url(it) })
+    }
+
+    /** From Android 12 on a passing fault offers nothing: the key is there. */
+    @Test
+    fun fromAndroid12AKeyWithoutAnAnswerStaysAndOffersNoNewOne() {
+        keys.signTrouble = AppKey.CHIP
+        approve()
+        assertEquals(AppKey.CHIP, desk.trouble)
+        theKeyStays()
     }
 
     /** S-a: a count that could not be kept this time (a full phone) is no reason to give up a working key. */

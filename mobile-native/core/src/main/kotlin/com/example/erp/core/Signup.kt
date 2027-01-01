@@ -170,7 +170,7 @@ enum class RekeyReason(val wire: String, val words: String) {
         /** What the phone knows of a lost key. The owner (RK-S6, 6 Dec): erased after wrong fingerprints and removed after 7 unused days are both `lost_key`. */
         fun of(loss: KeyLoss?): RekeyReason? = when (loss) {
             KeyLoss.NEW_FINGERPRINT -> FINGERPRINT_ADDED
-            KeyLoss.MISSES, KeyLoss.REMOVED -> LOST_KEY
+            KeyLoss.MISSES, KeyLoss.REMOVED, KeyLoss.SET_UP_AGAIN -> LOST_KEY
             null -> null
         }
     }

@@ -7,7 +7,6 @@ import android.os.Build
 import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
-import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import android.util.Log
@@ -19,7 +18,6 @@ import com.example.erp.core.Seal
 import com.example.erp.core.SendToken
 import java.security.KeyStore
 import java.security.SecureRandom
-import java.security.UnrecoverableKeyException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.crypto.AEADBadTagException
@@ -267,10 +265,10 @@ object SendSafe {
     internal fun asAsked(inChip: Boolean, keySize: Int, userAuth: Boolean): Boolean = inChip && keySize == 256 && !userAuth
 
     /**
-     * One opening by [look] (null: no key found). Lost only as the lock's key is (P399): the store clearly says so ([lost])
+     * One opening by [look] (null: no key found). Lost by the rule of the lock's key (P399, [ChipKey.lost]): the store clearly says so ([lost])
      * at two looks with [pause] between them, then [KeyGone]. Every other error is a passing fault: null.
      */
-    internal fun opened(pause: () -> Unit = { SystemClock.sleep(LOOK_AGAIN_MS) }, look: () -> ByteArray?): ByteArray? {
+    internal fun opened(pause: () -> Unit = { SystemClock.sleep(ChipKey.LOOK_AGAIN_MS) }, look: () -> ByteArray?): ByteArray? {
         fun once(): Result<ByteArray> = try {
             look()?.let { Result.success(it) } ?: Result.failure(KeyGone())
         } catch (e: Exception) { // the phone's own key store throws more kinds than it documents
@@ -287,19 +285,8 @@ object SendSafe {
         return null
     }
 
-    /**
-     * Not found, destroyed (fetched: an error without a cause; used: its own error), damaged for good (Android 13's one exact
-     * code), or the locked data key is not what this key locked. An error with any other cause is the store's own fault.
-     */
-    private fun lost(e: Throwable?): Boolean = when (e) {
-        is KeyGone, is KeyPermanentlyInvalidatedException, is AEADBadTagException -> true
-        is UnrecoverableKeyException -> e.cause.let { cause ->
-            cause == null || (Build.VERSION.SDK_INT >= 33 && (cause as? android.security.KeyStoreException)?.numericErrorCode == android.security.KeyStoreException.ERROR_KEY_CORRUPTED)
-        }
-        else -> false
-    }
-
-    private const val LOOK_AGAIN_MS = 300L
+    /** Not found, or the locked data key is not what this key locked; every other error by the one rule of all keys ([ChipKey.lost]). */
+    private fun lost(e: Throwable?): Boolean = e is KeyGone || e is AEADBadTagException || ChipKey.lost(e)
 
     /** What the chip says it made (its `KeyInfo`): inside the trusted environment or StrongBox, the size, a fingerprint asked. */
     internal data class Made(val inChip: Boolean, val keySize: Int, val userAuth: Boolean)

@@ -264,6 +264,7 @@ class SignupTest {
         assertEquals(RekeyReason.FINGERPRINT_ADDED, RekeyReason.of(KeyLoss.NEW_FINGERPRINT))
         assertEquals("RK-S6 (the owner): wrong fingerprints", RekeyReason.LOST_KEY, RekeyReason.of(KeyLoss.MISSES))
         assertEquals(RekeyReason.LOST_KEY, RekeyReason.of(KeyLoss.REMOVED))
+        assertEquals("P399: the person's own \"Set up again\"", RekeyReason.LOST_KEY, RekeyReason.of(KeyLoss.SET_UP_AGAIN))
         assertNull(RekeyReason.of(null))
     }
 

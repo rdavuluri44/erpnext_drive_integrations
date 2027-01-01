@@ -803,7 +803,7 @@ class MobileNativeTests(unittest.TestCase):
         # Every button of a Welcome screen needs its action: none has a default.
         screen = (KOTLIN / 'WelcomeScreen.kt').read_text(encoding='utf-8')
         actions = screen.split('class WelcomeActions(')[1].split(')\n')[0]
-        self.assertEqual(actions.count('() -> Unit,'), 13)
+        self.assertEqual(actions.count('() -> Unit,'), 14)
         self.assertNotIn('= {', actions)
 
     def test_the_sign_up_runs_in_the_apps_own_session_and_keeps_no_invitation(self):

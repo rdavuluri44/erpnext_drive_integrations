@@ -501,7 +501,7 @@ class HrScreensTest {
         shown("No connection. Nothing was sent.")
         // Nothing can be changed any more: no kinds, no dates, no half day, no reason, no "Send" and no "Do not send".
         for (gone in listOf("Casual Leave, 4.5 days left", com.example.erp.core.DayWords.PICK_A_DAY, "Half day", "Reason (optional)", "Send with your fingerprint", "Do not send")) absent(gone)
-        shown("no answer came, so it may already have arrived")
+        shown("It may not have been sent, or it may already have arrived")
         shown("check My requests")
         checkLayout("unanswered request")
         // Leaving and opening it again keeps it locked.

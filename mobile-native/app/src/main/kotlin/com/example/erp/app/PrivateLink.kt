@@ -342,7 +342,7 @@ object PrivateLink {
         })
     }
 
-    /** The lock (on the main thread): the node stops on its own thread; its state stays sealed for the next unlock. */
+    /** The lock (on the thread that locks: the main one, a wipe's or the background sending's): the node stops on its own thread; its state stays sealed for the next unlock. */
     fun locked() {
         val was = synchronized(gate) { up.also { up = null } } ?: return
         set(PrivateNetwork.Status.NOT_JOINED)

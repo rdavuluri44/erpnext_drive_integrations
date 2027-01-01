@@ -83,6 +83,8 @@ class WelcomeActions(
     val faceCheck: () -> Unit,
     /** RK8: the photos of a lost answer, sent again with the same request ID while their cue lives. */
     val sendPhotosAgain: () -> Unit,
+    /** "Set up again" on the lock page, after its warning ([WelcomeFacts.offered]): what this phone keeps is erased. */
+    val setUpAgain: () -> Unit,
 )
 
 /** What the Welcome screens show besides the situation itself. */
@@ -124,6 +126,8 @@ data class WelcomeFacts(
     val user: String = "",
     /** Your key is gone: a sign-in key the sign-in service had taken went with it (`PhoneLock.lostEnrolled`). */
     val oldKey: Boolean = false,
+    /** Unlock: the lock's key is still not found after a restart of the phone (`PhoneLock.offered`), so "Set up again" is offered. */
+    val offered: Boolean = false,
     /** RK11: the server said "too many face checks today"; the face check is not offered again today. */
     val faceLocked: Boolean = false,
     /** RK8: the photos of a lost answer wait to be sent again. */
@@ -644,6 +648,8 @@ private fun MakeKey(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () -> 
 
 @Composable
 private fun Unlock(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () -> Unit) {
+    var confirm by remember { mutableStateOf(false) }
+    LaunchedEffect(facts.offered) { if (!facts.offered) confirm = false } // a later offer never opens with an old question
     Page(
         content = {
             TopBar(onHelp = onHelp)
@@ -660,10 +666,27 @@ private fun Unlock(facts: WelcomeFacts, actions: WelcomeActions, onHelp: () -> U
         },
         buttons = {
             MainButton("Open with fingerprint", actions.unlock)
+            if (facts.offered) OutlineButton(SET_UP_AGAIN, { confirm = true }, danger = true)
             if (facts.account.isNotBlank()) Small("Not you? This phone's key belongs to ${facts.account}.", centre = true)
         },
     )
+    // Gone with the offer: a key store that answers meanwhile closes the question.
+    if (confirm && facts.offered) AppAlertDialog(
+        onDismissRequest = { confirm = false },
+        text = {
+            // A window of its own: no tap through another app's window (as [EraseScreen]).
+            val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            androidx.compose.runtime.SideEffect { window?.decorView?.filterTouchesWhenObscured = true }
+            Text(SET_UP_AGAIN_WARNING, style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+        },
+        confirmButton = { SmallAction(SET_UP_AGAIN, { confirm = false; actions.setUpAgain() }, danger = true) },
+        dismissButton = { SmallAction("Cancel", { confirm = false }) },
+    )
 }
+
+/** The way out of the lock page while the lock's key is still not found after a restart, and its warning. */
+internal const val SET_UP_AGAIN = "Set up again"
+internal const val SET_UP_AGAIN_WARNING = "Setting up again loses unsent work."
 
 /** The button of the access request and of the request for a new key. */
 internal const val CONFIRM_AND_SEND = "Confirm with fingerprint and send"
@@ -678,7 +701,7 @@ private fun KeyGone(gone: Welcome.KeyGone, facts: WelcomeFacts, actions: Welcome
             TopBar(onHelp = onHelp)
             Eyebrow("This phone")
             Title("Your key is gone")
-            Notice(StatusKind.BAD, gone.why.sentence)
+            if (gone.why.sentence.isNotEmpty()) Notice(StatusKind.BAD, gone.why.sentence) // none after the person's own "Set up again"
             // The re-key only when a sign-in key was enrolled: before that the account had no key, and the server
             // re-keys only a person who had one.
             Lead(KEY_GONE_LEAD + if (facts.oldKey) " $KEY_GONE_OLD_KEY" else "")

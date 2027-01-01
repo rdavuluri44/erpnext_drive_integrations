@@ -4,6 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
@@ -26,7 +29,6 @@ import java.security.KeyStore
 import java.security.PrivateKey
 import java.security.SecureRandom
 import java.security.Signature
-import java.security.UnrecoverableKeyException
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.Base64
@@ -56,9 +58,15 @@ sealed interface KeyOutcome<out T> {
     /** The server does not take ES256 (-7), the only kind of key this app makes (WebAuthn's NotSupportedError). Nothing made. */
     data object NotSupported : KeyOutcome<Nothing>
 
-    /** It did not work this time; [sentence] says why in plain words. A key already made is kept. */
-    class Trouble(val sentence: String) : KeyOutcome<Nothing>
+    /**
+     * It did not work this time; [sentence] says why in plain words. A key already made is kept. [mayBeLost]: the look for the key got
+     * no answer below Android 12, where a lost key looks the same ([KeyLookFailed]); never for a key that was found.
+     */
+    class Trouble(val sentence: String, val mayBeLost: Boolean = false) : KeyOutcome<Nothing>
 }
+
+/** Below Android 12 the key store gave no answer to the look for a key ([ChipKey.held]), so whether it is there is not known. */
+internal class KeyLookFailed(cause: Exception) : GeneralSecurityException(cause)
 
 /**
  * The phone's chip as the sign-in key uses it. The real one is [KeystoreChip]; the computer has no chip, so the
@@ -68,7 +76,7 @@ internal interface KeyChip {
     /** Makes the key under [alias], with [challenge] inside its attestation; its public half and the attestation chain, leaf first. */
     fun make(alias: String, challenge: ByteArray): Pair<ECPublicKey, List<ByteArray>>
 
-    /** A signer ready for one fingerprint match; null when there is no key under [alias]. Throws [KeyPermanentlyInvalidatedException] when the chip destroyed it. */
+    /** A signer ready for one fingerprint match; null when there is no key under [alias] or it was destroyed, [KeyPermanentlyInvalidatedException] when only its use shows that. Every other error is a passing fault: the key stays. */
     fun signer(alias: String): Signature?
 
     fun delete(alias: String)
@@ -110,7 +118,7 @@ internal fun askSigned(
         signed(outcome)
         when {
             outcome is KeyOutcome.Done -> answer(LockResult.Confirmed)
-            !opened && plain != null -> close = plain(answer)
+            !opened && plain != null && outcome !is KeyOutcome.Cancelled -> close = plain(answer) // Cancelled before a question: it ended meanwhile
             !opened || outcome is KeyOutcome.Cancelled -> answer(LockResult.Cancelled)
             outcome is KeyOutcome.Trouble -> answer(LockResult.Trouble(outcome.sentence))
             else -> answer(LockResult.Erased)
@@ -172,7 +180,7 @@ sealed interface LateAnswer {
  * | PK17 | make again for the same account | both keys kept until the route reports the server accepted the new one ([confirmed]: after enrolment step 3's redirect, or after the server accepted a sign-in with it); only then the older keys of that relying party and user go; a failed upload leaves the old key signing |
  * | PK18 | a different account | its own key; signing in for one never uses the other's |
  * | PK19 | sign in, no key here; or a key here, but not one the server names | no key: Gone; not named: NotNamed and the key kept; nothing signed, no fingerprint asked |
- * | PK20 | sign in after a fingerprint was added (the chip says the key is destroyed) | key and record deleted, Gone |
+ * | PK20 | sign in after a fingerprint was added (the chip says at two looks that the key is destroyed) | key and record deleted, Gone |
  * | PK21 | the chip fails at making or signing for another reason | Trouble; a key already made is kept |
  * | PK22 | two keys of the same relying party, and the server names none | Trouble, nothing signed |
  * | PK23 | sign-out, a different person, the set misses, a new fingerprint (`PhoneLock.forget` and `erase`) | every sign-in key and record deleted, also a key without a record; the lock's own key untouched here. P323: while a wipe is due, a key that stayed keeps its record for the rerun, and no record is given out ([stored]) |
@@ -282,19 +290,16 @@ class AppKey internal constructor(
 
     internal fun sign(purpose: Purpose, document: String, ask: AskFingerprint, title: String, done: (KeyOutcome<ByteArray>) -> Unit) {
         val bytes = Attendance.signatureInput(document, purpose.prefix) ?: return done(KeyOutcome.Trouble(NOT_A_DOCUMENT))
-        val signer = when (val chosen = chosenSigner()) {
-            is KeyOutcome.Done -> chosen.value
-            is KeyOutcome.Trouble -> return done(chosen)
-            else -> return done(KeyOutcome.Gone)
-        }
-        var signed: ByteArray? = null
-        ask(title, signer, { result ->
-            val value = signed
-            done(if (result is LockResult.Confirmed && value != null) KeyOutcome.Done(value) else outcome(result))
-        }) { matched ->
-            matched.update(bytes)
-            signed = matched.sign()
-            LockResult.Confirmed
+        chosenSigner(done) { signer ->
+            var signed: ByteArray? = null
+            ask(title, signer, { result ->
+                val value = signed
+                done(if (result is LockResult.Confirmed && value != null) KeyOutcome.Done(value) else outcome(result))
+            }) { matched ->
+                matched.update(bytes)
+                signed = matched.sign()
+                LockResult.Confirmed
+            }
         }
     }
 
@@ -306,18 +311,15 @@ class AppKey internal constructor(
     internal fun arm(activity: FragmentActivity, title: String, done: (KeyOutcome<Armed>) -> Unit) = arm(asker(activity), title, done)
 
     internal fun arm(ask: AskFingerprint, title: String, done: (KeyOutcome<Armed>) -> Unit) {
-        val signer = when (val chosen = chosenSigner()) {
-            is KeyOutcome.Done -> chosen.value
-            is KeyOutcome.Trouble -> return done(chosen)
-            else -> return done(KeyOutcome.Gone)
-        }
-        var held: Signature? = null
-        ask(title, signer, { result ->
-            val value = held
-            done(if (result is LockResult.Confirmed && value != null) KeyOutcome.Done(Armed(value)) else outcome(result))
-        }) { matched ->
-            held = matched
-            LockResult.Confirmed
+        chosenSigner(done) { signer ->
+            var held: Signature? = null
+            ask(title, signer, { result ->
+                val value = held
+                done(if (result is LockResult.Confirmed && value != null) KeyOutcome.Done(Armed(value)) else outcome(result))
+            }) { matched ->
+                held = matched
+                LockResult.Confirmed
+            }
         }
     }
 
@@ -339,27 +341,50 @@ class AppKey internal constructor(
     }
 
     /**
-     * The confirmed key's signer, as [sign] chooses it: Done, Gone (none, destroyed, or b109: not the [owner]'s, so a
-     * record the sign-up does not name as this person's enrolled key never signs), or Trouble.
+     * The confirmed key's signer for [then], or [done] with why there is none: Gone (none, destroyed, or b109: not the
+     * [owner]'s, so a record the sign-up does not name as this person's enrolled key never signs), else [ready]'s answer.
      */
-    private fun chosenSigner(): KeyOutcome<Signature> {
-        val rp = scope()?.rpId ?: return KeyOutcome.Trouble(WRONG_SERVICE)
-        if (!lockReady()) return KeyOutcome.Trouble(NO_LOCK)
-        val mine = owner() ?: return KeyOutcome.Gone
-        val record = stored().firstOrNull { !it.damaged && !it.fresh && it.rpId == rp && it.credentialId.contentEquals(mine) } ?: return KeyOutcome.Gone
-        val signer = try {
-            chip.signer(PREFIX + record.name)
-        } catch (e: KeyPermanentlyInvalidatedException) {
-            null
-        } catch (e: Exception) {
-            Log.e(TAG, "the chip did not answer", e)
-            return KeyOutcome.Trouble(CHIP)
+    private fun chosenSigner(done: (KeyOutcome<Nothing>) -> Unit, then: (Signature) -> Unit) {
+        val rp = scope()?.rpId ?: return done(KeyOutcome.Trouble(WRONG_SERVICE))
+        if (!lockReady()) return done(KeyOutcome.Trouble(NO_LOCK))
+        val mine = owner() ?: return done(KeyOutcome.Gone)
+        val record = stored().firstOrNull { !it.damaged && !it.fresh && it.rpId == rp && it.credentialId.contentEquals(mine) } ?: return done(KeyOutcome.Gone)
+        ready(record, done, then)
+    }
+
+    /**
+     * The signer of [record]'s key for [then] ([ChipKey.use]), or [done]: Gone (the key and its record deleted), Trouble (the chip
+     * did not answer: both kept), or Cancelled (the question ended in the pause between two looks: both kept, nothing asked).
+     */
+    private fun ready(record: Stored, done: (KeyOutcome<Nothing>) -> Unit, then: (Signature) -> Unit) {
+        var paused = false
+        var question: (() -> Unit)? = null
+        ChipKey.use(
+            look = { chip.signer(PREFIX + record.name) },
+            pause = { again ->
+                paused = true
+                // The caller has set how its question is closed by the next pass of the main loop; another one later: this one is over.
+                Handler(Looper.getMainLooper()).postAtFrontOfQueue { question = FingerprintQuestion.close }
+                val here = { question === FingerprintQuestion.close && stored().any { it.name == record.name } }
+                ChipKey.later(app, here, ended = { done(KeyOutcome.Cancelled) }, again)
+            },
+        ) { looked ->
+            val signer = looked.getOrNull()
+            val error = looked.exceptionOrNull()
+            when {
+                signer != null -> then(signer)
+                // Destroyed at its use, twice; or no key at the first look. No key only at the second look is left to the next use.
+                error is KeyPermanentlyInvalidatedException || (error == null && !paused) -> {
+                    Log.i(TAG, "the sign-in key is gone")
+                    forgetOne(record.name)
+                    done(KeyOutcome.Gone)
+                }
+                else -> {
+                    Log.e(TAG, "the chip did not answer", error)
+                    done(KeyOutcome.Trouble(CHIP, mayBeLost = error is KeyLookFailed))
+                }
+            }
         }
-        if (signer == null) {
-            forgetOne(record.name)
-            return KeyOutcome.Gone
-        }
-        return KeyOutcome.Done(signer)
     }
 
     /** P173: what a sign-in's counter says (contract section 3). */
@@ -556,33 +581,22 @@ class AppKey internal constructor(
             mine.isEmpty() -> return done(KeyOutcome.Gone)
             else -> mine.single()
         }
-        val signer = try {
-            chip.signer(PREFIX + record.name)
-        } catch (e: KeyPermanentlyInvalidatedException) {
-            Log.i(TAG, "the chip destroyed the sign-in key (a fingerprint was added)")
-            null
-        } catch (e: Exception) {
-            Log.e(TAG, "the chip did not answer", e)
-            return done(KeyOutcome.Trouble(CHIP))
-        }
-        if (signer == null) {
-            forgetOne(record.name)
-            return done(KeyOutcome.Gone)
-        }
-        val counter = when (val count = nextCounter(record.name, route)) {
-            is Count.Next -> count.value
-            Count.Lost -> return done(KeyOutcome.Trouble(NO_COUNT))
-            Count.NotKept -> return done(KeyOutcome.Trouble(NOT_KEPT))
-        }
-        val authData = WebAuthn.assertionData(request.rpId, counter)
-        var signed: Asserted? = null
-        ask(title, signer, { result ->
-            val value = signed
-            done(if (result is LockResult.Confirmed && value != null) KeyOutcome.Done(value) else outcome(result))
-        }) { matched ->
-            matched.update(WebAuthn.signedBytes(authData, request.clientData.hash))
-            signed = Asserted(record.credentialId, request.clientData.json, authData, matched.sign(), record.userHandle)
-            LockResult.Confirmed
+        ready(record, done) { signer ->
+            val counter = when (val count = nextCounter(record.name, route)) {
+                is Count.Next -> count.value
+                Count.Lost -> return@ready done(KeyOutcome.Trouble(NO_COUNT))
+                Count.NotKept -> return@ready done(KeyOutcome.Trouble(NOT_KEPT))
+            }
+            val authData = WebAuthn.assertionData(request.rpId, counter)
+            var signed: Asserted? = null
+            ask(title, signer, { result ->
+                val value = signed
+                done(if (result is LockResult.Confirmed && value != null) KeyOutcome.Done(value) else outcome(result))
+            }) { matched ->
+                matched.update(WebAuthn.signedBytes(authData, request.clientData.hash))
+                signed = Asserted(record.credentialId, request.clientData.json, authData, matched.sign(), record.userHandle)
+                LockResult.Confirmed
+            }
         }
     }
 
@@ -705,7 +719,7 @@ class AppKey internal constructor(
         const val NOT_MADE = "This phone could not lock a sign-in key to your fingerprint, so no key was made. Check that your fingerprint is saved in the phone's Settings."
         const val NO_COUNT = "This phone lost the count of its sign-in key, so it cannot sign in with it. Ask for a new key."
         const val NOT_KEPT = "This phone could not keep your sign-in key. Free some space on the phone and try again." // also: its count could not be read or kept this time
-        const val CHIP = "The phone's secure chip did not answer. Restart the phone and try again."
+        const val CHIP = "Restart your phone." // the chip or its key store did not answer; never for a key that is gone
         const val MANY = "This phone holds sign-in keys of more than one person. Sign out, then sign in again."
         const val DAMAGED = "This phone's sign-in key record is damaged. Ask for a new key."
         const val NOT_A_DOCUMENT = "What was to be signed could not be read, so nothing was signed. Update the app."
@@ -745,11 +759,12 @@ internal class KeystoreChip(context: Context) : KeyChip {
     }
 
     override fun signer(alias: String): Signature? {
+        // As PhoneLock reads it: a fault of the store is thrown, and the callers keep the key.
         val key = try {
-            store().getKey(alias, null) as? PrivateKey
-        } catch (e: UnrecoverableKeyException) {
-            throw KeyPermanentlyInvalidatedException("some phones report a destroyed key this way") // as PhoneLock reads it
-        }
+            ChipKey.held(alias)
+        } catch (e: Exception) { // the phone's own key store throws more kinds than it documents
+            throw if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && e !is KeyPermanentlyInvalidatedException) KeyLookFailed(e) else e
+        } as? PrivateKey
         return key?.let { Signature.getInstance("SHA256withECDSA").apply { initSign(it) } }
     }
 

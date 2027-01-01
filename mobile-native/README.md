@@ -228,7 +228,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
   the phone really did and deletes a key that is protected less than asked. That key locks a random data key, and
   holding the data key (in memory only, overwritten when dropped) is what "open" means, and the safe (below) is
   locked with it. Rules (the numbers are settings with these defaults, see Settings): 5 misses in a row erase the key (each miss is written at once, so closing the app does
-  not give tries back; the miss that makes the phone lock its own sensor counts too); a fingerprint added to the phone destroys it (the chip does this); away from the app for
+  not give tries back; the miss that makes the phone lock its own sensor counts too); a fingerprint added to the phone destroys it (the chip does this); a key store that does not answer is not a lost key: nothing is erased and nothing is opened, and the app says "Restart your phone." (one rule for the lock's key and the sign-in key, `ChipKey.held`; a key called destroyed at its use is asked about again after 300 ms, `ChipKey.use`); below Android 12 a key not found is no answer either: an open app locks (`PhoneLock.look`), and the lock page offers "Set up again" only after a restart of the phone (`PhoneLock.offered`); the rules and known limits are in `docs/decisions.md`, P399; away from the app for
   3 minutes, or the app's process ended, and the fingerprint is asked again. The real "Welcome back", "Make your
   key" and "Your key is gone" screens are in use. A key is made only after a sign-in. **Stand-in:** a test build
   without a server or client ID has nobody to sign in, so a phone without a key goes straight to "Make your key"
@@ -1919,7 +1919,8 @@ Checked by hand on a phone on 26 November 2026 (Oppo, Android 15): the app start
 complete sample trace, and the detail shows the eight points with the failed one and its reason; the look turns
 dark and light with the phone's night mode, the Outdoor switch changes the look, and the light sensor is read.
 The key store and the fingerprint question cannot run on a computer: the lock's rules are unit-tested and its
-protections are checked as text by `tests/test_mobile_native.py`. No automated test yet proves that a miss is
+protections are checked as text by `tests/test_mobile_native.py`; what the app does with the key store's answers is
+tested with a played store (`KeyFaultTest`, `LockWayOutTest`, `AppKeyTest`). No automated test yet proves that a miss is
 stored, that the fifth erases, or that leaving the app locks it; those are checked by hand on phones. Open points
 from the second review: growing waits between tries (in the decision record, not built), a second copy of the
 screen opened by another app can lock the app early, and a stored data key that can no longer be opened after a

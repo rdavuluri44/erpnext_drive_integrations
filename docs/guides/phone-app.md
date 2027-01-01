@@ -61,6 +61,16 @@ colleague signs the app and we exchange the keys after the development", 1 Decem
 - **The lock and the offline window** (owner, 27 November 2026): the fingerprint again after 3 minutes away, 5 misses,
   12 hours without a connection; photos kept offline at most 200 MB and 7 days, of the person's own sites.
   The time the phone slept counts as time away, measured with clocks nobody can set (24 December 2026).
+- **When the phone's key store does not answer** (P399, 30 December 2026): the app erases nothing and opens nothing. It says "Restart your
+  phone."; when the chip fails after the fingerprint matched, "The phone's secure chip did not answer. Try again.". A key that Android calls destroyed or
+  corrupted for good is gone, and the app asks for a new setup; from Android 12 on also a key that is not found at two looks.
+  - *Android 9 to 11, changed on 30 December 2026 (the state of the agreement: `docs/decisions.md`, P399):* "not found" erases nothing by itself. An open app locks at once when it does not find its key; saved drafts and
+    unsent work stay. When the key is still not found after the phone was started again, the lock page offers "Set up again"; it warns that unsent work is lost.
+  - *Some steps confirmed at the moment the app locks have to be done again:* a check-in or check-out with signal, a decision, a task step, a team sheet, leave, a number check
+    and other confirmed steps are then neither sent nor kept, and the app does not say which. A team mark on its way can be lost too. Look at the page again after opening the app. An own check-in or check-out without signal
+    and a signed fence are kept, unless the background sending had already locked the app. Text typed and not saved is lost, as at every lock.
+  - *No button on the page:* on Android 12 and newer, or when the key store keeps failing with an error. If starting the phone again does not help, clearing the app's data in the
+    phone's settings is the way on; it loses unsent work.
 - **Fingerprint pages** (P386, 24 December 2026): no page draws a fingerprint to touch. The page names its button; the
   phone's own fingerprint box opens after the tap and shows where the sensor is.
 - **Sign-up** (owner, 27 November 2026): the user name is the full mail address; 6-digit codes by our own mail and

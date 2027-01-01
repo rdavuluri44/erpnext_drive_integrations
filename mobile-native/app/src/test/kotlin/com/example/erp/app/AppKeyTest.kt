@@ -27,6 +27,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper.idleMainLooper
 
 /**
  * One test per app row of the path table in `AppKey.kt` (PK15-PK24, PK28-PK33), against a software chip: the computer has no
@@ -85,8 +86,12 @@ class AppKeyTest {
     private fun signIn(request: GetRequest, ask: AskFingerprint = touch, title: String = AppKey.SIGN, route: AppKey.Route = AppKey.Route.OWN, with: AppKey = key): KeyOutcome<com.example.erp.core.Asserted> {
         var result: KeyOutcome<com.example.erp.core.Asserted>? = null
         with.getAssertion(request, ask, title, route) { result = it }
+        if (result == null) pausePasses()
         return result!!
     }
+
+    /** The time between the two looks at a key called destroyed at its use ([ChipKey.use]). */
+    private fun pausePasses() = idleMainLooper(ChipKey.LOOK_AGAIN_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
 
     /** The counter inside the signed authenticator data (bytes 33 to 36, big-endian). */
     private fun counterOf(signed: com.example.erp.core.Asserted): Long = signed.authenticatorData.copyOfRange(33, 37).fold(0L) { n, b -> (n shl 8) or (b.toLong() and 0xFF) }
@@ -756,6 +761,282 @@ class AppKeyTest {
         assertEquals(AppKey.CHIP, (signIn(get()) as KeyOutcome.Trouble).sentence)
         assertEquals(1, chip.keys.size)
         assertEquals(1, records().size)
+    }
+
+    /** The same keys and records, read through the phone's own key store code ([KeystoreChip]) from the played store. */
+    private val stored = AppKey(
+        app, object : KeyChip by chip { override fun signer(alias: String) = KeystoreChip(app).signer(alias) },
+        lockReady = { lockKey }, owner = { owned }, scope = { scopeInUse }, now = { clock },
+    )
+
+    /** Every use of the sign-in key: a sign-in, a signed document, an armed decision. Each gives its outcome. */
+    private fun uses(): Map<String, KeyOutcome<Any>> = buildMap {
+        put("sign-in", signIn(get(), with = stored))
+        stored.sign(AppKey.Purpose.CHECK_IN, WebAuthn.b64url("{}".toByteArray()), touch, "Sign") { put("document", it) }
+        stored.arm(touch, "Confirm") { put("decision", it) }
+    }
+
+    /** A key store that fails for a moment says nothing about the key: the record and the key stay, and it signs again after. */
+    @Test
+    fun aPassingFaultOfTheKeyStoreKeepsTheSignInKey() {
+        registered()
+        val (keys, kept) = chip.keys.toMap() to records()
+        val before = asked
+        for (fault in listOf(PlayedKeys.fault(), PlayedKeys.fault(PlayedKeys.NO_CHIP), java.security.KeyStoreException("no answer"), ProviderException("no answer"))) {
+            PlayedKeys.holds = { throw fault }
+            repeat(3) {
+                uses().forEach { (use, outcome) -> assertEquals("$use, $fault", AppKey.CHIP, (outcome as? KeyOutcome.Trouble)?.sentence) }
+            }
+            assertEquals("no fingerprint asked", before, asked)
+            assertEquals(keys, chip.keys)
+            assertEquals(kept, records())
+        }
+        PlayedKeys.holds = { chip.keys[it]?.private }
+        uses().forEach { (use, outcome) -> assertTrue("$use signs again", outcome is KeyOutcome.Done) }
+    }
+
+    /** Below Android 12 a sign-in key that is not found stays with its record, as the lock's; destroyed, or not found from 12 on, it goes. */
+    @Test
+    fun belowAndroid12ASignInKeyNotFoundStays() {
+        registered()
+        val (keys, kept) = chip.keys.toMap() to records()
+        val before = asked
+        for (version in listOf(28, 30)) onAndroid(version) {
+            PlayedKeys.holds = { null }
+            repeat(3) { uses().forEach { (use, outcome) -> assertEquals("$use, Android $version", "Restart your phone.", (outcome as? KeyOutcome.Trouble)?.sentence) } }
+            assertEquals("no fingerprint asked", before, asked)
+            assertEquals(keys, chip.keys)
+            assertEquals(kept, records())
+        }
+        PlayedKeys.holds = good
+        uses().forEach { (use, outcome) -> assertTrue("$use signs again", outcome is KeyOutcome.Done) }
+        for ((version, answer) in listOf<Pair<Int, (String) -> java.security.Key?>>(30 to { _ -> throw PlayedKeys.destroyed() }, 31 to { _ -> null })) onAndroid(version) {
+            registered()
+            PlayedKeys.holds = answer
+            assertEquals("Android $version", KeyOutcome.Gone, signIn(get(), with = stored))
+            assertTrue("Android $version", records().isEmpty())
+        }
+    }
+
+    /** "May be lost" only where the look itself got no answer, below Android 12; never for a key that was found, ready or not. */
+    @Test
+    fun onlyALookWithoutAnAnswerBelowAndroid12SaysTheKeyMayBeLost() {
+        registered()
+        fun mark(ask: AskFingerprint = touch): Boolean {
+            val outcome = signIn(get(), ask, with = stored) as KeyOutcome.Trouble
+            return outcome.mayBeLost
+        }
+        val afterTheMatch: AskFingerprint = { _, signature, done, _ ->
+            val asked = androidx.biometric.BiometricPrompt.CryptoObject(signature)
+            done(PhoneLock.answer(asked, asked) { throw ProviderException("no answer") })
+        }
+        for ((version, lost) in listOf(28 to true, 30 to true, 31 to false)) onAndroid(version) {
+            PlayedKeys.holds = { throw PlayedKeys.fault() }
+            assertEquals("Android $version: the look fails", lost, mark())
+            PlayedKeys.holds = { refusing { ProviderException("no answer") } }
+            assertFalse("Android $version: found, not made ready", mark())
+            PlayedKeys.holds = good
+            assertFalse("Android $version: failed after the match", mark(afterTheMatch))
+        }
+        onAndroid(30) {
+            PlayedKeys.holds = { null }
+            assertTrue("not found at both looks", mark())
+        }
+        assertEquals("kept", 1, records().size)
+    }
+
+    /** A sign-in key that is there, but its use answers [why]. */
+    private fun refusing(why: () -> Exception) = object : java.security.interfaces.ECPrivateKey {
+        private fun no(): Nothing = throw why()
+        override fun getAlgorithm() = "EC"
+        override fun getFormat() = "PKCS#8"
+        override fun getEncoded(): ByteArray = no()
+        override fun getS(): java.math.BigInteger = no()
+        override fun getParams(): java.security.spec.ECParameterSpec = no()
+    }
+
+    /** Each use of the sign-in key from the played store, started; its outcome comes when it comes. */
+    private val each = listOf<Pair<String, ((KeyOutcome<Any>) -> Unit) -> Unit>>(
+        "sign-in" to { done -> stored.getAssertion(get(), touch, AppKey.SIGN, AppKey.Route.OWN, done) },
+        "document" to { done -> stored.sign(AppKey.Purpose.CHECK_IN, WebAuthn.b64url("{}".toByteArray()), touch, "Sign", done) },
+        "decision" to { done -> stored.arm(touch, "Confirm", done) },
+    )
+
+    private fun outcomeOf(start: ((KeyOutcome<Any>) -> Unit) -> Unit): KeyOutcome<Any> {
+        var outcome: KeyOutcome<Any>? = null
+        start { outcome = it }
+        if (outcome == null) pausePasses()
+        return outcome!!
+    }
+
+    /** The store's sign-in key says [first] at its first use and [second] from the second look on. Gives the looks. */
+    private fun keySays(first: (String) -> java.security.Key?, second: (String) -> java.security.Key?): PlayedKeys.Looks {
+        val looks = PlayedKeys.Looks()
+        PlayedKeys.holds = { alias -> if (looks.now() == 1) first(alias) else second(alias) }
+        return looks
+    }
+
+    private val destroyed: (String) -> java.security.Key? = { refusing { KeyPermanentlyInvalidatedException() } }
+    private val noAnswer: (String) -> java.security.Key? = { refusing { ProviderException("no answer") } }
+    private val good: (String) -> java.security.Key? = { chip.keys[it]?.private }
+
+    /** (a) Destroyed at the first look, good at the second: at each use the key stays, and it signs after its one question. */
+    @Test
+    fun aSignInKeyCalledDestroyedOnceStaysAndSigns() {
+        registered()
+        val (keys, kept) = chip.keys.toMap() to records()
+        for ((use, start) in each) {
+            val before = asked
+            val looks = keySays(destroyed, good)
+            var outcome: KeyOutcome<Any>? = null
+            start { outcome = it }
+            idleMainLooper()
+            assertNull("$use: the second look comes later, not on a held-up screen", outcome)
+            assertEquals("$use: no question in the pause", before, asked)
+            assertEquals(use, 1, looks.count)
+            pausePasses()
+            assertTrue(use, outcome is KeyOutcome.Done)
+            assertEquals("$use: looked twice", 2, looks.count)
+            assertEquals("$use: one question", before + 1, asked)
+            assertEquals(use, keys, chip.keys)
+            assertEquals(use, kept, records())
+        }
+    }
+
+    /** (b) Destroyed, then a fault or no key found: the key and its record stay, and the chip's sentence is said. */
+    @Test
+    fun aSignInKeyCalledDestroyedAndThenAnythingElseStays() {
+        registered()
+        val (keys, kept) = chip.keys.toMap() to records()
+        val before = asked
+        val seconds = listOf<Pair<String, (String) -> java.security.Key?>>("no answer at its use" to noAnswer, "a fault" to { _ -> throw PlayedKeys.fault() }, "not found" to { _ -> null })
+        for ((why, second) in seconds) for ((use, start) in each) {
+            val looks = keySays(destroyed, second)
+            assertEquals("$use, $why", AppKey.CHIP, (outcomeOf(start) as? KeyOutcome.Trouble)?.sentence)
+            assertTrue("$use, $why: looked again", looks.count >= 2)
+            assertEquals("$use, $why: no fingerprint asked", before, asked)
+            assertEquals("$use, $why", keys, chip.keys)
+            assertEquals("$use, $why", kept, records())
+        }
+    }
+
+    /** (c) Destroyed at both looks: the key and its record go at the second one, and not earlier; no question. */
+    @Test
+    fun aSignInKeyCalledDestroyedTwiceGoesAtTheSecondLook() {
+        for ((use, start) in each) {
+            registered()
+            val before = asked
+            val looks = keySays(destroyed, destroyed)
+            var outcome: KeyOutcome<Any>? = null
+            start { outcome = it }
+            idleMainLooper()
+            assertNull(use, outcome)
+            assertEquals("$use: nothing went in the pause", 1, chip.keys.size)
+            assertEquals(use, 1, records().size)
+            pausePasses()
+            assertEquals(use, KeyOutcome.Gone, outcome)
+            assertEquals("$use: looked exactly twice", 2, looks.count)
+            assertEquals("$use: no question", before, asked)
+            assertTrue(use, chip.keys.isEmpty() && records().isEmpty())
+        }
+    }
+
+    /** (d) A fault at the first look is told at once: only "destroyed" is looked at again. */
+    @Test
+    fun aSignInKeysFaultIsNotLookedAtAgain() {
+        registered()
+        for ((first, times) in listOf(noAnswer to 1, destroyed to 2)) for ((use, start) in each) {
+            val looks = keySays(first, noAnswer)
+            assertEquals(use, AppKey.CHIP, (outcomeOf(start) as? KeyOutcome.Trouble)?.sentence)
+            pausePasses()
+            assertEquals(use, times, looks.count)
+            assertEquals(use, 1, records().size)
+        }
+    }
+
+    /** What ends the question in the pause (its page closed, the app locked, a sign-out): no second look, no erase of its own, no question, also no plain one. */
+    @Test
+    fun aSignInKeysQuestionEndedInThePauseDoesNothingMore() {
+        val question = { t: String, s: Signature, d: (LockResult) -> Unit, m: (Signature) -> LockResult -> touch(t, s, d, m); {} }
+        val document = { answer: (LockResult) -> Unit ->
+            askSigned({ a, signed -> stored.sign(AppKey.Purpose.LATE_SELF_CHECK_OUT, checkOutDocument, a, PhoneLock.CONFIRM, signed) }, question, { done -> plainAsked++; done(LockResult.Confirmed); {} }, {}, answer)
+        }
+        val decision = { answer: (LockResult) -> Unit -> askDecision("Approve PE-1", { a, done -> stored.arm(a, PhoneLock.CONFIRM, done) }, question, DECISIONS, answer) }
+        val closed = {}
+        try {
+            for (open in listOf(document, decision)) for (end in listOf("nothing", "page", "lock", "sign-out")) {
+                if (records().isEmpty()) registered()
+                Session.open(ByteArray(32))
+                plainAsked = 0
+                val before = asked
+                val looks = keySays(destroyed, good)
+                val answers = mutableListOf<LockResult>()
+                // As MainActivity's guard: the way to close it is set once the question was started, and taken back at its answer.
+                FingerprintQuestion.close = closed
+                val close = askOnce<LockResult>(open, LockResult.Trouble(FINGERPRINT_NOT_OPENED), LockResult.Cancelled, { false }) { FingerprintQuestion.close = closed; answers += it }
+                FingerprintQuestion.close = close
+                idleMainLooper()
+                assertEquals(end, emptyList<LockResult>(), answers)
+                when (end) {
+                    "page" -> FingerprintQuestion.left(true)
+                    "lock" -> Session.lock()
+                    "sign-out" -> stored.forget()
+                }
+                pausePasses()
+                val goesOn = end == "nothing"
+                assertEquals(end, listOf(if (goesOn) LockResult.Confirmed else LockResult.Cancelled), answers)
+                assertEquals(end, if (goesOn) 2 else 1, looks.count)
+                assertEquals("$end: the key's question", if (goesOn) before + 1 else before, asked)
+                assertEquals("$end: never the plain question", 0, plainAsked)
+                assertEquals("$end: the key stays, but for the sign-out", if (end == "sign-out") 0 else 1, records().size)
+                if (!goesOn) assertNull("$end: no decision can be signed", DECISIONS.armedFor())
+                DECISIONS.disarm()
+            }
+        } finally {
+            FingerprintQuestion.close = {}
+            Session.lock()
+        }
+    }
+
+    /** A page closed in the pause only puts it off: the next use removes a sign-in key that is really gone. */
+    @Test
+    fun afterAPageClosedInThePauseTheNextUseRemovesASignInKeyThatIsGone() {
+        registered()
+        val looks = keySays(destroyed, destroyed)
+        val closed = {}
+        try {
+            val close = askOnce<LockResult>({ answer ->
+                askDecision("Approve PE-1", { a, done -> stored.arm(a, PhoneLock.CONFIRM, done) }, { t, s, d, m -> touch(t, s, d, m); {} }, DECISIONS, answer)
+            }, LockResult.Trouble(FINGERPRINT_NOT_OPENED), LockResult.Cancelled, { false }) { FingerprintQuestion.close = closed }
+            FingerprintQuestion.close = close
+            idleMainLooper()
+            FingerprintQuestion.left(true)
+            pausePasses()
+            assertEquals(1, looks.count)
+            assertEquals("the key stays for now", 1, records().size)
+            assertEquals(KeyOutcome.Gone, outcomeOf { stored.arm(touch, "Confirm", it) })
+            assertEquals("the next use looks twice itself", 3, looks.count)
+            assertTrue(chip.keys.isEmpty() && records().isEmpty())
+        } finally {
+            FingerprintQuestion.close = {}
+        }
+    }
+
+    /** A key that is really gone still goes, at each use: destroyed (as the store or only the signing says it), or not found twice. */
+    @Test
+    fun aSignInKeyThatIsReallyGoneStillGoesWithItsRecord() {
+        var looks = 0
+        val signs = listOf<Pair<String, (String) -> java.security.Key?>>(
+            "destroyed" to { _ -> throw PlayedKeys.destroyed() }, "damaged" to { _ -> throw PlayedKeys.fault(PlayedKeys.DAMAGED) }, "not found" to { _ -> null }, "not found, then destroyed" to { _ -> if (looks++ % 2 == 0) null else throw PlayedKeys.destroyed() }, "destroyed at its use" to { _ -> refusing { KeyPermanentlyInvalidatedException() } },
+        )
+        for ((why, answer) in signs) for ((use, start) in each) {
+            registered()
+            val before = asked
+            PlayedKeys.holds = answer
+            assertEquals("$use, $why", KeyOutcome.Gone, outcomeOf(start))
+            assertEquals("$use, $why: no fingerprint asked", before, asked)
+            assertTrue("$use, $why", chip.keys.isEmpty() && records().isEmpty())
+        }
     }
 
     @Test

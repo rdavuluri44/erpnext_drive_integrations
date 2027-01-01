@@ -6,6 +6,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
+import android.security.KeyStoreException
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyInfo
 import android.security.keystore.KeyPermanentlyInvalidatedException
@@ -16,7 +18,7 @@ import android.util.Log
 import androidx.biometric.BiometricManager.Authenticators.BIOMETRIC_STRONG
 import androidx.biometric.BiometricPrompt
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
@@ -26,6 +28,7 @@ import com.example.erp.core.KeyLoss
 import com.example.erp.core.KeyState
 import com.example.erp.core.LockRules
 import java.security.GeneralSecurityException
+import java.security.Key
 import java.security.KeyStore
 import java.security.SecureRandom
 import java.security.Signature
@@ -71,10 +74,34 @@ class PhoneLock(context: Context) {
 
     val loss: KeyLoss? get() = prefs.getString(LOSS, null)?.let { name -> KeyLoss.entries.find { it.name == name } }
 
+    /**
+     * Below Android 12 only: the last look for the lock's key got no answer, so the lock page says "Restart your phone." at once.
+     * A look that finds the key ends it.
+     */
+    var silent = false
+        private set
+
+    /**
+     * Below Android 12 only: the lock page offers "Set up again" ([setUpAgain]). The last look did not find the key, and the phone
+     * was started again since the first look that did not find it (both boot counts known and different, never a guess).
+     */
+    var offered = false
+        private set
+
     fun state(): KeyState {
-        // The locked data key is here but the chip no longer has its key: the phone removed it.
-        // Erased only when the phone clearly says so; a key store that fails to answer leaves the key alone.
-        if (prefs.contains(WRAPPED) && runCatching { !store().containsAlias(ALIAS) }.getOrDefault(false)) erase(KeyLoss.NEW_FINGERPRINT)
+        val begun = loss
+        if (prefs.contains(WRAPPED)) {
+            // An erase that was cut short after its first note is finished, whatever the key store says of a key already deleted.
+            if (begun != null) erase(begun)
+            // The locked data key is here but the chip no longer has its key: the phone removed it.
+            // Erased only when the phone clearly says so ([ChipKey.held]); a key store that fails to answer leaves the key alone,
+            // a locked app stays locked, and the next question asks the store again.
+            else try {
+                if (look() == null) erase(KeyLoss.NEW_FINGERPRINT) else answered()
+            } catch (e: Exception) { // the phone's own key store throws more kinds than it documents
+                unanswered(e)
+            }
+        } else answered() // no key to ask about: a sign-out took it through another object of this class
         return when {
             prefs.contains(WRAPPED) -> KeyState.PRESENT
             loss != null -> KeyState.LOST
@@ -91,10 +118,42 @@ class PhoneLock(context: Context) {
     /** The person has read why the key is gone and asks for a new one. */
     fun forgetLoss() = prefs.edit(commit = true) { remove(LOSS); remove(LOST_ENROLLED) }
 
+    /**
+     * "Set up again" on the lock page, after its warning: the person's own choice, the only way a key that is not found below
+     * Android 12 is ever given up. Nothing unless it is [offered], and the key store is asked once more first: a key that is
+     * there again is kept, with the work, and the offer ends.
+     */
+    fun setUpAgain() {
+        if (!offered || state() != KeyState.PRESENT) return
+        if (offered) erase(KeyLoss.SET_UP_AGAIN) // still, after the look of [state]
+    }
+
+    /** A look for the key without an answer. The first "not found" notes the phone's boot count, which outlives the app's process. */
+    private fun unanswered(why: Exception) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) return
+        silent = true
+        offered = false
+        if (why !is ChipKey.NotFound) return
+        val boot = Settings.Global.getInt(app.contentResolver, Settings.Global.BOOT_COUNT, -1)
+        val first = prefs.getInt(SILENT_BOOT, -1)
+        if (first < 0 && boot >= 0) prefs.edit(commit = true) { putInt(SILENT_BOOT, boot) }
+        offered = first >= 0 && boot >= 0 && boot != first
+    }
+
+    /** The key was found, or there is none to look for: the next silence counts from its own first look. */
+    private fun answered() {
+        silent = false
+        offered = false
+        if (prefs.contains(SILENT_BOOT)) prefs.edit(commit = true) { remove(SILENT_BOOT) }
+    }
+
     private fun erase(why: KeyLoss) {
-        // Noted before anything goes, so a stop half-way (the erase then runs again) still knows it; never taken back by a later look.
+        val first = loss ?: why // a later look at the empty store must not replace the real reason
+        // Noted before anything goes, so a stop half-way (the erase then runs again, [state]) still knows it; never taken back by a later look.
         val enrolled = lostEnrolled || SignupStore(app).enrolled
-        if (enrolled) prefs.edit(commit = true) { putBoolean(LOST_ENROLLED, true) }
+        prefs.edit(commit = true) { putString(LOSS, first.name); if (enrolled) putBoolean(LOST_ENROLLED, true) }
+        silent = false
+        offered = false
         runCatching { store().deleteEntry(ALIAS) }
         Safe.wipe(app) // what the lost key protected can never be opened again
         SendSafe.wipe(app) // BG-1: the second safe and its key, and the job, go with it
@@ -107,7 +166,6 @@ class PhoneLock(context: Context) {
         // And the sign-up's word that a key is enrolled, here and not only at the person's tap: else a stop of the app
         // in between would leave "Sign in with fingerprint" for a key that is gone, with no way on (second review, K1).
         SignupStore(app).forgetKey()
-        val first = loss ?: why // a later look at the empty store must not replace the real reason
         prefs.edit(commit = true) { clear(); putString(LOSS, first.name); if (enrolled) putBoolean(LOST_ENROLLED, true) }
         // After the key is marked gone, so a signal arriving now is refused: no alert stays behind for a key that is gone.
         AlertCenter.clear(app)
@@ -222,13 +280,13 @@ class PhoneLock(context: Context) {
         private set
 
     private fun unlock(activity: FragmentActivity, title: String, what: String?, done: (LockResult) -> Unit, result: (ByteArray) -> LockResult): () -> Unit {
-        val locked = prefs.getString(WRAPPED, null)?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
+        val wrapped = prefs.getString(WRAPPED, null)
+        val locked = wrapped?.let { runCatching { Base64.decode(it, Base64.NO_WRAP) }.getOrNull() }
         val key = try {
-            store().getKey(ALIAS, null) as? SecretKey
-        } catch (e: UnrecoverableKeyException) {
-            null // some phones report a destroyed key this way
-        } catch (e: Exception) {
-            done(LockResult.Trouble("The phone's secure chip did not answer. Restart the phone and try again."))
+            look() as? SecretKey
+        } catch (e: Exception) { // a passing fault of the key store: the key is not lost, nothing is erased
+            unanswered(e)
+            done(LockResult.Trouble(AppKey.CHIP))
             return {}
         }
         if (locked == null || locked.size <= IV_BYTES || key == null) {
@@ -238,25 +296,38 @@ class PhoneLock(context: Context) {
             done(LockResult.Erased)
             return {}
         }
-        val cipher = try {
-            Cipher.getInstance(AES_GCM).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, locked, 0, IV_BYTES)) }
-        } catch (e: KeyPermanentlyInvalidatedException) {
+        var answered = false
+        // Until the question is there (the pause of [ChipKey.use]) closing it only says so, once; the second look then does not run.
+        var close: () -> Unit = { if (!answered) { answered = true; done(LockResult.Cancelled) } }
+        fun ready(looked: Result<Cipher>) {
+            answered = true
+            val cipher = looked.getOrNull()
+            if (cipher != null) {
+                answered()
+                close = ask(activity, title, cipher, countMisses = true, done = done, what = what) { matched ->
+                    val dataKey = matched.doFinal(locked, IV_BYTES, locked.size - IV_BYTES)
+                    prefs.edit(commit = true) { remove(MISSES) }
+                    result(dataKey)
+                }
+                return
+            }
+            // Not a destroyed key. Keep it: erasing here would take a working key away for a passing fault.
+            if (looked.exceptionOrNull() !is KeyPermanentlyInvalidatedException) return done(LockResult.Trouble(AppKey.CHIP))
             // The chip destroyed the key: a fingerprint was added, or the screen lock was removed.
             erasing = true
             erase(KeyLoss.NEW_FINGERPRINT)
             erasing = false
             done(LockResult.Erased)
-            return {}
-        } catch (e: Exception) {
-            // Not a destroyed key. Keep it: erasing here would take a working key away for a passing fault.
-            done(LockResult.Trouble("The phone's secure chip did not answer. Restart the phone and try again."))
-            return {}
         }
-        return ask(activity, title, cipher, countMisses = true, done = done, what = what) { matched ->
-            val dataKey = matched.doFinal(locked, IV_BYTES, locked.size - IV_BYTES)
-            prefs.edit(commit = true) { remove(MISSES) }
-            result(dataKey)
-        }
+        ChipKey.use(
+            look = { Cipher.getInstance(AES_GCM).apply { init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, locked, 0, IV_BYTES)) } },
+            pause = { again ->
+                val here = { !answered && !activity.isFinishing && !activity.isDestroyed && prefs.getString(WRAPPED, null) == wrapped }
+                ChipKey.later(app, here, ended = { close() }, again)
+            },
+            then = ::ready,
+        )
+        return { close() }
     }
 
     /**
@@ -383,6 +454,9 @@ class PhoneLock(context: Context) {
     }
 
     companion object {
+        /** The chip failed after the match: the next try may be enough. */
+        const val NOT_OPENED = "The phone's secure chip did not answer. Try again."
+
         /** b122: what a fingerprint answer for an earlier question gives ([answer]). */
         const val EARLIER = "The fingerprint answered an earlier question, so nothing was used. Try again."
 
@@ -397,7 +471,7 @@ class PhoneLock(context: Context) {
                 android.util.Log.w("PhoneLock", "other crypto object: stale result ignored")
                 return LockResult.Trouble(EARLIER)
             }
-            return runCatching { onMatch(got) }.getOrElse { LockResult.Trouble("The phone's secure chip did not answer. Try again.") }
+            return runCatching { onMatch(got) }.getOrElse { LockResult.Trouble(NOT_OPENED) }
         }
 
         /** The title of a decision's fingerprint question (the lock's [confirm], and the app key's for a signed decision). */
@@ -407,6 +481,27 @@ class PhoneLock(context: Context) {
 
         /** Which key this is (its locked form, not a secret): a key erased and made anew is a different one. */
         fun keyId(context: Context): String? = context.getSharedPreferences("lock", Context.MODE_PRIVATE).getString(WRAPPED, null)
+
+        /**
+         * Every look for the lock's key ([ChipKey.held]). Below Android 12 a removed screen lock may show only as "not found", so an
+         * open app locks at once then, on whatever thread looks; nothing is erased. Any other failure leaves it open: that is a passing fault.
+         */
+        internal fun look(): Key? = try {
+            ChipKey.held(ALIAS)
+        } catch (e: ChipKey.NotFound) {
+            if (Session.isOpen) {
+                Session.lock()
+                if (!Looper.getMainLooper().isCurrentThread) lockedUnseen?.invoke()
+            }
+            throw e
+        }
+
+        /** The screen in front reads the lock again after a look off the main thread locked the app ([look]), so its page says why. */
+        @Volatile
+        internal var lockedUnseen: (() -> Unit)? = null
+
+        /** An erase of the lock's key has begun; between its first note and its end the locked data key is still here ([hasKey]). */
+        fun eraseBegun(context: Context): Boolean = context.getSharedPreferences("lock", Context.MODE_PRIVATE).contains(LOSS)
         const val STORE = "AndroidKeyStore"
         const val ALIAS = "app-lock"
         const val AES_GCM = "AES/GCM/NoPadding"
@@ -415,6 +510,7 @@ class PhoneLock(context: Context) {
         const val MISSES = "misses"
         const val LOSS = "loss"
         private const val LOST_ENROLLED = "loss-enrolled"
+        private const val SILENT_BOOT = "silent-boot"
     }
 }
 
@@ -424,6 +520,9 @@ class PhoneLock(context: Context) {
  * StrongBox where the phone has one, and read back after making, so a key the phone made weaker is refused.
  */
 internal object ChipKey {
+    /** Below Android 12: the store said twice that it has no such key, which is no answer there ([held]). */
+    class NotFound : GeneralSecurityException("not found, which is no answer below Android 12")
+
     fun everyUseStrongFingerprint(spec: KeyGenParameterSpec.Builder, strongBox: Boolean) {
         spec
             .setUserAuthenticationRequired(true)
@@ -442,6 +541,69 @@ internal object ChipKey {
         } catch (e: StrongBoxUnavailableException) {
             generate(false)
         }
+
+    /**
+     * The key under [alias]; null only when the key store clearly says that it is gone: destroyed (Android's store throws
+     * [UnrecoverableKeyException] without a cause), damaged for good ([damaged]), or not found at two looks with [LOOK_AGAIN_MS] between them. Every other
+     * error is a passing fault of the store (from Android 12 on the same exception, with the store's error as its cause) and
+     * is thrown on: the key may well be there, so the caller deletes nothing. `containsAlias` cannot tell: it answers false for every error.
+     * Below Android 12 "not found" at both looks is no answer either, and thrown: there the store says the same when its own call
+     * failed (agreed by the owner, 31 Dec 2026, for Android 9 to 11; docs/decisions.md). A key it calls destroyed is gone on every Android.
+     */
+    fun held(alias: String): Key? {
+        fun look(): Key? = KeyStore.getInstance(PhoneLock.STORE).apply { load(null) }.getKey(alias, null)
+        return try {
+            look() ?: run {
+                SystemClock.sleep(LOOK_AGAIN_MS) // on the main thread too, but only for a key that is about to be called lost
+                look()
+            } ?: if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) throw NotFound() else null
+        } catch (e: UnrecoverableKeyException) {
+            if (!lost(e)) throw e
+            null
+        }
+    }
+
+    /**
+     * Whether [e] is the key store's clear word that a key is gone; every other error is a passing fault. The one place for it: the
+     * lock's key, the sign-in key and the background sending's own key ([SendSafe.opened]) all ask here. Fetched: destroyed
+     * (an error without a cause) or [damaged] for good; used: Android's own error for a destroyed key.
+     */
+    fun lost(e: Throwable?): Boolean = e is KeyPermanentlyInvalidatedException || (e is UnrecoverableKeyException && (e.cause == null || damaged(e)))
+
+    /**
+     * The one answer with a cause that is no passing fault: Android 13 and newer say "the key is corrupted and could not be
+     * recovered" (`ERROR_KEY_CORRUPTED`). Any other code, and any older Android (no public code to read there), is a fault.
+     */
+    private fun damaged(e: UnrecoverableKeyException): Boolean =
+        Build.VERSION.SDK_INT >= 33 && (e.cause as? KeyStoreException)?.numericErrorCode == KeyStoreException.ERROR_KEY_CORRUPTED
+
+    /**
+     * One use of a key: [look] makes it ready and [then] gets what came of it. A key called destroyed at its use
+     * ([KeyPermanentlyInvalidatedException]) is looked at once more after [pause]; only that second look's answer counts. Every
+     * other answer of the first look counts at once. [pause] waits [LOOK_AGAIN_MS] and runs the second look, or drops it.
+     */
+    fun <T> use(look: () -> T, pause: (again: () -> Unit) -> Unit, then: (Result<T>) -> Unit) {
+        fun looked(): Result<T> = try {
+            Result.success(look())
+        } catch (e: Exception) { // the phone's own key store throws more kinds than it documents
+            Result.failure(e)
+        }
+        val first = looked()
+        if (first.exceptionOrNull() is KeyPermanentlyInvalidatedException) pause { then(looked()) } else then(first)
+    }
+
+    /**
+     * [use]'s pause for a question on the screen: the main thread goes on meanwhile. When the app was locked, a sign-out was
+     * asked for or [here] says the question is over, [ended] runs instead of [again]: nothing is looked at, opened or erased.
+     */
+    fun later(app: Context, here: () -> Boolean, ended: () -> Unit, again: () -> Unit) {
+        val open = Session.isOpen
+        Handler(Looper.getMainLooper()).postDelayed({
+            if ((open && !Session.isOpen) || Account.signOutDue(app) || !here()) ended() else again()
+        }, LOOK_AGAIN_MS)
+    }
+
+    const val LOOK_AGAIN_MS = 300L
 
     /**
      * P323: the key under [alias] leaves the chip. True only when the chip took the deletion (a key that is not there is
@@ -488,8 +650,15 @@ object Session {
     /** The sleep since the app was last in front; it belongs to the time away. */
     private fun asleep() = (slept() - sleptInFront).coerceAtLeast(0)
 
-    var dataKey: ByteArray? by mutableStateOf(null)
-        private set
+    /**
+     * Never held in Compose's own state: a screen being drawn sees that as it was when the drawing began, and would get a key
+     * another thread has overwritten since. [turns] only has the screens drawn again.
+     */
+    @Volatile
+    private var key: ByteArray? = null
+    private var turns by mutableIntStateOf(0)
+
+    val dataKey: ByteArray? get() = turns.let { key }
 
     /** Ask for the fingerprint by itself when the person arrives; after they closed the question, only on a tap. */
     var askOnArrival = true
@@ -498,7 +667,8 @@ object Session {
 
     @Synchronized
     fun open(key: ByteArray) {
-        dataKey = key
+        this.key = key
+        turns++
     }
 
     /**
@@ -506,12 +676,13 @@ object Session {
      * ever sealed with a key that is half or fully zeroed. Null when the app is locked.
      */
     @Synchronized
-    fun <T> withKey(use: (ByteArray) -> T): T? = dataKey?.let(use)
+    fun <T> withKey(use: (ByteArray) -> T): T? = turns.let { key?.let(use) }
 
     @Synchronized
     fun lock() {
-        dataKey?.fill(0)
-        dataKey = null
+        key?.fill(0)
+        key = null
+        turns++
         askOnArrival = true
         // P392: a chat or mail sign-in under way is over, and the cookies of the last sign-in go.
         SignInJar.endAll()

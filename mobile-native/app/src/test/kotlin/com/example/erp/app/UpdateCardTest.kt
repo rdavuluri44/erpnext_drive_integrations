@@ -115,7 +115,7 @@ class UpdateCardTest {
     }
 
     private fun required(desk: UpdateDesk?, palette: Palette = Palettes.LIGHT) {
-        val actions = WelcomeActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, null, {}, {}, {}, {}, {}, {})
+        val actions = WelcomeActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, null, {}, {}, {}, {}, {}, {}, {})
         compose.setContent { ErpTheme(palette) { WelcomeScreen(Welcome.UpdateApp("1.0.1", "1.0.2"), WelcomeFacts("", LocalDateTime.of(2026, 12, 24, 9, 0), update = desk), actions) } }
         compose.waitForIdle()
     }
@@ -467,7 +467,7 @@ class UpdateCardTest {
         val inApp = desk()
         val old = desk(UpdateNews(offer.copy(required = true), line, page))
         var page by mutableStateOf(false)
-        val actions = WelcomeActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, null, {}, {}, {}, {}, {}, {})
+        val actions = WelcomeActions({}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, null, {}, {}, {}, {}, {}, {}, {})
         compose.setContent {
             ErpTheme(palette) {
                 if (page) WelcomeScreen(Welcome.UpdateApp("1.0.1", "1.0.2"), WelcomeFacts("", LocalDateTime.of(2026, 12, 24, 9, 0), update = old), actions)

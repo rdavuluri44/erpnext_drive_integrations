@@ -608,6 +608,14 @@ class ServerHrTest {
         assertEquals(null, stored)
     }
 
+    /** The try has ended on the page of the kept request: that page says it may not have been sent, and [UNSENT] is not said a second time. */
+    private fun keptPageOnly() {
+        compose.waitUntil(WAIT_MS) { compose.onAllNodesWithText("Sending. It counts as sent only", substring = true).fetchSemanticsNodes().isEmpty() }
+        shown("It may not have been sent, or it may already have arrived")
+        absent(UNSENT)
+        absent("No answer came back")
+    }
+
     /** The first try may have arrived: neither the refused write, nor a missing connection, says "nothing was sent" of it. */
     @Test
     fun aLeaveRequestThatMayHaveArrivedIsNotCalledUnsent() {
@@ -617,12 +625,13 @@ class ServerHrTest {
         shown("No answer came back")
         replies[LeaveSend.APPLY] = Reply.NoConnection("no signal")
         tap("Try again")
-        shown(UNSENT)
+        compose.waitUntil(WAIT_MS) { calls.count { it == LeaveSend.APPLY } == 2 }
+        keptPageOnly()
         absent("othing was sent")
         assertEquals("the same request", payload(0).getString("request_id"), payload(1).getString("request_id"))
         signingOut = true
         tap("Try again")
-        shown(UNSENT)
+        keptPageOnly()
         absent("othing was sent")
         assertEquals("no call once the sign-out is confirmed", 2, calls.count { it == LeaveSend.APPLY })
         assertTrue("its sealed copy stays for the wipe", stored!!.contains(payload(0).getString("request_id")))
@@ -650,7 +659,7 @@ class ServerHrTest {
         shown("No answer came back")
         opens = false
         reach(compose.onNode(hasText("Try again", substring = true) and hasClickAction())).performClick()
-        shown(UNSENT)
+        keptPageOnly()
         absent("othing was sent")
         assertEquals(1, calls.count { it == LeaveSend.APPLY })
     }
@@ -663,6 +672,9 @@ class ServerHrTest {
         assertEquals(LeaveAnswer(false, ServerHr.NOT_SEALED), hr.ask(dayOff, "req-0000000000000001", "EMP-A"))
         assertEquals(LeaveAnswer(false, UNSENT, lost = true), hr.ask(dayOff, "req-0000000000000001", "EMP-A", again = true))
         assertEquals(0, asked)
+        // The page does not repeat this sentence, so it is checked here for a missing connection too.
+        val offline = ServerHr({ _, _, _ -> noAnswer }, { _, _, _ -> Reply.NoConnection("no signal") }, saveDraft = { true })
+        assertEquals(LeaveAnswer(false, UNSENT, lost = true), offline.ask(dayOff, "req-0000000000000001", "EMP-A", again = true))
     }
 
     /** Refused as not safe: a first try left nothing behind and frees the form; after a try that may have arrived the sealed copy and its ID stay. */
@@ -907,7 +919,7 @@ class ServerHrTest {
     // ---- Answers matched to the work their call began with (WorkOwner).
 
     private val phoneApp get() = org.robolectric.RuntimeEnvironment.getApplication()
-    private var holder = "a@example.com"
+    private var holder: String? = "a@example.com"
 
     private fun openBox(key: Byte = 7): OutboxStore {
         Session.open(ByteArray(32) { key })
@@ -1059,5 +1071,125 @@ class ServerHrTest {
         val asked = com.example.erp.core.LeaveRequest("LA-1", "EMP-A", "Casual Leave", today, today, java.math.BigDecimal.ONE, com.example.erp.core.LeaveState.OPEN)
         assertThrows(CancellationException::class.java) { hr.cancel(asked, "req-0000000000000004") }
         assertEquals(emptyList<com.example.erp.core.Pending>(), box.waiting)
+    }
+
+    // ---- A leave request on its way when the app locked, with the phone's real safe.
+
+    private val leaveId = "req-0000000000000041"
+
+    private fun sealed() = Safe(phoneApp).sealed(ServerHr.DRAFT) != null
+
+    /** HR as the app wires it: the leave request sealed in the real safe, the real outbox. */
+    private fun safeHr(box: OutboxStore, writer: Transport) = ServerHr(
+        writer, writer, outbox = box, lateDays = { 7 }, clock = { T0 }, loadDraft = { Safe(phoneApp).read(ServerHr.DRAFT) },
+        saveDraft = { text -> if (text == null) true.also { Safe(phoneApp).remove(ServerHr.DRAFT) } else Safe(phoneApp).put(ServerHr.DRAFT, text) },
+    )
+
+    /** Asks for [dayOff]; [during] runs while it is on its way, then [reply] comes. */
+    private fun askSafe(box: OutboxStore, reply: Reply, during: () -> Unit) = safeHr(box) { _, _, _ -> during(); reply }.ask(dayOff, leaveId, "EMP-A")
+
+    /** What the outbox sends now, by method; the server has not seen the request. */
+    private fun sentByItself(box: OutboxStore): List<String> {
+        val seen = mutableListOf<String>()
+        val server = Transport { method, args, _ ->
+            seen += method
+            if (method == LeaveSend.APPLY) assertEquals(leaveId, org.json.JSONObject(args["payload"]!!).getString("request_id"))
+            if (method == com.example.erp.core.Requests.STATUS) ok("received" to "false", "state" to "not_received", "keep_days" to "90") else applied
+        }
+        repeat(2) { box.flush(server, server, com.example.erp.core.Tracer(), now = { T0 }, pause = {}) }
+        return seen
+    }
+
+    /** Stopped by the lock before it left, refused for its sign-in, or its answer lost: it stays, and goes once after the unlock. */
+    @Test
+    fun aLeaveRequestOnItsWayAtALockGoesOnceAfterTheUnlock() {
+        for (reply in listOf(Reply.Answer(401), Reply.Answer(401, tookMs = 40), noAnswer)) withBox { box ->
+            val answer = askSafe(box, reply) { Session.lock() }
+            assertEquals("$reply", false, answer.done)
+            assertEquals("$reply", true, answer.lost)
+            assertTrue("$reply: the sealed request stays", sealed())
+            val hr = safeHr(box) { _, _, _ -> throw AssertionError("nothing is sent") }
+            assertEquals("locked: nothing moves", false, hr.adoptUnsent())
+            Session.open(ByteArray(32) { 7 })
+            assertTrue("$reply", hr.adoptUnsent())
+            assertEquals("$reply", false, sealed())
+            assertEquals("asked first, then sent once", listOf(com.example.erp.core.Requests.STATUS, LeaveSend.APPLY), sentByItself(box))
+            assertTrue("$reply", box.waiting.isEmpty())
+        }
+    }
+
+    /** A request that has left may finish: accepted while locked, nothing is left to send. */
+    @Test
+    fun aLeaveRequestAcceptedWhileLockedLeavesNothing() = withBox { box ->
+        assertTrue(askSafe(box, applied) { Session.lock() }.done)
+        assertEquals(false, sealed())
+    }
+
+    /** Locked on its way, then another person signs in, before the answer or after it: nothing of it is shown to or sent for them. */
+    @Test
+    fun aLeaveRequestOnItsWayAtALockIsNothingToTheNextPerson() {
+        for (reply in listOf(Reply.Answer(401), Reply.Answer(401, tookMs = 40), noAnswer)) for (answeredFirst in listOf(true, false)) withBox { box ->
+            val case = "$reply, answered first: $answeredFirst"
+            if (answeredFirst) {
+                assertEquals(case, true, askSafe(box, reply) { Session.lock() }.lost)
+                assertTrue(case, sealed())
+                newStoresFor("b@example.com")
+            } else {
+                // The call ends as cancelled: its page is told nothing.
+                assertThrows(CancellationException::class.java) { askSafe(box, reply) { Session.lock(); newStoresFor("b@example.com") } }
+            }
+            val hr = safeHr(box) { _, _, _ -> throw AssertionError("nothing is sent") }
+            assertEquals(case, false, sealed())
+            assertEquals(case, false, hr.adoptUnsent())
+            for (employee in listOf("EMP-A", "EMP-B")) assertEquals(case, null, hr.unsent(employee))
+            assertTrue(case, box.waiting.isEmpty())
+            assertTrue(case, box.told.isEmpty())
+            assertEquals(case, emptyList<String>(), sentByItself(box))
+        }
+    }
+
+    /** Even a sealed request still there under another person (no wipe came between) is neither offered to them nor sent. */
+    @Test
+    fun aSealedLeaveRequestOfAnotherPersonStaysUnsent() = withBox { box ->
+        askSafe(box, Reply.Answer(401)) { Session.lock() }
+        Session.open(ByteArray(32) { 7 })
+        assertTrue(sealed())
+        holder = "b@example.com"
+        val hr = safeHr(box) { _, _, _ -> throw AssertionError("nothing is sent") }
+        assertEquals(false, hr.adoptUnsent())
+        assertEquals(null, hr.unsent("EMP-B"))
+        assertEquals(emptyList<String>(), sentByItself(box))
+    }
+
+    /** A sign-out's wipe while it is on its way, and nobody signed in: nothing stays, and nothing is said to be kept. */
+    @Test
+    fun aLeaveRequestOnItsWayAtASignOutIsGone() = withBox { box ->
+        assertThrows(CancellationException::class.java) {
+            askSafe(box, Reply.Answer(401)) {
+                Session.lock()
+                Safe.wipe(phoneApp)
+                box.forgetMemory()
+                holder = null
+            }
+        }
+        assertEquals(false, sealed())
+    }
+
+    /** A2: made on a clock the phone does not trust, it does not go by itself: the person is asked. */
+    @Test
+    fun aLeaveRequestKeptOnAnUntrustedClockAsksThePerson() = withBox { box ->
+        box.phoneClock = { com.example.erp.core.ClockMark(T0 + 3_600_000, 110_000, 3) }
+        assertEquals(LeaveAnswer(false, UNSENT, lost = true), askSafe(box, Reply.Answer(401)) { Session.lock() })
+        Session.open(ByteArray(32) { 7 })
+        val hr = safeHr(box) { _, _, _ -> throw AssertionError("nothing is sent") }
+        assertEquals(false, hr.adoptUnsent())
+        assertEquals(emptyList<String>(), sentByItself(box))
+        assertEquals(dayOff to leaveId, hr.unsent("EMP-A"))
+        assertEquals("Leave request kept, maybe not sent. Open to send or discard.", UNSENT)
+        stored = Safe(phoneApp).read(ServerHr.DRAFT)
+        show(settings = applyOn)
+        shown(UNSENT)
+        tap("Open the request")
+        shown("This request is kept on this phone. It may not have been sent, or it may already have arrived. Try again sends exactly the same request;")
     }
 }

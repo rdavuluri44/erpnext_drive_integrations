@@ -788,8 +788,11 @@ private const val EARLIEST_MONTHS = 24L
 /** R3: a server without `my_attendance`'s `month`: older check-ins than its newest 100; no other way is pointed to. */
 internal const val OLDER_NOT_SENT = "Older check-ins of this month are not sent to the phone yet. The company system sends your newest 100."
 
-/** R1: a leave request sent without an answer (also before the app stopped) waits for the person on HR's page. */
-internal const val UNSENT = "A leave request was sent but no answer came, so it may already have arrived. Open it to send the same request again or to discard it."
+/**
+ * R1: a leave request without an answer (also before the app stopped, or locked before it left) that cannot go by itself, as
+ * when the phone's clock is not trusted, waits for the person on HR's page.
+ */
+internal const val UNSENT = "Leave request kept, maybe not sent. Open to send or discard."
 
 internal const val LEAVE_OFF = LeaveSend.OFF
 

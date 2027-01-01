@@ -110,7 +110,7 @@ internal object FingerprintQuestion {
 }
 
 /** What the lock screen shows: read from the phone each time the app comes into sight and after every touch. */
-private class LockView(val key: KeyState, val loss: KeyLoss?, val misses: Int, val phone: PhoneCheck, val trouble: String? = null, val oldKey: Boolean = false)
+private class LockView(val key: KeyState, val loss: KeyLoss?, val misses: Int, val phone: PhoneCheck, val trouble: String? = null, val oldKey: Boolean = false, val silent: Boolean = false, val offered: Boolean = false)
 
 // FragmentActivity: the fingerprint question of the AndroidX library needs it.
 class MainActivity : FragmentActivity() {
@@ -371,17 +371,30 @@ class MainActivity : FragmentActivity() {
      */
     private fun withLockKey(notMade: String, next: (String?) -> Unit) {
         if (signingOut) return // as [readLock], for a sign-up link tapped meanwhile; no answer: its words would stay on the sign-up's page
-        if (lock.state() == KeyState.PRESENT) return next(null)
+        val open = Session.isOpen
+        if (lock.state() == KeyState.PRESENT) {
+            if (!open || !lockedByALook()) return next(null)
+            next(AppKey.CHIP)
+            return readLock() // the lock page says why; last, so a key it finds ends that sentence again
+        }
         if (asking) return next("Another fingerprint question is open. Try again.")
         asking = true
         Session.askOnArrival = false
         lock.make(this) { result ->
             asking = false
-            if (result is LockResult.Opened) Session.open(result.dataKey)
-            readLock()
-            next(if (result is LockResult.Opened) null else (result as? LockResult.Trouble)?.sentence ?: notMade)
+            made(result, notMade, next)
         }
     }
+
+    /** The end of [withLockKey]'s question; the key just made may already not be found. */
+    private fun made(result: LockResult, notMade: String, next: (String?) -> Unit) {
+        if (result is LockResult.Opened) Session.open(result.dataKey)
+        readLock()
+        next(if (result !is LockResult.Opened) (result as? LockResult.Trouble)?.sentence ?: notMade else if (lockedByALook()) AppKey.CHIP else null)
+    }
+
+    /** Below Android 12 only: the app is locked; asked after a look in an open app, that look did it ([PhoneLock.look]). */
+    private fun lockedByALook() = Build.VERSION.SDK_INT < Build.VERSION_CODES.S && !Session.isOpen
     private var door by mutableStateOf<Door>(Door.Out())
 
     /** P331: the reports' notice stands before the app's screens until this person's OK ([Account.reportsNoticeDue]). */
@@ -875,6 +888,12 @@ class MainActivity : FragmentActivity() {
         opened(intent)
     }
 
+    /** Below Android 12: a look had to wait for an open question (the app came back with it, [onStart]); made at its end ([guarded]). */
+    private var lookOwed = false
+
+    /** The background sending's look locked the app ([PhoneLock.look]). */
+    private val lockedUnseen: () -> Unit = { runOnUiThread { desk.lockLost(); if (asking) lookOwed = true else readLock() } }
+
     /**
      * Not during a sign-out: its wipe runs off the main thread and takes the lock's key before the lock's file, which
      * read in between looks like a key the phone removed ("a new fingerprint"). It is read when the wipe is done
@@ -882,9 +901,20 @@ class MainActivity : FragmentActivity() {
      */
     private fun readLock(trouble: String? = null) {
         if (signingOut) return
-        lockView = LockView(lock.state(), lock.loss, lock.misses, checkPhone(this), trouble, lock.lostEnrolled)
+        lookOwed = false
+        // A new screen knows of no look yet: the sentence may be of an earlier one.
+        val silentBefore = lock.silent
+        val wasSilent = silentBefore || (lockView?.silent ?: (Build.VERSION.SDK_INT < Build.VERSION_CODES.S))
+        val key = lock.state() // first: it may erase, and says whether the key store answers ([PhoneLock.silent])
+        lockView = LockView(key, lock.loss, lock.misses, checkPhone(this), trouble, lock.lostEnrolled, lock.silent, lock.offered)
+        // The key was found after a silence (below Android 12): the sign-up's copy of the lock's sentence is over too.
+        // Not beside "Ask for a new key": there it is about the sign-in key.
+        if (wasSilent && !lock.silent && desk.trouble == AppKey.CHIP && !desk.newKey) desk.trouble = null
         // RK24: a lock key the phone erased itself takes the re-key's cue and photos with it, before any tap.
         if (lockView?.key == KeyState.LOST) desk.lockLost()
+        // So does a look that locked the app, this one or the one just before it: the camera never stays over the lock page.
+        // Never for a lock whose key is found: nothing is wrong there.
+        if (key == KeyState.PRESENT && (silentBefore || lock.silent) && lockedByALook()) desk.lockLost()
     }
 
     private fun touch(ask: (FragmentActivity, (LockResult) -> Unit) -> Unit) {
@@ -932,10 +962,24 @@ class MainActivity : FragmentActivity() {
         // b77 (askOnce): one answer per question; one that fails to open frees the app and tells the page, and one the
         // page left is closed by it (FingerprintQuestion). A throw while the lock erases its key is passed on as before.
         val close = askOnce(open = open, notOpened = LockResult.Trouble(FINGERPRINT_NOT_OPENED), closed = LockResult.Cancelled, erasing = { lock.erasing }) { result ->
-            asking = false
             FingerprintQuestion.close = {}
+            // A match first reaches its page while the app is still open, so what the page keeps at once is kept; then the look
+            // that waited is made and may lock the app. No other question opens in between: this one still counts as open.
+            // A page must start its send through its own scope, so that it begins after the look and never half-way into a lock:
+            // that is why docs/decisions.md may say "neither sent nor kept" of what goes over the network.
+            if (result is LockResult.Confirmed && (lookOwed || lockedByALook())) {
+                try {
+                    done(result)
+                } finally {
+                    asking = false
+                    readLock()
+                }
+                return@askOnce
+            }
+            asking = false
             // The misses allowed (a setting, 3 to 10) erase the key here too; the app is then locked and shows why.
-            if (result is LockResult.Erased) readLock()
+            // A look that found no key locked the app ([PhoneLock.look]): the lock page says why.
+            if (result is LockResult.Erased || lookOwed || lockedByALook()) readLock()
             done(result)
         }
         if (asking) FingerprintQuestion.close = close
@@ -986,8 +1030,10 @@ class MainActivity : FragmentActivity() {
         AlertCenter.inApp = inApp
         AlertCenter.inAppGone = inAppGone
         AlertCenter.inAppMail = inAppMail
+        PhoneLock.lockedUnseen = lockedUnseen
         DecisionReminder.back(this) // b137: the waiting-to-send entry goes; the app sends at its unlock
-        if (!asking) readLock()
+        // Back from the phone's settings the screen lock may be gone: this look locks an open app then ([PhoneLock.look]).
+        if (!asking) readLock() else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) lookOwed = true
         // P323: the storage refused the wipe's note (full, say), so only this run knows of the wipe: tried again each time
         // the app comes back to the front, off the main thread; [Account] says how it went.
         if (Account.noteStuck) work { if (!account.wipeHolds()) runOnUiThread { if (!asking) readLock() } }
@@ -1024,6 +1070,7 @@ class MainActivity : FragmentActivity() {
         if (AlertCenter.inApp === inApp) AlertCenter.inApp = null
         if (AlertCenter.inAppGone === inAppGone) AlertCenter.inAppGone = null
         if (AlertCenter.inAppMail === inAppMail) AlertCenter.inAppMail = null
+        if (PhoneLock.lockedUnseen === lockedUnseen) PhoneLock.lockedUnseen = null
         line = null
         watch.stop()
         startTimer.stop()
@@ -1312,7 +1359,9 @@ class MainActivity : FragmentActivity() {
                 // P323: after a sign-out the person lands on "Request access", which draws only this: the sign-out's own
                 // sentence. "Not finished" on whichever page is in front (a key that could not be cleared), always as the door
                 // says it now: the desk's copy of it stays from its last try, also once the wipe has finished.
-                trouble = (view.trouble ?: desk.trouble?.takeIf { it != Account.SIGNOUT_UNFINISHED }
+                // A key store without an answer is the lock page's matter only: with the app open nobody waits for its key.
+                // And below Android 12 the lock page takes that sentence from its own look only, never the sign-up's copy of it.
+                trouble = (view.trouble ?: AppKey.CHIP.takeIf { view.silent && !Session.isOpen } ?: desk.trouble?.takeIf { it != Account.SIGNOUT_UNFINISHED && !(it == AppKey.CHIP && front == Welcome.Unlock && lockedByALook()) }
                     ?: (door as? Door.Out)?.why?.takeIf { front == Welcome.RequestAccess || it == Account.SIGNOUT_UNFINISHED })
                     ?.let { if (it == Account.SIGNOUT_UNFINISHED && Account.storageFull) Account.SIGNOUT_STORAGE_FULL else it },
                 busy = desk.busyWords,
@@ -1326,6 +1375,7 @@ class MainActivity : FragmentActivity() {
                 standIn = standIn,
                 newKey = desk.newKey,
                 oldKey = view.oldKey,
+                offered = view.offered,
                 checking = account.user != null && PhoneLock.hasKey(this),
                 gate = if (front == Welcome.Working || (front is Welcome.Stuck && front.retry)) GateView(startWaitFailed, Recover.online, (door as? Door.Stuck)?.noAnswer == true) else null,
                 faceLocked = desk.faceLocked,
@@ -1361,6 +1411,13 @@ class MainActivity : FragmentActivity() {
                 sendRekey = { form -> desk.rekey(form, keys) },
                 faceCheck = desk::faceCheck,
                 sendPhotosAgain = desk::sendFace,
+                // Not beside an open question or a sign-out, as [touch].
+                setUpAgain = {
+                    if (!asking && !signingOut) {
+                        lock.setUpAgain()
+                        readLock()
+                    }
+                },
             ),
         )
         senses.Camera()

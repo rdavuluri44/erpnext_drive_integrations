@@ -6151,6 +6151,65 @@ class AccountTest {
         assertEquals("every step ran", wipeSteps(server) - 1, ran)
     }
 
+    /**
+     * The lock's key is not found below Android 12 (no answer): an ending by the server that reaches the open app erases as ever,
+     * and so does a sign-out, open or locked. While the app is locked no signed call leaves, so no such order can arrive then.
+     */
+    @Test
+    fun theServersEndingAndASignOutEraseWhileTheLocksKeyGivesNoAnswer() = onAndroid(30) {
+        for (order in listOf("account_disabled", "no_access", "sign-out", "sign-out while locked")) Pretend().use { server ->
+            val chipBefore = SendSafe.chip
+            SendSafe.chip = PlayedChip()
+            try {
+                OutboxStoreTest.newStore()
+                val account = signedInAndOpen(server)
+                until("$order: in") { account.door is Door.In }
+                app.getSharedPreferences("lock", Context.MODE_PRIVATE).edit().putString(PhoneLock.WRAPPED, android.util.Base64.encodeToString(ByteArray(60), android.util.Base64.NO_WRAP)).commit()
+                PlayedKeys.holds = { throw PlayedKeys.fault() } // "not found" would lock the open app
+                assertEquals(order, KeyState.PRESENT, PhoneLock(app).state())
+                assertNull("$order: no answer", SendJob.lockKeyNow(app))
+                seedSecondSafe()
+                val faces = File(app.noBackupFilesDir, "face-phone/faces.sealed").apply { parentFile!!.mkdirs(); writeText("sealed") }
+                when (order) {
+                    "account_disabled" -> {
+                        server.valid.clear()
+                        server.tokenCode = order
+                        account.reader.call(ping, emptyMap(), callId)
+                    }
+                    "no_access" -> {
+                        server.bootstrapStatus = 403
+                        server.bootstrapCode = order
+                        account.start()
+                    }
+                    else -> {
+                        if ("locked" in order) {
+                            PlayedKeys.holds = { null }
+                            assertEquals(order, KeyState.PRESENT, PhoneLock(app).state())
+                            assertFalse("$order: the look locked it", Session.isOpen)
+                            server.requests.clear()
+                            account.reader.call(ping, emptyMap(), callId)
+                            assertTrue("locked: nothing is asked, so nothing can be ordered", server.requests.none { it.path.endsWith(ping) })
+                            assertTrue("locked: all stays", faces.exists())
+                        }
+                        account.signOut(null)
+                        assertEquals(order, Account.SIGNED_OUT, (account.door as Door.Out).why)
+                        assertFalse("$order: finished", Account.wipeDue(app))
+                        assertFalse("$order: the lock's file is empty", PhoneLock.hasKey(app))
+                    }
+                }
+                assertFalse("$order: the faces went", faces.exists())
+                // `no_access` keeps the sign-in, as ever (B70: a restart follows the server's last word); what was granted goes.
+                assertEquals("$order: the sign-in", order == "no_access", Account.TOKENS in storedRaw())
+                assertFalse("$order: the kept start answer went", Account.START in storedRaw())
+                assertNull("$order: the send-only token went", SendBox.token(app))
+                Session.lock()
+                PhoneLock(app).forget()
+            } finally {
+                SendSafe.chip = chipBefore
+            }
+        }
+    }
+
     /** P323: a start without a note changes nothing: the person stays signed in. */
     @Test
     fun p323_aStartWithoutANoteChangesNothing() = Pretend().use { server ->

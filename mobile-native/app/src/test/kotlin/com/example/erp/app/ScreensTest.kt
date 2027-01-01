@@ -610,7 +610,7 @@ class ScreensTest {
         val same = WelcomeFacts(account = "Person A", user = "a@example.com", keyFor = "a@example.com", now = java.time.LocalDateTime.of(2026, 12, 5, 9, 0), newKey = true)
         var facts by mutableStateOf(same)
         val nothing = {}
-        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing, nothing)
         compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(com.example.erp.core.Welcome.NeedsSignIn(), facts, actions) } }
         // The same person, shown by a name that differs from the address: nothing of theirs would be erased.
         shown("This phone's key signs in as a@example.com.")
@@ -645,7 +645,7 @@ class ScreensTest {
         var front by mutableStateOf<com.example.erp.core.Welcome>(com.example.erp.core.Welcome.RequestAccess)
         var signIns = 0
         val nothing = {}
-        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, { signIns++ }, null, nothing, nothing, {}, {}, nothing, nothing)
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, { signIns++ }, null, nothing, nothing, {}, {}, nothing, nothing, nothing)
         compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(front, facts, actions) } }
         for ((page, own) in listOf(com.example.erp.core.Welcome.RequestAccess to "Request access", com.example.erp.core.Welcome.Asked(asked, "words") to "Check now")) {
             front = page
@@ -679,7 +679,7 @@ class ScreensTest {
         var front by mutableStateOf<com.example.erp.core.Welcome>(com.example.erp.core.Welcome.MakeAppKey)
         val facts = WelcomeFacts(account = "", keyFor = "a@example.com", now = java.time.LocalDateTime.of(2026, 12, 25, 9, 0), busy = words)
         val nothing = {}
-        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing, nothing)
         compose.setContent { ErpTheme(palette) { WelcomeScreen(front, facts, actions) } }
         for (look in Palettes.all) for (page in listOf(com.example.erp.core.Welcome.MakeAppKey, com.example.erp.core.Welcome.RequestAccess, com.example.erp.core.Welcome.Asked(asked, "words"), com.example.erp.core.Welcome.NeedsSignIn())) {
             palette = look
@@ -732,7 +732,7 @@ class ScreensTest {
         var facts by mutableStateOf(WelcomeFacts(account = "", now = java.time.LocalDateTime.of(2026, 12, 5, 9, 0)))
         var front by mutableStateOf<com.example.erp.core.Welcome>(com.example.erp.core.Welcome.RequestAccess)
         val nothing = {}
-        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing, nothing)
         compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(front, facts, actions) } }
         compose.onNodeWithText(com.example.erp.core.AppName.DEFAULT).assertIsDisplayed()
         facts = facts.copy(appName = com.example.erp.core.AppName.shown("Example Works"))
@@ -754,7 +754,7 @@ class ScreensTest {
         var facts by mutableStateOf(WelcomeFacts(account = "", now = java.time.LocalDateTime.of(2026, 12, 18, 14, 38), checking = true, gate = GateView(0, true)))
         var front by mutableStateOf<com.example.erp.core.Welcome>(com.example.erp.core.Welcome.Working)
         val nothing = {}
-        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing, nothing)
         compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(front, facts, actions) } }
         compose.waitForIdle()
         shown("Checking who you are")
@@ -799,12 +799,55 @@ class ScreensTest {
         absent("is slow")
     }
 
+    /** The lock page while the key is still not found after a restart: "Set up again" in sight, two taps with its warning, and "Cancel" changes nothing. */
+    @Test
+    fun theLockPageOffersSetUpAgainOnlyWhenItIsOffered() {
+        val plain = WelcomeFacts(account = "", now = java.time.LocalDateTime.of(2026, 12, 30, 9, 0))
+        var facts by mutableStateOf(plain)
+        var again = 0
+        val nothing = {}
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing, { again++ })
+        compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(com.example.erp.core.Welcome.Unlock, facts, actions) } }
+        absent("Set up again")
+        facts = plain.copy(trouble = AppKey.CHIP)
+        compose.waitForIdle()
+        shown("Restart your phone.")
+        absent("Set up again") // not before the phone was started again
+        facts = plain.copy(trouble = AppKey.CHIP, offered = true)
+        compose.waitForIdle()
+        shown("Restart your phone.")
+        val button = compose.onNode(hasText("Set up again") and hasClickAction())
+        button.performScrollTo().performClick()
+        compose.onNodeWithText("Setting up again loses unsent work.").assertIsDisplayed()
+        assertTrue("no tap through another app's window", org.robolectric.shadows.ShadowDialog.getLatestDialog().window!!.decorView.filterTouchesWhenObscured)
+        checkTargets("the set up again question")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.waitForIdle()
+        absent("Setting up again loses unsent work.")
+        assertEquals("nothing yet", 0, again)
+        button.performClick()
+        compose.waitForIdle()
+        compose.onAllNodes(hasText("Set up again") and hasClickAction())[1].performClick()
+        compose.waitForIdle()
+        assertEquals(1, again)
+        // The key store answers while the question is open: the question goes with the offer.
+        button.performClick()
+        facts = plain
+        compose.waitForIdle()
+        absent("Set up again")
+        // Offered once more: the button, never the old question.
+        facts = plain.copy(trouble = AppKey.CHIP, offered = true)
+        compose.waitForIdle()
+        shown("Set up again")
+        absent("Setting up again loses unsent work.")
+    }
+
     /** SF2: the administrator's sentence only when an enrolled sign-in key went with the lock's key. */
     @Test
     fun theKeyGoneScreenNamesTheAdministratorOnlyWhenAnEnrolledKeyWasLost() {
         var facts by mutableStateOf(WelcomeFacts(account = "", now = java.time.LocalDateTime.of(2026, 12, 5, 9, 0)))
         val nothing = {}
-        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        val actions = WelcomeActions(nothing, {}, nothing, {}, nothing, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing, nothing)
         compose.setContent { ErpTheme(Palettes.LIGHT) { WelcomeScreen(com.example.erp.core.Welcome.KeyGone(com.example.erp.core.KeyLoss.MISSES), facts, actions) } }
         shown(KEY_GONE_LEAD)
         absent("administrator")

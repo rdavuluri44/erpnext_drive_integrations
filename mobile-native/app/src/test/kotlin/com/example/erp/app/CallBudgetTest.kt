@@ -597,7 +597,7 @@ class CallBudgetTest {
         val checks = AtomicInteger()
         var onScreen by androidx.compose.runtime.mutableStateOf(true)
         val nothing = {}
-        val actions = WelcomeActions(nothing, {}, nothing, {}, { checks.incrementAndGet() }, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing)
+        val actions = WelcomeActions(nothing, {}, nothing, {}, { checks.incrementAndGet() }, nothing, nothing, nothing, nothing, nothing, nothing, null, nothing, nothing, {}, {}, nothing, nothing, nothing)
         val record = com.example.erp.core.SignupRecord("SU-0000000001", "123456", com.example.erp.core.SignupState.PENDING_IDENTITY, java.time.Instant.now().plusSeconds(86_400))
         val facts = WelcomeFacts(account = "Person A", now = LocalDateTime.now(), pollMs = com.example.erp.core.Signup.POLL_MS)
         compose.setContent { Owned { ErpTheme(Palettes.LIGHT) { if (onScreen) WelcomeScreen(com.example.erp.core.Welcome.Asked(record, "Waiting."), facts, actions) } } }

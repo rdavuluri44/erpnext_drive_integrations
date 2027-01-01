@@ -123,6 +123,7 @@ fun WelcomePreviewScreen(now: LocalDateTime = LocalDateTime.now()) {
         // Never the camera here: the stand-in's face check matches at once.
         faceCheck = { situation = Situation.FACE_MATCHED },
         sendPhotosAgain = { situation = Situation.FACE_MATCHED },
+        setUpAgain = { situation = Situation.GONE },
     )
     val signIn = Welcome.NeedsSignIn()
     val welcome = when (situation) {

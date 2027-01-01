@@ -4,6 +4,52 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Phone app: how the app reads the answers of the phone's key store — P399 (30 December 2026)
+
+- **Decided:** one rule in one place says what an answer of the phone's key store means for the lock's key, the sign-in key and the
+  background sending. A key store that does not answer is not a lost key: nothing is erased, nothing is opened, nothing is signed,
+  and the next try asks again.
+- **When a key counts as gone:** the key store calls it destroyed (as after a new fingerprint); its use says "destroyed" at two looks, 300 ms
+  apart; Android 13 or newer calls it corrupted for good when it is fetched; or, from Android 12 on, it is not found at two looks. When the
+  lock's key is gone the app empties itself; a sign-in key goes with its record. Any other error is a passing fault.
+- **Android 9 to 11, changed on 30 December 2026:** there "not found" is no answer for the lock's key and the sign-in key: it does not prove that the
+  key is gone. The app erases nothing by itself for it, and an open app locks at once when a look does not
+  find the lock's key. Unsent work and saved drafts stay.
+- **"Set up again" (Android 9 to 11):** the lock page offers it only when the key is still not found after the phone was started again, by the phone's
+  boot count. It asks "Setting up again loses unsent work." first, looks for the key once more, and erases only when it is still not found. A key that is
+  found again is kept and the button goes. For the sign-in key, "Ask for a new key" is offered on the sign-in page when the look for a key the
+  sign-in service had taken gets no answer; the person decides.
+- **What the person reads:** "Restart your phone.", however long it lasts; "The phone's secure chip did not answer. Try again." when the
+  chip fails after the match. A leave request without an answer is said to be kept and maybe not sent.
+- **Who agreed:** the rule of 26 December 2026: owner (#225, 8082261060) and developer (#225, 8085244528). The second look at a key called destroyed, and the
+  key corrupted for good: owner and developer, 28 December 2026. "Restart your phone." however long: the developer, 30 December 2026; it replaces longer words agreed
+  with the owner on 28 December, and the owner has been told.
+- **Agreed by the owner, 31 December 2026:** the change of 30 December for Android 9 to 11 (both points above). There it replaces the rule of 26 December. The
+  developer had agreed to it on 30 December.
+- **While the pause between two looks runs** an open app stays open, and nothing can be confirmed or signed with that key. When the page is closed,
+  the app is locked or a sign-out is asked for in it, there is no second look and nothing is erased then; a key that is really gone is
+  erased at the next fingerprint question.
+- **While the lock's key gives no answer** a locked app makes no signed call, and the background sending sends nothing and empties nothing. A sign-out, and an ending by the
+  server that reaches the open app, erase as before. What is kept otherwise stays until the key answers or the person sets the phone up again.
+- **Known limit: some steps confirmed at the moment the app locks have to be done again.** An open app looks for its key at certain moments
+  only: when it comes to the front, right after an unlock, at some steps of sign-up and sign-in, at a question of the lock's own key, and at the background
+  sending's look. A look that falls due while a fingerprint question is open is made at that question's end. Kept then: an own check-in or check-out without signal, and a signed fence. A sign-up
+  or re-key form is sent; a mail or chat sign-in may still go out, and its answer is dropped. Neither sent nor kept: the own check-in or check-out with
+  signal, a decision, a task step (also without signal), a team sheet, leave, a number check and the other steps an admin or approver confirms (zones, incidents, phones, receivers,
+  sign-ups). When the background sending's look had already locked the app, the check-in or check-out without signal and the fence are not kept either. A
+  step whose answer is lost at that moment (also a team mark) is not kept, though the server may have it. Text typed and not saved is lost, as at every lock. The
+  person reads only "Restart your phone.", not which step it was.
+- **Other known limits:** not seen on a phone yet; how a key store reports a fault is read from Android's source, and what phone makers change there was not read. Between
+  those moments an open app does not notice that its key is not found; it then locks at the next look or after its usual time away. A wrong "destroyed" from the key store, at both looks where two are made, still
+  erases. A key that is found but fails at every use, a key store that keeps failing with an error, and a boot count that cannot be read get no button; from Android 12 on
+  there is none at all. Clearing the app's data in the phone's settings is then the way on, and it loses unsent work. On Android 9 to 11 a signed-in person whose sign-in
+  key is really lost reads "Restart your phone." at every check-in and approval; "Ask for a new key" comes only after signing out, which loses unsent work; a better way is still to be decided. The
+  sign-in on a computer and the app's own sign-in may still ask for the fingerprint after they ended; that answer is dropped.
+- **Not changed:** how keys are made, what a new fingerprint or the set misses erase, the lock's times, the wipe at sign-out, the key of the face files, and the
+  background sending's own key: for that one "not found" at two looks counts as lost on every Android (P410 below), and site entry and exit times that wait there are lost with it.
+- **Where:** `mobile-native` `PhoneLock.kt` (`PhoneLock.look`, `ChipKey`), `AppKey.kt`, `MainActivity.kt` (`guarded`), `SendJob.kt` (`lockKeyNow`), `SendSafe.kt`,
+  `WelcomeScreen.kt`; guide `docs/guides/phone-app.md`; tests `KeyFaultTest`, `LockWayOutTest`, `AppKeyTest`. AI-assisted by Claude Code.
+
 ### An approval shows every amount the server names, above Approve — P118 (30 December 2026)
 
 - **Decided:** agreed: the owner, 29 December 2026; the MD, 30 December 2026.
@@ -61,7 +107,7 @@ discussion that led to a decision is not repeated here.
   in which any opening got no answer is not finished and comes back; the system's growing pauses (up to 5 hours) hold it
   back. The open app goes on: every kept item is asked about under its request ID before it is sent.
 - **A send key that is lost, or a list that is damaged,** is told apart from that. The key is lost only when the key store says so
-  at two looks 300 ms apart: not found, destroyed, damaged for good, or it did not lock what is kept. Any other error is a passing
+  at two looks 300 ms apart (the lock's key and the sign-in key have their own rule on Android 9 to 11: P399): not found, destroyed, damaged for good, or it did not lock what is kept. Any other error is a passing
   fault. As before, the open app then empties that store when its list of copies does not open, with the site plan and the site
   entries that wait in it, and the next start asks for a new token; the outbox keeps its items.
 - **A new send-only token that could not be written** because the key store does not answer: the server has ended the one kept, so it is
