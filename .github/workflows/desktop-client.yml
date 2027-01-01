@@ -3,7 +3,7 @@ name: Windows client
 on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
-    branches: ['p198/**', main]
+    branches: ['p198/**', 'p422/**', main]
     paths: ['integrations/desktop-client/app/**', '.github/workflows/desktop-client.yml']
   pull_request:
     paths: ['integrations/desktop-client/app/**', '.github/workflows/desktop-client.yml']
