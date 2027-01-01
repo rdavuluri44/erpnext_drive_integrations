@@ -41,7 +41,7 @@ class Case(gates.Site):
         super().setUp()
         self.how, self.jobs, self.jar = 'watch', [], {}
         kept = {}
-        cache = types.SimpleNamespace(get_value=kept.get, delete_value=lambda key: kept.pop(key, None),
+        cache = types.SimpleNamespace(get_value=lambda key, use_local_cache=True: kept.get(key), ping=lambda: True, delete_value=lambda key: kept.pop(key, None),
                                       set_value=lambda key, value, expires_in_sec=None: kept.update({key: value}))
         self.kept = kept
         for patch in (mock.patch.object(app_settings, 'value', side_effect=lambda key: {same_person.SETTING: self.how}.get(key, 'no')),
@@ -348,7 +348,7 @@ class TheModes(Case):
     def test_nor_five_an_hour_for_a_whole_day(self):
         self.how, start, ended = 'on', same_person._now(), []
         for number in range(26):
-            fake.cache.get_value.__self__.clear()       # an emptied cache does not begin the day again
+            self.kept.clear()       # an emptied cache does not begin the day again
             with mock.patch.object(same_person, '_now', return_value=start + number // 3 * 3600):
                 self.signed_in(user=f'p{number}@x', sid=str(number), name=f'p{number}')
                 ended.append(self.ask(THEIRS, 'other') is not True)

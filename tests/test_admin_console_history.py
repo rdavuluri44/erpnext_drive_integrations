@@ -420,6 +420,7 @@ class Gaps(unittest.TestCase):
         'Help Request', 'Help Attempt',  # P347: who asked, who took it and how it ended are the record itself
         'PC Fault Report',  # P198: written by the PCs and the daily deletion only; nobody edits or deletes it on a screen
         'Thin Client Key',  # written by its proof or its approval
+        'Computer Sign-in', 'Computer Sign-in Wrong Code',  # P422: one row for each start and each wrong code, written by the server only; nobody edits them on a screen
         'Thin Client Released Start'}  # the last: registered by the release itself
 
     def test_every_record_of_ours_without_a_history_is_named_or_no_admin_fact(self):

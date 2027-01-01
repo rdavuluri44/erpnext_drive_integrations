@@ -249,6 +249,9 @@ class WhatIsWrittenDown(unittest.TestCase):
                 (method + 'erpnext_drive_integrations.portal.sso.session_status', {}, None)):
             self.assertEqual((self.kind('GET', path, form) or [None])[0], expected, (path, form))
         self.assertIsNone(self.kind('OPTIONS', method + 'something.nobody.knows'))
+        # P422: the phone asks this once a second while its page is open; an administrator's own sign-in is no row of changes.
+        self.assertIsNone(self.kind('POST', method + 'erpnext_drive_integrations.private_network.phone_signin.get', {'number_hash': 'a' * 64}))
+        self.assertEqual(self.kind('POST', method + 'erpnext_drive_integrations.private_network.phone_signin.sign_out', {'number_hash': 'a' * 64})[0], 'change')
 
     def test_every_get_of_our_own_is_known(self):
         app = ROOT / 'erpnext_drive_integrations'
