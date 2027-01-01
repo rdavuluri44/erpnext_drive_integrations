@@ -982,6 +982,22 @@ class LockerTest(unittest.TestCase):
         self.assertEqual(self.locker.powered_off, set())
         self.assertIn('[con_id=40] move container to workspace personal', self.system.sway_cmds[-1])
 
+    def test_the_lock_workspace_monitor_showing_something_else_is_still_switched_off(self):
+        # the lock's workspace lies on A, but A shows the Desk and sway takes no cover command there: A is switched
+        # off after the time, as any monitor that stays uncovered
+        now = self.now
+        sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')
+        self.locked_on(sway, 'personal')
+        self.assertEqual(sway.where.get('thinclient-lock'), 'A')
+        sway.shown['A'] = 'desk'
+        sway.stuck.add('A')
+        with mock.patch.object(tclock, 'log', lambda *_: None):
+            self.locker.cover_round()
+            self.assertEqual(sway.off, set())
+            now[0] += lockd.UNCOVERED_SECONDS
+            self.locker.cover_round()
+        self.assertIn('A', sway.off)
+
     def test_a_monitor_that_stays_uncovered_is_switched_off_until_the_unlock(self):
         now = self.now
         sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')

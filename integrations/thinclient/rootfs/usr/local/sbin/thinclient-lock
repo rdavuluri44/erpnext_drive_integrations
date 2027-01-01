@@ -647,10 +647,11 @@ class Locker:
                     tclock.log('lock: a monitor showed something else; covered again: ' + ', '.join(new) +
                                ('' if taken else ' (sway did not take all of it)'))
                     self.logged.update(new)
-            # never the monitor with the lock window (its Unlock button): windows that keep coming there are moved
-            # away each round instead
-            window_on = next((w.get('output') for w in workspaces or [] if isinstance(w, dict) and
-                              w.get('name') == tclock.WORKSPACE), None)
+            # never the monitor that shows the lock window (its Unlock button): windows that keep coming there are
+            # moved away each round instead. What the monitor shows counts, not where the workspace lies: one that
+            # shows something else is switched off as before
+            window_on = next((o.get('name') for o in outputs if isinstance(o, dict) and
+                              o.get('current_workspace') == tclock.WORKSPACE), None)
             late = [n for n, since in self.uncovered.items() if now - since >= UNCOVERED_SECONDS and n in lit and
                     n != window_on]
             if late and self.system.sway('; '.join(f'output {_quoted(n)} power off' for n in late)):
