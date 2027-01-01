@@ -76,6 +76,9 @@ belong to Windows.
    there with a passkey: the first person who does so after the approval. The sign-in must be at most 30 days old. Not used for 30
    days, or ended by an administrator: the code comes again.
 3. **Sign-in** by phone only. No password and no passkey is kept on the PC. A newer sign-in on another computer ends
+   **With two characters from the phone** (P422; owner, 1 January 2027): the person starts on the phone, types the two characters it shows into the
+   field on the sign-in page, and the Desk opens. "Show QR" beside it is the sign-in as it always was, for everybody. While the business system
+   has the way off, or does not answer, the page is exactly as before. Only signing in: Windows keeps its own lock.
    this one, with the Desk's own message (P172).
 4. **Work.** The Desk full screen, without a window button. Files a page downloads go to Drive, Personal, Downloads, as on a thin client (owner, 26 December 2026); nothing is saved on the PC.
    **Calls in Chat** have camera, microphone and screen sharing, there and nowhere else. For screen sharing the person picks
@@ -114,6 +117,9 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | Starting; no network after 8 seconds | "Starting"; "Waiting for the network" | wait |
 | Waits for approval | "This PC needs an administrator's approval" "Give this code to an administrator:" "This page goes on by itself once it is approved." | give the code |
 | Sign-in failed | "The sign-in could not be finished and was ended. Sign in again." | "Sign in again" |
+| The sign-in page, the phone's way on | "Initiate login on your phone" (only while this PC can hear a phone), "Show QR" | start on the phone, or use the QR |
+| A phone near this PC has started | a field for two characters and a bar for the 15 seconds; after typing the bar alone | type them; the second one sends |
+| The characters were wrong; anything else went wrong | "Wrong code. Start again on your phone."; "Not signed in. Start again on your phone." | start again, or "Show QR" |
 | Bluetooth is off | "Bluetooth is off. Turn it on to sign in with your phone." | "Open Bluetooth settings" |
 | No Bluetooth | "Phone sign-in is not available on this PC right now. Ask your administrator." | ask |
 | No connection | "No connection. Trying again by itself." With a last copy: "No connection. This is the last copy. Deciding needs a connection." or "… Changing a task needs a connection." | read, wait |
@@ -176,6 +182,10 @@ unless a line says otherwise.
 | Downloads only from our own sites (`desk`, `sites`, `sign_in_site`), or made by one of their pages; checked again after a redirect (security review, 25 December 2026). **They stay in memory and go to the person's Drive, Personal, Downloads, never to the PC's disk** (owner, 26 December 2026) | Files of ours never land on the PC, and a page cannot bring a stranger's file |
 | Scripts, pictures, fonts and connections that our own sites take from elsewhere are **not** blocked by the program (design) | It could not stop every kind (WebSockets), and it would break pictures in mail and Drive's maps. Each site's own content security policy decides |
 | "No Bluetooth" and "sign-in failed" come up only over the sign-in site (`sign_in_site`) or the Desk's own sign-in | The engine does not say when a page asks for a passkey, so a setting names the site |
+| **The phone's two characters** (P422): the PC only listens for a number of our own over Bluetooth, and only while the sign-in page is in front, nobody is signed in and the screen is on. No pairing, no question of Windows | The phone must be near, and the PC tells nobody anything |
+| The page's own passkey question waits for "Show QR" while the way is on (at most 3 seconds when nobody has said yet whether it is); with the way off the page is not touched | The QR must not appear and vanish; and everybody keeps the way they know |
+| The characters, the phone's number, the note and the browser's number go to the node and into the body of one request to the sign-in service, never into an address, the log or a fault report | Whoever had them could try to sign in as that person |
+| The characters count only for the browser they were typed in: its number is part of what the PC signs, with its own key | A note is worth nothing in another browser |
 | Browser security fixes **as soon as Electron has them**; when a critical one is late, the owner decides ([SOP](../sop/windows-client-late-browser-fix.md)) | Electron follows Chrome by days; we cannot be faster than Electron |
 | No release to staff with a Chromium older than 156.0.8078.159 | It fixes a critical flaw (CVE-2026-155242). Electron 45.8.2 has it. Enforced: `chromium_min` in `app/electron.lock.json`; a release with an older engine cannot be put together, so no phone is asked to approve one |
 | A trial build, for our own test PCs, may have an older engine. It has its own channel and file names, and never mixes with a release | Testing must go on while Electron is late, without a way for that build to reach staff |
@@ -391,6 +401,10 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | Support viewing: the business system is asked | before the question and every 20 seconds; a no ends the view at once, no usable answer 50 seconds after the last yes |
 | The Desk tells when the updater last looked | once an hour |
 | "No connection" appears | after 5 seconds without the private network, once the Desk has been open |
+| The two characters | 15 seconds to type them; the sign-in ends 30 seconds after the typing at the latest |
+| Whether the phone's way is on | asked every 10 minutes while the sign-in page stands; an answer counts 15 minutes |
+| Starts near this PC that nobody uses | after 3 within 5 minutes the field stays away for 5 minutes; a press on the line brings it back at once |
+| The passkey question behind "Show QR" | older than 4 minutes, or used before: the page is loaded again and asks anew |
 | The Desk is tried again | after 2, 5, 15, then every 30 seconds |
 | The node is started again if it ends | after 1, 2, 5, 15, 30, then every 60 seconds |
 | Waiting for approval: tells the ERP | every minute |
@@ -421,6 +435,8 @@ Desk's calls to the node on this PC.
 - **A file on its way is held in memory,** 500 MB at most for one; a larger one does not come through.
 - **Until the program starts again, the engine's own files can still hold remains of what was deleted at a sign-out.** Pages cannot read them; the next start deletes the whole folder if nobody has signed in since, or if the deletion did not finish.
 - **A sign-in page can load once more** a few seconds after a sign-out, when it had begun with something of the last person.
+- **Without Bluetooth, or with it off, the page that says so lies over the sign-in page,** as before: the QR needs Bluetooth too. Where only the
+  listening does not work, the line is left out and "Show QR" stays.
 - **The name over the outside websites is not in help's picture:** it is a window of its own, and help sees only our main one. The helper knows who it is from the Desk and from the request.
 - **Outside websites:** their own "Leave this page?" does not come; a question of theirs (OK, Cancel; the title is the website's host) comes at most three times until the person clicks in the page, and never while the window is put away or a page of ours is in front; a window they open cannot lead the page that opened it to another address; they do not work without a connection.
 - **A website that sends a file as plain bytes, without a file's name, is refused without a message:** page statistics look the same.
@@ -482,6 +498,7 @@ Desk's calls to the node on this PC.
 |:--|:--|
 | Window, exit code | 0 ended normally or already running; 3 the engine did not start |
 | Node | `bad_config`, `join_failed`, `state_unreadable`, `already_running`, `listen_failed` |
+| Node, the phone's two characters | `phone_refused`: `wrong_code`, `failed` (everything else); `phone_deaf`: `no_radio`, `switched_off` and Windows' other reasons, for the log |
 | Node's door for the browser | 407 no or wrong password, 403 not one of `hosts`, 502 not reachable on the private network, 400 |
 | Node's call relay | none of ours: the browser gets TURN's own answers; after 3 wrong passwords the connection is closed |
 | Node, `/renewal/proof` | `bad-request` (400), `not-ready`, `no-key` (the chip was cleared), `new-key` (another key waits for its approval) (409), `too-many` (429) |
@@ -615,6 +632,8 @@ run 51995478453; the checks are listed in [`app/README.md`](../../integrations/d
 - the pause on a person's PC, the new policy lines and `/renew-desktopclient` on our own server; `docker exec` and `docker kill` as the SOP has them;
 - the two new notifications as a person sees them, and the publisher as Windows shows it;
 - phone sign-in in this program (only in the trial window), and ERP Mobile as the passkey;
+- the two characters from a phone (P422): no real phone, no real radio in this program (GitHub's machines have none) and not the real sign-in service; the
+  phone, the business system and the sign-in service are stand-ins in the tests;
 - the real Desk as the counterpart, and the real node with our control server, the approval service and the ERP;
 - sites that are not in `hosts`, which go directly over the ordinary internet;
 - a real printer, and a page that calls `window.print()` by itself;

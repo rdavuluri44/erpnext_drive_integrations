@@ -37,6 +37,13 @@ exit with status 1. It never says more, so no address, key or password can be in
 | `already_running` | another `wc-node` uses this folder |
 | `listen_failed` | no port on 127.0.0.1 |
 
+## Signing in with two characters from the phone (P422)
+
+`phone.go`, `nearby/`, `screen_windows.go`. While the app says `held` (the sign-in page is in front), the screen is on and the business system has the way on, the
+node listens through Windows' own Bluetooth watcher for our number in an advertisement. It only listens: no pairing, no question, no added component. It sends the
+number's SHA-256, never the number, signed with this PC's key. Once the two characters are typed and the system gives the note, the app gets it with the number.
+Every refusal ends that start. The characters, the number, the note and the secrets stay in memory and are in no log.
+
 ## Approval
 
 The node asks the control server to be let in and gets a code (`needs_approval`). The app shows it; the person gives it to
@@ -275,6 +282,7 @@ The time for the person's answer and the length of a view come from the ERP (Pho
 | Renewal: proofs; wait for the chip | 10 a minute; 30 s | `renewal.go` |
 | Support viewing: one answer of the ERP; asked again; a yes counts; the bar; a cover; the relay | 10 s; 20 s; 50 s; 5 s; 2 s; 60 s | `support/` |
 | Proxy: opening a connection; a request's header; idle | 15 s; 10 s; 60 s | `proxy.go` |
+| Phone sign-in: the way is asked; an unused start; the field stays away | every 10 minutes; 3 within 5 minutes; 5 minutes | `phone.go` |
 
 The call relay (`calls.go`, `callDefaults`; the ranges are checked in the code, a value outside is moved to the nearest):
 

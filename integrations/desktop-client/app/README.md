@@ -77,6 +77,7 @@ A start that is refused (4), or that hands over to the running copy, does not wr
 | `src/boxes.js` | boxes of Windows over our window: one at a time, and in front whenever the window would be |
 | `src/silent.js` | the box about a Desk that does not answer Ctrl + the key above Tab: when it comes, when it goes, its texts |
 | `src/files.js`, `src/outside.js`, `src/rights.js` | files without the disk; the outside websites; full rights in the sign-in service |
+| `src/phone.js` | signing in with two characters from the phone (P422): our part on the sign-in page, the hold on its passkey question, the request with the note |
 | `src/report.js` | "Report error": what is covered in the picture, what waits, whose it is, and the sending |
 | `src/node.js`, `src/win.js` | the node's process; what is asked of Windows' own programs, and the log |
 | `src/preload-*.js` | what runs in the pages before their own scripts, in a world of its own |
@@ -84,6 +85,9 @@ A start that is refused (4), or that hands over to the running copy, does not wr
 
 ## How it works
 
+- **Two characters from the phone** (P422, `src/phone.js`, `pages/phone.html`). On the sign-in site's own page, and only while the node says that the way is on, `preload-desk.js`
+  holds `navigator.credentials.get` back until "Show QR"; then it goes through unchanged. Nobody has said yet: 3 seconds at most. The browser's number comes from the flow
+  `computer-signin` after the typing (asking earlier would end the page's own flow); the note and the phone's number go back in the body of one request.
 - **Window.** Full screen on the monitor with the pointer; no row and no button of its own. Put away (minimised, with an icon beside the clock: Open, Quit) it is by the Desk's menu (`putAway`), by Esc twice and by
   Windows' own ways (the taskbar's menu).
 - **Esc twice** (`EscapeTwice`, `escapeWaits`). Both within 2 seconds, not held down, with no other key or click between. Neither counts when anything used it: the page with the keyboard says so after each press (it refused the key,

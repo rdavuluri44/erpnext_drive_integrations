@@ -12,6 +12,7 @@ from `wcPage.state()`, and says with `wcPage.act()`:
 | `start` | nothing; after 8 seconds it says that it waits for the network | |
 | `approval` | `code`: the approval code | |
 | `signin-failed` | | `sign_in` |
+| `phone` | `code`: `rest`, `type` (the field), `busy`, `wrong`, `failed`; `hears`: the line shows; `id` and `left`: which start, and its seconds | `press` (the line), `qr`; `typed` with the two characters |
 | `no-bluetooth` | `code`: `off` (Bluetooth is off), or `none` (this PC has none; also for any other value) | `bluetooth_settings` |
 | `offline` | `items`: `{inbox: [...], tasks: [...]}`, each entry a text or `{title, detail}`; left out or empty: "Trying again" only | |
 | `too-old` | `code`: empty, `working` (the button is off while the update runs) or `failed` | `update_now`, after a failure `retry` |
