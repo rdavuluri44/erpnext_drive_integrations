@@ -3660,6 +3660,7 @@ on the pinned image 26 November 2026).
 - **Tests:** `tests/test_onlyoffice_filter_check.py`; the check itself needs a Docker host. `model_trial/dates.js` and `filter_trial.py` (part `clean`): a table filtered by an
   hour, a minute and a second, a view made from it; the same rows for two people and for one who joins, and after the file was saved and opened again; the words of the filter
   in the saved file are compared too. Without the time of day in the change record all three are wrong.
+  1 January 2027, `tools/onlyoffice_filter_check.py`: the image alone fails to save, with the packed script of OFFICE-25 it saves; both control cases saved each time.
 - **Upstream:** reported on ONLYOFFICE/DocumentServer#3954 (comment, 3 December 2026).
 
 ### OFFICE-9 Our plugin "Visible cells": Alt+; and paste into visible rows (P253, re-check every upgrade)

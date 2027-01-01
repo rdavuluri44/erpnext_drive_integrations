@@ -3,7 +3,7 @@
   "image": "onlyoffice/documentserver@sha256:ca17889f10b11141cc6441836aebdd2835cf3e1b49681b2fd6e155c94b7850b3",
   "version": "10.0.0 build 169",
   "result": "broken",
-  "with_correction": "to be tried again with the built script (integrations/onlyoffice/editor)",
-  "checked": "3 December 2026, on the test host",
+  "with_correction": "fixed, with the packed script (integrations/onlyoffice/editor: sdk-all.js e8b1b008638e, sdk-all-min.js aa42863917f8)",
+  "checked": "1 January 2027, on the build machine, without and with our script",
   "practice": "clear filters before uploading a spreadsheet (docs/sop/spreadsheet-upload.md)"
 }
