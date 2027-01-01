@@ -189,7 +189,7 @@ class Capture(unittest.TestCase):
 
 
 class DeskAlone(unittest.TestCase):
-    """Get help's rule, asked of sway just before and just after the frame (tccover.desk_alone)."""
+    """Get help's rule, asked of sway at each look around the frame (tccover.desk_alone)."""
     UIDS = {100: 1000, 200: 2000, 300: 1000}
 
     def alone(self, tree, locked=None, raises=False):
@@ -214,6 +214,13 @@ class DeskAlone(unittest.TestCase):
 
     def test_the_lock(self):
         self.assertFalse(self.alone(self.tree(), locked=4242))
+
+    def test_no_time_left_is_no(self):
+        asked = []
+        self.assertFalse(tccapture.desk_alone(lambda: asked.append(1) or self.tree(), lambda: None, 1000,
+                                              self.UIDS.get, seconds=0))
+        self.assertEqual(asked, [], 'sway is not asked once the deadline has passed')
+        self.assertTrue(tccapture.desk_alone(lambda: self.tree(), lambda: None, 1000, self.UIDS.get, seconds=0.1))
 
     def test_no_answer_from_sway(self):
         self.assertFalse(self.alone(None))
@@ -252,8 +259,8 @@ class Rules(unittest.TestCase):
     def test_the_report_takes_it_and_covers_it_before_it_is_kept(self):
         self.assertIn('tccapture.capture()', (LIB / 'tcreport.py').read_text(encoding='utf-8'))
         faults = (ROOT / 'integrations/thinclient/rootfs/usr/local/sbin/thinclient-faults').read_text(encoding='utf-8')
-        body = faults[faults.index('    def report(self, conn, msg):'):faults.index('    def serve(self):')]
-        taken = body.index('tcreport.capture()')
+        body = faults[faults.index('    def report(self, conn, msg'):faults.index('    def serve(self):')]
+        taken = body.index('tcreport.looked_frame(arrived)')
         self.assertGreater(body.find("conn.sendall(b'{\"taken\": true}\\n')", taken), taken, 'taken once in memory')
         self.assertLess(body.index('covered_picture('), body.index('self.reports.take('), 'covered before it is kept')
         self.assertLessEqual(tccapture.SECONDS, 1.8)
@@ -263,8 +270,20 @@ class Rules(unittest.TestCase):
         try:
             tccapture.capture = lambda *a, **k: (_ for _ in ()).throw(RuntimeError('x'))
             self.assertIsNone(tcreport.capture())
+            self.assertIsNone(tcreport.capture(0.5))
         finally:
             tccapture.capture = real
+
+    def test_the_report_gives_the_frame_no_more_than_the_time_left(self):
+        real, asked = tccapture.capture, []
+        try:
+            tccapture.capture = lambda **k: asked.append(k.get('seconds'))
+            tcreport.capture(0.4)
+            tcreport.capture(5)
+            self.assertIsNone(tcreport.capture(0))
+        finally:
+            tccapture.capture = real
+        self.assertEqual(asked, [0.4, tccapture.SECONDS], 'none asked once no time is left')
 
 
 if __name__ == '__main__':

@@ -96,15 +96,17 @@ def focused_output(path=None, seconds=0.3):
     return name if isinstance(name, str) else None
 
 
-def desk_alone(tree_fn=None, locked_fn=None, kiosk_uid=None, uid_fn=None):
+def desk_alone(tree_fn=None, locked_fn=None, kiosk_uid=None, uid_fn=None, seconds=0.3):
     """Whether the Desk's own window is the only window on the screen, has the keyboard, and the screen is not locked:
-    "Get help"'s rule (tccover.desk_alone), asked of sway now. The Desk's boxes know only its own page: anything else
-    on the screen (a website beside or over it, a window it opened, the lock screen with the person's first name) is
-    seen only here. False whenever it can't be told."""
+    "Get help"'s rule (tccover.desk_alone), asked of sway now, within `seconds` (0.3 at most). The Desk's boxes know
+    only its own page: anything else on the screen (a website beside or over it, a window it opened, the lock screen
+    with the person's first name) is seen only here. False whenever it can't be told, or no time is left."""
     try:
+        if seconds <= 0:
+            return False
         import tccover
         import tclock
-        tree = (tree_fn or (lambda: sway(GET_TREE)))()
+        tree = (tree_fn or (lambda: sway(GET_TREE, None, min(0.3, seconds))))()
         locked = (locked_fn or tclock.locked_pid)()
         if kiosk_uid is None:
             kiosk_uid = pwd.getpwnam(KIOSK_USER).pw_uid
@@ -189,7 +191,7 @@ def capture(display=None, want=None, seconds=SECONDS, clock=time.monotonic, conn
             if not display:
                 return None
             if want is None:
-                want = focused_output()
+                want = focused_output(seconds=min(0.3, max(0.01, deadline - clock())))
             conn = tcwayland.Connection(display, timeout=max(0.05, deadline - clock()))
         c = _Client(conn, deadline, clock)
         registry = conn.new_id()

@@ -729,6 +729,9 @@ class FaultsService(unittest.TestCase):
                                        call_fn=Network(), clock=Clock(), key=KEY)
         svc.grey, svc.units, svc.font = safe(), ['thinclient-wifi'], None
         self.svc = svc
+        no_wait = mock.patch.object(tcreport, 'LOOK_GAP', 0)      # the looks' wait is tested in LookedFrame
+        no_wait.start()
+        self.addCleanup(no_wait.stop)
 
     def press(self, msg):
         conn = mock.Mock()
@@ -741,8 +744,9 @@ class FaultsService(unittest.TestCase):
         conn.close.assert_called_once()
         return [json.loads(line) for call in conn.sendall.call_args_list for line in call.args[0].splitlines()]
 
-    def press_frame(self, msg, alone):
-        """A press with a frame of red, the Desk alone or not at the two looks; the request the cover got."""
+    def press_frame(self, msg, alone, arrived=None):
+        """A press with a frame of red, the Desk alone or not at the three looks; the request the cover got (None: no
+        picture was covered)."""
         seen = []
         real = tcreport.covered_picture
 
@@ -754,20 +758,28 @@ class FaultsService(unittest.TestCase):
                 mock.patch.object(tcreport, 'desk_alone', side_effect=list(alone)), \
                 mock.patch.object(tcreport, 'covered_picture', side_effect=spy), \
                 mock.patch.object(self.script, 'journal_lines', return_value=''):
-            self.svc.report(conn, {'what': 'report', 'report': msg})
-        return seen[0]
+            self.svc.report(conn, {'what': 'report', 'report': msg}, arrived)
+        return seen[0] if seen else None
 
     def test_the_desk_not_alone_before_or_after_the_frame_all_grey_and_no_words(self):
         self.svc.grey = tcreport.Grey(str(CARRIED / 'grey.json'))
         rules = json.loads((CARRIED / 'grey.json').read_text(encoding='utf-8'))
         page = next(p for p in rules['pages']['open'] if tcreport.PAGE.match(p))
         words = dict(labels=[{'text': 'Report error', 'box': [1, 1, 5, 5]}], message_box=[0, 0, 9, 9])
-        for n, alone in enumerate(([True, False], [False, True], [False, False])):
+        for n, alone in enumerate(([False, True, True], [True, False, True], [True, True, False],
+                                   [False, False, False])):
             got = self.press_frame(desk(id='%x' % (n + 1) * 32, page=page, **words), alone)
             self.assertEqual((got['all'], got['boxes'], got['labels'], got['message_box']), (True, [], [], None), alone)
-        got = self.press_frame(desk(id='e' * 32, page=page, **words), [True, True])
-        self.assertFalse(got['all'], 'alone at both looks: the open page keeps its picture but the boxes')
+        got = self.press_frame(desk(id='e' * 32, page=page, **words), [True, True, True])
+        self.assertFalse(got['all'], 'alone at every look: the open page keeps its picture but the boxes')
         self.assertEqual(len(got['labels']), 1)
+
+    def test_a_press_that_reached_the_service_too_long_ago_goes_without_a_picture(self):
+        got = self.press_frame(desk(), [True, True, True], arrived=time.monotonic() - tcreport.FRAME_SECONDS - 1)
+        self.assertIsNone(got, 'no frame is covered or kept: the Desk may already show another page')
+        kept = json.loads((self.dir / 'error-reports.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(kept['queue']), 1, 'the case goes all the same')
+        self.assertFalse((self.dir / (RID + '.png.b64')).exists())
 
     def test_taken_first_then_kept(self):
         self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'waiting'}])
@@ -831,6 +843,79 @@ class FaultsService(unittest.TestCase):
             {'what': 'report', 'report': desk(labels=[{'text': 'x' * 40, 'box': [1000.5, 1000.5, 1000.5, 1000.5]}] * 32,
                                                boxes=[[1000.5] * 4] * 32, message='x' * 300,
                                                names=['\u0c30' * 80] * 200)})))
+
+
+class LookedFrame(unittest.TestCase):
+    """tcreport.looked_frame: look, wait, look, the frame, look; all within one deadline from the press's arrival."""
+    FRAME = (2, 2, bytearray(12))
+
+    def run_looks(self, alone=(True, True, True), cost=0.01, frame_cost=0.2, frame=FRAME):
+        clock, steps, answers = Clock(100.0), [], list(alone)
+
+        def look(seconds=None):
+            steps.append(('look', round(clock.now - 100, 3), seconds))
+            clock.now += cost
+            return answers.pop(0)
+
+        def take(seconds=None):
+            steps.append(('frame', round(clock.now - 100, 3), seconds))
+            clock.now += frame_cost
+            return frame
+
+        def sleep(seconds):
+            steps.append(('wait', round(clock.now - 100, 3), seconds))
+            clock.now += seconds
+        with mock.patch.object(tcreport, 'desk_alone', side_effect=look), \
+                mock.patch.object(tcreport, 'capture', side_effect=take):
+            got = tcreport.looked_frame(100.0, clock=clock, sleep=sleep)
+        return got, steps
+
+    def test_look_wait_look_frame_look(self):
+        got, steps = self.run_looks()
+        self.assertEqual(got, (self.FRAME, True))
+        self.assertEqual([s[0] for s in steps], ['look', 'wait', 'look', 'frame', 'look'])
+        self.assertEqual(steps[1][2], tcreport.LOOK_GAP)
+        self.assertEqual(tcreport.LOOK_GAP, 0.25)
+
+    def test_the_frame_comes_after_a_closed_windows_last_pixels_are_gone(self):
+        _, steps = self.run_looks()
+        first = steps[0][1]
+        frame = next(s for s in steps if s[0] == 'frame')[1]
+        self.assertGreaterEqual(frame - first, 0.25, 'a window sway no longer lists stays about 200 ms on the screen')
+
+    def test_any_look_that_says_no_greys_all_of_it(self):
+        for alone in ([False, True, True], [True, False, True], [True, True, False]):
+            got, _ = self.run_looks(alone)
+            self.assertEqual(got, (self.FRAME, False), alone)
+
+    def test_every_step_is_given_only_the_time_left(self):
+        _, steps = self.run_looks()
+        for kind, at, seconds in steps:
+            if kind != 'wait':
+                self.assertAlmostEqual(seconds, tcreport.FRAME_SECONDS - at, places=6, msg=kind)
+
+    def test_past_the_deadline_no_picture(self):
+        got, steps = self.run_looks(frame_cost=tcreport.FRAME_SECONDS)
+        self.assertEqual(got, (None, False), 'the frame was ready too late: the Desk may already show another page')
+        got, steps = self.run_looks(cost=0.8)
+        self.assertEqual(got, (None, False), 'slow looks: no time left for the frame')
+        self.assertNotIn('frame', [s[0] for s in steps])
+        got, steps = self.run_looks(cost=tcreport.FRAME_SECONDS)
+        self.assertEqual(got, (None, False))
+        self.assertEqual([s[0] for s in steps], ['look'], 'no wait when no time is left for it')
+
+    def test_no_frame_no_picture(self):
+        got, _ = self.run_looks(frame=None)
+        self.assertEqual(got, (None, False))
+
+    def test_the_deadline_is_before_the_desk_paints_again(self):
+        self.assertLessEqual(tcreport.FRAME_SECONDS, 1.8, 'the Desk paints again 2 seconds after the press')
+        self.assertGreater(tcreport.FRAME_SECONDS, tcreport.LOOK_GAP + 0.9)
+
+    def test_the_service_passes_when_the_press_arrived(self):
+        text = (SBIN / 'thinclient-faults').read_text(encoding='utf-8')
+        self.assertIn('args=(conn.dup(), raw, time.monotonic())', text)
+        self.assertIn('tcreport.looked_frame(arrived)', text)
 
 
 class ConsentHost(unittest.TestCase):

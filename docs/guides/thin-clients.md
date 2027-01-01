@@ -7438,12 +7438,19 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   server runs: "Get help"'s rule stays as it is (its VNC server runs only after the person's Allow). sway gives
   screen capture to programs on its main socket; the Web browser's own socket is refused it (`tcwayland`).
 - **Only the Desk on the screen, or all of it grey** (the reviewer, 1 January 2027). The frame is the whole focused
-  monitor, but the Desk's boxes know only its own page. So just before and just after the frame, sway is asked
-  "Get help"'s question (`tccover.desk_alone` through `tccapture.desk_alone`): is the Desk's own window the only window
-  on the screen, with the keyboard, and the screen not locked? If either answer is no, or can't be told (no answer from
-  sway), the picture is all grey and neither the buttons nor the sentence are drawn again (`tcreport.not_alone`), also
-  on an open page: a website beside or over the Desk, a window it opened, or the lock screen with the first name stay
-  covered.
+  monitor, but the Desk's boxes know only its own page. So sway is asked "Get help"'s question (`tccover.desk_alone`
+  through `tccapture.desk_alone`): is the Desk's own window the only window on the screen, with the keyboard, and the
+  screen not locked? It is asked three times (`tcreport.looked_frame`): look, wait 0.25 seconds (`tcreport.LOOK_GAP`),
+  look again, take the frame, look a last time. A window that closed just before the press can stay on the screen for
+  about 200 ms after sway stops listing it; the wait lets it go before the frame. If any answer is no, or can't be told
+  (no answer from sway), the picture is all grey and neither the buttons nor the sentence are drawn again
+  (`tcreport.not_alone`), also on an open page: a website beside or over the Desk, a window it opened, or the lock
+  screen with the first name stay covered.
+- **One deadline for the looks and the frame** (the reviewer, 1 January 2027). The Desk paints again 2 seconds after
+  the press, so its boxes could belong to an older page than a later frame. All three looks and the frame keep within
+  1.7 seconds (`tcreport.FRAME_SECONDS`) of the moment the press reached `faults.sock`; each step gets only the time
+  left (sway is asked within 0.3 seconds at most, the frame within `tccapture.SECONDS` at most). Past it, or with no
+  time left for a step: no picture, and the case and its log go all the same. `report-taken` goes right after.
 - **The road.** The Desk's page posts `{source: 'desk', type: 'report', ...}` on its own window; `desk-support.js` (top
   frame) and the background take it only from the Desk's own address and top frame, rebuild it with its own fields
   (`names` too), and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's

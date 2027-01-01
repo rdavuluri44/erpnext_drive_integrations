@@ -81,6 +81,8 @@ JOURNAL_LINES = 3000                 # this start's journal lines read at most f
 TRIES = tcfaults.TRIES               # 1, 5, 15, then every 60 minutes
 HOUR, DAY = 3600, 86400
 POST_SECONDS = 30
+LOOK_GAP = 0.25                      # a window that just closed can stay on the screen about 200 ms after sway drops it
+FRAME_SECONDS = 1.7                  # from the press reaching the service: the looks and the frame, or no picture
 GIVE_UP = ('bad_request', 'too_big', 'id_taken')
 STORE = 'error-reports.json'
 PART_FILES = {'log': '.log.b64', 'picture': '.png.b64'}
@@ -514,29 +516,68 @@ def covered_picture(taken, request, grey, font=None):
     return data if data and len(data) <= PICTURE_MOST else None
 
 
-def capture():
+def capture(seconds=None):
     """The focused monitor as (width, height, RGB bytearray), in memory only, or None (no picture goes; the case and
     its log go all the same): tccapture, our own small Wayland client (wlr-screencopy, standard library only), within
-    tccapture.SECONDS, so report-taken goes within 2 seconds. The caller covers it before anything is kept or sent."""
+    tccapture.SECONDS (or `seconds`, when less), so report-taken goes within 2 seconds. The caller covers it before
+    anything is kept or sent."""
     try:
         import tccapture
-        return tccapture.capture()
+        if seconds is None:
+            return tccapture.capture()
+        if seconds <= 0:
+            return None
+        return tccapture.capture(seconds=min(tccapture.SECONDS, seconds))
     except Exception:   # noqa: BLE001 no picture, never a failed report
         return None
 
 
-def desk_alone():
+def desk_alone(seconds=None):
     """Whether only the Desk's own window is on the screen, with the keyboard, and the screen is not locked
-    (tccapture.desk_alone, "Get help"'s rule); False when it can't be told."""
+    (tccapture.desk_alone, "Get help"'s rule), sway asked within `seconds` when given; False when it can't be told."""
     try:
         import tccapture
-        return tccapture.desk_alone() is True
+        if seconds is None:
+            return tccapture.desk_alone() is True
+        return tccapture.desk_alone(seconds=seconds) is True
     except Exception:   # noqa: BLE001
         return False
 
 
+def looked_frame(arrived, clock=time.monotonic, sleep=time.sleep, gap=None, most=None):
+    """The frame of one press and whether the Desk was alone on the screen at every look: (taken or None, alone).
+
+    Look, wait LOOK_GAP, look again, take the frame, look a last time. A window that closed just before the press can
+    stay on the screen for about 200 ms though sway no longer lists it: the wait lets it go before the frame. All of it
+    within FRAME_SECONDS of `arrived` (when the press reached the service, monotonic): the Desk paints again 2 seconds
+    after the press, so a frame or a look past that could belong to another page than the Desk's boxes. Past it, or
+    with no time left for a step: no picture (the case and its log go all the same). Any look that says no, or can't
+    tell: alone is False, and the caller greys all of it."""
+    gap = LOOK_GAP if gap is None else gap
+    deadline = arrived + (FRAME_SECONDS if most is None else most)
+
+    def left():
+        return deadline - clock()
+    looks = [left() > 0 and desk_alone(left())]
+    if left() <= gap:
+        return None, False
+    sleep(gap)
+    if left() <= 0:
+        return None, False
+    looks.append(desk_alone(left()))
+    if left() <= 0:
+        return None, False
+    taken = capture(left())
+    if taken is None or left() <= 0:
+        return None, False
+    looks.append(desk_alone(left()))
+    if left() <= 0:
+        return None, False
+    return taken, all(look is True for look in looks)
+
+
 def not_alone(request):
-    """The Desk was not alone on the screen just before or just after the frame (or it could not be told): all of it
+    """The Desk was not alone on the screen at one of the looks around the frame (or it could not be told): all of it
     grey, and neither the buttons nor the sentence drawn again, because the Desk's boxes and labels know only its own
     page."""
     request['all'], request['boxes'], request['labels'], request['message_box'] = True, [], [], None
