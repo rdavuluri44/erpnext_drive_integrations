@@ -44,11 +44,11 @@ et_xmlfile==2.0.0
 executing==2.3.0
 fastapi==0.163.1
 fastuuid==0.14.0
-filelock==4.2.9
+filelock==4.3.3
 filetype==1.2.0
 flatbuffers==25.12.19
 fonttools==4.68.0
-frappe-flow==0.1.28
+frappe-flow==0.1.32
 frozenlist==1.8.0
 fsspec==2026.9.0
 gitdb==4.0.12
@@ -181,7 +181,7 @@ PyMySQL==1.1.2
 pyOpenSSL==26.4.0
 pyotp==2.9.0
 pyparsing==3.3.3
-pypdf==6.21.4
+pypdf==7.4.2
 pypdfium2==5.14.0
 pyphen==0.18.1
 pypng==0.20220715.0
