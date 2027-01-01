@@ -1,0 +1,77 @@
+diff --git a/cell/api.js b/cell/api.js
+index 871f776..bdda3c7 100644
+--- a/cell/api.js
++++ b/cell/api.js
+@@ -2737,6 +2737,21 @@ var editor;
+   // Applying document changes received at opening
+   // They need to be applied after we created WorkbookView
+   // because autofilters, charts, images and comments are tied to WorksheetView (ToDo refactor)
++	// Changed by Unformat, 2027-01-01: the marks on coloured rules, protected ranges and the list of views went only when this page saved something itself
++	spreadsheet_api.prototype._onLocksGone = function () {
++		if (!this.isLockGone) {
++			return;
++		}
++		this.isLockGone = false;
++		this._onUnlockCF();
++		this._onUnlockProtectedRange();
++		if (this._onUpdateAllSheetViewLock) {
++			this._onUpdateAllSheetViewLock();
++			// what somebody else still holds stays marked
++			this.collaborativeEditing.m_arrNeedUnlock.forEach(this._onUpdateNamedSheetViewLock, this);
++		}
++	};
++
+   spreadsheet_api.prototype._applyFirstLoadChanges = function() {
+     if (this.isDocumentLoadComplete) {
+       return;
+@@ -2960,6 +2975,11 @@ var editor;
+         return;
+       }
+ 
++      // Changed by Unformat, 2027-01-01: released while this page was opening: its changes were applied when the file opened, so nothing is to wait for
++      if (t.isReplayOfPreOpenLocks) {
++        bChanges = false;
++      }
++
+       var element = e["block"];
+       var lockElem = t.collaborativeEditing.getLockByElem(element, c_oAscLockTypes.kLockTypeOther);
+       if (null != lockElem) {
+@@ -2989,7 +3009,7 @@ var editor;
+         } else {
+           // Remove from locks, the one who was editing and left without saving
+           t.collaborativeEditing.removeUnlock(lockElem);
+-          if (!t._onCheckCommentRemoveLock(lockElem.Element)) {
++          if (!t._onCheckCommentRemoveLock(lockElem.Element) && !t._onCheckCFRemoveLock(lockElem.Element) && !t._onCheckProtectedRangeRemoveLock(lockElem.Element)) {
+             if (lockElem.Element["type"] === c_oAscLockTypeElem.Object) {
+               drawing = g_oTableId.Get_ById(lockElem.Element["rangeOrObjectId"]);
+               if (drawing) {
+@@ -3017,12 +3037,17 @@ var editor;
+           t._onUpdateHeaderFooterLock(lockElem);
+           //event about lock in scale option in layout tab
+           t._onUpdatePrintScaleLock(lockElem);
++          // Changed by Unformat, 2027-01-01: see _onLocksGone
++          t.isLockGone = t.isLockGone || c_oAscLockTypes.kLockTypeNone === newType;
+           /*release lock from user-protected ranges*/
+           t.handlers.trigger("asc_onLockUserProtectedManager");
+         }
+       }
+     };
+     this.CoAuthoringApi.onLocksReleasedEnd = function() {
++      if (!t.isReplayOfPreOpenLocks && !t.isPreOpenLocks) {
++        t._onLocksGone();
++      }
+       if (!t.isDocumentLoadComplete) {
+         // While the document is not yet loaded, do nothing
+         return;
+@@ -3517,7 +3542,11 @@ var editor;
+ 
+ 		// Apply changes received at opening
+ 		this._applyFirstLoadChanges();
++		// Changed by Unformat, 2027-01-01: see onLocksReleased
++		this.isReplayOfPreOpenLocks = true;
+ 		this._applyPreOpenLocks();
++		this.isReplayOfPreOpenLocks = false;
++		this._onLocksGone();
+ 		// Go to if sent options
+ 		this.goTo();
+ 
