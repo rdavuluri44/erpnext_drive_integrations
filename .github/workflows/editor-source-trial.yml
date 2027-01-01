@@ -4,7 +4,7 @@ name: Editor source trial
 on:
   workflow_dispatch:
   push:
-    branches: ['p61/editor-patch-a', 'p61/editor-patch-joined', 'p198/**', main]
+    branches: ['p61/chart-rows-run', 'p61/editor-patch-a', 'p61/editor-patch-joined', 'p198/**', main]
     paths: &paths ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/*.py', 'integrations/onlyoffice/model_trial/**', 'integrations/onlyoffice/failed_lists_trial.json', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/filter-view-check.json', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json']
   pull_request:
     paths: *paths
@@ -29,7 +29,7 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          both = 'clean view made excel several heading rename rules shift speed one+two follow-more stay rows blocks left+again+large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo undo-rule undo-onto undo-sign rule-speed'
+          both = 'clean view made excel several heading rename rules shift speed one+two follow-more stay rows blocks left+again+large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo undo-rule undo-onto undo-sign rule-speed chart-rows'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           only = re.search(r'\[only ([a-z0-9+ -]+)\]', os.environ['SAID'])
@@ -165,6 +165,7 @@ jobs:
             rule-speed) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py rulespeed ;;      # it tells, and is read by a person
             undo[0-9]) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py random "${PART#undo}" 15 ;;
             lock-count) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py count ;;             # it tells, and is read by a person
+            chart-rows) $FAULTS start "$WAY-bare"; $PY $IN/chart_rows_trial.py rows ;;      # it tells: nothing of ours repairs it (issue 3600)
             lock-fault) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py fault ;;
             fault) $FAULTS start "$WAY"; $PY $IN/filter_trial.py fault ;;
             *) $FAULTS try "$WAY" ${PART//+/ } ;;
