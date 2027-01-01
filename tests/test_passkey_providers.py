@@ -1,6 +1,7 @@
 """Approved passkey providers are one setting (P79, P82); every copy must match it."""
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -108,6 +109,13 @@ class PasskeyProviders(unittest.TestCase):
         page = (folder / "public/invitations.mjs").read_text(encoding="utf-8")
         listed = page.partition("STAFF_KEYS = Object.freeze([")[2].partition("]")[0]
         self.assertEqual(set(json.loads("[" + listed + "]")), APPROVED | {UNKNOWN_DEVICES})
+
+    def test_the_invitation_page_asks_for_the_same_apple_group_as_the_rule(self):
+        folder = ROOT / "integrations/authentik"
+        rule = re.search(r'"apple_group": "([^"]+)"', (folder / "app-keys/app_keys.py").read_text(encoding="utf-8")).group(1)
+        for name, line in (("invitations.mjs", "APPLE_GROUP"), ("invite-mode.mjs", "appleGroup")):
+            page = (folder / "invite-recovery/public" / name).read_text(encoding="utf-8")
+            self.assertIn(f'export const {line} = "{rule}";', page, name)
 
 
 if __name__ == "__main__":

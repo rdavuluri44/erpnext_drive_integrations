@@ -1,8 +1,11 @@
 import { InvitationClient, InvitationError } from "./invitations.mjs";
 
-import { attemptsAvailable, mailAvailable, test } from "./invite-mode.mjs";
+import * as site from "./invite-mode.mjs";
 
-const client = new InvitationClient({ test, attemptsAvailable });
+// A site's own file may be older than a setting: what it does not name keeps its default.
+const { attemptsAvailable, mailAvailable, test, appleGroup } = site;
+
+const client = new InvitationClient({ test, attemptsAvailable, appleGroup });
 let delivery;
 const $ = (id) => document.getElementById(id);
 $("attempts-field").hidden = !attemptsAvailable;
@@ -14,6 +17,7 @@ $("back").addEventListener("click", (event) => {
   if (sameSite && history.length > 1) { event.preventDefault(); history.back(); }
 });
 let options = new Map();
+const usualFootnote = $("footnote").textContent;
 let pending = false;
 
 function status(message, error = false) {
@@ -44,6 +48,14 @@ function previewUser() {
       : "Set an email address on your administrator account to receive test invitations.";
     return;
   }
+  const staffKeys = selected ? selected.staffKeys : [...options.values()].some((user) => user.staffKeys);
+  $("footnote").textContent = staffKeys
+    ? "For an iPhone, iPad or Mac only. Add the person to the Apple group first. Android: the phone app has its own invitation."
+    : usualFootnote;
+  if (selected?.appleGroupMissing) {
+    $("delivery").textContent = "Not in the Apple group";
+    return;
+  }
   $("delivery").textContent = selected
     ? `Send to ${selected.email} from noreply@example.com.`
     : "The invitation will be sent from noreply@example.com.";
@@ -70,9 +82,6 @@ async function load() {
       $("footnote").textContent = attemptsAvailable
         ? "Test invitations can be opened the chosen number of times and stop working once the passkey is set up. Register a separate passkey on the test host."
         : "Test invitations are single-use. Register a separate passkey on the test host.";
-    }
-    if (result.staffKeys) {
-      $("footnote").textContent = "For an iPhone, iPad or Mac only. Add the person to the Apple group first. Android: the phone app has its own invitation.";
     }
     for (const user of users) {
       const label = `${user.name || user.username} — ${user.username} — ${user.email}`;

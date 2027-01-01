@@ -11,6 +11,8 @@ export const DEFAULT_ATTEMPTS = 5;
 // calls an app's own kind "Unknown devices".
 export const STAFF_KEYS = Object.freeze(["00000000-0000-0000-0000-000000000000", "3afe8bda-553a-4a9d-bf07-f7a98be90bd6",
   "fbfc3007-154e-4ecc-8c0b-6e020557d7bd", "dd4ec289-e01d-41c9-bb89-70fa845d4bf2"]);
+// Under that rule only a member of this group keeps an Apple passkey: `apple_group` of ../app-keys, same default.
+export const APPLE_GROUP = "Apple Passwords Exception";
 const API_ROOT = "/api/v3/";
 const INVITATIONS = "stages/invitation/invitations/";
 
@@ -43,8 +45,8 @@ export function invitationKind(user, hasPasskey) {
 export class InvitationClient {
   constructor({ fetcher = (...args) => globalThis.fetch(...args), cookie = () => document.cookie, test = false,
     origin = () => location.origin, now = () => Date.now(), uuid = () => crypto.randomUUID(),
-    attemptsAvailable = false } = {}) {
-    Object.assign(this, { fetcher, cookie, origin, now, uuid, test, attemptsAvailable });
+    attemptsAvailable = false, appleGroup = APPLE_GROUP } = {}) {
+    Object.assign(this, { fetcher, cookie, origin, now, uuid, test, attemptsAvailable, appleGroup });
     this.busy = false;
   }
 
@@ -157,11 +159,16 @@ export class InvitationClient {
       && (!this.test || (!user.is_superuser && !owners.has(String(user.pk))
         && user.path === "qa/mobile-attendance"
         && user.email === `${user.username}@attendance-qa.example.invalid`)));
-    const eligible = candidates.map((user) => ({ ...user,
-      invitationKind: this.test ? "enrollment" : invitationKind(user, owners.has(String(user.pk))) }));
+    const [firstTime, recovery] = this.test ? [false, false]
+      : await Promise.all([this.onlyStaffKeys(flow), this.onlyStaffKeys(recoveryFlow)]);
+    const eligible = candidates.map((user) => {
+      const kind = this.test ? "enrollment" : invitationKind(user, owners.has(String(user.pk)));
+      const staffKeys = kind === "recovery" ? recovery : firstTime; // of the flow this person's link opens
+      return { ...user, invitationKind: kind, staffKeys,
+        appleGroupMissing: staffKeys && !user.groups_obj.some((group) => group.name === this.appleGroup) };
+    });
     eligible.sort((a, b) => (a.name || a.username).localeCompare(b.name || b.username));
-    const staffKeys = !this.test && await this.onlyStaffKeys(flow);
-    return { users: eligible, flow, recoveryFlow, staffKeys, // The full-rights account has no mail address of its own.
+    return { users: eligible, flow, recoveryFlow, // The full-rights account has no mail address of its own.
       delivery: this.test ? admin.email || admin.settings?.full_rights?.mail : undefined };
   }
 
@@ -191,13 +198,14 @@ export class InvitationClient {
       }
       const flow = user.invitationKind === "recovery" ? recoveryFlow : enrollmentFlow;
       if (!flow?.pk) throw new InvitationError("The controlled passkey recovery flow is not yet available. No invitation was sent.");
+      if (user.appleGroupMissing) throw new InvitationError("Not in the Apple group");
       const invitations = await this.list(`${INVITATIONS}?flow__slug=${flow.slug}&page_size=100`);
       if (invitations.some((entry) => entry.flow === flow.pk
         && entry.fixed_data?.email?.toLowerCase() === user.email.toLowerCase()
         && Date.parse(entry.expires) > this.now())) {
         throw new InvitationError("This user already has a valid invitation. Open Invitations in Authentik to resend or expire it first.");
       }
-      const words = !this.test && await this.onlyStaffKeys(flow) ? "-apple" : "";
+      const words = user.staffKeys ? "-apple" : "";
       if (!csrfCookie(this.cookie())) throw new InvitationError("Refresh your Authentik administrator session before sending.");
       name = `enroll-${this.test ? user.username : user.pk}-${this.uuid()}`;
       const expires = new Date(this.now() + hours * 3600000).toISOString();

@@ -19,7 +19,10 @@ Approved passkey providers (P79) come from one setting, [`../passkey-providers.j
 One expiring, single-use native invitation link fixes the identity/email and serves as email-possession proof. Enrollment rejects an identity with existing keys. Recovery snapshots old keys after invitation validation, requires a fresh allowed replacement registration and assertion, then removes only that snapshot transactionally. Abandoned/failed recovery preserves old keys; concurrent newer keys are preserved. Provider AAGUID values are reported metadata, not cryptographic vendor attestation.
 
 **The words of the mail follow the rule** (P82): at every sending the page asks authentik which passkeys the step behind this link takes. Only our phone app's and Apple Passwords: the mails `cloud-*-invitation-apple`, for an iPhone, iPad or Mac.
-Anything else, also nothing set: the mails of before. So nothing has to be switched by hand, in either direction. A mail sent before the switch keeps its old words: send open invitations again.
+Anything else, also nothing set: the mails of before. So nothing has to be switched by hand, in either direction. A mail sent before the switch keeps its old words.
+An invitation that is still open must be expired (Authentik, Invitations) before it can be sent again.
+Under the rule the page sends nothing to a person outside the Apple group ("Not in the Apple group"): only its members keep an Apple passkey.
+The group's name is `appleGroup` in the site's `invite-mode.mjs`, the same as `apple_group` of [the app-keys rule](../app-keys/README.md); default "Apple Passwords Exception".
 
 ## Who may make an invitation
 
