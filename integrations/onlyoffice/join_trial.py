@@ -153,13 +153,49 @@ def gone_unsaved(do, can):
     return steps
 
 
+def freed_by_colleague(do, can):
+    """What frees B, when B does nothing: the next change of a colleague? It tells, and judges nothing."""
+    def steps():
+        a = Person('A')
+
+        def during():
+            do(a)
+            a.p.wait_for_timeout(8000)
+        b = Person('B', during)
+        first = can(b, 'first')
+        a.type('H10', 'more')
+        a.p.wait_for_timeout(8000)
+        return {'at once': [True, 'not judged here'], 'B at once': first, 'after a change of A elsewhere': can(b, 'second'), 'B heard': ' '.join(b.told)}
+    return steps
+
+
+def still_held(do, can):
+    """A is done while B opens the file, C has begun and is not done: B must stay out until C is, and no longer."""
+    def steps():
+        a, c = Person('A'), Person('C')
+
+        def during():
+            do(a)
+            a.p.wait_for_timeout(8000)
+            c.slow = True
+            do(c)
+            c.p.wait_for_timeout(3000)
+        b = Person('B', during)
+        first = can(b, 'first')
+        c.arrive()
+        said = asked(b, can)
+        return {'at once': [not first[0] and said['at once'][0], ''], 'while C is at it': first, 'when C is done': said['at once'], 'B heard': said['B heard']}
+    return steps
+
+
 def view(a): a.new_view()
 def cell(a): a.type('B3', 'theirs')
 
 
 CASES = {f'{what}: {when}': way(do, can) for what, do, can in (('a view', view, a_view), ('the same cell', cell, a_cell)) for when, way in (
     ('A is done while B opens the file', while_loading), ('A is saved after B is there', held_until_later),
-    ('both were there', both_there), ('A goes without saving', gone_unsaved))}
+    ('both were there', both_there), ('A goes without saving', gone_unsaved), ('C is still at it', still_held),
+    ('what else frees B', freed_by_colleague))}
 
 
 def count():
