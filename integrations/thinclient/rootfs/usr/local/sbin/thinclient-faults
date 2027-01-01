@@ -567,7 +567,11 @@ class Service:
             asked = {}
             asking = threading.Thread(target=lambda: asked.setdefault('work', self.reports.work()), daemon=True)
             asking.start()
+            # the Desk alone on the screen just before and just after the frame, or all of it grey (Get help's rule)
+            alone = tcreport.desk_alone()
             taken = tcreport.capture()
+            if taken and not (alone and tcreport.desk_alone()):
+                tcreport.not_alone(request)
             conn.sendall(b'{"taken": true}\n')
             asking.join()
             work = asked.get('work')

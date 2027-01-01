@@ -7431,6 +7431,13 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   the frame is written anywhere before the cover is painted on it. No package is added, nothing listens, and no VNC
   server runs: "Get help"'s rule stays as it is (its VNC server runs only after the person's Allow). sway gives
   screen capture to programs on its main socket; the Web browser's own socket is refused it (`tcwayland`).
+- **Only the Desk on the screen, or all of it grey** (the reviewer, 1 January 2027). The frame is the whole focused
+  monitor, but the Desk's boxes know only its own page. So just before and just after the frame, sway is asked
+  "Get help"'s question (`tccover.desk_alone` through `tccapture.desk_alone`): is the Desk's own window the only window
+  on the screen, with the keyboard, and the screen not locked? If either answer is no, or can't be told (no answer from
+  sway), the picture is all grey and neither the buttons nor the sentence are drawn again (`tcreport.not_alone`), also
+  on an open page: a website beside or over the Desk, a window it opened, or the lock screen with the first name stay
+  covered.
 - **The road.** The Desk's page posts `{source: 'desk', type: 'report', ...}` on its own window; `desk-support.js` (top
   frame) and the background take it only from the Desk's own address and top frame, rebuild it with its own fields
   (`names` too), and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's

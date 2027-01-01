@@ -722,12 +722,41 @@ class FaultsService(unittest.TestCase):
     def press(self, msg):
         conn = mock.Mock()
         with mock.patch.object(tcreport, 'capture', return_value=None), \
+                mock.patch.object(tcreport, 'desk_alone', return_value=False), \
                 mock.patch.object(self.script, 'journal_lines', return_value=json.dumps(
                 {'__REALTIME_TIMESTAMP': '1800000000000000', 'MESSAGE': 'psk=wifi-passphrase-42',
                  'SYSLOG_IDENTIFIER': 'thinclient-wifi'})):
             self.svc.report(conn, {'what': 'report', 'report': msg})
         conn.close.assert_called_once()
         return [json.loads(line) for call in conn.sendall.call_args_list for line in call.args[0].splitlines()]
+
+    def press_frame(self, msg, alone):
+        """A press with a frame of red, the Desk alone or not at the two looks; the request the cover got."""
+        seen = []
+        real = tcreport.covered_picture
+
+        def spy(taken, request, grey, font=None):
+            seen.append(json.loads(json.dumps(request)))
+            return real(taken, request, grey, font)
+        conn = mock.Mock()
+        with mock.patch.object(tcreport, 'capture', return_value=(10, 10, bytearray(b'\xff\x00\x00' * 100))), \
+                mock.patch.object(tcreport, 'desk_alone', side_effect=list(alone)), \
+                mock.patch.object(tcreport, 'covered_picture', side_effect=spy), \
+                mock.patch.object(self.script, 'journal_lines', return_value=''):
+            self.svc.report(conn, {'what': 'report', 'report': msg})
+        return seen[0]
+
+    def test_the_desk_not_alone_before_or_after_the_frame_all_grey_and_no_words(self):
+        self.svc.grey = tcreport.Grey(str(CARRIED / 'grey.json'))
+        rules = json.loads((CARRIED / 'grey.json').read_text(encoding='utf-8'))
+        page = next(p for p in rules['pages']['open'] if tcreport.PAGE.match(p))
+        words = dict(labels=[{'text': 'Report error', 'box': [1, 1, 5, 5]}], message_box=[0, 0, 9, 9])
+        for n, alone in enumerate(([True, False], [False, True], [False, False])):
+            got = self.press_frame(desk(id='%x' % (n + 1) * 32, page=page, **words), alone)
+            self.assertEqual((got['all'], got['boxes'], got['labels'], got['message_box']), (True, [], [], None), alone)
+        got = self.press_frame(desk(id='e' * 32, page=page, **words), [True, True])
+        self.assertFalse(got['all'], 'alone at both looks: the open page keeps its picture but the boxes')
+        self.assertEqual(len(got['labels']), 1)
 
     def test_taken_first_then_kept(self):
         self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'waiting'}])

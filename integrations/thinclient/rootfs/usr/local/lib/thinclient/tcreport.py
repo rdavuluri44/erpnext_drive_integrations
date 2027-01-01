@@ -513,6 +513,24 @@ def capture():
         return None
 
 
+def desk_alone():
+    """Whether only the Desk's own window is on the screen, with the keyboard, and the screen is not locked
+    (tccapture.desk_alone, "Get help"'s rule); False when it can't be told."""
+    try:
+        import tccapture
+        return tccapture.desk_alone() is True
+    except Exception:   # noqa: BLE001
+        return False
+
+
+def not_alone(request):
+    """The Desk was not alone on the screen just before or just after the frame (or it could not be told): all of it
+    grey, and neither the buttons nor the sentence drawn again, because the Desk's boxes and labels know only its own
+    page."""
+    request['all'], request['boxes'], request['labels'], request['message_box'] = True, [], [], None
+    return request
+
+
 # ---------- the ERP ----------
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

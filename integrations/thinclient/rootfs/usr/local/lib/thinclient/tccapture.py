@@ -35,7 +35,7 @@ SIDE_MOST = 8192                    # pixels a side (the contract's limit for a 
 RAW_MOST = 8192 * 4320 * 4          # bytes of one frame at most
 KIOSK_USER = 'kiosk'
 SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock')
-IPC_MAGIC, GET_OUTPUTS = b'i3-ipc', 3
+IPC_MAGIC, GET_OUTPUTS, GET_TREE = b'i3-ipc', 3, 4
 
 
 class CaptureError(RuntimeError):
@@ -55,28 +55,54 @@ def kiosk_display(runtime=None):
     return None
 
 
-def focused_output(path=None, seconds=0.3):
-    """The name of the monitor that has the focus, as sway's IPC says it; None when it can't say."""
+def sway(kind, path=None, seconds=0.3):
+    """One question to sway's IPC (GET_OUTPUTS, GET_TREE), its answer as JSON; None when it can't say."""
     conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     conn.settimeout(seconds)
     try:
         conn.connect(path or SWAYSOCK)
-        conn.sendall(IPC_MAGIC + struct.pack('=II', 0, GET_OUTPUTS))
+        conn.sendall(IPC_MAGIC + struct.pack('=II', 0, kind))
         data = b''
         while len(data) < 14 or len(data) < 14 + struct.unpack_from('=I', data, 6)[0]:
             chunk = conn.recv(65536)
             if not chunk:
                 return None
             data += chunk
-            if len(data) > 1 << 20:
+            if len(data) > 8 << 20:
                 return None
-        outputs = json.loads(data[14:14 + struct.unpack_from('=I', data, 6)[0]].decode('utf-8'))
+        return json.loads(data[14:14 + struct.unpack_from('=I', data, 6)[0]].decode('utf-8'))
     except (OSError, ValueError, UnicodeDecodeError, struct.error):
         return None
     finally:
         conn.close()
+
+
+def focused_output(path=None, seconds=0.3):
+    """The name of the monitor that has the focus, as sway's IPC says it; None when it can't say."""
+    outputs = sway(GET_OUTPUTS, path, seconds)
+    if not isinstance(outputs, list):
+        return None
     name = next((o.get('name') for o in outputs if isinstance(o, dict) and o.get('focused')), None)
     return name if isinstance(name, str) else None
+
+
+def desk_alone(tree_fn=None, locked_fn=None, kiosk_uid=None, uid_fn=None):
+    """Whether the Desk's own window is the only window on the screen, has the keyboard, and the screen is not locked:
+    "Get help"'s rule (tccover.desk_alone), asked of sway now. The Desk's boxes know only its own page: anything else
+    on the screen (a website beside or over it, a window it opened, the lock screen with the person's first name) is
+    seen only here. False whenever it can't be told."""
+    try:
+        import tccover
+        import tclock
+        tree = (tree_fn or (lambda: sway(GET_TREE)))()
+        locked = (locked_fn or tclock.locked_pid)()
+        if kiosk_uid is None:
+            kiosk_uid = pwd.getpwnam(KIOSK_USER).pw_uid
+        if uid_fn is None:
+            return tccover.desk_alone(tree, kiosk_uid, locked) is True
+        return tccover.desk_alone(tree, kiosk_uid, locked, uid_fn) is True
+    except Exception:   # noqa: BLE001 what can't be told is covered
+        return False
 
 
 def to_rgb(raw, width, height, stride, y_invert=False):

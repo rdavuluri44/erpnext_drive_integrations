@@ -181,6 +181,39 @@ class Capture(unittest.TestCase):
         self.assertIsNone(tccapture.capture(display=str(ROOT / 'no-such-socket'), want='x', seconds=0.2))
 
 
+class DeskAlone(unittest.TestCase):
+    """Get help's rule, asked of sway just before and just after the frame (tccover.desk_alone)."""
+    UIDS = {100: 1000, 200: 2000, 300: 1000}
+
+    def alone(self, tree, locked=None, raises=False):
+        def tree_fn():
+            if raises:
+                raise OSError('no sway')
+            return tree
+        return tccapture.desk_alone(tree_fn, lambda: locked, 1000, self.UIDS.get)
+
+    @staticmethod
+    def tree(*extra):
+        desk = {'id': 5, 'pid': 100, 'visible': True, 'focused': True}
+        return {'nodes': [{'nodes': [desk, *extra]}]}
+
+    def test_the_desk_alone(self):
+        self.assertTrue(self.alone(self.tree()))
+
+    def test_a_second_window_on_the_screen(self):
+        self.assertFalse(self.alone(self.tree({'id': 6, 'pid': 200, 'visible': True})), 'a website beside it')
+        self.assertFalse(self.alone(self.tree({'id': 7, 'pid': 300, 'visible': True})), 'a window the Desk opened')
+        self.assertTrue(self.alone(self.tree({'id': 6, 'pid': 200, 'visible': False})), 'one put away is not seen')
+
+    def test_the_lock(self):
+        self.assertFalse(self.alone(self.tree(), locked=4242))
+
+    def test_no_answer_from_sway(self):
+        self.assertFalse(self.alone(None))
+        self.assertFalse(self.alone(self.tree(), raises=True))
+        self.assertFalse(self.alone({'nodes': 'x'}))
+
+
 class Rgb(unittest.TestCase):
     def test_blue_green_red_x_becomes_red_green_blue(self):
         raw = bytes((1, 2, 3, 255, 4, 5, 6, 0))
