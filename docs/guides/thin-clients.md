@@ -5855,13 +5855,17 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   starting while the screen was locked all end
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
   and every monitor stays covered until the kiosk (with its sway) has stopped, also when a restart of the kiosk asked
-  for meanwhile cuts the stop short; then it starts again. A kiosk that has not stopped after two minutes is killed;
+  for meanwhile cuts the stop short; then it starts again. Stopped means nothing of the old kiosk is left: its old
+  program gone, and nothing left in the kiosk's own group of processes (systemd may call the kiosk "failed" while
+  some of it still runs: that is not stopped). A kiosk that has not stopped after two minutes is killed;
   if it still does not end in 30 seconds, the screens stay covered and its end is still looked for, every 0.2 seconds,
   for `lock.stuck_restart_seconds` (5 minutes): one that ends meanwhile ends the session as usual (the cover off, the
   sign-in page). After that the PC restarts by itself and reports why (owner, 1 January 2027: "yes, restart it by
   itself and report why"; before, the screens stayed grey until somebody switched the PC off): first a fault report,
   `screen_frozen`, part `screen`, with the code `kiosk_not_ended` in its log, written and synced on TC_DATA (see "Fault
-  reports to the ERP"); then `systemctl reboot`, forced if this service still runs 3 minutes later. The report is best
+  reports to the ERP"); then one more look at the kiosk (ended by then: no restart, the session ends as usual); then
+  `systemctl reboot`, forced if this service still runs 3 minutes later, and at once without systemd a minute after
+  that. A failure in the session's end itself goes the same way. The report is best
   effort: without TC_DATA, or when it cannot be written, the PC restarts all the same (a restart is what the person
   would have to do) and the report goes out only if it could be sent before. The cover stays on until the restart;
   nothing of the session is shown. While the
@@ -5910,8 +5914,9 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   session ends, at the unlock, and by itself once the screen is no longer locked. Not at the session's idle end (no
   lock). Drawn without a new package: the text with `tcmark`'s TrueType reader and fill (DejaVu Sans), the logo by a
   small SVG reader (paths, rectangles, circles, ellipses, polygons, groups, transforms, plain colours, a stroke of the
-  fill's colour) or a PNG reader; a logo with anything else (text, images, gradients, masks, filters) is left out and
-  the line shows alone. If it cannot start, the monitors stay grey, as before, and the lock goes on.
+  fill's colour) or a PNG reader; a logo with anything else (text, images, gradients, masks, filters, style sheets or
+  classes, far too many points) is left out and the line shows alone. If it cannot start, the monitors stay grey, as
+  before, and the lock goes on.
 - **The first name** is the first word of the full name the Desk shows on its user button (handed over by the kiosk's
   extension, for the Desk's own address only), else the part of the e-mail address before "@".
 - **The session's end after an hour** replaces "the session never ends by idle on the thin client" (before this

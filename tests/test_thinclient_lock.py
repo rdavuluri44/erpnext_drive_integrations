@@ -495,6 +495,14 @@ class FakeSystem:
         self.restarts += 1
         self.order = tuple(self.order) + ('restart',)
 
+    late = False                    # what the last look just before the restart finds: the kiosk ended after all
+
+    def late_end(self, before_restart=None):
+        self.order = tuple(self.order) + ('look',)
+        if self.late and before_restart:
+            before_restart()
+        return self.late
+
     pictures_on = pictures_off = 0  # the still picture while the lock page starts (tclock-wait)
     picture_fails = False
     picture_after = None            # how many sway commands had gone when it started
@@ -1277,6 +1285,7 @@ class LockerTest(unittest.TestCase):
             return lockd.subprocess.TimeoutExpired('systemctl', 10)
         system = object.__new__(lockd.System)
         system.profile = Profile()
+        system.kiosk_left = lambda old_pid, whole=True: False     # ('inactive', 0) and the like: nothing of it left
         ticks = iter(range(0, 100000, 7)) if clock is None else clock
         with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'), \
                 mock.patch.object(lockd.time, 'monotonic', lambda: next(ticks)), \
@@ -1364,9 +1373,11 @@ class LockerTest(unittest.TestCase):
         self.assertTrue(self.locker.covering)
         self.assertTrue(self.locker.locked)
 
-    def stuck_end(self, late=None, wait=300):
+    def stuck_end(self, late=None, wait=300, failed_at=None, left=False):
         """end_session with a kiosk that does not stop and does not end when killed; it ends `late` seconds after the
-        log says it did not end even when killed (None: never). (calls, logged, answer, state reads after that log)"""
+        log says it did not end even when killed (None: never). failed_at: from this many seconds after the start
+        systemd says `failed` (its final SIGKILL, about 360 s with the unit's default timeouts), with `left`: processes
+        of it still around. (calls, logged, answer, state reads after that log)"""
         now, mark, calls, logged, reads = [0.0], [None], [], [], [0]
 
         def log(text):
@@ -1379,6 +1390,8 @@ class LockerTest(unittest.TestCase):
                 reads[0] += 1
                 if late is not None and now[0] >= mark[0] + late:
                     return 'inactive', 0
+            if failed_at is not None and now[0] >= failed_at:
+                return 'failed', 0
             return 'deactivating', 41
 
         def run(command, **kw):
@@ -1391,6 +1404,7 @@ class LockerTest(unittest.TestCase):
         system.profile = mock.Mock()
         system.profile.call.return_value = ({}, None)
         system.kiosk_state = state
+        system.kiosk_left = lambda old_pid, whole=True: left
         with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep', sleep), \
                 mock.patch.object(lockd.time, 'monotonic', lambda: now[0]), \
                 mock.patch.object(lockd.tclock, 'log', log):
@@ -1414,6 +1428,82 @@ class LockerTest(unittest.TestCase):
         self.assertGreaterEqual(reads, 300 / lockd.KIOSK_POLL_SECONDS - 2, 'its end is read all through the wait')
         self.assertEqual(logged[-1], 'lock: the kiosk has not ended 300 s later either')
 
+    def test_failed_with_the_old_kiosk_still_there_is_no_end(self):
+        # second reading, 1 January 2027: the kiosk unit has systemd's default stop timeouts, so systemd says `failed`
+        # at about 360 s, processes still around after its final SIGKILL; that is no end: report and restart
+        calls, logged, ended, _reads = self.stuck_end(failed_at=360, left=True)
+        self.assertFalse(ended)
+        self.assertNotIn('cover off', calls)
+        self.assertNotIn(self.START, calls)
+        self.assertEqual(logged[-1], 'lock: the kiosk has not ended 300 s later either')
+        # `failed` with nothing of it left: it has ended, the session ends as usual
+        calls, logged, ended, _reads = self.stuck_end(failed_at=360, left=False)
+        self.assertTrue(ended)
+        self.assertEqual(calls[-2:], ['cover off', self.START])
+        self.assertEqual(logged[-1], 'lock: the kiosk ended late; the session ends as usual')
+
+    def test_what_is_left_of_the_old_kiosk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, cg = os.path.join(tmp, 'proc'), os.path.join(tmp, 'cg')
+
+            def process(pid, state, begun):
+                os.makedirs(os.path.join(proc, str(pid)))
+                Path(proc, str(pid), 'stat').write_text(f'{pid} (sway (x)) {state} ' + '1 ' * 18 + f'{begun} 0 0',
+                                                        encoding='ascii')
+            process(41, 'S', 5000)                          # the old sway, wherever it runs (a session scope too)
+            process(42, 'Z', 5000)                          # ended, not yet waited for
+            process(43, 'S', 9000)                          # the number taken by another program since
+            answer = {'group': '/system.slice/thinclient-kiosk.service', 'code': 0}
+
+            def run(command, **kw):
+                self.assertEqual(command[:3], ['systemctl', 'show', '-p'])
+                return mock.Mock(returncode=answer['code'], stdout=answer['group'] + '\n')
+            system = object.__new__(lockd.System)
+            with mock.patch.object(lockd, 'PROC', proc), mock.patch.object(lockd, 'CGROUP_ROOT', cg), \
+                    mock.patch.object(lockd.subprocess, 'run', run):
+                self.assertEqual(system.process_start(41), 5000)
+                self.assertIsNone(system.process_start(44))
+                system.old_start = 5000
+                self.assertTrue(system.kiosk_left(41), 'its old main process runs')
+                self.assertTrue(system.kiosk_left(41, whole=False))
+                for pid in (42, 43, 44, 0):                     # a zombie, another program, gone, not known
+                    self.assertFalse(system.kiosk_left(pid), pid)           # and no cgroup: systemd removed it
+                system.old_start = None
+                self.assertTrue(system.kiosk_left(43), 'its start time not known: any process of that number counts')
+                os.makedirs(cg + answer['group'])
+                Path(cg + answer['group'], 'cgroup.procs').write_text('', encoding='ascii')
+                self.assertFalse(system.kiosk_left(0), 'an empty cgroup')
+                Path(cg + answer['group'], 'cgroup.procs').write_text('977\n', encoding='ascii')
+                self.assertTrue(system.kiosk_left(0), 'a process still in it')
+                self.assertFalse(system.kiosk_left(0, whole=False))
+                answer['group'] = ''                                         # systemd names none: the usual one
+                self.assertTrue(system.kiosk_left(0))
+                answer['group'] = '/../etc'
+                self.assertTrue(system.kiosk_left(0), 'not one of its cgroups: not known')
+                answer['code'] = 1
+                self.assertTrue(system.kiosk_left(0), 'systemd does not answer: not known')
+
+    def test_a_kiosk_that_ended_by_the_last_look_gets_no_restart(self):
+        self.system.end_session = lambda reason, before_restart=None, stuck_seconds=None: False
+        self.system.late, self.system.order = True, ()
+        self.system.idle = 60 * 60 + 60
+        self.locker.tick()
+        self.assertEqual(self.system.order, ('report', 'look'), 'no restart')
+        self.assertFalse(self.locker.stuck)
+        self.assertFalse(self.locker.covering, 'the cover off: the session ends as usual')
+        self.assertIsNotNone(self.locker.end_done)
+
+    def test_a_failure_in_the_end_goes_on_to_the_restart(self):
+        def broken(reason, before_restart=None, stuck_seconds=None):
+            raise OSError('systemctl cannot start')
+        self.system.end_session = broken
+        self.system.order = ()
+        self.system.idle = 60 * 60 + 60
+        self.locker.tick()
+        self.assertEqual(self.system.order, ('report', 'look', 'restart'))
+        self.assertTrue(self.locker.stuck)
+        self.assertTrue(self.locker.covering)
+
     def test_a_stuck_end_is_reported_then_the_pc_restarts_with_the_cover_on(self):
         self.system.end_session = lambda reason, before_restart=None, stuck_seconds=None: (
             self.system.ended.append(stuck_seconds) and False)
@@ -1421,11 +1511,12 @@ class LockerTest(unittest.TestCase):
         self.system.idle = 60 * 60 + 60
         self.locker.tick()
         self.assertEqual(self.system.ended, [300], 'lock.stuck_restart_seconds is handed to the end')
-        self.assertEqual(self.system.order, ('report', 'restart'), 'the report first, then the restart')
+        self.assertEqual(self.system.order, ('report', 'look', 'restart'),
+                         'the report first, one more look at the kiosk, then the restart')
         self.assertTrue(self.locker.stuck)
         self.assertTrue(self.locker.covering, 'covered until the restart')
         self.locker.tick()
-        self.assertEqual(self.system.order, ('report', 'restart'), 'once')
+        self.assertEqual(self.system.order, ('report', 'look', 'restart'), 'once')
 
     def test_a_late_end_gets_no_report_and_no_restart(self):
         self.system.idle = 60 * 60 + 60
@@ -1437,8 +1528,10 @@ class LockerTest(unittest.TestCase):
     def test_the_restart_is_asked_then_forced_if_this_service_still_runs(self):
         system = object.__new__(lockd.System)
         for code, want in ((0, [('systemctl', '--no-block', 'reboot'), ('sleep', 180),
-                                ('systemctl', 'reboot', '--force')]),
-                           (1, [('systemctl', '--no-block', 'reboot'), ('systemctl', 'reboot', '--force')])):
+                                ('systemctl', 'reboot', '--force'), ('sleep', 60),
+                                ('systemctl', 'reboot', '--force', '--force')]),
+                           (1, [('systemctl', '--no-block', 'reboot'), ('systemctl', 'reboot', '--force'),
+                                ('systemctl', 'reboot', '--force', '--force')])):
             calls = []
 
             def run(command, **kw):
@@ -1917,6 +2010,16 @@ class StillPictureTest(unittest.TestCase):
             with mock.patch.object(picture, 'log'):
                 self.assertIsNone(picture.load_logo(str(path)))
             self.assertIsNone(picture.load_logo(os.path.join(tmp, 'none.svg')))
+        # coloured by a style sheet: left out, never drawn black
+        for body in (b'<style>.a{fill:#e8731a}</style><path class="a" d="M0 0h5v5z"/>',
+                     b'<path class="a" d="M0 0h5v5z"/>'):
+            with self.assertRaises(picture.Unsupported, msg=body):
+                picture.read_svg(head + body + b'</svg>')
+        # out of range: huge or endless numbers, too many points, groups too deep
+        for body in (b'<path d="M0 0h1e300v5z"/>', b'<circle r="1e999"/>', b'<g>' * 40 + b'<rect width="1" height="1"/>'
+                     + b'</g>' * 40, b'<path d="M0 0' + b' 1 1' * (picture.POINTS_MOST + 1) + b'z"/>'):
+            with self.assertRaises(picture.Unsupported, msg=body[:40]):
+                picture.read_svg(head + body + b'</svg>')
         # an editor's own elements are no drawing
         _box, shapes = picture.read_svg(head + b'<x:view xmlns:x="urn:editor"/><rect width="4" height="2"/></svg>')
         self.assertEqual(len(shapes), 1)
@@ -2003,6 +2106,14 @@ class StillPictureTest(unittest.TestCase):
             line = {px(a, b) for a in range(width) for b in range(int(spot['baseline']) - 12, int(spot['baseline']))}
             self.assertIn((0x28, 0x23, 0x1f, 255), line, 'the line in the lock page\'s ink')
 
+    def test_a_logo_that_fails_while_it_is_drawn_leaves_the_line_alone(self):
+        broken = ('svg', ((0.0, 0.0, 1.0, 1.0), [((0, 0, 0), 1.0, [[(0.0, 0.0), (float('nan'), 1.0), (1.0, 1.0)]],
+                                                  False, 0.0)]))
+        with mock.patch.object(picture, 'log') as said:
+            data = picture.picture(64, 48, 1, broken, None)
+        self.assertEqual(set(data), {255}, 'no half logo: white all over (no font here)')
+        self.assertTrue(said.called)
+
     def test_one_surface_on_every_monitor_on_the_background_layer_without_keys_or_input(self):
         class Sock:
             def __init__(self):
@@ -2069,7 +2180,7 @@ class StillPictureTest(unittest.TestCase):
             system.start_picture()
         args, kw = popen.call_args
         self.assertEqual(args[0], ['/usr/bin/python3', lockd.PICTURE_PROGRAM])
-        self.assertEqual((kw['user'], kw['group']), (1001, 1001))
+        self.assertEqual((kw['user'], kw['group'], kw['extra_groups']), (1001, 1001, []), 'none of root\'s groups')
         self.assertEqual(kw['env']['WAYLAND_DISPLAY'], '/run/user/1001/wayland-1')
         with mock.patch.object(lockd.tcwindow, 'wayland_display', return_value=None):
             with self.assertRaises(OSError):

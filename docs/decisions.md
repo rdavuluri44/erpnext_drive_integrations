@@ -16528,7 +16528,14 @@ check themselves in keep their existing workflows.
   `stuck` to `thinclient-faults` (root only), which queues one report `screen_frozen`, part `screen`, with the new
   event code `kiosk_not_ended` at s 0 after what came in the ten minutes before, and answers once the queue on TC_DATA
   is written and synced (up to 10 seconds). Then the PC restarts (`systemctl reboot`; forced when this service still
-  runs 3 minutes later). Nothing of the session is shown: the cover is on until the restart.
+  runs 3 minutes later; `reboot --force --force`, without systemd, a minute after that). Nothing of the session is
+  shown: the cover is on until the restart.
+- **Ended means nothing left** (second reading, 1 January 2027): inactive or failed counts only when the old main
+  process is gone or a zombie (told by its start time) and the unit's cgroup is empty or gone. The kiosk unit keeps
+  systemd's default stop timeouts, so systemd marks it `failed` at about 360 seconds with processes still around after
+  its final SIGKILL; before this, that counted as ended and the cover came off. **Alternative:** a shorter wait (set
+  aside: `failed` would still be read as ended). Just before the restart the kiosk is looked at once more: ended by
+  then, no restart. A failure in the session's end itself also goes to the report and the restart.
 - **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
   what the person would have to do. A report not yet sent goes after the restart from the queue, once.
 - **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",
@@ -16558,7 +16565,9 @@ check themselves in keep their existing workflows.
   swaybg with a picture made at build time (set aside: a new package and a build step for the signed logo, which
   changes without a build); the overlay layer (set aside: it would lie over the lock window too and need timing to
   take it away).
-- **Not covered:** a logo with text, images, gradients, masks or filters is left out (the line shows alone); a PNG
+- **Not covered:** a logo with text, images, gradients, masks, filters, a style sheet or classes (second reading, 1
+  January 2027: such a logo came out black), numbers out of range, more than 200 000 points or groups deeper than 32
+  is left out, also one whose drawing fails (the line shows alone); a PNG
   logo over a million pixels is left out (the picture must come within seconds).
 - **Where:** guide `docs/guides/thin-clients.md` (section 25: the table, "While the lock page starts", the code table);
   code `integrations/thinclient/rootfs/usr/local/lib/thinclient/tclock-wait`,

@@ -18,8 +18,9 @@ places its logo and text, on the lock page's white, so the lock page comes in it
 - **Drawn the thin client's own way, without a new package:** the text with tcmark's TrueType reader and fill (DejaVu
   Sans, the image's fonts-dejavu-core); the logo by a small SVG reader of our own for what logos use (paths, rectangles,
   circles, ellipses, polygons, groups, transforms, plain colours, a stroke of the fill's own colour) or a PNG reader
-  (zlib). A logo with anything else (text, images, gradients, masks, filters) is left out: the line alone is shown,
-  never a wrong picture.
+  (zlib). A logo with anything else (text, images, gradients, masks, filters, style sheets and classes, numbers out of
+  range, more than 200 000 points, groups deeper than 32) is left out, also when drawing it fails: the line alone is
+  shown, never a wrong or half picture.
 - **Nothing to set:** the look is the lock page's (white, #1f2328, 20 px text, the logo in min(30vw, 38vh) by
   min(18vw, 22vh), 28 px between).
 
@@ -162,6 +163,8 @@ class Canvas:
         points = [p for poly in polys for p in poly]
         if not points or alpha <= 0:
             return
+        if not all(math.isfinite(v) for p in points for v in p):
+            raise ValueError('a point out of range')
         x0 = max(0, int(math.floor(min(p[0] for p in points))) - pad - 1)
         y0 = max(0, int(math.floor(min(p[1] for p in points))) - pad - 1)
         x1 = min(self.width, int(math.ceil(max(p[0] for p in points))) + pad + 1)
@@ -228,7 +231,10 @@ class Unsupported(ValueError):
 
 SVG = '{http://www.w3.org/2000/svg}'
 DRAWN = ('path', 'rect', 'circle', 'ellipse', 'polygon', 'polyline')
-LEFT_OUT = ('title', 'desc', 'metadata', 'defs', 'style')   # not drawn; a fill that names one of defs is refused
+LEFT_OUT = ('title', 'desc', 'metadata', 'defs')   # not drawn; a fill that names one of defs is refused
+POINTS_MOST = 200_000       # points of all shapes at most: a logo with more is left out
+DEPTH_MOST = 32             # groups within groups at most
+COORD_MOST = 1e7            # a number beyond this (or not finite) is no logo's
 NAMED = {'black': (0, 0, 0), 'white': (255, 255, 255), 'red': (255, 0, 0), 'green': (0, 128, 0),
          'blue': (0, 0, 255), 'navy': (0, 0, 128), 'orange': (255, 165, 0), 'gray': (128, 128, 128),
          'grey': (128, 128, 128), 'silver': (192, 192, 192), 'maroon': (128, 0, 0), 'yellow': (255, 255, 0)}
@@ -470,6 +476,8 @@ def _rounded(x, y, w, h, rx, ry):
 
 def _style(elem, inherited):
     s = dict(inherited)
+    if (elem.get('class') or '').strip():
+        raise Unsupported('a class (coloured by a style sheet)')
     props = {k: elem.get(k) for k in ('fill', 'fill-rule', 'fill-opacity', 'opacity', 'stroke', 'stroke-width',
                                       'display', 'visibility', 'clip-path', 'mask', 'filter') if elem.get(k) is not None}
     for part in (elem.get('style') or '').split(';'):
@@ -511,11 +519,22 @@ def read_svg(data):
     box = [float(v) for v in re.findall(NUMBER, root.get('viewBox') or '')]
     if len(box) != 4:
         box = [0.0, 0.0, number(root.get('width'), 0.0), number(root.get('height'), 0.0)]
-    if box[2] <= 0 or box[3] <= 0:
+    if not all(math.isfinite(v) and abs(v) <= COORD_MOST for v in box) or box[2] <= 0 or box[3] <= 0:
         raise Unsupported('no size')
-    shapes = []
+    shapes, count = [], [0]
 
-    def walk(elem, m, style):
+    def placed(m, poly):
+        out = _apply(m, poly)
+        count[0] += len(out)
+        if count[0] > POINTS_MOST:
+            raise Unsupported('too many points')
+        if not all(math.isfinite(v) and abs(v) <= COORD_MOST for pt in out for v in pt):
+            raise Unsupported('a number out of range')
+        return out
+
+    def walk(elem, m, style, depth=0):
+        if depth > DEPTH_MOST:
+            raise Unsupported('groups too deep')
         for child in elem:
             tag = child.tag if isinstance(child.tag, str) else ''
             if tag.startswith('{') and not tag.startswith(SVG):
@@ -523,12 +542,14 @@ def read_svg(data):
             name = tag[len(SVG):] if tag.startswith(SVG) else tag
             if name in LEFT_OUT:
                 continue
+            if name == 'style':
+                raise Unsupported('a style sheet')
             s = _style(child, style)
             if s.get('display') == 'none':
                 continue
             here = multiply(m, transform(child.get('transform')))
             if name in ('g', 'svg'):
-                walk(child, here, s)
+                walk(child, here, s, depth + 1)
                 continue
             if name not in DRAWN:
                 raise Unsupported(f'element {name[:20]}')
@@ -560,7 +581,7 @@ def read_svg(data):
                 continue
             scale = math.sqrt(abs(here[0] * here[3] - here[1] * here[2]))
             shapes.append((fill_rgb, s.get('opacity', 1.0) * s.get('fill-opacity', 1.0),
-                           [_apply(here, p) for p in polys], s.get('fill-rule') == 'evenodd', width * scale))
+                           [placed(here, p) for p in polys], s.get('fill-rule') == 'evenodd', width * scale))
     walk(root, (1.0, 0.0, 0.0, 1.0, -box[0], -box[1]), _style(root, {}))
     return (0.0, 0.0, box[2], box[3]), shapes
 
@@ -659,7 +680,7 @@ def load_logo(path):
         if data.startswith(b'\x89PNG'):
             return 'png', read_png(data)
         return 'svg', read_svg(data)
-    except (Unsupported, ValueError, struct.error, IndexError) as exc:
+    except (Unsupported, ValueError, ArithmeticError, struct.error, IndexError, RecursionError) as exc:
         log(f'the logo is left out ({str(exc)[:60]})')
         return None
 
@@ -689,7 +710,11 @@ def picture(width, height, scale, logo, font):
     canvas = Canvas(width, height)
     spot = layout(width, height, scale)
     x, y, w, h = spot['logo']
-    draw_logo(canvas, logo, (x, y, w, h))
+    try:
+        draw_logo(canvas, logo, (x, y, w, h))
+    except (ValueError, ArithmeticError, IndexError, TypeError, MemoryError, RecursionError) as exc:
+        log(f'the logo is left out ({type(exc).__name__})')
+        canvas = Canvas(width, height)      # the line alone, never half a logo
     if font is not None:
         edges = tcmark.text_edges(font, TEXT, spot['font'], spot['centre'], spot['baseline'], angle=0)
         if edges:

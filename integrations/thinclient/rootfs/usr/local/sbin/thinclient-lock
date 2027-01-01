@@ -119,6 +119,11 @@ KIOSK_KILL_SECONDS = 30   # after KIOSK_STOP_SECONDS the kiosk is killed: the lo
 FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', os.path.join(tcweb.RUN, 'faults.sock'))
 STUCK_REPORT_SECONDS = 10   # the longest wait for thinclient-faults to say the report is written and synced
 RESTART_FORCE_SECONDS = 180     # the restart asked and this service still running this long after: a forced restart
+FORCE_AGAIN_SECONDS = 60    # the forced restart asked and this service still running this long after: at once, without
+# systemd (reboot --force --force), the last step
+PROC = '/proc'
+CGROUP_ROOT = '/sys/fs/cgroup'
+KIOSK_CGROUP = '/system.slice/' + KIOSK_UNIT     # the unit's cgroup when systemd does not name one
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
 END_PROGRAM = '/usr/local/lib/thinclient/tcpersonal-end'    # Personal's red End, as sway's loop starts it
 # The still picture (the logo and "Locked. One moment.") on every covered monitor until the lock window is there (owner,
@@ -303,14 +308,18 @@ class System:
         # between, its state file is still there: it ends the session again when it starts.
         # The stop can be cut short: when the profile service plans a kiosk restart of its own (the end of a session
         # with Guest offered), that restart replaces the stop job and `systemctl stop` returns while the old sway may
-        # still run. So the cover stays until the kiosk is inactive or failed, or runs a new main process.
+        # still run. So the cover stays until the kiosk is inactive or failed, or runs a new main process, and in every
+        # case no process of the old kiosk is left (kiosk_left): systemd marks a kiosk `failed` also when processes
+        # are still around after its final SIGKILL (the kiosk unit has systemd's default stop timeouts, about 360 s in
+        # all), and such a kiosk has not ended.
         # A kiosk still there after KIOSK_STOP_SECONDS is killed and waited for again; one that does not end even then,
         # or a systemd that does not answer, keeps the cover on (never uncovered while the old sway may run), and its
         # end is still waited for, all through stuck_seconds (lock.stuck_restart_seconds): one that ends meanwhile ends
         # the session as usual. Returns whether the kiosk ended (and was started again); False: the caller reports it
         # and restarts the PC (Locker._restart_stuck).
         started = time.monotonic()
-        old_pid = self.kiosk_state()[1]
+        old_pid = self.stuck_pid = self.kiosk_state()[1]
+        self.old_start = self.process_start(old_pid)
         try:
             subprocess.run(['systemctl', 'stop', KIOSK_UNIT], capture_output=True, timeout=KIOSK_STOP_SECONDS)
         except subprocess.TimeoutExpired:
@@ -331,16 +340,78 @@ class System:
         return True
 
     def _kiosk_ended(self, old_pid, since, seconds):
-        """Whether the kiosk became inactive or failed, or runs a new main process, within `seconds` of `since`. Not
-        known (systemd does not answer) counts as not ended. When its main process was not known before the stop
-        (old_pid 0), only inactive or failed counts: any process seen then may be the old one."""
+        """Whether the kiosk ended within `seconds` of `since`: inactive or failed with no process of it left in its
+        cgroup, or a new main process with the old one gone. Not known (systemd does not answer, the cgroup cannot be
+        read) counts as not ended. When its main process was not known before the stop (old_pid 0), only inactive or
+        failed counts: any process seen then may be the old one."""
         while True:
             state, pid = self.kiosk_state()
-            if state in ('inactive', 'failed') or (old_pid and pid and pid != old_pid):
+            if state in ('inactive', 'failed') and not self.kiosk_left(old_pid):
+                return True
+            if old_pid and pid and pid != old_pid and not self.kiosk_left(old_pid, whole=False):
                 return True
             if time.monotonic() - since >= seconds:
                 return False
             time.sleep(KIOSK_POLL_SECONDS)
+
+    def kiosk_left(self, old_pid, whole=True):
+        """Whether a process of the old kiosk may still run: its old main process (the same process: its start time as
+        before the stop; a zombie has ended) wherever it runs (pam_systemd may have put it in a session scope) and,
+        with `whole`, any process in the unit's cgroup (systemd's ControlGroup, else the unit's usual one). Not known
+        counts as left."""
+        if old_pid:
+            try:
+                with open(os.path.join(PROC, str(old_pid), 'stat'), 'rb') as handle:
+                    fields = handle.read().rsplit(b')', 1)[1].split()
+                state, begun = fields[0], int(fields[19])
+            except FileNotFoundError:
+                state = None                        # gone
+            except (OSError, IndexError, ValueError):
+                return True
+            before = getattr(self, 'old_start', None)
+            if state is not None and state != b'Z' and (before is None or begun == before):
+                return True
+        if not whole:
+            return False
+        try:
+            done = subprocess.run(['systemctl', 'show', '-p', 'ControlGroup', '--value', KIOSK_UNIT],
+                                  capture_output=True, text=True, timeout=10)
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if done.returncode != 0:
+            return True
+        group = done.stdout.strip() or KIOSK_CGROUP
+        if not group.startswith('/') or '..' in group:
+            return True
+        try:
+            with open(CGROUP_ROOT + group + '/cgroup.procs', encoding='ascii') as handle:
+                return bool(handle.read().split())
+        except FileNotFoundError:
+            return False                            # systemd removed the cgroup: nothing of it is left
+        except (OSError, ValueError):
+            return True
+
+    @staticmethod
+    def process_start(pid):
+        """A process's start time (clock ticks since boot, /proc/<pid>/stat), None when not known: a number used again
+        by another program is then told apart."""
+        if not pid:
+            return None
+        try:
+            with open(os.path.join(PROC, str(pid), 'stat'), 'rb') as handle:
+                return int(handle.read().rsplit(b')', 1)[1].split()[19])
+        except (OSError, IndexError, ValueError):
+            return None
+
+    def late_end(self, before_restart=None):
+        """One more look just before the restart: the kiosk ended after all (as _kiosk_ended counts it). Then the
+        session ends as usual (the cover off, the kiosk started again) and True."""
+        if not self._kiosk_ended(getattr(self, 'stuck_pid', 0), time.monotonic(), 0):
+            return False
+        if before_restart:
+            before_restart()
+        subprocess.run(['systemctl', 'start', '--no-block', KIOSK_UNIT], capture_output=True)
+        return True
 
     def _kill_kiosk(self, old_pid):
         """The kiosk's processes killed through systemd; when that fails, its old main process directly."""
@@ -372,10 +443,11 @@ class System:
         finally:
             conn.close()
 
-    def restart_pc(self, wait=RESTART_FORCE_SECONDS):
+    def restart_pc(self, wait=RESTART_FORCE_SECONDS, again=FORCE_AGAIN_SECONDS):
         """The PC restarts. The shutdown stops this service on its way; if it is still running `wait` seconds later
         (the stuck kiosk holds the shutdown up), or the restart was refused, a forced one (every process killed, the
-        disks unmounted)."""
+        disks unmounted); if this service still runs `again` seconds after that, or systemd does not take it, at once
+        without systemd (reboot --force --force: the report is synced already)."""
         try:
             asked = subprocess.run(['systemctl', '--no-block', 'reboot'], capture_output=True,
                                    timeout=30).returncode == 0
@@ -387,9 +459,18 @@ class System:
         else:
             tclock.log('lock: the restart was refused; forced')
         try:
-            subprocess.run(['systemctl', 'reboot', '--force'], capture_output=True, timeout=30)
+            forced = subprocess.run(['systemctl', 'reboot', '--force'], capture_output=True, timeout=30).returncode == 0
         except (OSError, subprocess.SubprocessError):
-            tclock.log('lock: the forced restart was refused too; the screens stay covered')
+            forced = False
+        if forced:
+            time.sleep(again)
+            tclock.log(f'lock: the PC has not restarted {again} s after the forced restart; at once')
+        else:
+            tclock.log('lock: systemd did not take the forced restart; at once')
+        try:
+            subprocess.run(['systemctl', 'reboot', '--force', '--force'], capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            tclock.log('lock: the restart at once was refused too; the screens stay covered')
 
     def kiosk_state(self):
         """The kiosk unit's ActiveState and MainPID (0 when it has none); ('', 0) when systemd does not answer."""
@@ -519,7 +600,8 @@ class System:
             command = [CHOOM, '-n', '0', '--', *command]
         env = {'XDG_RUNTIME_DIR': runtime, 'WAYLAND_DISPLAY': display, 'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8'}
         return subprocess.Popen(command, env=env, cwd='/', user=self.kiosk.pw_uid, group=self.kiosk.pw_gid,
-                                start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                                extra_groups=[], start_new_session=True, stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL)
 
     def stop_picture(self, proc):
         """The still picture away (its surfaces go with its connection to sway)."""
@@ -801,14 +883,15 @@ class Locker:
         stuck_seconds = self.settings()['stuck_restart_seconds']
 
         def end():
-            ended = False
             try:
                 ended = self.system.end_session(reason, before_restart=self._cover_stop, stuck_seconds=stuck_seconds)
-            finally:
-                with self.lock:
-                    if not ended:
-                        self.stuck = True   # the old kiosk may still run: covered until the restart, nothing more
-                    self.end_done = self.clock()
+            except Exception as exc:        # noqa: BLE001 - a failure here must not leave the PC covered for good
+                tclock.log(f'lock: the session\'s end failed ({type(exc).__name__}); the screens stay covered')
+                ended = False
+            with self.lock:
+                if not ended:
+                    self.stuck = True       # the old kiosk may still run: covered until the restart, nothing more
+                self.end_done = self.clock()
             if not ended:
                 self._restart_stuck()
         self.spawn(end)
@@ -822,6 +905,17 @@ class Locker:
             tclock.log('lock: the fault report is kept on this PC')
         else:
             tclock.log('lock: the fault report could not be kept on this PC; the PC restarts all the same')
+        try:
+            late = self.system.late_end(self._cover_stop)   # one more look just before the restart
+        except Exception as exc:            # noqa: BLE001 - the restart goes on
+            tclock.log(f'lock: the last look at the kiosk failed ({type(exc).__name__})')
+            late = False
+        if late:
+            tclock.log('lock: the kiosk ended just before the restart; no restart, the session ends as usual')
+            with self.lock:
+                self.stuck = False
+                self.end_done = self.clock()
+            return
         self.system.restart_pc()
 
     def _unlock(self):
