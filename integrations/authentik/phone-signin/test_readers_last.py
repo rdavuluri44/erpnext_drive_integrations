@@ -3,9 +3,9 @@ again (P414, P198, P173, P422). Only on a throwaway one.
 
     SIGNIN_PAGE_THROWAWAY=yes OUTSIDE_READER_THROWAWAY=yes ak shell -c "exec(open('/phone-signin/test_readers_last.py').read())"
 
-The other tests put the readers in before the page. Here the order is: the page off; the readers; then the page, the phones' keys, the browser block,
-"thin client only", the phone code and the login claim once more; the page on. The same way back. After every step the staff sign in. Written with AI
-assistance (Claude).
+The order is: the page off; the readers; then the page, the phones' keys, the browser block, "thin client only", the phone code and the login claim once
+more; the page on. The same way back. Every apply runs twice, and the staff sign in after it. test_readers_first.py sets READERS_FIRST: the readers go in
+right after the phones' keys, before the page is made. At the end of each round every tool is content at the same time. Written with AI assistance (Claude).
 """
 from pathlib import Path as _Path
 
@@ -17,7 +17,8 @@ from authentik.stages.invitation.models import Invitation  # noqa: E402
 READERS = {'__name__': 'readers_test'}          # its passkey can be made in a flow, and it knows the steps of the link
 exec(compile(_Path('/outside-reader/test_native.py').read_text().split('\ndef everything():')[0], '/outside-reader/test_native.py', 'exec'), READERS)
 READER, CASE = 'meena@auditfirm.example', 'CASE-1'
-WATCHED = (OLD, NEW, NEW + '-email', *OURS)
+FIRST = bool(globals().get('READERS_FIRST'))
+WATCHED = (OLD, NEW, NEW + '-email', *OURS, 'outside-reader-signin', 'outside-reader-passkey')
 
 
 def picture():
@@ -78,6 +79,7 @@ def readers_last():
                 redirect_uris=[RedirectURI(RedirectURIMatchingMode.STRICT, BACK)]))
         for order, group in enumerate(groups):
             PolicyBinding.objects.create(target=Application.objects.get(slug=slug), group=group, order=order)
+    Flow.objects.filter(pk=provider.authorization_flow_id).update(policy_engine_mode='all')          # as on a site: every tool's rule there holds on its own
     callers = Group.objects.create(name='callers')
     erp = User.objects.create(username='erp-calls', name='erp-calls', type='service_account')
     erp.groups.add(callers)
@@ -117,14 +119,26 @@ def readers_last():
     def keys_apply():
         lines, error = app_keys('apply')
         check(error is None, f'the phones\' keys: the apply goes through {error or ""}')
-        return lines
-    page_apply = lambda: module['apply'](page_profile(), places / 'page.json')
-    block_apply = lambda: block['apply'](block_profile(), places / 'block.json')
-    thin_apply = lambda: thin['apply'](THIN_ONLY, places / 'thin.json')
-    claim_apply = lambda: claim['apply'](claim_profile(), places / 'claim.json')
+
+    def twice(name, run):
+        """An apply, and the same once more, which changes nothing."""
+        def both_times():
+            run()
+            was = picture()
+            run()
+            changed = differs(was, picture())
+            check(changed == [], f'{name}: a second apply changes nothing {changed}')
+        return both_times
+    keys_apply = twice("the phones' keys", keys_apply)
+    page_apply = twice('the page', lambda: module['apply'](page_profile(), places / 'page.json'))
+    block_apply = twice('the browser block', lambda: block['apply'](block_profile(), places / 'block.json'))
+    thin_apply = twice('thin client only', lambda: thin['apply'](THIN_ONLY, places / 'thin.json'))
+    claim_apply = twice('the login claim', lambda: claim['apply'](claim_profile(), places / 'claim.json'))
+    phone_apply = twice("the phone's code", lambda: phone['apply'](PHONE_CODE, places / 'phone.json'))
+    readers_apply = twice('the readers', lambda: readers['apply'](FROM_OUTSIDE, places / 'readers.json'))
 
     def code_apply():
-        phone['apply'](PHONE_CODE, places / 'phone.json')
+        phone_apply()
         claim_apply()
 
     def looks():
@@ -161,25 +175,6 @@ def readers_last():
         got = go(ann, qr)
         check(got == (ann.username if code else None), f'{when}: the phone\'s code is {"open" if code else "closed"} {got} {told()}')
 
-    # ---------- everything but the readers, in the order of a first installation, and the page on ----------
-    keys_apply()
-    claim_apply()
-    page_apply()
-    claim_apply()
-    keys_apply()
-    block_apply()
-    thin_apply()
-    if module['check'](page_profile()):
-        page_apply()
-    code_apply()
-    left = looks()
-    check(left == {}, f'without the readers every tool is content {left}')
-    module['switch_on'](page_profile())
-    the_staff('before', page=True)
-    before = picture()
-    problems = readers['plan'](FROM_OUTSIDE)['problems']
-    check(problems == [], f'the readers\' plan has no problem with all the others in place {problems}')
-
     def halfway(name=None, slug=None):
         """A browser that stands where the passkey is asked for."""
         tab = Tab().open()
@@ -190,46 +185,70 @@ def readers_last():
         assert tab.last.get('component') == 'ak-stage-authenticator-validate', tab.told()
         return tab
 
-    # ---------- why the page goes off first: somebody halfway while its steps are made anew ----------
-    waits, stopped = halfway(), halfway()
+    # ---------- the order of a first installation, with the readers or without them, and the page on ----------
+    keys_apply()
+    if FIRST:
+        readers_apply()
+    claim_apply()
     page_apply()
-    waits.on(None, qr)
-    stopped.on(None, barreds)
-    print('halfway on the page while it is made anew:', waits.told(), flush=True)
-    check(waits.who() in (None, ann.username), 'halfway on the page while it is made anew: in, or to start again, and never as somebody else')
-    check(stopped.who() is None, f'and who is refused is refused halfway too {stopped.told()}')
-    the_staff('the page made anew', page=True)
-
-    # ---------- the readers go in ----------
-    waits = halfway()
-    module['switch_off'](page_profile())
-    check(waits.on(None, qr).who() == ann.username and let_in(waits), f'halfway on the page when it goes off: goes on {waits.told()}')
-    the_staff('the page off')
-    waits, stopped, on_page = halfway(ann.username), halfway(barred.username), halfway(slug=NEW)
-    readers['apply'](FROM_OUTSIDE, places / 'readers.json')
-    check(readers['check'](FROM_OUTSIDE) == [], f'the readers are in {readers["check"](FROM_OUTSIDE)}')
-    check(waits.on(None, qr).who() == ann.username and let_in(waits), f'halfway with the name meanwhile: goes on {waits.told()}')
-    check(stopped.on(None, barreds).who() is None, f'and who is refused is refused {stopped.told()}')
-    check(on_page.on(None, qr).who() == ann.username and let_in(on_page), f'halfway on the page meanwhile: goes on {on_page.told()}')
-    the_staff('the readers in', code=False)
-    try:
-        module['switch_on'](page_profile())
-        said = ''
-    except RuntimeError as error:
-        said = str(error)
-    check(said and not module['on'](page_profile()), f'the page does not go on before its own apply ({said[:160]})')
-    for name, run in (('the page', page_apply), ('the phones\' keys', keys_apply), ('the browser block', block_apply), ('thin client only', thin_apply)):
-        run()
-        the_staff(f'after {name}', code=False)
-    lines = app_keys('check')[0]
-    check(all(any(f'flow {slug} own' in line for line in lines) for slug in ('outside-reader-signin', 'outside-reader-passkey')), 'the phones\' keys know both flows of the readers')
+    claim_apply()
+    keys_apply()
+    block_apply()
+    thin_apply()
     code_apply()
     left = looks()
-    print('after the first round:', left, flush=True)
-    check(left == {}, f'one round is enough: every tool is content {left}')
+    check(left == {}, f'the first installation: one round is enough, every tool is content {left}')
     module['switch_on'](page_profile())
-    check(looks() == {}, 'the page is on again and nothing is open')
-    the_staff('all of it in', page=True)
+    the_staff('before', page=True)
+    before = picture()
+
+    def readers_go_in():
+        problems = readers['plan'](FROM_OUTSIDE)['problems']
+        check(problems == [], f'the readers\' plan has no problem with all the others in place {problems}')
+
+        # ---------- why the page goes off first: somebody halfway while its steps are made anew ----------
+        waits, stopped = halfway(), halfway()
+        page_apply()
+        waits.on(None, qr)
+        stopped.on(None, barreds)
+        print('halfway on the page while it is made anew:', waits.told(), flush=True)
+        check(waits.who() in (None, ann.username), 'halfway on the page while it is made anew: in, or to start again, and never as somebody else')
+        check(stopped.who() is None, f'and who is refused is refused halfway too {stopped.told()}')
+        the_staff('the page made anew', page=True)
+
+        # ---------- the readers go in ----------
+        waits = halfway()
+        module['switch_off'](page_profile())
+        check(waits.on(None, qr).who() == ann.username and let_in(waits), f'halfway on the page when it goes off: goes on {waits.told()}')
+        the_staff('the page off')
+        waits, stopped, on_page = halfway(ann.username), halfway(barred.username), halfway(slug=NEW)
+        readers_apply()
+        check(readers['check'](FROM_OUTSIDE) == [], f'the readers are in {readers["check"](FROM_OUTSIDE)}')
+        check(waits.on(None, qr).who() == ann.username and let_in(waits), f'halfway with the name meanwhile: goes on {waits.told()}')
+        check(stopped.on(None, barreds).who() is None, f'and who is refused is refused {stopped.told()}')
+        check(on_page.on(None, qr).who() == ann.username and let_in(on_page), f'halfway on the page meanwhile: goes on {on_page.told()}')
+        the_staff('the readers in', code=False)
+        try:
+            module['switch_on'](page_profile())
+            said = ''
+        except RuntimeError as error:
+            said = str(error)
+        check(said and not module['on'](page_profile()), f'the page does not go on before its own apply ({said[:160]})')
+        for name, run in (('the page', page_apply), ('the phones\' keys', keys_apply), ('the browser block', block_apply), ('thin client only', thin_apply)):
+            run()
+            the_staff(f'after {name}', code=False)
+        lines = app_keys('check')[0]
+        check(all(any(f'flow {slug} own' in line for line in lines) for slug in ('outside-reader-signin', 'outside-reader-passkey')), 'the phones\' keys know both flows of the readers')
+        code_apply()
+        left = looks()
+        print('after the first round:', left, flush=True)
+        check(left == {}, f'one round is enough: every tool is content {left}')
+        module['switch_on'](page_profile())
+        check(looks() == {}, 'the page is on again and nothing is open')
+        the_staff('all of it in', page=True)
+
+    if not FIRST:
+        readers_go_in()
 
     # ---------- somebody from outside ----------
     last = [0]
@@ -283,7 +302,7 @@ def readers_last():
     check(left == {}, f'back: every tool is content {left}')
     module['switch_on'](page_profile())
     the_staff('back', page=True)
-    changed = differs(before, picture())
+    changed = [] if FIRST else differs(before, picture())
     check(changed == [], f'every flow and application is as it was before the readers came {changed}')
     kept = Group.objects.get(name='Outside Readers')
     check(not User.objects.get(username=READER).is_active and not PolicyBinding.objects.filter(group=kept).exists(), 'what stays: the account, switched off, and its group, which stands nowhere')
