@@ -225,6 +225,20 @@ class TheImage(unittest.TestCase):
         self.assertFalse(web['AudioCaptureAllowed'], 'the Web window (government sites) still has neither')
         self.assertFalse(web['VideoCaptureAllowed'])
 
+    def test_sound_starts_by_itself_on_our_own_pages_only(self):
+        # owner, 1 January 2027: a call rings before the first click, on our own Desk and chat pages only
+        s = tcsettings.check({'desk_url': 'https://desk.example.com/', 'allowed_hosts': ['example.com', '*.example.org'],
+                              'media': {'hosts': ['chat.example.org']}})
+        policy = tcsettings.chromium_policy(s)
+        self.assertEqual(policy['AutoplayAllowlist'], ['https://desk.example.com', 'https://chat.example.org'])
+        self.assertEqual(policy['AutoplayAllowlist'], policy['AudioCaptureAllowedUrls'])
+        self.assertNotIn('AutoplayAllowed', policy, 'no general switch: every other page waits for a click')
+        self.assertFalse(any('[*.]' in u or u == '*' for u in policy['AutoplayAllowlist']))
+        self.assertEqual(tcsettings.chromium_policy(tcsettings.check({}))['AutoplayAllowlist'], [])
+        web = tcsettings.web_policy(s)
+        self.assertNotIn('AutoplayAllowlist', web)
+        self.assertNotIn('AutoplayAllowed', web)
+
     def test_screen_sharing_from_our_own_sites_in_the_desk_window_only(self):
         # P140 (owner, 25 December 2026): screen sharing in the Desk window, from the same sites as the camera; every
         # other page refused without a question; the Web window never.

@@ -1173,6 +1173,11 @@ def chromium_policy(s, wifi=False, consent=True):
         # ScreenCaptureAllowed false with no exception (web_policy).
         'ScreenCaptureAllowed': False,
         'ScreenCaptureAllowedByOrigins': media_urls(s),
+        # A call rings before the first click (owner, 1 January 2027: "yes, allow it for our own pages only, build"):
+        # sound and video may start by themselves on the same pages as the camera (the Desk's host and media.hosts, each
+        # exactly). No AutoplayAllowed: every other page stays silent until a click. The Desk's chat frame already passes
+        # autoplay on (place_holder.html). The Web window gets no such list (web_policy).
+        'AutoplayAllowlist': media_urls(s),
         # P310 review (20 December 2026): no page may use Web Bluetooth (the system bus is visible for passkeys by
         # phone). Passkeys by phone do not need it: Chromium's device/fido asks the adapter directly
         # (device::BluetoothAdapterFactory in fido_request_handler_base.cc); the guard is read by Web Bluetooth only.

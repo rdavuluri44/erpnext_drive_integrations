@@ -5195,6 +5195,9 @@ Alt+tab rotation along with other apps". The Desk page's half (the bar, the cale
 4. A call in the Desk's chat (Matrix, in a later version) uses the camera and the microphone without Chromium's question,
    because the Desk's host and the chat's host (`media.hosts`) are in `VideoCaptureAllowedUrls` and
    `AudioCaptureAllowedUrls`.
+5. The call rings before anybody has clicked in the Desk: the same hosts are in `AutoplayAllowlist` (owner, 1 January
+   2027: "yes, allow it for our own pages only, build"). Every other page, in the Desk window and the Web window, stays
+   silent until a click.
 
 ### Logic
 
