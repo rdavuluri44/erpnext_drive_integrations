@@ -721,6 +721,7 @@
         "tests/test_file_link_page.py",
         "tests/test_desk_mail_files.py",
         "tests/test_file_requests.py",
+        "tests/test_file_rule.py",
         "tests/test_programs.py",
         "tests/test_mail_files_boxes.py",
         "tests/test_mail_archive_check.py",
@@ -750,6 +751,7 @@
         "tests/test_file_link_page.py",
         "tests/test_desk_mail_files.py",
         "tests/test_file_requests.py",
+        "tests/test_file_rule.py",
         "tests/test_programs.py",
         "tests/test_mail_files_boxes.py",
         "tests/test_mail_archive_check.py",
@@ -895,6 +897,7 @@
         "tools/prepare_native_drive_clients.py",
         "tests/test_mail_picker.py",
         "tests/test_downloads_to_drive.py",
+        "tests/test_drive_file_rule.py",
         "tests/test_drive_open_dialog.py",
         "tests/test_drive_recent.py",
         "tests/test_drive_share_wait.py"
@@ -906,6 +909,7 @@
         "tests/test_rebuild_templates.py",
         "tests/test_mail_picker.py",
         "tests/test_downloads_to_drive.py",
+        "tests/test_drive_file_rule.py",
         "tests/test_drive_open_dialog.py",
         "tests/test_drive_recent.py",
         "tests/test_drive_share_wait.py"
@@ -966,6 +970,7 @@
         "tests/test_mail_retention.py",
         "tests/test_file_mail.py",
         "tests/test_mail_files_filter.py",
+        "tests/test_file_rule.py",
         "tests/test_programs.py",
         "tests/test_mail_files_setup.py",
         "tests/test_mail_archive_check.py",
@@ -2026,10 +2031,12 @@
       "paths": [
         "integrations/scanner/**",
         "deployment/stacks/scanner.compose.json",
+        "tests/test_file_check.py",
         "tests/test_virus_scanning.py"
       ],
       "depends_on": [],
       "tests": [
+        "tests/test_file_check.py",
         "tests/test_virus_scanning.py"
       ],
       "upstream": [

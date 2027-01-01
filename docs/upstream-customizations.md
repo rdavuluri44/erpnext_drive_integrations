@@ -2355,6 +2355,8 @@ clean upload 200, the EICAR test file 400).
 
 ### CHAT-14 Every upload scanned through Synapse's media spam-check callback (P273; made against Synapse 1.166.0)
 
+- **The file rule too (P17, 1 January 2027):** the same callback, and `check_event_allowed` for the names, run `/cloud-file-rule/file_check.py` with Synapse's own Python. Who uploads is read from the request's log context (`synapse.logging.context.current_context().request.requester`). **Upgrade: re-check** with both. Test: `tests/test_virus_scanning.py`, `tests/test_file_check.py`.
+
 - **What:** our rules module (`company_rules.py`, written by `integrations/chat/configure.py`) registers
   `check_media_file_for_spam` when its configuration has `virus_scan` (setting `VIRUS_SCAN`, default `on`). It streams
   the stored upload (`ReadableFileWrapper.path`) to the shared scanner (`clamav:3310`, clamd's `INSTREAM`) in a worker
@@ -3098,6 +3100,9 @@ re-checked on the test site from main before that release, and again for the fin
 - **Theirs, left as it is (seen on 29 December 2026):** after cutting and pasting, ownCloud Web 12.5.0 says "2 items were copied successfully", although they were
   moved. Its `useFileActionsPaste.ts` empties the clipboard before the work is done and then takes the kind of transfer from it; the same on its main branch.
   Not reported upstream yet.
+- **Files looked at before the upload (P17, 1 January 2027; made against ownCloud Web 12.3.6 and 12.5.0, read in their sources):** the last block of the script puts itself before
+  `$uppyService.uppy.addFiles`, which it finds at `#owncloud`'s `__vue_app__`, and shows a refusal through the store `messages` (`showErrorMessage`). **Upgrade: re-check** in the browser: pick a program,
+  drop a folder with a locked file, and see the sentence. **Silent** if `uppyService.ts` no longer passes every picked and dropped file to `addFiles`. Test: `tests/test_drive_file_rule.py`.
 - **Inside the Desk (P111, P115; made against ownCloud Web 12.5.0):** a second block of the same
   script, which does nothing when Drive is not inside the Desk. It flattens `#web-content-header`
   (the blue band) to no height and makes it invisible, except in the editors (P138: not drawn at all, it took
@@ -5195,6 +5200,10 @@ Made against: 3.4.2.
 - **Upgrade:** **re-check.** **Silent:** CSP directives Paperless adds are dropped by ours.
 
 ### DMS-6 A pre-consume script refuses an infected document (P273; made against Paperless-ngx 3.4.2)
+
+- **The file rule too (P17, 1 January 2027):** the same script refuses what the table refuses (exit 3), and our middleware (DMS-1) answers an upload of a signed-in person at once with 400
+  `{"document": [sentence]}`, which Paperless's page shows. It reads `request.FILES` before Django REST framework does. **Upgrade: re-check** both, and that an ordinary upload still arrives. The document
+  worker knows a refusal by "exit status 1" or "3" in the task's text. Test: `tests/test_file_check.py`.
 
 - **What:** `PAPERLESS_PRE_CONSUME_SCRIPT=/opt/cloud-extension/virus_scan.py` (`integrations/dms/virus_scan.py`, an
   executable file in the mounted folder of DMS-1). It streams `DOCUMENT_WORKING_PATH` to the shared scanner

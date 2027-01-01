@@ -39,14 +39,17 @@
         "PAPERLESS_TIKA_ENDPOINT": "${CI_DMS_PAPERLESS_PAPERLESS_TIKA_ENDPOINT:?Set CI_DMS_PAPERLESS_PAPERLESS_TIKA_ENDPOINT}",
         "PAPERLESS_TIKA_GOTENBERG_ENDPOINT": "${CI_DMS_PAPERLESS_PAPERLESS_TIKA_GOTENBERG_ENDPOINT:?Set CI_DMS_PAPERLESS_PAPERLESS_TIKA_GOTENBERG_ENDPOINT}",
         "PAPERLESS_CONSUMER_DELETE_DUPLICATES": "${CI_DMS_PAPERLESS_PAPERLESS_CONSUMER_DELETE_DUPLICATES:?Set CI_DMS_PAPERLESS_PAPERLESS_CONSUMER_DELETE_DUPLICATES}",
-        "PAPERLESS_PRE_CONSUME_SCRIPT": "/opt/cloud-extension/virus_scan.py"
+        "PAPERLESS_PRE_CONSUME_SCRIPT": "/opt/cloud-extension/virus_scan.py",
+        "CLOUD_ERP_SITE": "${CI_ERP_BACKEND_NETBIRD_AUTH_SITE:?Set CI_ERP_BACKEND_NETBIRD_AUTH_SITE}",
+        "CLOUD_FILE_RULE_STATE": "/usr/src/paperless/data/file-rule.json"
       },
       "volumes": [
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/dms_paperless_0:/usr/src/paperless/data",
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/dms_paperless_1:/usr/src/paperless/media",
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/dms_paperless_2:/usr/src/paperless/consume",
         "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/dms_paperless_3:/usr/src/paperless/export",
-        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/dms_paperless_4:/opt/cloud-extension:ro"
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/dms_paperless_4:/opt/cloud-extension:ro",
+        "${RUNTIME_ROOT:?Set RUNTIME_ROOT}/mounts/dms_paperless_5:/cloud-file-rule:ro"
       ],
       "ports": [
         "127.0.0.1:${CI_DMS_PAPERLESS_HOST_PORT:?Set private port}:8000"

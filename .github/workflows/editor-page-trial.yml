@@ -1,6 +1,6 @@
 # Our editor page, tried in the editor we pin (P61, register OFFICE-1): the opening and sheet views, with the made-up
 # workbook of filter_trial.py. Nothing private, no server of ours. Runs only when the page changes; about 10 minutes. A file opened again in the tab and a lost
-# line are not in this run: start them by hand with "tab" or "line" (about an hour; possible once this file is on main).
+# line are not in this run: start them by hand with "tab" or "line", and "password" for what the editor offers there (about an hour; possible once this file is on main).
 name: Editor page trial
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
       cases:
         description: Which cases
         type: choice
-        options: [ordinary, line, tab]
+        options: [ordinary, line, tab, password]
         default: ordinary
   push:
     branches: ['p198/**', main]

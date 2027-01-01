@@ -2,12 +2,12 @@
 """The mail server's own filter for files in mails (P17): one small service beside the mail server.
 
 The mail server hands every mail to it at the end of DATA (milter protocol; `mail_files.py` arranges that) and acts on
-its answer. It does six things, each with its own switch in the ERP (File Link Settings):
+its answer. It does six things, each with its own switch in the ERP (File Link Settings; the refused files: the table File Rule):
 
 * **a mail that arrives:** its files go to the ERP's store, and the mail server's script puts a link in the place of
   each (the archive's copy is made first, so the original stays as it came);
-* **an arriving mail with a program or script** is refused, also in a zip (`programs.py`), whether files are taken or not and
-  also while the ERP does not answer; the ERP is asked only whether it is a virus, which has an answer of its own;
+* **a mail with a file nobody can send** (`file_rule.py`: a program, a locked file), arriving or sent by us, is refused, whether files are
+  taken or not and also while the ERP does not answer; for an arriving one the ERP is asked only whether it is a virus, which has an answer of its own;
 * **a mail one of us sends with files as links:** the recipient's own lines come into the mail;
 * **a mail one of us sends with a file attached** is refused: one switch for mails to outsiders, one for mails to colleagues;
 * **a link that opens for our own people only, in a mail to an outsider**, is refused unless the app has asked;
@@ -23,7 +23,7 @@ Every mail passes here, so no mail may hold up the others:
   the other arriving mails wait each for places of their own;
 * an arriving mail that is too much, cannot be read or meets a mistake of ours passes whole, and is counted;
 * a sent mail that has files as links, or that a switched-on rule must look at, never passes unseen: "later", or refused;
-* while every switch is off the mail server is told that no mail need be shown at all.
+* while every switch is off and the table refuses nothing, the mail server is told that no mail need be shown at all.
 
 When the ERP does not answer about an arriving file or a sent mail, the answer is "later" and the sender's server or the app
 tries again; no mail and no file is lost here. A mail that is not read exactly as others read it is left as it is.
@@ -55,6 +55,9 @@ import time
 import urllib.error
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import file_rule  # noqa: E402
+
 PORT = 7360
 API = '/api/method/erpnext_drive_integrations.file_links.'
 PART_BYTES = 4 * 1024 * 1024
@@ -79,7 +82,7 @@ LEFT_MAX = 20000                # sent mails with a file that are known when a d
 CARRIED_TRIES = 20              # so often a link that went on is told again when the ERP could not note it
 CODE = re.compile(r'[a-z0-9_]{1,40}')
 FORWARD = re.compile(r'(?i)\s*(?:fwd?|wg|tr|rv)\s*:')
-SWITCHES = ('take_files', 'put_links', 'refuse_files', 'check_inside_links', 'refuse_programs', 'refuse_files_inside', 'inside_mail')
+SWITCHES = ('take_files', 'put_links', 'refuse_files', 'check_inside_links', 'refuse_files_inside', 'inside_mail')
 ATTACHED, ATTACHED_INSIDE = 'attached-files', 'attached-inside Send the file as a link.'     # any mail program shows this sentence
 INSIDE_MAIL = 'internal-mail Write to colleagues in Chat.'
 PROGRAM = "Programs can't be sent to us by email."      # the whole answer: the sender is a stranger, and no app reads a code here
@@ -104,8 +107,12 @@ class Refused(Exception):
     """Never: the message is the fixed code the app reads."""
 
 
-class Program(Refused):
-    """A program is attached. The message is what kind, for the log and the counts."""
+class NotAllowed(Refused):
+    """A file nobody can send is attached. `kind` is a kind of `file_rule`, the message what it is, for the log and the counts."""
+
+    def __init__(self, kind, detail):
+        super().__init__(detail if KIND.fullmatch(detail) else 'other')
+        self.kind = kind
 
 
 class TooSlow(Later):
@@ -242,9 +249,8 @@ class Erp:
         code = code if CODE.fullmatch(code) else 'refused'
         if code == 'limit':
             raise Left('limit')
-        if found.get('retry') is False and code == 'program':
-            kind = str(found.get('kind') or '')
-            raise Program(kind if KIND.fullmatch(kind) else 'other')
+        if found.get('retry') is False and code in file_rule.KINDS:
+            raise NotAllowed(code, str(found.get('kind') or ''))
         if found.get('retry') is False:
             raise Refused(code.replace('_', '-'))
         raise Later(call + ' ' + code)
@@ -273,7 +279,9 @@ class Filter:
     def form(found):
         return {'switches': {name: found['switches'].get(name) is True for name in SWITCHES},
                 'domains': frozenset(str(d).lower() for d in found['domains']), 'picture_kb': int(found['picture_kb']),
-                'may_attach': frozenset(str(d).lower() for d in found.get('may_attach') or ())}
+                'may_attach': frozenset(str(d).lower() for d in found.get('may_attach') or ()),
+                'refused': sorted(set(found.get('refused', file_rule.DEFAULT)) & set(file_rule.KINDS)),
+                'more': [str(end) for end in found.get('more') or ()]}
 
     def keep(self):
         """`at`: when the ERP last took our report; `key`: which key it was signed with. `mail_files.py` reads this."""
@@ -345,7 +353,12 @@ class Filter:
     def idle(self):
         """Every switch is known to be off: no mail need be shown to us. The mail server's own script still refuses a mail
         of ours that has files as links."""
-        return self.settings is not None and not self.on(*SWITCHES)
+        return self.settings is not None and not self.on(*SWITCHES) and not self.settings['refused']
+
+    def rule(self):
+        """The table of files nobody can send, as the reader takes it; the one that ships until the ERP has told its own."""
+        known = self.settings or {'refused': sorted(file_rule.DEFAULT), 'more': []}
+        return {'refused': known['refused'], 'more': known['more']}
 
     # ---------- one mail ----------
 
@@ -360,10 +373,10 @@ class Filter:
             changes = own + self.sent(mail, user, ends, gone) if user else self.arrived(mail, ends, gone)
             self.count('changed' if changes else 'passed')
             return changes + [(b'c', b'')]
-        except Program as error:
-            self.count('refused_program')
-            self.count(f'refused_program_{error}')
-            return self.refuse(PROGRAM, f'program {error}')
+        except NotAllowed as error:
+            self.count(f'refused_{error.kind}')
+            self.count(f'refused_{error.kind}_{error}')
+            return self.refuse(self.sentence(error.kind, user), f'{error.kind} {error}')
         except Refused as error:
             return self.refuse(str(error))
         except Gone:
@@ -380,7 +393,8 @@ class Filter:
         except Exception as error:  # noqa: BLE001 - a mistake of ours; the mail would meet it again at every try
             say('a mail could not be handled', type(error).__name__)
             word = 'error'
-        if user and self.needed(mail, user):
+        # `unknown`: it was looked at with the table that ships, and no switch had been told yet.
+        if user and word != 'unknown' and self.needed(mail, user):
             if word != 'busy' and (word != 'slow' or self.tried(mail)):
                 return self.refuse(self.no_files(mail, user) or 'cannot-change' if word == 'large' and not mail.header(REFERENCE) else 'cannot-change')
             self.count('later')
@@ -389,6 +403,13 @@ class Filter:
         self.count('left_' + word)
         say('passed without a look', word)
         return own + [(b'c', b'')]
+
+    @staticmethod
+    def sentence(kind, user):
+        """A stranger reads the whole answer; our own apps read its first word, and every other mail program shows the sentence."""
+        if user:
+            return f"{'program' if kind == file_rule.PROGRAM else 'macros' if kind == file_rule.MACRO else 'locked'}-file {file_rule.text(kind)}"
+        return PROGRAM if kind == file_rule.PROGRAM else file_rule.text(kind)
 
     def refuse(self, word, log=None):
         self.count('refused')
@@ -399,7 +420,7 @@ class Filter:
         """Which mails with a file our people sent: only a fingerprint of each Message-ID, in memory, for the delivery reports about them.
         A mail without a file needs no such mark: nothing it brings back could be a program of ours."""
         ident = message_id(mail)
-        if ident and (mail.missing or mail.size > SMALL or FILES.search(piece(mail, 0, mail.size))):
+        if ident and has_files(mail):
             with self.lock:
                 self.left[hashlib.sha256(ident.encode('utf-8', 'replace')).digest()[:8]] = True
                 while len(self.left) > LEFT_MAX:
@@ -429,31 +450,34 @@ class Filter:
         seconds = (READ_SECONDS_SENT if sort == 'sent' else READ_SECONDS) + READ_SECONDS_MB * mail.size / MB
         self.room.take(sort, memory, min(ends, time.monotonic() + PLACE_SECONDS), gone)
         try:
-            return ask_reader(mail.file.fileno(), question, limit, min(seconds, ends - time.monotonic()), gone)
+            found = ask_reader(mail.file.fileno(), question, limit, min(seconds, ends - time.monotonic()), gone)
         finally:
             self.room.leave(sort, memory)
+        if found.get('short'):
+            raise Left('slow')      # it needs more memory than one look has: the same few tries as for one that is too slow
+        return found
 
     def arrived(self, mail, ends, gone):
         """Nothing in the mail itself is changed here: the script does that, after the archive has its copy."""
-        # Before the ERP has ever told its switches only the refusal of programs is on, as in the ERP itself.
+        # Before the ERP has ever told its switches only the table that ships counts.
         known = self.settings is not None
         if self.idle():
             return []
         if mail.missing:
             raise Left(mail.missing)
-        take, look = known and self.on('take_files'), not known or self.on('refuse_programs')
-        files = (take or look) and (mail.size > SMALL or bool(FILES.search(piece(mail, 0, mail.size))))
-        found = self.read(mail, 'files' if files else 'light', {'work': 'arrived', 'files': files, 'take': take, 'look': look, 'report': not mail.sender},
+        take, rule = known and self.on('take_files'), self.rule()
+        files = (take or bool(rule['refused'])) and has_files(mail)
+        found = self.read(mail, 'files' if files else 'light', {'work': 'arrived', 'files': files, 'take': take, 'rule': rule, 'report': not mail.sender},
                           ends, gone)
         taken = found.get('files') or []
-        programs = [row for row in found['programs'] if not self.left_from_here(row['returned'])]
-        kinds = [row['program'] for row in taken + programs if row['program']]
-        if kinds:
+        refused = [row for row in found['refused'] if not self.left_from_here(row['returned'])]
+        no = next((row['no'] for row in taken + refused if row['no']), None)
+        if no:
             try:
-                self.store(mail, taken + programs, min(ends, time.monotonic() + PROGRAM_SECONDS), gone)
-            except (Later, Left):
+                self.store(mail, taken + refused, min(ends, time.monotonic() + PROGRAM_SECONDS), gone)
+            except (Later, Left, NotAllowed):
                 pass        # nobody says that it is a virus
-            raise Program(kinds[0])
+            raise NotAllowed(*no)
         if found.get('partly'):
             self.count('left_partly')
             say('not looked at to the end')
@@ -489,7 +513,7 @@ class Filter:
                 data = piece(mail, row['at'] + start, min(PART_BYTES, row['size'] - start))
                 ask('mail_arrivals.part', {'number': number, 'start': start, 'data': base64.b64encode(data).decode()})
             listed.append({'number': number, 'name': row['name'] or 'file' + ENDINGS.get(row['kind'], ''),
-                           'size': row['size'], 'sha256': row['sha256'], **({'program': row['program']} if row.get('program') else {})})
+                           'size': row['size'], 'sha256': row['sha256'], **({'refused': row['no'][0], 'program': row['no'][1]} if row.get('no') else {})})
         answer = ask('mail_arrivals.finish', {'files': listed, 'from': mail.sender, 'recipients': mail.recipients,
                                               'message_id': message_id(mail)})
         try:
@@ -528,8 +552,9 @@ class Filter:
         return short(user) in {short(login) for login in self.settings['may_attach']}
 
     def needed(self, mail, user):
-        """Whether this sent mail may leave only after a look into it."""
-        return bool(mail.header(REFERENCE) or self.no_files(mail, user)) or (self.on('check_inside_links') and self.outside(mail))
+        """Whether this sent mail may leave only after a look into it: a rule asks for it, or it has files and the table refuses some."""
+        return bool(mail.header(REFERENCE) or self.no_files(mail, user) or (self.rule()['refused'] and has_files(mail))
+                    or (self.on('check_inside_links') and self.outside(mail)))
 
     @staticmethod
     def own_headers(mail):
@@ -543,6 +568,7 @@ class Filter:
         if self.settings is None:
             if reference:
                 raise Later('the switches are not known yet')
+            self.allowed(self.read(mail, 'sent', {'work': 'sent', 'attached': False, 'rule': self.rule()}, ends, gone))
             raise Left('unknown')
         if reference and not self.on('put_links'):
             raise Refused('not-available')
@@ -554,7 +580,8 @@ class Filter:
         question = {'sender': user, 'from': mail.sender, 'recipients': mail.recipients, 'message_id': message_id(mail)}
         self.inside_mail(mail, dict(question, reference=reference[0] if reference else None), outside)
         no_files = self.no_files(mail, user)
-        found = self.read(mail, 'sent', {'work': 'sent', 'attached': bool(no_files), 'reply': reply(mail)}, ends, gone)
+        found = self.read(mail, 'sent', {'work': 'sent', 'attached': bool(no_files), 'reply': reply(mail), 'rule': self.rule() if has_files(mail) else None}, ends, gone)
+        self.allowed(found)
         self.check_attached(found['attached'], question, mail.header(FULL_COPY), no_files)
         if reference:
             answer = self.erp.good('mail_server.lines', dict(question, reference=reference[0]), LINES_SECONDS)
@@ -572,6 +599,16 @@ class Filter:
             raise Refused('inside-link')
         self.notice(found['links'], mail, user, found['quoted'])
         return changes
+
+    def allowed(self, found):
+        """Refuses a mail of ours with a file nobody can send."""
+        if found['refused']:
+            raise NotAllowed(*found['refused'][0]['no'])
+        if found.get('unchecked'):
+            raise Left('slow' if found['unchecked'] == 'memory' else 'unread')
+        if found.get('partly'):
+            self.count('left_partly')
+            say('not looked at to the end')
 
     def inside_mail(self, mail, question, outside):
         """A new mail only to colleagues. That it is an answer or a forward we take from the app. When the ERP does not say, it goes: this is
@@ -616,6 +653,11 @@ class Filter:
         except (KeyError, TypeError):
             raise Later('lines form') from None
         return {'work': 'lines', 'blocks': blocks, 'swaps': swaps}
+
+
+def has_files(mail):
+    """Whether this mail has, or may have, an attached file."""
+    return bool(mail.missing or mail.size > SMALL or FILES.search(piece(mail, 0, mail.size)))
 
 
 def piece(mail, at, size):

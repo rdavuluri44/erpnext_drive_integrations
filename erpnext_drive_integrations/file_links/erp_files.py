@@ -21,12 +21,13 @@ the store's account, in the folder `<record type>/<record>/`. Nobody opens it in
 the ERP record's own permission.
 
 **Refusal codes:** `not_available`, `not_signed_in`, `record_type_not_listed`, `record_not_found`, `no_access`,
-`file_needed`, `file_too_large`, `rate_limited`, `drive_unavailable`, `not_found`, `file_not_found`,
-`file_changed`.
+`file_needed`, `file_too_large`, `type_refused`, `file_locked`, `file_macros`, `rate_limited`, `drive_unavailable`,
+`not_found`, `file_not_found`, `file_changed`.
 
 Never answered or logged: Drive's address, the store account's token, the file's space or path.
 """
 import hashlib
+import io
 import mimetypes
 import secrets
 import tempfile
@@ -36,7 +37,7 @@ from frappe.utils import now_datetime
 
 from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.drive_store import drive
-from erpnext_drive_integrations.file_links import drive_files, mail_rules, rules, service
+from erpnext_drive_integrations.file_links import drive_files, mail_rules, rule_table, rules, service
 from erpnext_drive_integrations.phone_app import crash, signup
 
 POINTER = mail_rules.POINTER
@@ -93,6 +94,8 @@ def store(user, doctype, name, file_name, content, kind, values, file_row=True):
     if kind == mail_rules.ATTACHMENT:   # a sent document is counted with its link (`erp_mail_links_per_person_day`)
         signup.limited('erp-attachment', user, service.DAY, values['erp_attachments_per_person_day'])
     shown = rules.file_name(file_name)
+    if kind == mail_rules.ATTACHMENT:   # a file somebody chose; a document we made ourselves is neither locked nor a program
+        rule_table.check('drive', io.BytesIO(content), shown)
     path = mail_rules.file_path(doctype, name, shown, secrets.token_hex(4))
     content_type = mimetypes.guess_type(shown)[0] or 'application/octet-stream'
     try:
@@ -184,7 +187,7 @@ def attach(doctype=None, docname=None, file_name=None):
     (`upload_file` with `method` set to this call, which `upload_file` below does by itself for a listed record
     type). Answers what the Desk's uploader expects of a file row: {name, file_name, file_url, is_private,
     attachment, size, sha256}. Refusals: not_available, not_signed_in, record_type_not_listed, record_not_found,
-    no_access, file_needed, file_too_large, rate_limited, drive_unavailable."""
+    no_access, file_needed, file_too_large, type_refused, file_locked, file_macros, rate_limited, drive_unavailable."""
     service.require_feature()
     user = crash.require_user()
     values = service.settings()

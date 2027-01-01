@@ -38,7 +38,7 @@ from erpnext_drive_integrations.file_links import quiet
 from erpnext_drive_integrations.chat_rooms import rules as chat_rules
 from erpnext_drive_integrations.chat_rooms.matrix import ChatError
 from erpnext_drive_integrations.drive_store import drive
-from erpnext_drive_integrations.file_links import drive_files, incoming, inside_rules, rules, service, times
+from erpnext_drive_integrations.file_links import drive_files, incoming, inside_rules, rule_table, rules, service, times
 from erpnext_drive_integrations.phone_app import crash, signup, signup_rules
 
 DOCTYPE = rules.DOCTYPE
@@ -310,7 +310,9 @@ def chat_link(room=None, project=None, path=None, always_latest=None, request_id
     signup.limited('chat-file', user, DAY, values['chat_files_per_person_day'])
     room, _, name, people = _audience(user, room, people)
     found = service.readable_file(user, project, path)
-    sha256, size = service.proof(found, values)
+    with tempfile.SpooledTemporaryFile(max_size=service.SPOOL_MEMORY) as spool:
+        sha256, size = service.proof(found, values, into=spool)
+        rule_table.check('chat', spool, found['name'])
     return _link(user, room, name, found, sha256, size, values, always_latest, request_id, project=project, people=people)
 
 
@@ -404,11 +406,12 @@ def chat_upload(room=None, name=None, upload=None, always_latest=None, request_i
     try:
         room, alias, room_name, people = _audience(user, room, people)
         try:
-            kept_as = inside_rules.upload_name(name, rules.lines(values['chat_refused_types']))
+            kept_as = inside_rules.upload_name(name, rule_table.names_refused('chat'))
         except rules.LinkError as error:
             service.refuse_error(error)
         spool, sha256, size = taken or take_upload(upload, values['chat_upload_mb'])
         _scanned(spool, user)
+        rule_table.check('chat', spool, kept_as)
         kind = mimetypes.guess_type(kept_as)[0] or 'application/octet-stream'
         try:
             home, space_id = ({'project': None, 'folder': inside_rules.BETWEEN_PEOPLE}, _company_space()) if people \

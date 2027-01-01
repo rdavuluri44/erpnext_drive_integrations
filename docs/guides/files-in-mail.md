@@ -1,6 +1,6 @@
 # Files in mails: the mail server's filter (P17)
 
-**State:** built on 29 December 2026, not on the test site yet; every switch is off but `mail_refuse_programs`, which
+**State:** built on 29 December 2026, not on the test site yet; every switch is off; the table [File Rule](virus-scanning.md#4-which-files-nobody-can-send-attach-or-keep), which
 works once the filter is set up (section 6). What was tried on a throwaway mail server,
 and what was not, is under "Tried".
 
@@ -20,7 +20,7 @@ mail server, which every mail passes, whichever app wrote it.
 **A mail with a program or script arrives,** also inside a zip. The mail server does not accept it, and nobody here gets it. The sender's
 own server tells them: "Programs can't be sent to us by email." We send no mail about it ourselves, so a forged sender gets none. The
 whole mail is refused, also when a PDF or a drawing is in it. It works by itself, whether files are taken out of mails or not: with
-`mail_take_files` off each arriving file is only looked at, and every mail that is accepted arrives as it came. `mail_refuse_programs` switches it off.
+`mail_take_files` off each arriving file is only looked at, and every mail that is accepted arrives as it came. The page File Rule can allow them.
 **It needs the filter:** steps 1 to 4 of section 6. On a site without it nothing is refused.
 
 **A mail with links to files leaves.** The app asks the ERP for the links and marks the place in the mail. The filter
@@ -34,25 +34,21 @@ for outsiders.
 
 **Mails that stay whole on arrival:** signed and encrypted mails, delivery reports, invitations, Outlook's
 `winmail.dat`, a mail with another mail attached, a mail with more than 60 parts, and a mail that is not well formed.
-Their files are still looked at for programs, but not kept. Files with macros and locked archives are not taken either; they stay in the
+Their files are still looked at for programs, but not kept. Files with macros are not taken either; they stay in the
 mail as before. A picture that stands in the text stays there.
 
 **One mail never holds up the others.** Each mail is read by a small program of its own, with a limit of memory and time.
 Everything about one mail ends within 100 seconds, and a place is waited for at most 20 of them. Sent mails, arriving mails
 with files and the other arriving mails have places of their own.
 
-- An arriving mail that is too much, cannot be read, or meets a mistake of ours arrives whole and is counted.
-- An arriving mail whose files do not fit into the 100 seconds waits at the sender's server; at the third try it arrives whole.
-- A sent mail with files as links never leaves without them, and a sent mail that a switched-on rule must look at never leaves
-  unseen: it gets `later` when we are busy, and is refused when it cannot be read or was too slow three times. Every other
-  sent mail leaves.
+**Files are checked before a mail leaves or arrives.** A mail of ours with files waits (`later`) while there is no room for the check.
+Files of an arriving mail that could not be checked are not kept in Drive. When mails could not be checked, the administrators get the
+alert "Some mails were not checked."; it closes after a day without another one. No sender, name or content stands in it. What to do then:
+[SOP](../sop/mail-files-waiting.md).
 
-`mail_files.py status` shows the counts since the filter's last start: `left_unread`, `left_slow`, `left_busy`, `left_error`, `left_late`,
-`left_limit` and so on are mails that passed without their files being taken. `refused_program` counts the mails refused for a program, and
+`mail_files.py status` shows the counts since the filter's last start. `refused_program` counts the mails refused for a program, and
 `refused_program_exe` and the like by its kind; `content` means that the first bytes said so. The log has a line `refused program exe`.
-The filter tells the ERP these counts every 30 seconds. `left_partly` counts mails in which a zip reached one of our limits (how many names, how much unpacked, how deep), so that
-something in it was not looked at. When `left_unread`, `left_slow`, `left_busy`, `left_error`, `left_large` or `left_partly` rises, the administrators get the alert "Some mails were not
-checked."; it closes after a day without another one. No sender, name or content stands in it.
+The filter tells the ERP these counts every 30 seconds.
 
 **With every switch off** the mail server asks the filter nothing. If the hand-over was begun already, the filter tells the mail
 server to show it no mail; only a short greeting is exchanged.
@@ -72,7 +68,8 @@ server to show it no mail; only a short greeting is exchanged.
 | "Sent on" counts the links in the quoted part too: a reply that adds somebody shares the quoted files, if the sender could open them then | builder; an ordinary forward has the link only there |
 | When one of ours mails a link without being able to open the file, a reply does not share it through its quote with them, nor with whom their mail had gone to | after the review, 29 December 2026 |
 | Files to colleagues go as links too. A mail to colleagues with a file attached is refused by a switch of its own; services on a list may still attach | owner, 29 December 2026; it replaces "files between colleagues are left alone" of the first build |
-| A mail with a program or script, also in a zip, is not accepted; the sender gets one sentence. Office files with macros, other archives, archives with a password and encrypted mails stay in the mail | owner, 31 December 2026; it replaces "programs stay in the mail" |
+| A mail with a program or script, also in a zip, is not accepted; the sender gets one sentence. Office files with macros, other archives and encrypted mails stay in the mail | owner, 31 December 2026; it replaces "programs stay in the mail" |
+| A mail with a locked file is not accepted, and mails of our own people follow the same table, also to outsiders. A locked PDF passes | owner, 1 January 2027; it replaces "archives with a password stay in the mail" |
 | Before the ERP has ever told its switches, arriving mails pass whole. After that the last known switches count, also after a restart | after the review, 29 December 2026 |
 | When attached files are refused, every part that is not a text counts, with a name or without. A calendar label or a signature label hides no file | after the review, 29 December 2026 |
 
@@ -86,7 +83,7 @@ file. The list is `KINDS` in `programs.py`, a part of the kinds an upload by lin
 | starters: `lnk`, `scf`, `desktop`, `hta`, `reg`, `inf`, `msc`, `chm`, `jnlp`; a `url` that leads to a file or another program | a `url` to a web page, `website`, `rdp` |
 | Excel add-ins that are programs: `xll`, `wll` | Office files and add-ins with macros |
 | any other name when the first bytes are a program's (Windows, Linux, macOS, Android, Java, `lnk`, `msi`, `deb`, `rpm`, `pkg`) | web pages, `svg`, databases, `bin` |
-| a zip with one of these, up to three zips deep; in a zip with a password the names count | RAR, 7z and other archives; what a zip with a password holds under a harmless name |
+| a zip with one of these, up to three zips deep; a RAR or 7z with such a name in its list; in a zip with a password the names count | a RAR or 7z without a program's name in it; other archives |
 
 - **The filter finds programs by itself,** with the last switch it knows, and on before the ERP has ever answered. So the refusal waits for nobody, and it holds back no other
   mail: with `mail_take_files` off the ERP is not asked about a mail without a program at all.
@@ -99,7 +96,7 @@ file. The list is `KINDS` in `programs.py`, a part of the kinds an upload by lin
 - **A virus has an answer of its own.** When the filter finds a program it asks the ERP's scanner. If that finds a virus, the answer is `infected`. If nobody answers within 30
   seconds, the program is refused as a program.
 - **From where makes no difference,** as long as the mail comes in without a sign-in: a vendor, a machine, a mail that somebody forwards to us.
-  A mail one of us sends after signing in, also to a colleague, is another matter: `mail_refuse_files` and `mail_refuse_files_inside`.
+  A mail one of us sends after signing in, also to a colleague, is looked at by the same table; the app shows the sentence.
 - **A mail attached to a mail** is looked into, and a program in it refuses the whole mail. The same for signed mails and those with an
   invitation. A delivery report that brings back a mail with a file somebody here sent is let through, because they must learn that it did not arrive. The filter knows
   such a mail by the fingerprint of its Message-ID, for the last 20,000 sent mails and until it restarts; after that the report counts like any mail.
@@ -195,7 +192,6 @@ File Link Settings in the ERP; administrators change them.
 | `mail_refuse_files_inside` | 0 | 0, 1 | a mail to colleagues with an attached file is refused |
 | `mail_may_attach` | empty | up to 50 logins | mail logins of services, such as a scanner, that may attach files for colleagues |
 | `mail_check_inside_links` | 0 | 0, 1 | a link that opens only for our people is refused in a mail to outsiders, unless the app has checked it |
-| `mail_refuse_programs` | 1 | 0, 1 | an arriving mail with a program or script, also in a zip, is refused; it works with `mail_take_files` on or off. Until 31 December 2026 the default was 0; the update sets a stored 0 to 1 once |
 | `mail_files_gb_hour` | 20 | 1 to 500 | the most the mail server may hand over in one hour; above it mails keep their files until the next hour, so a stolen key cannot fill the disk |
 | `mail_picture_max_kb` | 300 | 20 to 2000 | largest picture in the text of a mail that may stay |
 
@@ -214,7 +210,9 @@ its calls come from). Without it nothing here works and every call is refused.
 |---|---|
 | `later` | the filter, the ERP or the virus scanner of the ERP does not answer now |
 | `infected` | a file has a virus |
-| `Programs can't be sent to us by email.` | a program or script is attached (`program` in the ERP's answer); this one has no code, because its reader is a stranger |
+| `Programs can't be sent to us by email.` | a program or script is attached to an arriving mail (`program` in the ERP's answer); no code, because its reader is a stranger |
+| `Locked files are not allowed. Unlock it and attach it again.` | the same for a locked file |
+| `program-file`, `locked-file`, `macros-file` | one of our own mails has such a file; the sentence for the person follows |
 | `attached-files` | a file is attached and somebody outside gets the mail |
 | `attached-inside` | a file is attached and only the switch for colleagues refuses it; the sentence "Send the file as a link." follows |
 | `inside-link` | a link that opens only for our people goes to somebody outside, and the app has not checked it |
@@ -230,8 +228,8 @@ Other codes come from the ERP's answer for the links, with `-` for `_` ([Files a
 ## 5. Code
 
 - `integrations/mail/filter/`: the filter. `mail_filter.py` talks with the mail server and the ERP; `reader.py` reads one mail
-  in a process of its own; `mime_parts.py` knows a mail's parts; `programs.py` knows a program. That one stands
-  word for word in `erpnext_drive_integrations/file_links/` too, for the ERP: change one and copy it (`tests/test_programs.py` compares them). It can only change the mail it is asked about. Its log has no
+  in a process of its own; `mime_parts.py` knows a mail's parts; `programs.py` knows a program and `file_rule.py` a locked file. These two stand
+  word for word in `erpnext_drive_integrations/file_links/` too, for the ERP: change one and copy it (`tests/test_programs.py` and `tests/test_file_rule.py` compare them). It can only change the mail it is asked about. Its log has no
   address, file name, link or subject. Its folder `/state` holds the last known switches.
 - `integrations/mail/mail_files.py`: sets it up (`apply`, `status`, `pass-whole`, `back`, `rollback`).
 - `integrations/mail/archive_check.py`: the daily check of the archive; the ERP's side is `mail_archive.py`.
@@ -280,21 +278,10 @@ When a mail is missing in the archive, follow [its steps](../sop/mail-missing-in
 
 ## 7. Known limits
 
-- A file inside an encrypted mail cannot be seen, so it is neither taken out nor refused.
-- A program is not seen, and arrives in its mail, when it is: under a harmless name in a zip with a password; in another archive or a disk
-  image; in `winmail.dat` or an S/MIME mail that is one sealed piece; in a mail attached as an ordinary `.eml` file; more than three zips deep, in a
-  zip of more than 5000 names, or after the first 20,000 names of all zips of a mail; in a zip in a zip, once the files before it have used up the room for unpacking (64 MB and the size
-  of the mail), or when it unpacks to much more than the mail itself; a script called `x.com`, `x.pl` or `x.run` with a space, `www.` or an `@` in its name, when it begins neither with `#!` nor like a Windows or Linux program; a script under a harmless ending. The same holds for every mail
-  that passes without a look: over 110 MB, too slow to read or made so that reading it needs more memory than five times its size and 48 MB (such a mail passes at once), no free place to read it for 20 seconds, or while `pass-whole` is on.
-- Three more kinds of file are not opened: an Outlook message saved as a file (`.msg`), a OneNote file (`.one`), and a file written into the text itself in the old way (`begin 644 name`).
-  Reading the names in a `.msg` would need a reader of its own for that format, in the place that handles strangers' bytes.
 - A zip of a website or of source code holds scripts, so its mail is refused.
 - When the ERP's answer is lost, the sender's server sends the mail again and the file is kept a second time under a
   new link. The first copy goes at the end of its time.
-- A file put into a mailbox without sending a mail is seen by nobody here, neither the filter nor the archive. Everybody who may write
-  in that mailbox can do it: its owner, the members of a shared mailbox, and whoever has it opened with the right to write.
 - A mail that is written to the archive's own address stays whole, because the archive gets no second copy of it.
-- Somebody who was sent a mail by us knows its Message-ID and could write a false delivery report about it. What it brings back is not looked at.
 - While every switch is off the filter sees no mail. A kept file whose link is sent on in that time is not kept longer for it.
 - Another mail to the same person in the same minutes can count as the mail that is asked about, when the site has no
   slips. The answer is then "sent" although this one was not.

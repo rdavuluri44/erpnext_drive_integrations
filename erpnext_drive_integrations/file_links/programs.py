@@ -48,10 +48,10 @@ Listed = namedtuple('Listed', 'filename flag_bits compress_type compress_size he
 
 class Room:
     """How many names and bytes the zips of one mail may unfold to, and how much of one file inside a zip is held at a time.
-    `unseen`: a limit was reached, and something was not looked at."""
+    `unseen`: a limit was reached, and something was not looked at. `short`: why a file could not be checked at all, `memory` or `marks`."""
 
     def __init__(self, names=20000, size=64 << 20, one=16 << 20):
-        self.names, self.bytes, self.one, self.unseen = names, size, one, False
+        self.names, self.bytes, self.one, self.unseen, self.short = names, size, one, False, ''
 
 
 def _end_of(name):
@@ -237,7 +237,10 @@ def _in_zip(source, room, depth=1):
         if room.bytes > 0:
             try:
                 found = _entry(one, entry, room, depth)
-            except (*_BROKEN, MemoryError):
+            except MemoryError:
+                room.short = 'memory'       # the next file may still be a program; without one this one counts as not checked
+                continue
+            except _BROKEN:
                 continue        # this file cannot be read; the next one may be
             if found:
                 return found

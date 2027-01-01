@@ -2,7 +2,7 @@
 
 No Files deletes or original-file writes. State and retries survive container restarts.
 """
-import base64,hashlib,json,logging,mimetypes,os,pathlib,re,sqlite3,time,uuid,datetime,fcntl
+import base64,hashlib,json,logging,mimetypes,os,pathlib,re,sqlite3,sys,time,uuid,datetime,fcntl
 import urllib.request,urllib.parse,urllib.error,xml.etree.ElementTree as ET
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(message)s')
 os.umask(0o077)
@@ -13,7 +13,15 @@ DB.execute('CREATE TABLE IF NOT EXISTS jobs (key TEXT PRIMARY KEY, payload TEXT 
 EXT={'.pdf','.png','.jpg','.jpeg','.tif','.tiff','.webp','.bmp','.gif','.txt','.csv','.md','.doc','.docx','.xls','.xlsx','.ppt','.pptx','.odt','.ods','.odp','.rtf','.eml'}
 N={'d':'DAV:','o':'http://owncloud.org/ns'}
 PROPS=b'''<?xml version="1.0"?><d:propfind xmlns:d="DAV:" xmlns:o="http://owncloud.org/ns"><d:prop><d:resourcetype/><d:getetag/><d:getcontentlength/><o:fileid/><o:id/></d:prop></d:propfind>'''
+TABLE=['']      # the table of files nobody can send, as it was when this round began (P17)
 DRIVE=['','']   # Drive's own address, and the inner one its calls go to (P198: the front door refuses an app token)
+def table():
+ """A name for the table in force: a file it refused is looked at once more when there is another one."""
+ if '/cloud-file-rule' not in sys.path:sys.path.append('/cloud-file-rule')
+ try:
+  import file_check
+  return file_check.version('documents')
+ except Exception:return TABLE[0]
 def raw(method,url,auth,data=None,headers=None,limit=45088768):
  if DRIVE[1] and url.startswith(DRIVE[0]+'/'):url=DRIVE[1]+url[len(DRIVE[0]):]
  h={'Authorization':auth,**(headers or {})};req=urllib.request.Request(url,method=method,data=data,headers=h)
@@ -153,10 +161,15 @@ def pending(c,u,fa,pa,key,p):
   if 'duplicate' in json.dumps(result).lower() or 'duplicate' in str(t.get('result','')).lower():p['duplicate']=True
   finish(c,u,fa,pa,key,p,docid);return
  p['task']=None
- raise RuntimeError('Paperless task '+str(status)+': '+str(result.get('error_message') or t.get('result',''))[:350])
+ why=str(result.get('error_message') or t.get('result',''))
+ # A virus (1) or a file the table refuses (3; integrations/dms/virus_scan.py): the same file is not asked about again. A changed one is, and after 3 also
+ # when the table has changed (P17).
+ if status=='FAILURE' and (end:=re.search(r'exit status ([13])\b',why)):
+  p.update(status='refused',virus=end[1]=='1',next_attempt=0,error=why[:500]);save(key,p);logging.warning('refused before the import: %s',end[0]);return
+ raise RuntimeError('Paperless task '+str(status)+': '+why[:350])
 def cycle(c):
  DRIVE[:]=c['files_url'].rstrip('/'),(c.get('files_api_url') or '').rstrip('/')
- errors=0;seen=0
+ errors=0;seen=0;TABLE[0]=table()
  for u in c['users']:
   current=files_credential(c,u)
   fa='Basic '+base64.b64encode((u['email']+':'+current).encode()).decode();pa='Token '+u['paperless_token']
@@ -172,7 +185,8 @@ def cycle(c):
     seen+=1;key=u['email']+'|'+d['id']+'|'+f['fid'];p=load(key)
     try:
      if p.get('status')=='pending':pending(c,u,fa,pa,key,p);continue
-     if p.get('status')=='done' and p.get('file',{}).get('etag')==f['etag']:continue
+     same=p.get('file',{}).get('etag')==f['etag']
+     if same and (p.get('status')=='done' or p.get('status')=='refused' and (p.get('virus') or p.get('table')==TABLE[0])):continue
      if p.get('status')!='done' and p.get('next_attempt',0)>time.time():continue
      content=raw('GET',f['url'],fa,limit=c['max_bytes']);checksum=hashlib.sha256(content).hexdigest()
      if p.get('status')=='done' and p.get('sha256')==checksum:p['file']=f;save(key,p);continue
@@ -191,7 +205,7 @@ def cycle(c):
      endpoint=f'documents/{previous}/update_version/' if previous else 'documents/post_document/'
      body,headers=multipart(fields,f['name'],content)
      task=json.loads(raw('POST',apiurl(c,endpoint),pa,body,headers))
-     p.update(task=task,status='pending',next_attempt=0);save(key,p)
+     p.update(task=task,status='pending',next_attempt=0,table=TABLE[0]);save(key,p)
      logging.info('queued scope=%s bytes=%s', 'office' if shared else 'personal',f['size'])
     except Exception as e:
      errors+=1;p['attempts']=p.get('attempts',0)+1;p['next_attempt']=time.time()+min(3600,60*2**min(p['attempts'],6));p['error']=str(e)[:500]

@@ -21,7 +21,7 @@ import zipfile
 import zlib
 from collections import namedtuple
 
-from erpnext_drive_integrations.file_links import programs
+from erpnext_drive_integrations.file_links import file_rule
 
 SCANNER_HOST = os.environ.get('CLOUD_SCANNER_HOST', 'clamav')
 SCANNER_PORT = int(os.environ.get('CLOUD_SCANNER_PORT', '3310'))
@@ -81,89 +81,21 @@ def refused_name(name):
     return end if dot and end in REFUSED_KINDS else None
 
 
-OLE = bytes.fromhex('d0cf11e0a1b11ae1')      # the older Office files, and what Office locks with a password
-_MACRO_FOLDERS = {'macros', 'vba', '_vba_project', '_vba_project_cur'}
-_DECK_MACROS = re.compile(rb'\x02\x00\x00\x04\x0c\x00\x00\x00.{4}(?!\x00{4}).{4}', re.S)      # VBAInfoAtom, fHasMacros
-
-
-class _Ole:
-    """The directory and the streams of an OLE file ([MS-CFB]). Raises ValueError or struct.error for a broken one."""
-
-    def __init__(self, data):
-        self.data, shift = data, struct.unpack('<H', data[30:32])[0]
-        if shift not in (9, 12):
-            raise ValueError('sector size')
-        self.size = 1 << shift
-        folder, self.cutoff, small, more = (struct.unpack('<I', data[at:at + 4])[0] for at in (48, 56, 60, 68))
-        tables, room = list(struct.unpack('<109I', data[76:512])), len(data) // self.size + 1
-        while more < 0xFFFFFFFA:
-            block = struct.unpack(f'<{self.size // 4}I', self._sector(more))
-            tables, more = tables + list(block[:-1]), block[-1]
-            if len(tables) > room + 2 * self.size:
-                raise ValueError('a loop')
-        self.table = self._numbers(b''.join(self._sector(n) for n in tables if n < 0xFFFFFFFA))
-        raw = b''.join(map(self._sector, self._chain(folder, self.table)))
-        self.entries = []
-        for at in range(0, len(raw) - 127, 128):
-            length, kind = struct.unpack('<HB', raw[at + 64:at + 67])
-            if kind in (1, 2, 5):
-                name = raw[at:at + max(0, min(length, 64) - 2)].decode('utf-16-le', 'replace').lower()
-                self.entries.append((name, kind, *struct.unpack('<II', raw[at + 116:at + 124])))
-        self.names = {name for name, kind, *_ in self.entries if kind != 5}
-        self.small = self._numbers(b''.join(map(self._sector, self._chain(small, self.table))))
-
-    @staticmethod
-    def _numbers(raw):
-        return struct.unpack(f'<{len(raw) // 4}I', raw[:len(raw) // 4 * 4])
-
-    def _sector(self, number):
-        block = self.data[(number + 1) * self.size:(number + 2) * self.size]
-        if not block:
-            raise ValueError('beyond the end')
-        return block
-
-    @staticmethod
-    def _chain(number, table):
-        found = []
-        while number < 0xFFFFFFFA:
-            if number >= len(table) or len(found) > len(table):
-                raise ValueError('a broken chain')
-            found.append(number)
-            number = table[number]
-        return found
-
-    def stream(self, name):
-        for found, kind, start, length in self.entries:
-            if found != name or kind != 2:
-                continue
-            if length >= self.cutoff:
-                return b''.join(map(self._sector, self._chain(start, self.table)))[:length]
-            root = next(entry for entry in self.entries if entry[1] == 5)
-            whole = b''.join(map(self._sector, self._chain(root[2], self.table))) if length else b''
-            return b''.join(whole[n * 64:n * 64 + 64] for n in (self._chain(start, self.small) if length else ()))[:length]
-        return b''
+OLE = file_rule.OLE      # the older Office files, and what Office locks with a password
 
 
 def _ole_problem(data):
     """An older Office file: macros (Word and Excel keep them in folders of their own names, PowerPoint in its stream),
     the still older macro sheets of Excel, and a password."""
     try:
-        file = _Ole(data)
-        if file.names & _MACRO_FOLDERS or _DECK_MACROS.search(file.stream('powerpoint document')):
+        file = file_rule.Ole(data)
+        if file.macros():
             return 'refused_kind', 'macros'
         if 'encryptedpackage' in file.names:
             return 'locked_archive', 'password'
-        for book in ('workbook', 'book'):
-            stream, at = file.stream(book), 0
-            while at + 4 <= len(stream):
-                kind, length = struct.unpack('<HH', stream[at:at + 4])
-                if kind == 0x85 and stream[at + 9:at + 10] in (b'\1', b'\6'):
-                    return 'refused_kind', 'macros'
-                if kind == 0x2F:
-                    return 'locked_archive', 'password'
-                if kind == 0x0A or not (kind or length):        # the sheets' names come before the first end
-                    break
-                at += 4 + length
+        sheets, locked = file.book()
+        if sheets or locked:
+            return ('refused_kind', 'macros') if sheets else ('locked_archive', 'password')
     except (ValueError, struct.error, StopIteration):
         return 'locked_archive', 'damaged'
     return None, ''
@@ -268,13 +200,6 @@ def content_problem(path):
             return 'locked_archive', str(why)
         except (zipfile.BadZipFile, zlib.error, NotImplementedError, RuntimeError, ValueError, OSError, EOFError, struct.error):
             return 'locked_archive', 'damaged'
-
-
-def program(path, *names):
-    """What makes this file a program or script, or a zip with one (`programs.py`), or None. A mail with one is refused (P17); a file by
-    a link has the longer list above."""
-    with open(path, 'rb') as stream:
-        return programs.program(stream, [str(name) for name in names], programs.Room(size=UNPACKED_MAX, one=ENTRY_MAX))
 
 
 def answers(timeout=5):

@@ -302,7 +302,8 @@ _NEXT, _BLANK = re.compile(rb'(?:^|[\r\n])--'), re.compile(rb'\n[\r\n]|\r\r|^[\r
 _WORD = re.compile(r'=\?([^?]*)\?([bq])\?([^?]*)\?=', re.I)
 # A file that stays in the mail: its number or None, every name it has, its type, its bytes, and in a returned mail that mail's id.
 # `odd`: nobody can say what it is, and it is made so.
-Look = namedtuple('Look', 'number names kind data returned odd')
+# `sealed`: the text of an encrypted mail, where such a mail has it.
+Look = namedtuple('Look', 'number names kind data returned odd sealed', defaults=(False,))
 ODD = Look(None, [], '', b'unreadable', None, True)
 
 
@@ -570,7 +571,7 @@ def every_file(raw, report):
         elif names or part.get_content_disposition() == 'attachment' or kind not in ('text/plain', 'text/html'):
             data = _bytes(part, runs)
         if data and not _a_picture(names, data):
-            yield Look(None, names, kind, data, returned, False)
+            yield Look(None, names, kind, data, returned, False, above == 'multipart/encrypted')
 
 
 def _new_type(part):

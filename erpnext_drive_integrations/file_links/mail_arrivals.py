@@ -2,10 +2,10 @@
 filter (`integrations/mail/filter/`), signed (`mail_calls.py`).
 
 * `part` and `finish`: the filter hands over a mail's files before the mail is delivered. Each is looked at like a file
-  a sender uploads (`incoming.check`): a clean one is kept (`kept_files.keep`) and answered with its address; a program,
-  a file with macros or a locked archive is not taken and stays in the mail, as before. A virus refuses the mail. While the
-  scanner does not answer the sender's server tries again. A program refuses the mail too while `mail_refuse_programs` is on. The filter
-  finds it by itself with the same rules (`programs.py`); it comes with `program`, only so that a virus gets its own answer, and is not kept.
+  a sender uploads (`incoming.check`): a clean one is kept (`kept_files.keep`) and answered with its address; what that check does
+  not take stays in the mail, as before. A virus refuses the mail. While the scanner does not answer the sender's server tries again.
+  A file that the table refuses for mail (`rule_table.py`) refuses the mail too. The filter finds it by itself with the same rules
+  (`file_rule.py`); it comes with `refused` (the kind) and `program` (what it is), only so that a virus gets its own answer, and is not kept.
 * The mail's record is a File Request in the state `Arrived`: sender, Message-ID and all recipients, no subject and no
   text. Nobody was asked for anything, and none of the steps of a request finds it.
 * `beat`: every half minute the filter says that it is there and gets the switches (File Link Settings). It also tells
@@ -23,11 +23,11 @@ import time
 import frappe
 from frappe.utils import now_datetime
 
-from erpnext_drive_integrations.file_links import (incoming, inside_mail, intake, kept_files, mail_boxes, mail_calls, quiet, request_rules as asks,
-                                                   rules, service, who_opens)
+from erpnext_drive_integrations.file_links import (file_rule, incoming, inside_mail, intake, kept_files, mail_boxes, mail_calls, quiet, request_rules as asks,
+                                                   rule_table, rules, service, who_opens)
 
 SWITCHES = {'take_files': 'mail_take_files', 'put_links': 'mail_put_links', 'refuse_files': 'mail_refuse_files',
-            'check_inside_links': 'mail_check_inside_links', 'refuse_programs': 'mail_refuse_programs',
+            'check_inside_links': 'mail_check_inside_links',
             'refuse_files_inside': 'mail_refuse_files_inside', 'inside_mail': 'inside_mail_on'}
 FILE_MAX = 110 * 1024 * 1024
 FILES_MAX = 60
@@ -108,8 +108,10 @@ def _beat(question):
     counts = question.get('counts')
     if isinstance(counts, dict) and any(type(counts.get(kind)) is int and counts[kind] > 0 for kind in UNREAD_KINDS):
         frappe.cache.set_value(UNREAD, int(time.time()))
-    values = service.settings()
-    return {'ok': True, 'switches': switches(), 'domains': _domains(), 'picture_kb': values['mail_picture_max_kb'],
+    values, table = service.settings(), rule_table.settings()
+    no = rule_table.refused('mail', table)
+    # `refuse_programs` is for a filter from before the table.
+    return {'ok': True, 'switches': {**switches(), 'refuse_programs': file_rule.PROGRAM in no}, 'refused': sorted(no), 'more': rule_table.more(table), 'domains': _domains(), 'picture_kb': values['mail_picture_max_kb'],
             'may_attach': rules.lines(values['mail_may_attach']), 'again': sorted(again)}
 
 
@@ -217,14 +219,22 @@ def _finish(question):
 
 
 def _keep(question, files, paths):
-    clean, left, programs, refuse = [], [], [], service.settings()['mail_refuse_programs']
+    clean, left, refused = [], [], []
     for row in files:
         path, name = paths[row['number']], incoming.clean_name(row.get('name'))
         if incoming.fingerprint(path) != (row.get('sha256'), row.get('size')):
             raise ValueError('file')
-        kind = str(row.get('program') or '') or (incoming.program(path, name) if refuse else None)
-        if kind:
-            programs.append((kind, path, row['size']))
+        if row.get('program'):      # a filter from before the table knows programs only and says no kind
+            no = file_rule.Found(row.get('refused') if row.get('refused') in file_rule.KINDS else file_rule.PROGRAM, row['program'])
+        else:
+            try:
+                with open(path, 'rb') as stream:
+                    no = rule_table.look('mail', stream, name)
+            except file_rule.Unchecked:
+                left.append(row['number'])      # not kept: it stays in its mail
+                continue
+        if no:
+            refused.append((no, path, row['size']))
             continue
         if row['size'] > incoming.ENTRY_MAX:
             left.append(row['number'])
@@ -238,14 +248,14 @@ def _keep(question, files, paths):
             left.append(row['number'])
         else:
             clean.append((row['number'], path, name, found))
-    for _, path, size in programs:          # a virus has its own answer, and it comes first
+    for _, path, size in refused:          # a virus has its own answer, and it comes first
         said = incoming.scan(path)[0] if size <= incoming.ENTRY_MAX else incoming.CLEAN
         if said == incoming.INFECTED:
             return {'ok': False, 'code': 'infected', 'retry': False}
         if said == incoming.NOT_SCANNED:
             return dict(mail_calls.BUSY)
-    if programs:
-        return {'ok': False, 'code': 'program', 'kind': programs[0][0], 'retry': False}
+    if refused:
+        return {'ok': False, 'code': refused[0][0].kind, 'kind': str(refused[0][0].detail), 'retry': False}
     answers = [{'number': number, 'address': None} for number in left]
     if clean:
         sender = str(question.get('from') or '').strip().lower()

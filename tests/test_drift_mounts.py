@@ -235,8 +235,8 @@ class SharedTableTests(unittest.TestCase):
     def test_every_repository_mount_has_a_source_that_exists(self):
         mounts = json.loads((ROOT / 'deployment/stacks/mounts.json').read_text())
         sourced = {m['path']: rm.source_of(m) for m in mounts if rm.source_of(m)}
-        self.assertEqual(len(sourced), 23, 'nine copied files (the scanner start script, P273; the chat alert filter, '
-                         'P146), three named files (two proxies, the chat links server), seven folders (the mail filter, P17), three editor '
+        self.assertEqual(len(sourced), 26, 'nine copied files (the scanner start script, P273; the chat alert filter, '
+                         'P146), three named files (two proxies, the chat links server), ten folders (the mail filter, and the file rule of three apps, P17), three editor '
                          'files, one editor plugin folder (P253)')
         for name, relative in sourced.items():
             self.assertTrue((ROOT / relative).exists(), name + ': ' + relative)

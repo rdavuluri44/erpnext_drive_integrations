@@ -4,6 +4,28 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### One table says which files nobody can send, attach or keep (P17; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** programs never; Office files with macros if the scan is clean; locked files refused ("Locked files are not allowed. Unlock it and attach it again."); locked PDFs let in;
+  a virus refused as before; no step for an administrator. The same in Mail, Chat, Drive and Documents. "build the file rule into the current build".
+- **What:** the page File Rule has one box for each kind of file in each of the four places, with these defaults. **It replaces** "archives with a password stay in the mail" (31 December 2026), the list of
+  endings for chat (`chat_refused_types`) and the switch `mail_refuse_programs`.
+- **This part:** mails in both directions, files put into mails, files sent in chat that are kept in Drive, files attached to ERP records that are kept in Drive, files picked or dropped on Drive's own page, mails written in the ERP, uploads to the chat server, and
+  documents before their import.
+- **On Drive's page a file is looked at in the browser, before the upload starts.** Alternative: refuse it after the upload; then the person has already left the file to Drive.
+- **The chat server and the documents app run the same module beside themselves,** one short program for each file. Alternative: a service of its own in the scanner's stack; it would be one more thing to run, and
+  every file would be sent to it once more. A file refused before its import is looked at again by itself when the table changes; a virus only when the file changes.
+- **They get the table over the private network;** it holds kinds and endings only. Alternative: a signed call as the mail filter's; then both apps would need a new secret.
+- **We find the locks ourselves,** in one module for the ERP and the mail server's filter. Alternative: the virus scanner's own switches for encrypted files; they name a locked PDF and a locked Word file
+  alike, so PDFs could not be let in alone.
+- **Mails of our own people follow the same table, also to outsiders.**
+- **Locked files are `file_locked`, programs stay `type_refused`,** so that an app that knows only the old code still works.
+- **When the check has no room,** chat and documents refuse the file, and a mail of ours waits. Alternative: let it go on and count it.
+- **Excel's built-in password counts as a lock,** because the scanner cannot read such a file either.
+- **State:** built, not on the test site yet; tried with our own tests, not on a real mail server.
+- **Where:** guide `docs/guides/virus-scanning.md`, section 4; `erpnext_drive_integrations/file_links/file_rule.py`, `rule_table.py`; `integrations/mail/filter/`; patch `operations/patches/file_rule.py`;
+  tests `tests/test_file_rule.py`. AI-assisted by Claude Code.
+
 ### "Report error": one grey rule for every client (P107; owner, 29 and 30 December 2026)
 
 - **Decided (owner):** a person who is stopped gets the button "Report error"; the administrators get a picture and the log. 30 December 2026, "go with the middle way": a sentence stays readable and only
@@ -95,6 +117,8 @@ discussion that led to a decision is not repeated here.
 
 ### A mail with a program is not accepted (P17; owner, 31 December 2026)
 
+*Changed on 1 January 2027: its switch is now a box of the table above, and locked files are refused too.*
+
 - **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.
 - **What:** an arriving mail with a program or script, also inside a zip, is refused at the door; the recipient does not get it. Office files with macros, RAR and 7z archives, archives with a
   password and encrypted mails stay in the mail. **It replaces** "programs stay in the mail" and the default 0 of `mail_refuse_programs`.
@@ -114,10 +138,9 @@ discussion that led to a decision is not repeated here.
 - **Mails that passed unread are told to the administrators** through the counts the filter already sends to the ERP. Alternative: a new way out of the mail server's machine; it would do the same.
 - **A delivery report about our own mail passes** with what it brings back; ours is what the filter saw leave with a file. Alternative: every report passes, or none; then a program would pass, or
   a colleague would not learn that their mail did not arrive.
-- **What it does not see** stands in the guide under "Known limits".
 - **State:** built, not on the test site yet; tried with the filter's own tests, not on a real mail server.
 - **Where:** guide `docs/guides/files-in-mail.md`; SOP `docs/sop/file-links.md`; `erpnext_drive_integrations/file_links/programs.py`, `mail_arrivals.py`; `integrations/mail/filter/`; patch
-  `operations/patches/programs_by_mail.py`; tests `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`. AI-assisted by Claude Code.
+  `operations/patches/programs_by_mail.py` (gone since 1 January 2027); tests `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`. AI-assisted by Claude Code.
 
 ### A call is seen in every application of the Desk (owner, 31 December 2026, P140)
 
@@ -6696,7 +6719,7 @@ wrote from the first boot entry. The rest stands.*
   `mail_links`); refusing attachments on the mail server; other mails the ERP sends (notifications with a print,
   scheduled reports, payslip mails); a field's own file and files attached before a record is first saved; moving
   existing attachments to Drive; incoming mail attachments and ERP documents through Paperless; the locked sent
-  version. The guide lists the ways a full copy can still leave.
+  version.
 - **Open for the owner:** the one-link-for-a-mail rule above; the PDF as a link by default; the company space
   instead of project spaces; that a sensitive file may go in a full copy when the legal rule is met.
 - **Where (SOP, guide):** `docs/guides/files-and-links.md`, `docs/guides/mail.md`,

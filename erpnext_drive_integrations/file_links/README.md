@@ -193,7 +193,7 @@ withdrawal. What differs:
   business system's bot is not in the room, for example a chat between two people), `not_a_member` (not in the
   room now: never joined, only invited, left or removed), `no_chat_name` (the account has no chat name),
   `chat_unavailable` (the chat server cannot be asked, or chat is not set up on the site), `file_needed` (no part
-  `file`), `file_empty`, `name_invalid`, `type_refused` (an ending of `chat_refused_types`), `infected` (the scanner found a virus),
+  `file`), `file_empty`, `name_invalid`, `type_refused` (a program), `file_locked` (a locked file), `file_macros` (a file with macros, while the table refuses them; all three: `rule_table.py`, page File Rule), `infected` (the scanner found a virus),
   `not_scanned` (the scanner did not read it), `not_an_image` (a
   preview of something that is no picture), `no_picture` (a preview of a sensitive file while `card_picture_sensitive` is 0), `not_found` (no such file sent in chat), `part_invalid` (`fetch` with a
   `start` that is no whole number inside the file, or without a `version`), `file_changed` (`fetch` in parts: the
@@ -272,17 +272,6 @@ recorded it.
 - A file row deleted in the Desk marks the pointer removed; the file stays in Drive.
 - Not covered: a field's own file (Attach and Attach Image fields), a file attached before the record is first
   saved, files chosen from the library or by address, and existing attachments (not migrated).
-
-### Ways a full copy can still leave (not closed by this work)
-
-- **Mail written in the webmail or the phone app's mail client.** Until their screens use the calls of
-  [section 7 of the guide](../../docs/guides/files-and-links.md), they attach the file itself. The mail server's filter refuses
-  attached files once it is switched on ([files in mails](../../docs/guides/files-in-mail.md)).
-- **The ERP's own mails:** closed for every mail that goes through Frappe's queue, whoever writes it. A server program that talks to a mail
-  server by itself would pass by; ours that do (`onboarding/respond.py`, the one-time codes) carry no file.
-- **By hand.** A person who may read a file can download it and attach it to any mail.
-- **Other links.** Drive's own public links are off (register DRIVE-11); one made before still opens. Frappe's public files are
-  not switched off. Both: `docs/guides/files-and-links.md`, section 3.
 
 ### Files in a mail (webmail and phone app; built 29 December 2026, on no server yet)
 
@@ -389,7 +378,6 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `mail_refuse_files` | 0 | 0 to 1 | a tick box: a mail to outsiders with attached files is refused; as above |
 | `mail_refuse_files_inside` | 0 | 0 to 1 | a tick box: a mail to colleagues with attached files is refused; as above |
 | `mail_may_attach` | empty | at most 50 mail logins | services that may still attach files for colleagues; see [files in mails](../../docs/guides/files-in-mail.md) |
-| `mail_refuse_programs` | 1 | 0 to 1 | a tick box: an arriving mail with a program or script attached, also in a zip, is refused; it needs the mail server's filter, not `mail_take_files` |
 | `inside_mail_on` | 0 | 0 to 1 | a tick box: mail between colleagues follows `inside_mail`; see [mail between colleagues](../../docs/guides/mail-between-colleagues.md) |
 | `inside_mail` | Restrict | Allow; Allow with a warning; Restrict; Restrict, except some people | what happens to a new mail that goes only to colleagues |
 | `inside_mail_designations` | empty | at most 100 designations | who may still write, for the last choice |
@@ -417,7 +405,6 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `maker_roles` | System Manager, HR Manager, Accounts Manager | 1 to 20 existing roles, one a line | who may make links |
 | `sensitive_words` | aadhaar, aadhar, pan card, passport, voter, driving licence, driving license, salary, payslip, pay slip, form 16, bank, cheque, statement | at most 100 lines of 60 characters | a file whose name or folder carries one always asks for the one-time code |
 | `notice` | "We record the date, time, network (IP) address and browser of every opening and every download of this link." | one line of at most 500 characters, no `<` or `>` | the line above the Download button |
-| `chat_refused_types` | apk, bat, cmd, com, dll, exe, hta, jar, js, lnk, msi, ps1, scr, sh, vbs | at most 100 lines of 12 characters | file endings chat does not take (programs and scripts), without the dot |
 | `erp_record_types` | empty | at most 200 existing record types, one a line | the ERP record types whose attachments are kept in Drive |
 | `company_mail_domains` | empty | at most 20 domains, one a line | our own mail domains; a recipient at any other is outside the company |
 | `public_mail_domains` | gmail.com, outlook.com, yahoo.com and others (`rules.PUBLIC_MAIL`) | at most 300 lines of 100 characters | mail providers anybody can have an address at: the code goes to the recipient only, never to a colleague |

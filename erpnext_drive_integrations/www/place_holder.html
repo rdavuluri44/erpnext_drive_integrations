@@ -490,6 +490,10 @@ addEventListener('message',async e=>{const d=e.data,f=frames.get('mail');if(!f||
  const text=(v,most)=>typeof v==='string'&&v.length>0&&v.length<=most,ask=d.call==='ask';let state=null;
  if((ask||d.call==='state')&&text(d.message_id,1000)&&(!ask||(text(d.link,8000)&&/^https?:\/\//i.test(d.link)))&&open<10){open++;const a=await deskErp('file_links.file_requests.'+d.call,ask?{message_id:d.message_id,link:d.link,confirmed:d.confirmed===true}:{message_id:d.message_id});open--;if(a&&WORDS[d.call].includes(a.state))state=a.state;}
  if(originOf(f)===MAIL&&f.contentWindow===e.source)e.source.postMessage({source:'cloud-desk',type:'file-request',id:d.id,state},MAIL);});}
+/* P17: Drive's page asks which files it may not upload (the ERP's page File Rule): kinds and endings only, for a signed-in person, and only
+   to a Drive frame of this page. Without an answer Drive uses the table as it ships. */
+{const DRIVE='https://drive.example.com';addEventListener('message',async e=>{const d=e.data;if(e.origin!==DRIVE||d?.source!=='cloud-session'||d.type!=='file-rule'||typeof d.id!=='string'||!d.id||d.id.length>100||appOf(e.source)!=='drive')return;
+ const from=e.source,a=await deskErp('file_links.api.file_rule');from.postMessage({source:'cloud-desk',type:'file-rule',id:d.id,refused:a?.refused,more:a?.more},DRIVE);});}
 /* CHAT-FILES-BEGIN */
 /* P181 (owner, 4 December 2026): a file sent in Chat goes to Drive. Chat cannot reach the ERP itself, so it asks this page: only these
    four calls, only from Chat's own frame at Chat's address, and the answer goes there only. 'send' hands over the file and tells how far
