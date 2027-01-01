@@ -162,7 +162,8 @@ def servers(second):
     here = ('docker', 'run', '-d', '--network', 'host')
     trust = ('-v', '%s:/own:ro' % WORK, '-e', 'SSL_CERT_FILE=/own/ca.pem')
     given = lambda settings: [part for name, value in settings.items() for part in ('-e', '%s=%s' % (name, value))]
-    run(*here, '--name', 'synapse', '-v', '%s:/config:ro' % (WORK / 'synapse'), '-v', '%s:/data' % (WORK / 'data'),
+    # The program that looks at files, as the chat stack mounts it (tools/runtime_mounts.py).
+    run(*here, '--name', 'synapse', '-v', '%s:/config:ro' % (WORK / 'synapse'), '-v', '%s:/data' % (WORK / 'data'), '-v', '%s:/cloud-file-rule:ro' % (ROOT / 'integrations/mail/filter'),
         *given(STACK['synapse']['environment']), STACK['synapse']['image'])
     entry = STACK['call']['entrypoint']
     run(*here, '--name', 'call', '-v', '%s:/config:ro' % (WORK / 'call'), *trust, '--entrypoint', entry[0], STACK['call']['image'], *entry[1:])
@@ -847,7 +848,16 @@ def in_the_desk(one, two, site, direct):
     said = named('Night shift')
     dot = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==')
     sent = urllib.request.Request(SYNAPSE + '/_matrix/media/v3/upload', dot, method='POST', headers={'Content-Type': 'image/png', 'Authorization': 'Bearer ' + one.who['access_token']})
-    with urllib.request.urlopen(sent, timeout=30) as answer:
+    inside = json.loads(run('docker', 'exec', '--user', '991:991', 'synapse', 'python', '-B', '-c', load('check_calls').LOOK).splitlines()[-1])
+    check("the operator's check finds that Chat takes a picture and refuses a program", inside == {'picture': '', 'scanner': 'clean', 'program': 'program'}, inside)
+    program = urllib.request.Request(sent.full_url, b'MZ' + bytes(200), method='POST', headers=dict(sent.header_items()))
+    try:
+        with urllib.request.urlopen(program, timeout=90) as answer:
+            code = answer.status
+    except urllib.error.HTTPError as error:
+        code = error.code
+    check('a program is refused', code == 400, code)
+    with urllib.request.urlopen(sent, timeout=90) as answer:
         picture = json.loads(answer.read())['content_uri']
     pictured = lambda what: ask('PUT', '/_matrix/client/v3/rooms/%s/state/m.room.avatar' % direct, what, one.who['access_token'])
     check('the chat has a picture', pictured({'url': picture})[0] == 200 and until(lambda: two.chat().evaluate('id => window.mxMatrixClientPeg.get().getRoom(id).getMxcAvatarUrl()', direct) == picture, 15), picture)
@@ -989,7 +999,8 @@ def call_window(one, two, site, direct):
         picture = '7-direct-' + button.split()[0].lower()
         print('\n7. %s, one-to-one: declined' % title, flush=True)
         if rung(one, two, button, title, 'Asha', 'Ravi', 'North site', picture):
-            check('it rings', two.page.evaluate(WINDOW)['ringing'] == 1, two.page.evaluate(WINDOW))
+            # The window is there before its sound: the page fetches the sound when it is needed for the first time.
+            check('it rings', until(lambda: two.page.evaluate(WINDOW)['ringing'] == 1, 10), two.page.evaluate(WINDOW))
             pressed('Decline')
             check('Decline sends the window away', until(gone, 10), two.page.evaluate(WINDOW))
             check('and the ringing ends', until(lambda: not two.page.evaluate(WINDOW)['ringing'], 5), two.page.evaluate(WINDOW))

@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['p198/**', 'p140/**', main]
-    paths: &paths ['integrations/chat/configure.py', 'integrations/chat/element-config.json', 'integrations/chat/web-module/**', 'integrations/chat/call-test/two_people.py', 'erpnext_drive_integrations/www/place_holder.html', 'deployment/stacks/chat.compose.json', '.github/workflows/real-call.yml']
+    paths: &paths ['integrations/chat/configure.py', 'integrations/chat/element-config.json', 'integrations/chat/web-module/**', 'integrations/chat/call-test/two_people.py', 'integrations/mail/filter/file_*.py', 'integrations/mail/filter/programs.py', 'erpnext_drive_integrations/www/place_holder.html', 'deployment/stacks/chat.compose.json', '.github/workflows/real-call.yml']
   pull_request:
     paths: *paths
 permissions:

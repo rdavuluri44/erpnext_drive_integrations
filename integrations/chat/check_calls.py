@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Is the call server closed to the internet? Run on the chat server, as root (P140; owner, 25 December 2026).
+"""Is the call server closed to the internet, and does Chat take a file? Run on the chat server, as root (P140; owner, 25 December 2026; P17).
 
     sudo python3 check_calls.py                         calls with people on other Matrix servers: No (the default)
     sudo python3 check_calls.py --public 203.0.113.7    Yes, on this server's own public address
@@ -11,7 +11,9 @@ Read-only. It looks at what really runs, not at settings:
 * nothing at all listens on the ports of the old ways in: 7881 (media over TCP) and 5349 (the relay);
 * this server's node carries `tag:erp`: the private network's policy lets the thin clients and the Windows clients reach
   UDP 7882 on that tag only;
-* No: the chat server answers no other Matrix server. Yes: it does.
+* No: the chat server answers no other Matrix server. Yes: it does;
+* the chat server takes a small picture and refuses a program: its own look at files and its virus scanner, asked inside
+  its container as for an upload. Nothing is stored and nobody's account is used.
 
 It does not see a port that a router or a cloud's own load balancer in front of this server passes on.
 Prints one line for each point. Exit: 0 all as it should be, 2 something is open or missing, 1 it could not look.
@@ -85,8 +87,46 @@ def federation(answers, public=None):
     return [] if all(status == 404 for status in answers) else ['the chat server answers other Matrix servers']
 
 
-def run(*command):
-    return subprocess.run(command, check=True, capture_output=True, text=True, timeout=30).stdout
+# Runs inside the chat server's container, with its settings and its own rules.
+LOOK = r"""
+import json, os, tempfile
+import company_rules as rules
+with open(os.environ['SYNAPSE_CONFIG_PATH']) as settings:
+    given = next(one['config'] for one in json.load(settings)['modules'] if one['module'].startswith('company_rules.'))
+with tempfile.TemporaryDirectory() as folder:
+    path = os.path.join(folder, 'picture')
+    with open(path, 'wb') as file:
+        file.write(b'\x89PNG\r\n\x1a\n' + bytes(40))
+    scanner = given.get('virus_scan')
+    print(json.dumps({'picture': rules.file_rule(path) if given.get('file_rule') else '',
+                      'scanner': rules.scan_file(path, scanner['host'], int(scanner['port']), 60) if scanner else 'clean',
+                      'program': rules.file_rule('-', 'setup.exe') if given.get('file_rule') else 'program'}))
+"""
+
+
+def files(answers):
+    """What is wrong with the chat server's look at files."""
+    if not answers:
+        return ['no chat server runs here']
+    wrong = []
+    for said in answers:
+        if said['picture']:
+            wrong.append('a picture is refused, so every upload is: ' + said['picture'])
+        if said['scanner'] != 'clean':
+            wrong.append('the virus scanner does not pass a picture, so every upload is refused: ' + said['scanner'])
+        if said['program'] != 'program':
+            wrong.append('a program is not refused: ' + (said['program'] or 'it may pass'))
+    return wrong
+
+
+def asked_inside():
+    """The answer of each chat server on this host (test and production may share one), asked as the user it runs as."""
+    found = run('docker', 'ps', '-q', '--filter', 'label=com.docker.compose.service=synapse', '--filter', 'label=com.docker.compose.oneoff=False').split()
+    return [json.loads(run('docker', 'exec', '--user', '991:991', one, 'python', '-B', '-c', LOOK, seconds=180).splitlines()[-1]) for one in found]
+
+
+def run(*command, seconds=30):
+    return subprocess.run(command, check=True, capture_output=True, text=True, timeout=seconds).stdout
 
 
 def status_of(url):
@@ -101,17 +141,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--public', type=ipaddress.IPv4Address, help="Yes: this server's own public address")
     parser.add_argument('--chat', default='http://127.0.0.1:8040', help='the chat server on this host')
-    parser.add_argument('--only', choices=('listeners', 'node', 'federation'), help='one of the three looks')
+    parser.add_argument('--only', choices=('listeners', 'node', 'federation', 'files'), help='one of the four looks')
     args = parser.parse_args(argv)
     looks = {'listeners': lambda: listeners(sockets(run('ss', '-H', '-lntup')), args.public),
              'node': lambda: node(json.loads(run('tailscale', 'status', '--json', '--peers=false'))),
-             'federation': lambda: federation([status_of(args.chat + path) for path in FEDERATION], args.public)}
+             'federation': lambda: federation([status_of(args.chat + path) for path in FEDERATION], args.public),
+             'files': lambda: files(asked_inside())}
     result = 0
     for name, look in looks.items():
         if args.only in (None, name):
             try:
                 wrong = look()
-            except (OSError, ValueError, subprocess.SubprocessError) as error:
+            except (OSError, ValueError, LookupError, subprocess.SubprocessError) as error:
                 print('%s: could not look (%s)' % (name, error.__class__.__name__))
                 result = result or 1
                 continue

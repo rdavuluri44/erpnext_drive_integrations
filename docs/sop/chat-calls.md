@@ -31,8 +31,9 @@ once for the camera and the microphone; allow both. To share a screen, use the s
 
 **Prove that the call server is closed (operator, on the chat server, after each deployment).**
 1. Run `sudo python3 integrations/chat/check_calls.py` from the deployed revision.
-2. All three lines must say `ok`: `listeners` (the call server listens on the private network only), `node` (this server's
-   node carries `tag:erp`, without which no client reaches a call) and `federation` (no other Matrix server is answered).
+2. All four lines must say `ok`: `listeners` (the call server listens on the private network only), `node` (this server's
+   node carries `tag:erp`, without which no client reaches a call), `federation` (no other Matrix server is answered)
+   and `files` (the chat server takes a picture and refuses a program; if not, no upload works in Chat, and the release does not count).
 3. A line with `WRONG` says what is open or missing. Stop the call server (`call`) until it is corrected, if something is open.
 4. The server's firewall lets UDP `7882` in from the private network's interface (`tailscale0`) only. `check_calls.py` does not see the
    firewall.
@@ -70,7 +71,7 @@ The company's own rooms stay closed to outside people either way: such a call ne
   clear for a minute.
 - One of the two closes the browser without hanging up: within two minutes the other no longer sees them in the call.
 - The same from a device without the private network: no sound and no picture.
-- `check_calls.py` ends with three times `ok`.
+- `check_calls.py` ends with four times `ok`.
 
 ## Record
 

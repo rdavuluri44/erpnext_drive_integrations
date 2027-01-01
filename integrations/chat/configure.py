@@ -107,6 +107,7 @@ RETIRED_LINK_FILES = ('assetlinks.json', 'chat-return.html')
 COMPANY_RULES = '''\"\"\"Company rules for the chat server (written by configure.py; P73, owner 29 November 2026; P273).\"\"\"
 import json
 import logging
+import os
 import socket
 import struct
 import subprocess
@@ -161,9 +162,11 @@ def scan_file(path, host, port, timeout):
 
 def file_rule(path, *names):
     """P17: what the table "which files nobody can send" refuses: a kind, '' for nothing, or 'error:...'. It runs beside the chat server."""
+    if not os.path.exists(FILE_CHECK):
+        return 'error:the program that looks at files is missing (%s)' % FILE_CHECK
     try:
         done = subprocess.run([sys.executable, '-B', FILE_CHECK, 'chat', path, *names], capture_output=True, timeout=60)
-        return json.loads(done.stdout)['kind'] or '' if done.returncode == 0 else 'error:%s' % done.returncode
+        return json.loads(done.stdout)['kind'] or '' if done.returncode == 0 else 'error:it ended with %s' % done.returncode
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as error:
         return 'error:' + error.__class__.__name__
 
@@ -212,6 +215,8 @@ class CompanyRules:
         self.file_rule = config.get('file_rule') is True
         api.register_third_party_rules_callbacks(on_create_room=self.on_create_room,
                                                  check_event_allowed=self.check_event_allowed)
+        if self.file_rule and not os.path.exists(FILE_CHECK):
+            logger.error('Every upload will be refused: the program that looks at files is missing (%s)', FILE_CHECK)
         if self.scanner or self.files_only_in_drive or self.file_rule:
             # P273: every uploaded file is scanned before it is stored; an infected file, or one that could not be
             # scanned (the scanner down), is refused and the person's app shows the upload as failed.
@@ -243,11 +248,17 @@ class CompanyRules:
                 break
             await self.api.sleep(0.2)
         else:
+            logger.warning('Refused: the file could not be checked (busy)')
             return 'error:busy'
         if person:
             AT_IT.add(person)
         try:
-            return await self.api.defer_to_thread(file_rule, path, *names)
+            kind = await self.api.defer_to_thread(file_rule, path, *names)
+            if kind.startswith('error:'):
+                logger.warning('Refused: the file could not be checked (%s)', kind[len('error:'):])
+            elif kind:
+                logger.info('Refused by the table of files: %s', kind)
+            return kind
         finally:
             AT_IT.discard(person)
             turns.release()
@@ -260,8 +271,7 @@ class CompanyRules:
             return NOT_SPAM
         if self.files_only_in_drive and not await self.api.defer_to_thread(is_picture, file_wrapper.path):
             return Codes.FORBIDDEN      # P181: only the pictures of people and rooms are kept here
-        if self.file_rule and (kind := await self.ruled(file_wrapper.path)):
-            logger.warning('Upload refused: %s', kind)      # P17: a kind, or "error:..." when it could not be checked
+        if self.file_rule and await self.ruled(file_wrapper.path):
             return Codes.FORBIDDEN
         if not self.scanner:
             return NOT_SPAM

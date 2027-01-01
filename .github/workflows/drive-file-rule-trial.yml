@@ -34,4 +34,11 @@ jobs:
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/playwright" install --with-deps chromium > "$RUNNER_TEMP/install.txt" 2>&1 || { tail -20 "$RUNNER_TEMP/install.txt"; exit 1; }
       - run: |
-          "$RUNNER_TEMP/page/bin/python" -u integrations/drive/file_rule_trial.py "$RUNNER_TEMP/ocis"
+          "$RUNNER_TEMP/page/bin/python" -u integrations/drive/file_rule_trial.py "$RUNNER_TEMP/ocis" "$RUNNER_TEMP/page-seen"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() }}
+        with:
+          name: page-seen
+          path: ${{ runner.temp }}/page-seen
+          retention-days: 3
+          if-no-files-found: ignore

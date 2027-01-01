@@ -257,6 +257,11 @@ class ChatModule(Fixture):
                 self.assertFalse(sent(event(msgtype='m.image', url='mxc://x/y', body=name)), name)
             self.module.FILE_CHECK = str(self.file(b'raise SystemExit(1)', 'check.py'))
             self.assertEqual(said(b'hello'), 'M_FORBIDDEN', 'not checked is not let in')
+            self.module.FILE_CHECK = '/not/there.py'
+            with self.assertLogs(self.module.logger, 'WARNING') as log:
+                self.assertEqual(said(b'hello'), 'M_FORBIDDEN')
+                self.rules({'file_rule': True})
+            self.assertEqual(['the program that looks at files is missing (/not/there.py)' in line for line in log.output], [True, True], log.output)
 
     def test_ten_slow_uploads_hold_up_nobody_else(self):
         """The chat server has ten threads for everything: two look at files, the others stay free while eight uploads wait."""

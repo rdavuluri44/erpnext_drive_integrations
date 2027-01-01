@@ -5,7 +5,7 @@ Starts the Drive release we pin on 127.0.0.1 with a generated person and made-up
 person does. Then it asks Drive what has arrived. Nobody answers for the Desk here, so the table that ships counts. Run by GitHub
 (`.github/workflows/drive-file-rule-trial.yml`):
 
-    file_rule_trial.py <the ocis program>
+    file_rule_trial.py <the ocis program> [folder for a picture and the page's text when it stops]
 
 Written with AI assistance (Claude Code).
 """
@@ -58,7 +58,21 @@ def drop(page, paths):
         time.sleep(1)
 
 
-def main(ocis):
+def pick(page, field, what):
+    """The page has its two upload fields only while the menu "Upload" is open."""
+    page.click('#upload-menu-btn', timeout=30000)
+    page.set_input_files(field, what, timeout=30000)
+
+
+def kept(page, out):
+    """What the page showed when the trial stopped, so that the run explains itself."""
+    out.mkdir(parents=True, exist_ok=True)
+    print('       the page is at', page.url, 'and says:', page.inner_text('body')[:1500], flush=True)
+    (out / 'page.html').write_text(page.content(), encoding='utf-8')
+    page.screenshot(path=str(out / 'page.png'))
+
+
+def main(ocis, out=None):
     from playwright.sync_api import sync_playwright
     drive, priya = Drive(ocis), ('priya', secrets.token_urlsafe(18) + 'aA1!')
     work = pathlib.Path(tempfile.mkdtemp(prefix='file-rule-'))
@@ -76,33 +90,40 @@ def main(ocis):
                 route.fulfill(response=answer, body=json.dumps({**answer.json(), 'scripts': [{'src': SCRIPT, 'async': False}]}))
             page.route('**/config.json', config)
             page.route('**' + SCRIPT, lambda route: route.fulfill(body=ours, content_type='text/javascript; charset=utf-8'))
-            page.goto(BASE + '/files/spaces/personal')
-            page.fill('#oc-login-username', priya[0], timeout=60000)
-            page.fill('#oc-login-password', priya[1])
-            page.click('button[type=submit]')
-            page.wait_for_selector('#files-view', timeout=90000)
-            page.wait_for_function('() => window.__cloudFileRule', timeout=30000)
-            time.sleep(5)
-            waysin = (('picked', lambda paths, folder: page.set_input_files('#files-file-upload-input', paths)),
-                      ('a folder picked', lambda paths, folder: page.set_input_files('#files-folder-upload-input', folder)),
-                      ('dropped', lambda paths, folder: drop(page, paths)),
-                      ('a folder dropped', lambda paths, folder: drop(page, [folder])))
-            for way, send in waysin:
-                before, folder = set(arrived(priya, dav)), work / way.replace(' ', '-')
-                paths = files(folder)
-                send(paths, str(folder))
-                time.sleep(15)
-                shown = page.inner_text('body')
-                now = set(arrived(priya, dav)) - before
-                if folder.name in now:
-                    now = set(arrived(priya, f'{dav}/{folder.name}')) - {folder.name}
-                say(f'{way}: what Drive has', sorted(now), sorted(PASSES))
-                say(f'{way}: the person reads why', [text in shown for text in TEXTS], [True, True])
-                for name in PASSES:
-                    call(priya, 'DELETE', f'{dav}/{name}')
-                page.reload()
+            try:
+                page.goto(BASE + '/files/spaces/personal')
+                page.fill('#oc-login-username', priya[0], timeout=60000)
+                page.fill('#oc-login-password', priya[1])
+                page.click('button[type=submit]')
                 page.wait_for_selector('#files-view', timeout=90000)
+                page.wait_for_function('() => window.__cloudFileRule', timeout=30000)
                 time.sleep(5)
+                waysin = (('picked', lambda paths, folder: pick(page, '#files-file-upload-input', paths)),
+                          ('a folder picked', lambda paths, folder: pick(page, '#files-folder-upload-input', folder)),
+                          ('dropped', lambda paths, folder: drop(page, paths)),
+                          ('a folder dropped', lambda paths, folder: drop(page, [folder])))
+                for way, send in waysin:
+                    before, folder = set(arrived(priya, dav)), work / way.replace(' ', '-')
+                    paths = files(folder)
+                    send(paths, str(folder))
+                    time.sleep(15)
+                    shown = page.inner_text('body')
+                    now = set(arrived(priya, dav)) - before
+                    if folder.name in now:
+                        now = set(arrived(priya, f'{dav}/{folder.name}')) - {folder.name}
+                    say(f'{way}: what Drive has', sorted(now), sorted(PASSES))
+                    say(f'{way}: the person reads why', [text in shown for text in TEXTS], [True, True])
+                    for name in PASSES:
+                        call(priya, 'DELETE', f'{dav}/{name}')
+                    page.reload()
+                    page.wait_for_selector('#files-view', timeout=90000)
+                    time.sleep(5)
+            except Exception:
+                if out:
+                    kept(page, pathlib.Path(out))
+                raise
+            if WRONG and out:
+                kept(page, pathlib.Path(out))
     finally:
         drive.stop()
     if WRONG:
@@ -110,4 +131,4 @@ def main(ocis):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1])
+    main(sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else None)
