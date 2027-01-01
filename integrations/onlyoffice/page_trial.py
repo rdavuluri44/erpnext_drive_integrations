@@ -565,12 +565,14 @@ def main():
     failed, before = [], t.in_log()
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        for _ in range(20):                      # the first pages of a cold server came without the watch
+        end, ready = time.time() + 120, False    # nothing counts before a page has the watch: the first ones of a cold server may come without it
+        while not ready and time.time() < end:
             v = t.Visit(Watched(browser), t.book())
             ready = v.js('()=>!!window.SEEN')
             v.page.close()
-            if ready:
-                break
+        if not ready:
+            print("RESULT wrong: no page had the trial's own watch (SEEN) within two minutes; nothing was tried")
+            return 1
         for number, (name, (run, right)) in enumerate(cases.items(), 1):
             for attempt in (1, 2, 3, 4):         # a page now and then fails to load on a slow runner, or comes without the watch; a wrong answer is not asked twice
                 try:

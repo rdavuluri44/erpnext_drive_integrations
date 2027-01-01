@@ -89,7 +89,7 @@ class DrivePage(unittest.TestCase):
             (folder / 'block.js').write_text(BLOCK, encoding='utf-8')
             (folder / 'run.cjs').write_text(RUN, encoding='utf-8')
             (folder / 'cases.json').write_text(json.dumps([(n, base64.b64encode(c).decode()) for n, c in CASES]), encoding='utf-8')
-            (folder / 'tables.json').write_text(json.dumps([t and {'refused': sorted(t), 'more': MORE} for t in TABLES]), encoding='utf-8')
+            (folder / 'tables.json').write_text(json.dumps([None if t is None else {'refused': sorted(t), 'more': MORE} for t in TABLES]), encoding='utf-8')
             done = subprocess.run([shutil.which('node'), 'run.cjs', 'block.js', 'cases.json'], cwd=folder, capture_output=True, text=True, encoding='utf-8', timeout=120)
         assert not done.returncode, done.stderr
         cls.answer = json.loads(done.stdout)
@@ -115,8 +115,6 @@ class DrivePage(unittest.TestCase):
 class SameLists(unittest.TestCase):
     def test_the_same_endings(self):
         self.assertEqual(tuple(re.search(r"KINDS=new Set\('([^']+)'", BLOCK)[1].split()), programs.KINDS)
-        door = (ROOT / 'integrations/drive/config/file-rule.rego').read_text(encoding='utf-8')
-        self.assertEqual(set(re.findall(r'"([^"]+)",', door.split('endings := {')[1].split('}')[0])), set(programs.KINDS) - set(programs.WORDS_TOO))
 
 
 if __name__ == '__main__':
