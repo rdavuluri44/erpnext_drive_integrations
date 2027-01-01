@@ -112,6 +112,10 @@ OWN_RULES = {
     "computer-signin": ("phone-signin/", "phone-signin-admit", ("suspended", "session")),
     "computer-unlock": ("phone-signin/", "phone-signin-admit-unlock", ("suspended",)),
 }
+# Passkey steps of those tools that also stand in the sign-in page's flow: {the step: the rule that lets an answer in}.
+# The step takes only the answer of a key that rule knows, in place of the staff's step before it. Without exactly that
+# rule it is a passkey step like any other.
+OWN_STEPS = {"outside-reader-use-phone-passkey": "outside-reader-answer"}
 
 
 def out(*parts):
@@ -189,6 +193,16 @@ def own_rule_gates(flow):
             + [f"{NS}-{kind} too much" for kind in sorted(there - set(wanted))])
 
 
+def answers_aside(binding):
+    """Another tool's passkey step that only takes the answers its own rule knows (OWN_STEPS). It is no sign-in step of
+    the flow: the staff's stands before it, and our gate comes behind it, for whoever its tool does not lead away.
+    Every rule on it must say yes (mode "all"), so another rule beside that one only narrows it."""
+    rule = OWN_STEPS.get(binding.stage.name)
+    return bool(rule and binding.re_evaluate_policies and binding.policy_engine_mode == "all"
+                and PolicyBinding.objects.filter(target=binding, policy__name=rule, enabled=True, negate=False,
+                                                 failure_result=False).exists())
+
+
 def flows_plan():
     """For every flow: ('gate', [(kind, binding)...]) or ('exempt'|'recovery'|'none'|'ungated', reason).
     A recovery-designation flow is outside the rule only when it has no sign-in step or is listed in exempt_flows."""
@@ -197,7 +211,7 @@ def flows_plan():
                                           pks(UserLoginStage))
     for flow in Flow.objects.all().order_by("slug"):
         bindings = list(FlowStageBinding.objects.filter(target=flow).select_related("stage").order_by("order"))
-        stages = [b for b in bindings if not is_ours(b.stage)]
+        stages = [b for b in bindings if not is_ours(b.stage) and not answers_aside(b)]
         setups = [b for b in stages if b.stage_id in setup_pks]
         validates = [b for b in stages if b.stage_id in validate_pks]
         logins = [b for b in stages if b.stage_id in login_pks]
@@ -238,10 +252,11 @@ def gated_stage_pks(plan):
 
 
 def stages_left_alone():
-    """The passkey steps that only flows with their own rule use: the other tool sets their providers. Neither apply
-    nor rollback writes to them."""
+    """The passkey steps that only flows with their own rule use, or that stand elsewhere only with their own rule on
+    them (answers_aside): the other tool sets their providers. Neither apply nor rollback writes to them."""
     theirs = set(FlowStageBinding.objects.filter(target__slug__in=OWN_RULES).values_list("stage_id", flat=True))
-    return theirs - set(FlowStageBinding.objects.exclude(target__slug__in=OWN_RULES).values_list("stage_id", flat=True))
+    return theirs - {b.stage_id for b in FlowStageBinding.objects.exclude(
+        target__slug__in=OWN_RULES).select_related("stage") if not answers_aside(b)}
 
 
 def authorize_gates_ok(flow):
@@ -310,17 +325,17 @@ def leads_aside(binding):
 
 def behind(binding):
     """(the step our gate comes right behind, the one that follows it): `binding` itself, or the last step behind it
-    that leads aside."""
+    that leads or answers aside."""
     last = binding
     for later in FlowStageBinding.objects.filter(target=binding.target, order__gt=binding.order).order_by("order"):
-        if not leads_aside(later):
+        if not leads_aside(later) and not answers_aside(later):
             return last, later
         last = later
     return last, None
 
 
 def gate_order(binding):
-    """A free order right behind `binding` (and what leads aside there) and before the next stage of its flow."""
+    """A free order right behind `binding` (and what leads or answers aside there) and before the next stage of its flow."""
     binding, later = behind(binding)
     for order in range(binding.order + 1, binding.order + 10):
         if later is not None and order >= later.order:

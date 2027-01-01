@@ -208,6 +208,21 @@ def proven(request):
     return whose(user) is not None and key_of(request, user) is not None
 
 
+def answer(request):
+    """On that page, in the request that brings a passkey's answer: whether it is the phone's passkey of an outside reader, on a computer of ours. The step for the staff is left out
+    then, and the readers' own step behind it checks the answer, against their list. Nothing is proven here: the answer is only looked up."""
+    from authentik.stages.authenticator_webauthn.models import WebAuthnDevice
+    http = request.http_request
+    if getattr(http, "method", "GET") != "POST" or not plan_of(request).get("goauthentik.io/stages/authenticator_validate/device_challenges"):
+        return False
+    said = http.data.get("webauthn") if isinstance(getattr(http, "data", None), dict) else None
+    if not isinstance(said, dict) or not isinstance(said.get("id"), str) or not through_a_gate(http):
+        return False
+    row = WebAuthnDevice.objects.filter(credential_id=said["id"], confirmed=True).first()
+    person = person_of(row.user) if row is not None else None
+    return person is not None and outside(person).get("phone") == str(row.pk) and str(row.aaguid).lower() in SETTINGS["phones"]
+
+
 def ways_of(mark):
     """Where this person may read: "laptop", "office" or both. One let in before there was a choice reads on the own laptop."""
     return mark.get("ways") or ["laptop"]
@@ -737,6 +752,7 @@ def command(request, message):
 CALLS = {
     'lead': 'return lead(request)\n',
     'proven': 'return proven(request)\n',
+    'answer': 'return answer(request)\n',
     'begin': 'return begin(request)\n',
     'key': 'return key(request)\n',
     'laptop': 'return at(request, "laptop")\n',

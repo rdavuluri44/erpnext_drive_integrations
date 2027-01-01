@@ -45,6 +45,10 @@ discussion that led to a decision is not repeated here.
 - **How (design):** on their own laptop the sign-in page asks for the laptop's own passkey at once; on our computers they scan the same QR as the staff, and a rule behind the key leads them into their own flow without a second scan.
 - **Why it is as safe:** the mail address was never a proof. The one passkey made for this person and this place, its kind, the gate and the period are asked after the passkey, in the same place as before. The staff's list of
   passkeys is not widened: Windows Hello still opens nothing on the page for everybody.
+- **A guest's Android phone** has a Google passkey, which the staff may not use. The staff's list stays as it is. Behind the staff's passkey step stands the readers' own step with their list; the page asks once, and a rule that looks up the
+  answer's key sends the one phone passkey of an outside reader, on our computers only, to the second step. Everybody else's answer meets the staff's list as before, and so does every answer when that rule breaks.
+  Alternatives: Google passkeys on the page's list and a refusal behind it (one mistake behind it lets a staff Google passkey in, and another person's login could end for it); only "Use email instead" (then they type again).
+- **An account that is switched off ends nobody's login:** the page's last step refuses it, where the login step would have refused it a moment later.
 - **Alternatives:** one page that takes both lists of passkeys and sorts afterwards (then one mistake behind it opens Windows Hello for the staff); the business system handing the address over (a name in an address, and still a page with a name).
 - **The address is still typed** the first time on a computer of ours, where no passkey exists yet, and in a laptop's browser that lost its cookies.
 - **State:** built, on no site yet; no real phone, Windows Hello or Mac tried.

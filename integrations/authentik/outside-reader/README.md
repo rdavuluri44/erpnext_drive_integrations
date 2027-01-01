@@ -13,6 +13,7 @@ Tried with stand-ins (`tests/test_outside_reader_signin.py`, `tests/test_outside
 | flow `outside-reader-passkey` | the link of the invitation: made when the ERP has seen the laptop's browser, lives a quarter of an hour, used up when it is opened; the passkey of the one place it is for (the laptop's own, or on our computers the phone's) is made and used once, and the ERP's sign-in goes on by itself |
 | flow `outside-reader-signin` | every later sign-in, without a name ("Who types a name" below). It cannot be opened by its address: the page that asks for the passkey at once leads there (`../signin-page`, setting `outside_readers`), and so does a step right after the name in the ordinary flow |
 | rule `outside-reader-proven` | for that page: whether the passkey just proven there is an outside reader's |
+| rule `outside-reader-answer` | for that page too: whether the answer that just came is the phone's passkey of an outside reader, on a computer of ours. Then our own step `outside-reader-use-phone-passkey`, which also stands there, checks it against our list, and the staff's step does not |
 | in the same flow, on our own computers only (P415) | the passkey in the person's phone; before there is one, on to the ERP's page `/outside-office`; see below |
 | a plain group rule on every other application without a staff group, and a policy beside it that says why | refuses an outside reader also when our own check breaks |
 | a policy on every authorization flow | an outside reader opens the ERP and nothing else, in the period, with a sign-in not older than `hours` |
@@ -33,7 +34,8 @@ The ordinary flow, its key check and its list of passkeys are not changed. So Wi
 | later on our computers | scans the QR of the sign-in page, like the staff; no name |
 
 **Nothing is easier to get into by this.** A mail address was never a proof. What lets in is asked after the passkey, in one place (`key`), and is the same with and without a name: the one passkey made for
-this person and this place, its kind, the gate, the period. The two lists stay apart: the page for everybody takes the staff's kinds only, the own flow the readers' only, and a key of the staff opens nothing there.
+this person and this place, its kind, the gate, the period. The two lists stay apart, also on the page for everybody: the staff's step takes the staff's kinds only. A guest's Android phone has a Google passkey, which the staff may
+not use; its answer, and no other, goes to our own step there (`outside-reader-answer`). Who it is not meant for meets the staff's step, which refuses a Google passkey by itself. On an error there the guest is refused and types the name.
 
 ## On our own computers (P415)
 

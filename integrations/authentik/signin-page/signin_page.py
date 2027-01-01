@@ -114,8 +114,8 @@ from authentik.providers.oauth2.views.authorize import SESSION_KEY_LAST_LOGIN_UI
 from authentik.stages.user_login.models import UserLoginStage
 
 plan, person = request.context["flow_plan"], request.context.get("pending_user")
-if not (person and person.pk):
-    return True
+if not (person and person.pk and person.is_active):
+    return True             # an account that is switched off would be refused at the login itself, and the held login would have ended for nothing
 
 def says(step):
     engine = PolicyEngine(step, person, http)
@@ -257,7 +257,7 @@ def _read(p):
     if flow.authentication not in ('none', 'require_unauthenticated'):
         problems.append(f'{flow.slug} is only for some requests ({flow.authentication}): the new flow would be for all')
     if p['outside_readers'] and None in _outside(p):
-        problems.append(f'{p["outside_readers"]}: its flow, the step that leads there or the rule that knows its keys is not there: apply outside-reader/outside_reader.py first')
+        problems.append(f'{p["outside_readers"]}: its flow, a step or a rule that this page needs of it is not there: apply outside-reader/outside_reader.py first')
     asks = {s.pk: s for s in IdentificationStage.objects.all()}
     keys = {s.pk: s for s in AuthenticatorValidateStage.objects.all()}
     logins = set(UserLoginStage.objects.values_list('pk', flat=True))
@@ -313,18 +313,35 @@ def _read(p):
 
 
 def _outside(p):
-    """(the step that leads into the outside readers' own flow, the rule that knows their keys), made by their tool; None for what is not there."""
+    """(the step that leads into the outside readers' own flow, the rule that knows a proven key of theirs, their own step for the phone's passkey, the rule that
+    knows its answer), made by their tool; None for what is not there."""
     from authentik.policies.expression.models import ExpressionPolicy
+    from authentik.stages.authenticator_validate.models import AuthenticatorValidateStage
     from authentik.stages.redirect.models import RedirectStage
     name = p['outside_readers']
     return (RedirectStage.objects.filter(name=name + '-lead', mode='flow', keep_context=True, target_flow__slug=name + '-signin').first(),
-            ExpressionPolicy.objects.filter(name=name + '-proven').first())
+            ExpressionPolicy.objects.filter(name=name + '-proven').first(),
+            AuthenticatorValidateStage.objects.filter(name=name + '-use-phone-passkey').first(),
+            ExpressionPolicy.objects.filter(name=name + '-answer').first())
 
 
 def _aside(stage, policy):
     """A step that leads aside; on an error it is left out, and what stands behind it speaks."""
     step = _own_step(stage, policy)
     return {**step, 'rules': [{**r, 'failure_result': False} for r in step['rules']]}
+
+
+def _in_turn(rules):
+    return [{**r, 'order': place} for place, r in enumerate(rules)]
+
+
+def _two_lists(ask, begin, stage, answer):
+    """The staff's passkey step, and the outside readers' own behind it, each with its own list. The page asks once, in the first one. In the request that brings the
+    answer their rule looks whose key it is: the phone's passkey of one of them is checked by the second step, every other by the first; so the staff's list grows by
+    nothing. On an error the first one stays. An answer the second refuses starts the page anew: the first is no longer in the plan then."""
+    theirs, = _own_rule(answer)
+    return [{**ask, 'rules': _in_turn([*ask['rules'], {**theirs, 'negate': True}])},
+            {**_own_step(stage, begin), 'invalid_response_action': 'restart', 'rules': _in_turn([*_own_rule(begin), {**theirs, 'failure_result': False}])}]
 
 
 def _own_rule(policy):
@@ -342,8 +359,9 @@ def _wanted(kind, key, lead, refused, rules, behind, outside=None):
         return [_own_step(lead, rules['back'])]
     room = _own_step(refused, rules['room'])
     ask = _own_step(key, rules['begin'])
-    known, proven = ([_aside(outside[0], rules['reader'])], [_aside(*outside)]) if outside else ([], [])
-    return [*known, _own_step(lead, rules['way']), {**ask, 'rules': ask['rules'] + behind['key']}, *proven, *[{**s, 'stage': s['stage'] or refused.pk} for s in behind['before']],
+    ask = {**ask, 'rules': ask['rules'] + behind['key']}
+    known, keys, proven = ([_aside(outside[0], rules['reader'])], _two_lists(ask, rules['begin'], *outside[2:]), [_aside(*outside[:2])]) if outside else ([], [ask], [])
+    return [*known, _own_step(lead, rules['way']), *keys, *proven, *[{**s, 'stage': s['stage'] or refused.pk} for s in behind['before']],
             room, *behind['login']]
 
 

@@ -777,6 +777,15 @@ class Tool(unittest.TestCase):
         for slug in (names["signin"], names["enroll"]):
             self.assertEqual(rules[slug][2], (), "none of our gates stands there")
 
+    def test_the_readers_step_on_the_sign_in_page_has_the_names_of_their_own_tool(self):
+        space = {}
+        text = (ROOT / "integrations/authentik/outside-reader/outside_reader.py").read_text(encoding="utf-8")
+        exec(compile(text, "outside_reader.py", "exec"), space)
+        names = space["names"]({"name": "outside-reader"})
+        steps = next(ast.literal_eval(n.value) for n in ast.parse(self.TEXT).body
+                     if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "OWN_STEPS")
+        self.assertEqual(steps, {names["use_phone"]: names["answer"]})
+
     def test_the_lock_never_gets_the_session_gate(self):
         rules = self.own_rules()
         self.assertEqual(rules["computer-unlock"][2], ("suspended",))
