@@ -197,7 +197,8 @@ while it is up, and the page cancels its own request. At set points `bt/btpc.sh 
 Pairable, Discoverable and Connectable and its paired devices (the points and FAIL rules are in the scripts' headers;
 `--part checks` runs only these readings). Since 1 January 2027 (the image's `PairableTimeout = 1`), once the adapter
 is up `bt/btpc.sh pairtimeout` turns Pairable on over D-Bus and fails unless it reads off again within 3 seconds, and
-after BlueZ is started again with a prompt open Pairable must read off (`check restart`); the control watches BlueZ's
+after BlueZ is started again while pairing is on (`bt/btpc.sh restartpairing`; in case r with a prompt open, in
+`--part checks` without one) Pairable must read off (`check restart`); the control watches BlueZ's
 signals too, as Pairable is on for under 2 seconds. `bt/btpc.sh relift` checks that Bluetooth switched off during use
 comes back by itself (the radio switch blocked: lifted by the image within 5 seconds; blocked again at once: left
 blocked and said in the journal); the blocked state's cases hold the block by masking that step for the boot. Two desks sharing one adapter cannot run here (a desk is a third

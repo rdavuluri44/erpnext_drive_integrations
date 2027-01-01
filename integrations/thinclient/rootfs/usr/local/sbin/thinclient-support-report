@@ -46,7 +46,8 @@ CHECK_PC_MAX = 48 * 1024               # the part of the full result the report 
 MAX_BYTES = 200 * 1024        # the server takes at most 256 KB
 UNITS = ('thinclient-wifi-restore', 'thinclient-wifi', 'thinclient-vault', 'thinclient-tailnet', 'thinclient-settings',
          'thinclient-kiosk', 'thinclient-stick-update', 'thinclient-stick-good', 'thinclient-report',
-         'thinclient-bluetooth-on@*', 'thinclient-enrol', 'thinclient-enrol-page',   # P235: the enrolment and migration
+         'thinclient-bluetooth-on@*', 'thinclient-bluetooth-pairable',   # Bluetooth radio switches, pairing off
+         'thinclient-enrol', 'thinclient-enrol-page',   # P235: the enrolment and migration
          'thinclient-power',   # P251
          'thinclient-clock-rtc', 'thinclient-clock-net',   # the clock: Windows found or not, where the time came from
          'thinclient-buildvm', 'thinclient-buildvm-check', 'thinclient-buildvm-proxy@*',   # P279: starts, stops,

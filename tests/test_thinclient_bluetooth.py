@@ -18,6 +18,7 @@ MODULE = ROOT / 'integrations/thinclient'
 HELPER = MODULE / 'rootfs/usr/local/sbin/thinclient-bluetooth-on'
 RULE = MODULE / 'rootfs/etc/udev/rules.d/71-thinclient-bluetooth-on.rules'
 UNIT = MODULE / 'rootfs/etc/systemd/system/thinclient-bluetooth-on@.service'
+PAIRABLE_UNIT = MODULE / 'rootfs/etc/systemd/system/thinclient-bluetooth-pairable.service'
 
 
 def load():
@@ -217,6 +218,55 @@ class BluetoothOn(unittest.TestCase):
         self.assertEqual(self.mod.main(['x', 'rfkill0']), 0)
         self.assertTrue(any(c[-1] == 'show' for c in self.calls))
 
+    def adapters(self, *names):
+        for n in names:
+            (self.sys / 'class/bluetooth' / n).mkdir(parents=True)
+
+    def busctl(self, values, set_ok=True):
+        """A fake busctl: get-property answers values[adapter] (None: BlueZ does not show it yet); set-property
+        records and answers set_ok."""
+        def run(*command, timeout=10):
+            self.calls.append(command)
+            adapter = command[4].rsplit('/', 1)[1]
+            if command[2] == 'get-property':
+                value = values.get(adapter)
+                return (0, f'b {value}\n') if value is not None else (1, '')
+            values[adapter] = command[-1]
+            return (0 if set_ok else 1), ''
+        self.mod.run = run
+
+    def test_pairing_left_on_is_turned_off_after_bluez_starts(self):
+        self.adapters('hci0', 'hci1', 'hci0:256')
+        values = {'hci0': 'true', 'hci1': 'false'}
+        self.busctl(values)
+        self.assertEqual(self.mod.pairable_off(sleep=lambda s: None),
+                         ['hci0: pairable after BlueZ started; turned off', 'hci1: not pairable'])
+        self.assertEqual(values['hci0'], 'false')
+        sets = [c for c in self.calls if c[2] == 'set-property']
+        self.assertEqual(sets, [(self.mod.BUSCTL, '--system', 'set-property', 'org.bluez', '/org/bluez/hci0',
+                                 'org.bluez.Adapter1', 'Pairable', 'b', 'false')])
+
+    def test_pairing_off_waits_for_bluez_to_show_the_adapter_then_gives_up(self):
+        self.adapters('hci0')
+        now = {'t': 0.0}
+        self.busctl({})
+
+        def sleep(seconds):
+            now['t'] += seconds
+        lines = self.mod.pairable_off(sleep=sleep, clock=lambda: now['t'])
+        self.assertEqual(lines, [f'hci0: not shown by BlueZ within {self.mod.PAIRABLE_OFF_LIMIT} s; left as it is'])
+        self.assertGreaterEqual(now['t'], self.mod.PAIRABLE_OFF_LIMIT)
+
+    def test_pairing_off_says_when_it_cannot(self):
+        self.adapters('hci0')
+        self.busctl({'hci0': 'true'}, set_ok=False)
+        self.assertEqual(self.mod.pairable_off(sleep=lambda s: None),
+                         ['hci0: pairable after BlueZ started; could not turn it off'])
+
+    def test_pairing_off_without_an_adapter(self):
+        self.assertEqual(self.mod.main(['x', 'pairable-off']), 0)
+        self.assertEqual(self.mod.pairable_off(), ['no Bluetooth adapter'])
+
     def test_refuses_a_name_that_is_not_a_radio_switch(self):
         self.assertEqual(self.mod.main(['x', '../../etc']), 2)
 
@@ -280,12 +330,24 @@ class PairingWindow(unittest.TestCase):
         (root / 'etc/bluetooth').mkdir(parents=True)
         conf = root / 'etc/bluetooth/main.conf'
         conf.write_text(text, encoding='utf-8')
-        out = subprocess.run(['bash', '-c', 'set -euo pipefail; root=$1\n' + self.block(), 'customize', str(root)],
+        out = subprocess.run(['bash', '-c', 'set -euo pipefail; root=$1; in_root() { :; }\n' + self.block(),
+                              'customize', str(root)],
                              capture_output=True, text=True, timeout=30)
         return out.returncode, conf.read_text(encoding='utf-8')
 
     def test_only_in_images_with_bluetooth_on(self):
-        self.block()
+        self.assertIn('in_root systemctl enable thinclient-bluetooth-pairable.service', self.block())
+        script = (MODULE / 'customize.sh').read_text(encoding='utf-8')
+        branch = re.search(r'if \[ "\$TC_BLUETOOTH" = yes \]; then\n  in_root systemctl enable bluetooth.service\n'
+                           r'else\n(.*?)\nfi\n', script, re.S)
+        self.assertIn('thinclient-bluetooth-pairable.service', branch.group(1))   # removed without Bluetooth
+
+    def test_pairing_off_after_every_start_of_bluez(self):
+        unit = PAIRABLE_UNIT.read_text(encoding='utf-8')
+        for line in ('After=bluetooth.service', 'PartOf=bluetooth.service', 'WantedBy=bluetooth.service',
+                     'Type=oneshot', 'RemainAfterExit=yes',
+                     'ExecStart=/usr/local/sbin/thinclient-bluetooth-on pairable-off'):
+            self.assertRegex(unit, r'(?m)^' + re.escape(line) + '$')
 
     @unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash and GNU sed on Linux')
     def test_one_line_under_general_and_the_rest_as_debian_ships_it(self):

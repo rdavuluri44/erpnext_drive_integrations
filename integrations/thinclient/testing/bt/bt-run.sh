@@ -30,8 +30,10 @@
 #           false or a paired device; prompt, Discoverable or Connectable not false (Pairable recorded); closed,
 #           Pairable or Connectable not false. No paired devices is the baseline: no phone takes part. The control
 #           reads Pairable with bluetoothctl's default agent registered (yes expected) and after it ended (no
-#           expected). Case r reads prompt, closed and idle around a BlueZ restart with a prompt open; after the
-#           restart Pairable must read false too (check restart, 1 January 2027: the image's PairableTimeout = 1).
+#           expected). Case r reads prompt, closed and idle around a BlueZ restart with a prompt open; the restart
+#           comes while pairing is on (btpc.sh restartpairing turns it on first), and after it Pairable must read
+#           false too (check restart, 1 January 2027: the image's PairableTimeout = 1 and its pairing-off step after
+#           every BlueZ start). --part checks runs the same restart without a prompt.
 #           The pairing window (1 January 2027): once the adapter is up, btpc.sh pairtimeout turns Pairable on over
 #           D-Bus and fails unless it reads false again within 3 s; phone sign-in is still offered with that setting:
 #           the QR sheet and getClientCapabilities' hybridTransport in the cases below (finishing it needs a real
@@ -297,7 +299,7 @@ end_readings() {
   $T keys tap:shift; sleep 1
   $T ocr r-desk-use | tee "$WORK/ocr-r-desk-use.txt" | grep -v -E '^\s*$' | head -12
   S "$D check prompt r-before-restart"
-  S "systemctl restart bluetooth; sleep 8"; S "$D bt"
+  S "$D restartpairing"; S "$D bt"
   S "$D check restart r-after-restart"
   $T keys tap:shift; sleep 1
   $T ocr r-desk-use-restarted | tee "$WORK/ocr-r-desk-use-restarted.txt" | grep -v -E '^\s*$' | head -12
@@ -330,6 +332,8 @@ if [ "$PART" = checks ]; then
   say "STATE c1: powered off by BlueZ (part checks)"
   S "$D poweroff"; sleep 2; S "$D check idle c1-off"
   S "$D poweron"; sleep 2; S "$D check idle b-on-again"
+  say "BlueZ started again while pairing is on (part checks)"
+  S "$D restartpairing"; S "$D check restart checks-restart"
   S "$D mem"
   checks_line
   ending

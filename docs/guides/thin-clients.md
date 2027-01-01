@@ -773,12 +773,16 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   phone follows). BlueZ 5.82 has no `Pairable` setting in `/etc/bluetooth/main.conf`, only `AlwaysPairable` and
   `PairableTimeout`. The image adds `PairableTimeout = 1` under `[General]` of the package's own file (customize.sh,
   images with `bluetooth` on; the rest of the file stays as Debian ships it, and the build stops when the line is not
-  there exactly once). Whatever turns pairing on has it turned off again 1 second later. Phone sign-in does not pair
-  (the phone is found over Bluetooth, the rest goes over the internet), so it is not affected. The Bluetooth test run checks it:
-  `btpc.sh pairtimeout` turns Pairable on over D-Bus and fails unless it reads off again within 3 seconds, and with a
-  passkey prompt open after BlueZ is started again Pairable must read off (`btpc.sh check restart`); the phone choice
+  there exactly once). Pairing that is turned on normally closes again by itself after about a second. The image also
+  turns pairing off once after every start of BlueZ (`thinclient-bluetooth-pairable.service`, pulled in by
+  `bluetooth.service` and started again with it; `thinclient-bluetooth-on pairable-off`). Phone sign-in does not pair
+  (the phone is found over Bluetooth, the rest goes over the internet), so it is not affected. The Bluetooth test run
+  checks it: `btpc.sh pairtimeout` turns Pairable on over D-Bus and fails unless it reads off again within 3 seconds,
+  and `btpc.sh restartpairing` starts BlueZ again while pairing is on, after which Pairable must read off
+  (`btpc.sh check restart`; in case r with a passkey prompt open); the phone choice
   is still checked by its QR sheet and `getClientCapabilities()`. Finishing a sign-in with a real, slow phone is a
-  separate try.
+  separate try. PCs that update get it too: the setting and the unit are in the system image, which every update,
+  delta or full, replaces whole and checks against its signed SHA-256.
 - **One browser through the start; the start screen stays and sweeps the other way each time** (P207, owner, 10
   December 2026: "after the wifi key is entered, the screen flickers"; "now the splash screen comes and goes 2-3 times.
   pl make it stay always but reverse the animation 2nd time, that is 1st time its left to right, 2nd time its right to

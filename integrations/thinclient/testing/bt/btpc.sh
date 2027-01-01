@@ -36,6 +36,9 @@
 #                                             not false
 #                                    no adapter: NOT RUN. For the unit test: BT_SYS (default /sys/class/bluetooth) and
 #                                    BT_CLOSED_WAIT (seconds, default 4)
+#   btpc.sh restartpairing           BlueZ started again WHILE pairing is on (1 January 2027): Pairable turned on over
+#                                    D-Bus, BlueZ restarted at once, 8 s for it to come up; then the image's
+#                                    pairing-off step's lines (thinclient-bluetooth-pairable). check restart reads after
 #   btpc.sh pairtimeout LABEL        the pairing window closes by itself (1 January 2027): Pairable turned on over D-Bus
 #                                    (busctl set-property), then read every 0.2 s; one CHECK line, PASS when it reads
 #                                    false within BT_PAIR_WAIT seconds (default 3: BlueZ's 1-second timer fires within
@@ -248,7 +251,8 @@ files)
   for f in /usr/share/thinclient/consent-extension/bluetooth-main.js /usr/share/thinclient/consent-extension/bluetooth.js \
            /usr/share/thinclient/web-extension/bluetooth-main.js /usr/share/thinclient/web-extension/bluetooth.js \
            /usr/local/sbin/thinclient-web-bt-host /usr/local/sbin/thinclient-consent-host \
-           /usr/local/sbin/thinclient-bluetooth-on /usr/local/lib/thinclient/tcbt.py; do
+           /usr/local/sbin/thinclient-bluetooth-on /usr/local/lib/thinclient/tcbt.py \
+           /etc/udev/rules.d/71-thinclient-bluetooth-on.rules /etc/systemd/system/thinclient-bluetooth-pairable.service; do
     sha256sum "$f" 2>&1
   done
   echo "chromium: $(chromium --version 2>&1 | head -1)"
@@ -276,6 +280,18 @@ check)
     closed) [ "$pr" = false ] && [ "$co" = false ] && v=PASS || v=FAIL ;;
   esac
   echo "CHECK $when $label: pairable=$pr discoverable=$di connectable=$co paired=$pd$([ "$pd" = 0 ] && echo ' (baseline)'): $v"
+  ;;
+restartpairing)
+  a=$(adapter)
+  if [ -n "$a" ]; then
+    busctl set-property org.bluez /org/bluez/$a org.bluez.Adapter1 Pairable b true 2>/dev/null
+    echo "Pairable turned on: $(rd $a Pairable); BlueZ started again at once"
+  else
+    echo "no adapter: BlueZ started again only"
+  fi
+  systemctl restart bluetooth; sleep 8
+  echo "bluetooth.service $(systemctl is-active bluetooth); pairing-off step $(systemctl is-active thinclient-bluetooth-pairable):" \
+       "$(journalctl -q -b --no-pager -o cat -u thinclient-bluetooth-pairable | grep -v -E '^(Starting|Finished|Stopping|Stopped) ' | tail -2 | tr '\n' ';')"
   ;;
 pairtimeout)
   label=${2:-}
@@ -350,5 +366,5 @@ conftry)
   echo "the image's settings file back: $(grep -c '^Pairable' /etc/bluetooth/main.conf) Pairable lines"
   bash "$0" pairable | head -2
   ;;
-*) sed -n 2,57p "$0" ;;
+*) sed -n 2,60p "$0" ;;
 esac

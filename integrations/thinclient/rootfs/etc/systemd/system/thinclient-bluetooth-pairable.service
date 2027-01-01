@@ -1,0 +1,18 @@
+# Bluetooth pairing turned off once after every start of BlueZ (owner, 1 January 2027: the pairing window closes by
+# itself; with PairableTimeout = 1 in /etc/bluetooth/main.conf, set by customize.sh). Pulled in by bluetooth.service
+# (WantedBy) and started again with it (PartOf), after it. Only in images built with Bluetooth on (customize.sh enables
+# it; it removes this file otherwise).
+[Unit]
+Description=Thin client: Bluetooth pairing off after BlueZ starts
+After=bluetooth.service
+PartOf=bluetooth.service
+ConditionPathExists=/usr/bin/busctl
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/thinclient-bluetooth-on pairable-off
+TimeoutStartSec=30
+
+[Install]
+WantedBy=bluetooth.service

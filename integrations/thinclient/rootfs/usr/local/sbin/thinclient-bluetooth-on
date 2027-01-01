@@ -4,6 +4,8 @@ it (P205, owner, 10 December 2026; again during use: owner, 1 January 2027, "yes
 
   thinclient-bluetooth-on [rfkillN]    lift the software block on that Bluetooth radio switch (all of them when no
                                        name is given), then ask BlueZ to power the adapter on
+  thinclient-bluetooth-on pairable-off turn pairing off once on every adapter BlueZ shows (after each BlueZ start:
+                                       thinclient-bluetooth-pairable.service, 1 January 2027)
 
 Why: on the Lenovo laptop the report showed the adapter, its driver and its firmware all fine, but both Bluetooth radio
 switches soft-blocked: the laptop keeps the switch state Windows left (Bluetooth off, or airplane mode), so BlueZ could
@@ -21,6 +23,9 @@ No fight (1 January 2027): one lift per change. A switch blocked again within AG
 firmware, or a key held down) is left blocked and said so once; the next block after that is lifted again. What was
 done per switch is kept in STATE (in memory, this start only). Wi-Fi is not lifted during use (not decided). The
 power step takes at most POWER_LIMIT seconds in all, well inside its unit's 30.
+
+Pairing (owner, 1 January 2027: "a"): the image's main.conf has PairableTimeout = 1 (customize.sh), and after each
+start of BlueZ pairing is turned off once (pairable-off).
 """
 import json
 import os
@@ -33,9 +38,11 @@ SYS = os.environ.get('THINCLIENT_SYS', '/sys')
 STATE = os.environ.get('THINCLIENT_BT_STATE', '/run/thinclient-bluetooth-on')
 BLUETOOTHCTL = os.environ.get('THINCLIENT_BLUETOOTHCTL', '/usr/bin/bluetoothctl')
 SYSTEMCTL = os.environ.get('THINCLIENT_SYSTEMCTL', '/usr/bin/systemctl')
+BUSCTL = os.environ.get('THINCLIENT_BUSCTL', '/usr/bin/busctl')
 POWER_TRIES = 5
 POWER_WAIT = 2
 POWER_LIMIT = 20        # seconds the power step may take in all (its unit stops at 30)
+PAIRABLE_OFF_LIMIT = 10  # seconds pairable-off waits for BlueZ to show the adapters
 AGAIN_SECONDS = 10      # blocked again this soon after a lift: left blocked, said once
 
 
@@ -171,7 +178,42 @@ def power_on(sleep=time.sleep, clock=time.monotonic):
     return 'BlueZ did not power the adapter on'
 
 
+def pairable_off(sleep=time.sleep, clock=time.monotonic):
+    """After each start of BlueZ: pairing turned off once on every adapter BlueZ shows (one line each). Waits up to
+    PAIRABLE_OFF_LIMIT seconds for BlueZ to show them; an adapter it does not show (one the host lends to a desk) is
+    left as it is."""
+    base = os.path.join(SYS, 'class/bluetooth')
+    todo = sorted(a for a in os.listdir(base) if re.fullmatch(r'hci\d+', a)) if os.path.isdir(base) else []
+    if not todo:
+        return ['no Bluetooth adapter']
+    lines = []
+    end = clock() + PAIRABLE_OFF_LIMIT
+    while True:
+        for a in list(todo):
+            prop = ('org.bluez', f'/org/bluez/{a}', 'org.bluez.Adapter1', 'Pairable')
+            code, out = run(BUSCTL, '--system', 'get-property', *prop, timeout=5)
+            value = out.split()
+            if code != 0 or len(value) != 2 or value[0] != 'b':
+                continue
+            todo.remove(a)
+            if value[1] != 'true':
+                lines.append(f'{a}: not pairable')
+            elif run(BUSCTL, '--system', 'set-property', *prop, 'b', 'false', timeout=5)[0] == 0:
+                lines.append(f'{a}: pairable after BlueZ started; turned off')
+            else:
+                lines.append(f'{a}: pairable after BlueZ started; could not turn it off')
+        if not todo or clock() >= end:
+            break
+        sleep(0.5)
+    lines += [f'{a}: not shown by BlueZ within {PAIRABLE_OFF_LIMIT} s; left as it is' for a in todo]
+    return lines
+
+
 def main(argv):
+    if len(argv) == 2 and argv[1] == 'pairable-off':
+        for line in pairable_off():
+            print(line)
+        return 0
     name = argv[1] if len(argv) > 1 and re.fullmatch(r'rfkill\d+', argv[1]) else None
     if len(argv) > 1 and name is None:
         print(f'not a radio switch name: {argv[1]!r}', file=sys.stderr)

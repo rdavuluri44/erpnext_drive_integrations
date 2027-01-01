@@ -168,21 +168,23 @@ if [ "$TC_BLUETOOTH" = yes ]; then
 else
   # P205: the radio switch step is only for images with Bluetooth on.
   rm -f "$root/etc/udev/rules.d/71-thinclient-bluetooth-on.rules" "$root/etc/systemd/system/thinclient-bluetooth-on@.service" \
-        "$root/usr/local/sbin/thinclient-bluetooth-on"
+        "$root/usr/local/sbin/thinclient-bluetooth-on" "$root/etc/systemd/system/thinclient-bluetooth-pairable.service"
 fi
 if [ "$TC_BLUETOOTH" = yes ]; then
   # P281: in a desk VM, the PC's Bluetooth while the host lends it to the desk (its condition: a desk VM only)
   in_root systemctl enable thinclient-desk-bt.service
 fi
 if [ "$TC_BLUETOOTH" = yes ]; then
-  # The pairing window closes by itself (owner, 1 January 2027: "a"): BlueZ turns Pairable off 1 second after anything
-  # turns it on. BlueZ 5.82 has no "Pairable" setting, only AlwaysPairable and PairableTimeout. One line under
-  # [General] of the package's own file; the rest of the file stays as Debian ships it. Phone sign-in does not pair.
+  # The pairing window closes by itself (owner, 1 January 2027: "a"): BlueZ turns Pairable off again about 1 second
+  # after it was turned on. BlueZ 5.82 has no "Pairable" setting, only AlwaysPairable and PairableTimeout. One line
+  # under [General] of the package's own file; the rest of the file stays as Debian ships it. And pairing off once
+  # after every start of BlueZ (thinclient-bluetooth-pairable.service). Phone sign-in does not pair.
   conf="$root/etc/bluetooth/main.conf"
   grep -q '^\[General\]' "$conf" || { echo "BlueZ's main.conf has no [General] section" >&2; exit 1; }
   sed -i -e '/^[[:space:]]*PairableTimeout[[:space:]]*=/d' -e '/^\[General\]/a PairableTimeout = 1' "$conf"
   [ "$(grep -c -E '^[[:space:]]*PairableTimeout[[:space:]]*=' "$conf")" = 1 ] && grep -qx 'PairableTimeout = 1' "$conf" \
     || { echo "BlueZ's main.conf: PairableTimeout = 1 not set exactly once" >&2; exit 1; }
+  in_root systemctl enable thinclient-bluetooth-pairable.service
 fi
 if [ "$TC_WIFI" = yes ]; then
   in_root systemctl enable iwd.service thinclient-wifi-restore.service thinclient-wifi.service
