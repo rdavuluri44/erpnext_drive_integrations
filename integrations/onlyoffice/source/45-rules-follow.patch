@@ -1,5 +1,5 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index 4051e4b..61225eb 100644
+index ce7a22b..20d8343 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -1296,6 +1296,9 @@
@@ -701,10 +701,10 @@ index d3ca06b..91c08a7 100644
  				}
  			}
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index 50706ba..4c1aec9 100644
+index 3ce06e7..709276e 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
-@@ -1604,6 +1604,13 @@
+@@ -1605,6 +1605,13 @@
  			this.Blocker = null;
  			return null;
  		}
@@ -718,7 +718,7 @@ index 50706ba..4c1aec9 100644
  		let follow = function (ranges) {
  			let places = ranges.map(function (range) {
  				let place = t.FollowRigid(s, range, seq, 0);
-@@ -1996,9 +2003,6 @@
+@@ -2062,9 +2069,6 @@
  						continue;
  					return null;
  				}
@@ -728,7 +728,7 @@ index 50706ba..4c1aec9 100644
  				let ranges = before.map(function (range) {
  					return follow(s, range);
  				});
-@@ -2034,6 +2038,15 @@
+@@ -2100,6 +2104,15 @@
  				let rule = data.from.clone();
  				rule.id = data.id;
  				rule.ranges = ranges;
@@ -744,7 +744,7 @@ index 50706ba..4c1aec9 100644
  				this.Expected.push({kind: "rule", s: s, id: data.id, ranges: ranges});
  				res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Worksheet_CFRuleAdd, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, rule), false));
  				continue;
-@@ -2172,6 +2185,67 @@
+@@ -2238,6 +2251,67 @@
  			});
  		}, this);
  	};
@@ -812,7 +812,7 @@ index 50706ba..4c1aec9 100644
  	/**
  	 * The last check, before anything is sent: all changes of the undo are done on a copy of the areas that stand on cells (merged cells, links,
  	 * coloured rules), with the code that moves the real ones. Everything the undo puts back has to stand exactly where it is expected, a change
-@@ -2762,6 +2836,21 @@
+@@ -2849,6 +2923,21 @@
  		}
  		// one formula can be rewritten several times in a step: what it was at first, and at last
  		let chains = [], places = {}, t = this;
@@ -833,8 +833,8 @@ index 50706ba..4c1aec9 100644
 +		});
  		let paths = new CCellPaths(this, WRITE.Value);
  		// cells that the step itself has written: their opposite changes bring back what stood there, and the notes after that are of the step's own text
- 		let written = new Map(), others = 0;
-@@ -2835,6 +2924,17 @@
+ 		let written = new Map(), others = 0, isPutBack = false;
+@@ -2928,6 +3017,17 @@
  			// cells that were taken out get their first text in any case
  			return chain.isRemoved || chain.isWritten ? null : getProbe(chain, chain.after);
  		});
@@ -852,7 +852,7 @@ index 50706ba..4c1aec9 100644
  		let isOtherSheet = false;
  		let numbers = [];
  		let opposite = step.map(function (item) {
-@@ -2926,6 +3026,36 @@
+@@ -3019,6 +3119,36 @@
  			this.Formulas.push({change: change, seq: start - 1});
  			res.push(change);
  		}
@@ -889,7 +889,7 @@ index 50706ba..4c1aec9 100644
  		return res;
  	};
  	/**
-@@ -3135,15 +3265,6 @@
+@@ -3228,15 +3358,6 @@
  		return isWorksheet(change) && (CH.historyitem_Worksheet_DataValidationChange === change.nActionType || CH.historyitem_Worksheet_DataValidationDelete === change.nActionType ||
  			CH.historyitem_Worksheet_DataValidationAdd === change.nActionType);
  	}

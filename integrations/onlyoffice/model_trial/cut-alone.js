@@ -16,7 +16,7 @@ const see = p => p.S.sheets.map(s => {
 	s.getRange3(0, 0, 40, 12)._foreachNoEmpty(c => {
 		const f = c.getFormulaParsed(), ref = f && f.getArrayFormulaRef();
 		// a total over itself: the editor's number for it changes with every cut, also without an undo
-		const isRound = f && c.nRow === 5 && c.nCol === 1 && f.getFormula() === 'SUM(B2:B6)';
+		const isRound = f && (c.nRow === 5 && c.nCol === 1 && f.getFormula() === 'SUM(B2:B6)' || c.nCol === 7);
 		if (f || c.getValueWithoutFormat()) o.push(s.getCell3(c.nRow, c.nCol).getName() + (f ? '=' + c.getFormula().replace(/^=/, '') : '') + (ref ? '{' + ref.getName() + '}' : '') + ' ' + (isRound ? '' : c.getValueWithoutFormat()));
 	});
 	return o.join('; ');
@@ -80,6 +80,9 @@ round('two cuts within the sheet', FORMULAS.sum, both(cut('B7', 'F7', 0, 0), cut
 // a total that sums itself, cut together with the row below or above its area
 const own = (p, s) => s.getRange2('B6').setValue('=SUM(B2:B6)');
 round('a total over itself, with the row below', own, cut('B6:B7', 'D20:D21', 0, 0), null, 'refused');
+round('a total inside its area, which stays, the end cut with the row below', (p, s) => s.getRange2('H4').setValue('=SUM(H2:H6)'), cut('H6:H7', 'D20:D21', 0, 0), null, 'refused');
+round('a total under its area, with the last row of it', (p, s) => s.getRange2('B6').setValue('=SUM(B2:B5)'), cut('B5:B6', 'D20:D21', 0, 0), null);
+round('running totals, cut with what they add', (p, s) => { s.getRange2('D3').setValue('=SUM(B2:B3)'); s.getRange2('D4').setValue('=SUM(B2:B4)'); }, cut('B3:D4', 'F20:H21', 0, 0), null);
 round('a total over itself, alone', own, cut('B6', 'D20', 0, 0), null);
 round('a total beside, with the row below', (p, s) => s.getRange2('D1').setValue('=SUM(B2:B5)'), cut('B5:B6', 'D20:D21', 0, 0), null);
 round('a total under its area, with the row below', (p, s) => s.getRange2('B6').setValue('=SUM(B2:B5)'), cut('B6:B7', 'D20:D21', 0, 0), null);
