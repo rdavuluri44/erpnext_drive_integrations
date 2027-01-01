@@ -18,7 +18,7 @@ DESK, A, B = 'https://erp.example.com', 'buyer@example.com', 'other@example.com'
 SAVE = '**/api/method/frappe.desk.form.save.savedocs'
 QUESTION = 'Purchase Order not saved. Open it again?'
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('.')
-failed, gone = [], []      # gone: pages that had their orderly end
+failed, gone, unknown = [], [], set()      # gone: pages that had their orderly end; unknown: methods of calls that were not passed on
 
 
 def check(what, good, seen=''):
@@ -58,7 +58,12 @@ class Pass(http.server.BaseHTTPRequestHandler):
         finally:
             inner.close()
 
-    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = go
+    do_GET = do_POST = do_PUT = do_DELETE = do_HEAD = do_PATCH = do_OPTIONS = do_QUERY = go      # ERPNext asks for prices with QUERY
+
+    def send_error(self, code, *more):
+        if code == 501:
+            unknown.add(self.command)
+        super().send_error(code, *more)
 
     def log_message(self, *_):
         pass
@@ -729,6 +734,7 @@ def main():
         finally:
             ours = [e for e in me.wrong if re.search('form-copy|__formCopy', e)]
             check('no error of ours in the pages', not ours, ours)
+            check('every call of the pages was passed on', not unknown, sorted(unknown))
             print('    other errors in the pages:', sorted(set(me.wrong))[:8], flush=True)
             me.browser.close()
     print('BROWSER_FAILED: ' + '; '.join(failed) if failed else 'BROWSER_OK')
