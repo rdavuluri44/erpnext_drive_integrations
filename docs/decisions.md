@@ -16536,6 +16536,13 @@ check themselves in keep their existing workflows.
   its final SIGKILL; before this, that counted as ended and the cover came off. **Alternative:** a shorter wait (set
   aside: `failed` would still be read as ended). Just before the restart the kiosk is looked at once more: ended by
   then, no restart. A failure in the session's end itself also goes to the report and the restart.
+- **Third reading, 1 January 2027:** a zombie counts as ended only with at most one thread left (`/proc/<pid>/stat`
+  gives the first thread's state; another, graphics say, can still hang in the kernel). When the old main process was
+  not known, no sway of the kiosk user may be left. Before the cover goes off, the ended session's logind scope (only
+  `/user.slice/user-<kiosk uid>.slice/session-<id>.scope`, read before the stop) is emptied with `cgroup.kill`, waited
+  for up to 5 seconds, so a hung browser of the ended session, with its sign-in in memory, never lives on beside the
+  next person; what is left is logged by name, never a restart for it. **Alternative:** wait for the scope to empty
+  before the cover goes off (set aside: one process left there would restart the PC at every session's end).
 - **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
   what the person would have to do. A report not yet sent goes after the restart from the queue, once.
 - **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",

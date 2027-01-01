@@ -5856,8 +5856,10 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
   and every monitor stays covered until the kiosk (with its sway) has stopped, also when a restart of the kiosk asked
   for meanwhile cuts the stop short; then it starts again. Stopped means nothing of the old kiosk is left: its old
-  program gone, and nothing left in the kiosk's own group of processes (systemd may call the kiosk "failed" while
-  some of it still runs: that is not stopped). A kiosk that has not stopped after two minutes is killed;
+  program gone (also every thread of it), and nothing left in the kiosk's own group of processes (systemd may call the
+  kiosk "failed" while some of it still runs: that is not stopped). Before the cover goes off, whatever else the ended
+  session left (a browser that hangs, say) is ended too, within 5 seconds; what still remains is written to the log,
+  and the end goes on. A kiosk that has not stopped after two minutes is killed;
   if it still does not end in 30 seconds, the screens stay covered and its end is still looked for, every 0.2 seconds,
   for `lock.stuck_restart_seconds` (5 minutes): one that ends meanwhile ends the session as usual (the cover off, the
   sign-in page). After that the PC restarts by itself and reports why (owner, 1 January 2027: "yes, restart it by

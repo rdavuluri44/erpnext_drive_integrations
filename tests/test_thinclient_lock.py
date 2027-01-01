@@ -1286,6 +1286,8 @@ class LockerTest(unittest.TestCase):
         system = object.__new__(lockd.System)
         system.profile = Profile()
         system.kiosk_left = lambda old_pid, whole=True: False     # ('inactive', 0) and the like: nothing of it left
+        system.clear_scope = lambda: setattr(self, 'cleared_at', len(calls))
+        self.cleared_at = None
         ticks = iter(range(0, 100000, 7)) if clock is None else clock
         with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'), \
                 mock.patch.object(lockd.time, 'monotonic', lambda: next(ticks)), \
@@ -1302,6 +1304,7 @@ class LockerTest(unittest.TestCase):
                                  ('show', 'inactive'), 'cover off', self.START])
         self.assertTrue(ended)
         self.assertEqual(logged, [])
+        self.assertEqual(self.cleared_at, calls.index('cover off'), 'the ended session cleared just before the cover')
 
     def test_a_stop_cut_short_keeps_the_cover_until_the_old_sway_is_gone(self):
         # The profile service's own restart replaced the stop job: `systemctl stop` came back while the kiosk was still
@@ -1446,22 +1449,27 @@ class LockerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             proc, cg = os.path.join(tmp, 'proc'), os.path.join(tmp, 'cg')
 
-            def process(pid, state, begun):
+            def process(pid, state, begun, threads=1):
                 os.makedirs(os.path.join(proc, str(pid)))
-                Path(proc, str(pid), 'stat').write_text(f'{pid} (sway (x)) {state} ' + '1 ' * 18 + f'{begun} 0 0',
-                                                        encoding='ascii')
+                Path(proc, str(pid), 'stat').write_text(f'{pid} (sway (x)) {state} ' + '1 ' * 16 + f'{threads} 1 '
+                                                        + f'{begun} 0 0', encoding='ascii')
             process(41, 'S', 5000)                          # the old sway, wherever it runs (a session scope too)
             process(42, 'Z', 5000)                          # ended, not yet waited for
             process(43, 'S', 9000)                          # the number taken by another program since
+            process(45, 'Z', 5000, threads=2)               # its first thread ended, another hangs in the kernel
             answer = {'group': '/system.slice/thinclient-kiosk.service', 'code': 0}
 
             def run(command, **kw):
                 self.assertEqual(command[:3], ['systemctl', 'show', '-p'])
                 return mock.Mock(returncode=answer['code'], stdout=answer['group'] + '\n')
             system = object.__new__(lockd.System)
+            system.kiosk_sways = lambda: []
             with mock.patch.object(lockd, 'PROC', proc), mock.patch.object(lockd, 'CGROUP_ROOT', cg), \
                     mock.patch.object(lockd.subprocess, 'run', run):
                 self.assertEqual(system.process_start(41), 5000)
+                self.assertTrue(system.kiosk_left(45), 'a zombie with a thread still there has not ended')
+                self.assertTrue(system.running(45))
+                self.assertFalse(system.running(42), 'a zombie with one thread has ended')
                 self.assertIsNone(system.process_start(44))
                 system.old_start = 5000
                 self.assertTrue(system.kiosk_left(41), 'its old main process runs')
@@ -1482,6 +1490,97 @@ class LockerTest(unittest.TestCase):
                 self.assertTrue(system.kiosk_left(0), 'not one of its cgroups: not known')
                 answer['code'] = 1
                 self.assertTrue(system.kiosk_left(0), 'systemd does not answer: not known')
+
+    def test_the_kiosk_users_sway_is_looked_for_when_its_main_process_was_not_known(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, links = os.path.join(tmp, 'proc'), {}
+
+            def process(pid, uid, exe, state='S', threads=1, comm='sway'):
+                where = os.path.join(proc, str(pid))
+                os.makedirs(where)
+                Path(where, 'status').write_text(f'Name:\t{comm}\nUid:\t{uid}\t{uid}\t{uid}\t{uid}\n', encoding='ascii')
+                Path(where, 'stat').write_text(f'{pid} ({comm}) {state} ' + '1 ' * 16 + f'{threads} 1 7 0 0',
+                                               encoding='ascii')
+                Path(where, 'comm').write_text(comm + '\n', encoding='ascii')
+                if exe:
+                    links[os.path.join(where, 'exe')] = exe
+            process(50, 1001, '/usr/bin/sway')
+            process(51, 1001, '/usr/bin/sway (deleted)')                    # after an update
+            process(52, 1001, '/usr/bin/chromium', comm='chromium')
+            process(53, 0, '/usr/bin/sway')                                 # not the kiosk user's
+            process(54, 1001, None, state='Z')                             # a zombie: no exe; ended
+            process(55, 1001, None, state='Z', threads=2)                  # a zombie with a thread still there
+            os.makedirs(os.path.join(proc, 'self'))
+
+            def readlink(path):
+                if path in links:
+                    return links[path]
+                raise FileNotFoundError(path)
+            system = object.__new__(lockd.System)
+            system.kiosk = mock.Mock(pw_uid=1001)
+            done = mock.Mock(returncode=0, stdout='\n')
+            with mock.patch.object(lockd, 'PROC', proc), mock.patch.object(lockd, 'CGROUP_ROOT', tmp + '/cg'), \
+                    mock.patch.object(lockd.os, 'readlink', readlink), \
+                    mock.patch.object(lockd.subprocess, 'run', return_value=done):
+                self.assertEqual(sorted(system.kiosk_sways()), [50, 51, 55])
+                self.assertTrue(system.kiosk_left(0), 'a sway of the kiosk user still runs')
+                self.assertTrue(system.kiosk_left(0, whole=False), 'also without the cgroup')
+                for pid in (50, 51, 55):
+                    links.pop(os.path.join(proc, str(pid), 'exe'), None)
+                    Path(proc, str(pid), 'comm').write_text('other\n', encoding='ascii')
+                self.assertEqual(system.kiosk_sways(), [])
+                self.assertFalse(system.kiosk_left(0), 'none left, and no cgroup')
+            system.kiosk = None
+            self.assertEqual(system.kiosk_sways(), [0], 'the kiosk user not known: counted as left')
+
+    def test_the_old_kiosks_session_scope_is_read_before_the_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc = os.path.join(tmp, 'proc')
+            for pid, group in ((60, '/user.slice/user-1001.slice/session-4.scope'),
+                               (61, '/system.slice/thinclient-kiosk.service'),
+                               (62, '/user.slice/user-1002.slice/session-4.scope'),
+                               (63, '/user.slice/user-1001.slice/session-4.scope/../../x'),
+                               (64, '/user.slice/user-1001.slice/user@1001.service/app.slice')):
+                os.makedirs(os.path.join(proc, str(pid)))
+                Path(proc, str(pid), 'cgroup').write_text(f'0::{group}\n', encoding='ascii')
+            system = object.__new__(lockd.System)
+            system.kiosk = mock.Mock(pw_uid=1001)
+            with mock.patch.object(lockd, 'PROC', proc):
+                self.assertEqual(system.session_scope(60), '/user.slice/user-1001.slice/session-4.scope')
+                for pid in (61, 62, 63, 64, 65, 0):
+                    self.assertIsNone(system.session_scope(pid), pid)
+
+    def test_what_the_ended_session_left_is_killed_before_the_cover_goes(self):
+        scope = '/user.slice/user-1001.slice/session-4.scope'
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, cg = os.path.join(tmp, 'proc'), os.path.join(tmp, 'cg')
+            os.makedirs(cg + scope)
+            os.makedirs(os.path.join(proc, '70'))
+            Path(proc, '70', 'comm').write_text('chromium\n', encoding='ascii')
+            system = object.__new__(lockd.System)
+            logged, ticks = [], iter(range(100000))
+            with mock.patch.object(lockd, 'PROC', proc), mock.patch.object(lockd, 'CGROUP_ROOT', cg), \
+                    mock.patch.object(lockd.time, 'sleep'), \
+                    mock.patch.object(lockd.time, 'monotonic', lambda: next(ticks)), \
+                    mock.patch.object(lockd.tclock, 'log', logged.append):
+                Path(cg + scope, 'cgroup.procs').write_text('', encoding='ascii')
+                system.old_scope = scope
+                system.clear_scope()
+                self.assertEqual(Path(cg + scope, 'cgroup.kill').read_text(encoding='ascii'), '1')
+                self.assertEqual(logged, [])
+                self.assertIsNone(system.old_scope, 'once')
+                # something still there after the wait: its names logged, the end goes on (no restart for it)
+                Path(cg + scope, 'cgroup.procs').write_text('70\n71\n', encoding='ascii')
+                system.old_scope = scope
+                system.clear_scope()
+                self.assertEqual(logged, ['lock: still in the ended session after 5 s: ?, chromium'])
+                # the scope gone already: nothing to do
+                logged.clear()
+                system.old_scope = scope + '-gone'
+                system.clear_scope()
+                system.old_scope = None
+                system.clear_scope()
+                self.assertEqual(logged, [])
 
     def test_a_kiosk_that_ended_by_the_last_look_gets_no_restart(self):
         self.system.end_session = lambda reason, before_restart=None, stuck_seconds=None: False

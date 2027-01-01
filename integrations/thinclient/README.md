@@ -1148,9 +1148,15 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   unlock) until the kiosk has stopped (`systemctl stop`, then its unit read every `KIOSK_POLL_SECONDS` until it is inactive or
   failed or runs a new main process, because a kiosk restart planned by `thinclient-profile-ctl` can replace the stop
   job; at most `KIOSK_STOP_SECONDS` in all); then the kiosk starts again. Stopped means no process of the old kiosk is
-  left (`System.kiosk_left`): its old main process is gone or a zombie (the same process, told by its start time in
-  `/proc/<pid>/stat`, wherever it runs: `pam_systemd` may put it in a session scope), and, for inactive or failed, the
-  unit's cgroup (`systemctl show -p ControlGroup`, its `cgroup.procs`) is empty or gone. The kiosk unit keeps systemd's
+  left (`System.kiosk_left`): its old main process is gone, or a zombie with at most one thread left (the same
+  process, told by its start time in `/proc/<pid>/stat`, wherever it runs: `pam_systemd` may put it in a session
+  scope; `stat` gives the first thread's state, and another can still hang in the kernel); when that process was not
+  known, no sway of the kiosk user is left in `/proc` (same rule); and, for inactive or failed, the unit's cgroup
+  (`systemctl show -p ControlGroup`, its `cgroup.procs`) is empty or gone. Then, before the cover goes off, what the
+  ended session left in its logind scope (`/user.slice/user-<kiosk uid>.slice/session-<id>.scope`, read from the old
+  main process before the stop; any other cgroup is left alone) is killed (`cgroup.kill`) and waited for, at most
+  `SCOPE_KILL_SECONDS` (5): a hung browser of the ended session never lives on beside the next person. What is still
+  there then is logged by name and the end goes on (no restart for it). The kiosk unit keeps systemd's
   default stop timeouts, so systemd can mark it `failed` with processes still around after its final SIGKILL (about
   360 s in all; second reading, 1 January 2027): that is not an end. Not known counts as not ended. A kiosk still
   there after
