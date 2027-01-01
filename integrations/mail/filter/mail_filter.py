@@ -509,7 +509,7 @@ class Filter:
                 data = piece(mail, row['at'] + start, min(PART_BYTES, row['size'] - start))
                 ask('mail_arrivals.part', {'number': number, 'start': start, 'data': base64.b64encode(data).decode()})
             listed.append({'number': number, 'name': row['name'] or 'file' + ENDINGS.get(row['kind'], ''),
-                           'size': row['size'], 'sha256': row['sha256'], **({'program': row['no'][1]} if row.get('no') else {})})
+                           'size': row['size'], 'sha256': row['sha256'], **({'refused': row['no'][0], 'program': row['no'][1]} if row.get('no') else {})})
         answer = ask('mail_arrivals.finish', {'files': listed, 'from': mail.sender, 'recipients': mail.recipients,
                                               'message_id': message_id(mail)})
         try:
@@ -575,7 +575,7 @@ class Filter:
         question = {'sender': user, 'from': mail.sender, 'recipients': mail.recipients, 'message_id': message_id(mail)}
         self.inside_mail(mail, dict(question, reference=reference[0] if reference else None), outside)
         no_files = self.no_files(mail, user)
-        files = mail.size > SMALL or bool(FILES.search(piece(mail, 0, mail.size)))
+        files = bool(mail.missing) or mail.size > SMALL or bool(FILES.search(piece(mail, 0, mail.size)))
         found = self.read(mail, 'sent', {'work': 'sent', 'attached': bool(no_files), 'reply': reply(mail), 'rule': self.rule() if files else None}, ends, gone)
         self.allowed(found)
         self.check_attached(found['attached'], question, mail.header(FULL_COPY), no_files)

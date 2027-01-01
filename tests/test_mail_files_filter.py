@@ -818,10 +818,10 @@ class Heavy(Case):
 
 
 class Switches(Case):
-    def test_with_every_switch_off_no_mail_is_shown(self):
+    def test_with_every_switch_off_and_an_open_table_no_mail_is_shown(self):
         self.ask(raw(mail()))
         self.assertTrue(self.shown)
-        self.erp.switches = dict.fromkeys(self.erp.switches, False)
+        self.erp.switches, self.erp.rule = dict.fromkeys(self.erp.switches, False), {'refused': []}
         self.filter.beat()
         with mock.patch.object(self.filter, 'decide', side_effect=AssertionError):
             sent = raw(mail([('plan.pdf', PDF, 'application/pdf')]))

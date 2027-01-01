@@ -5,7 +5,7 @@ filter (`integrations/mail/filter/`), signed (`mail_calls.py`).
   a sender uploads (`incoming.check`): a clean one is kept (`kept_files.keep`) and answered with its address; what that check does
   not take stays in the mail, as before. A virus refuses the mail. While the scanner does not answer the sender's server tries again.
   A file that the table refuses for mail (`rule_table.py`) refuses the mail too. The filter finds it by itself with the same rules
-  (`file_rule.py`); it comes with `program`, only so that a virus gets its own answer, and is not kept.
+  (`file_rule.py`); it comes with `refused` (the kind) and `program` (what it is), only so that a virus gets its own answer, and is not kept.
 * The mail's record is a File Request in the state `Arrived`: sender, Message-ID and all recipients, no subject and no
   text. Nobody was asked for anything, and none of the steps of a request finds it.
 * `beat`: every half minute the filter says that it is there and gets the switches (File Link Settings). It also tells
@@ -224,8 +224,11 @@ def _keep(question, files, paths):
         path, name = paths[row['number']], incoming.clean_name(row.get('name'))
         if incoming.fingerprint(path) != (row.get('sha256'), row.get('size')):
             raise ValueError('file')
-        with open(path, 'rb') as stream:
-            no = file_rule.Found('told', row['program']) if row.get('program') else rule_table.look('mail', stream, name)
+        if row.get('program'):      # a filter from before the table knows programs only and says no kind
+            no = file_rule.Found(row.get('refused') if row.get('refused') in file_rule.KINDS else file_rule.PROGRAM, row['program'])
+        else:
+            with open(path, 'rb') as stream:
+                no = rule_table.look('mail', stream, name)
         if no:
             refused.append((no, path, row['size']))
             continue
