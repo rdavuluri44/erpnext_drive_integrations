@@ -47,6 +47,7 @@
     "refused_start_line": ["The start asked for a system from elsewhere and was refused", false],
     "refused_check": ["Neither version on the stick passed its check", false],
     "kiosk_not_ended": ["The screen program did not end, even when stopped by force; the PC was restarted", false],
+    "kiosk_not_started": ["The screen program did not start again after a session ended; the PC was restarted", false],
     "slept": ["The PC slept", true],
     "woke": ["The PC woke up", true],
     "update_checked": ["It looked for an update", false],
