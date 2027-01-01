@@ -1160,7 +1160,14 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   running kiosk has ended only when every sway of the kiosk user started after this end began (`only_new_sways`:
   their start times against `/proc/uptime`). Each end forgets the last end's process, start time and scope first, and
   a profile service that does not answer (`CtlError`, or `OSError` such as its 60 s time limit) never keeps the kiosk
-  from being stopped. The kiosk unit keeps systemd's
+  from being stopped. Presence and status are asked with `PROFILE_ASK_SECONDS` (10) as their limit, as the lock's
+  rounds (and so an unlock or the menu's Lock) wait on them; the session's end keeps tcweb's 60 s. `tcweb.Client.call`
+  turns a timeout or a broken connection once connected into `tcweb.Unanswered`, a `CtlError` that is also an
+  `OSError`, so every caller that catches either keeps its behaviour. A kiosk start that systemd refuses is logged and
+  asked once more after `KIOSK_START_AGAIN_SECONDS` (2). Each step of the end (the picture, the lock browser, the
+  settings, its thread) and of the restart (the report, the restart itself) is caught on its own and logged: a failure
+  in one never leaves the PC covered without its end or its restart; with no thread for the end, the PC is reported
+  and restarted at once. The kiosk unit keeps systemd's
   default stop timeouts, so systemd can mark it `failed` with processes still around after its final SIGKILL (about
   360 s in all; second reading, 1 January 2027): that is not an end. Not known counts as not ended. A kiosk still
   there after

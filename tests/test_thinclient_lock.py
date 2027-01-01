@@ -1598,6 +1598,96 @@ class LockerTest(unittest.TestCase):
         self.assertNotIn('cover off', calls, 'the cover stays')
         self.assertNotIn(self.START, calls)
 
+    def test_a_refused_kiosk_start_is_logged_and_asked_once_more(self):
+        for codes, want, said_want in (
+                ([0], 1, []),
+                ([1, 0], 2, ['lock: the kiosk did not start (exit 1); asked once more']),
+                ([1, 5], 2, ['lock: the kiosk did not start (exit 1); asked once more',
+                             'lock: the kiosk did not start again either (exit 5)']),
+                (['timeout', 0], 2, ['lock: the kiosk did not start (TimeoutExpired); asked once more'])):
+            system, calls, _run = self.ended_system()
+            codes, logged, slept = list(codes), [], []
+
+            def run(command, **kw):
+                calls.append(tuple(command))
+                if command[:2] == ['systemctl', 'start']:
+                    code = codes.pop(0)
+                    if code == 'timeout':
+                        raise lockd.subprocess.TimeoutExpired('systemctl', 30)
+                    return mock.Mock(returncode=code)
+                return mock.Mock(returncode=0)
+            with mock.patch.object(lockd.subprocess, 'run', run), \
+                    mock.patch.object(lockd.time, 'sleep', slept.append), \
+                    mock.patch.object(lockd.tclock, 'log', logged.append):
+                self.assertTrue(system.end_session('idle', before_restart=lambda: calls.append('cover off')))
+            self.assertEqual(calls.count(self.START), want, codes)
+            self.assertEqual(logged, said_want)
+            self.assertEqual(slept.count(lockd.KIOSK_START_AGAIN_SECONDS), want - 1)
+
+    def test_the_session_end_is_asked_with_tcwebs_own_limit_presence_and_status_with_a_short_one(self):
+        with mock.patch.object(lockd.pwd, 'getpwnam', return_value=mock.Mock(pw_uid=1001, pw_gid=1001)), \
+                mock.patch.object(lockd.tcwindow, 'Sway'), mock.patch.object(lockd.tcwindow, 'user_uid'):
+            system = lockd.System()
+        self.assertEqual(system.profile.timeout, lockd.PROFILE_ASK_SECONDS)
+        self.assertEqual(system.profile_end.timeout, 60)
+        self.assertEqual(system.profile.path, system.profile_end.path)
+        asked = []
+        system.profile = mock.Mock()
+        system.profile.call.side_effect = AssertionError('the end is not asked with the short limit')
+        system.profile_end = mock.Mock()
+        system.profile_end.call.side_effect = lambda verb, args=None: asked.append(verb) or ({}, None)
+        system.kiosk_state = lambda: ('inactive', 0)
+        system.kiosk_left = lambda old_pid, whole=True: False
+        system.boot_ticks = lambda: 200
+        with mock.patch.object(lockd.subprocess, 'run', return_value=mock.Mock(returncode=0)):
+            self.assertTrue(system.end_session('idle'))
+        self.assertEqual(asked, ['end'])
+
+    def test_a_profile_service_that_hangs_is_not_known_this_round(self):
+        system = object.__new__(lockd.System)
+        system.profile = mock.Mock()
+        system.profile.call.side_effect = lockd.tcweb.Unanswered('not-running', 'the Browser did not answer', 503)
+        self.assertEqual(system.presence(), {'signed_in': False, 'idle_seconds': 0})
+        with self.assertRaises(lockd.CtlError):
+            system.current()
+
+    @unittest.skipIf(os.name == 'nt', 'a Unix socket')
+    def test_tcweb_turns_no_answer_into_an_error_both_kinds_of_caller_catch(self):
+        import socket
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'profile.sock')
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(path)
+            server.listen(2)
+            try:
+                client = lockd.tcweb.Client(path, timeout=0.3)
+                with self.assertRaises(lockd.tcweb.Unanswered) as caught:      # connected, never answered
+                    client.call('presence')
+                self.assertIsInstance(caught.exception, OSError)
+                self.assertIsInstance(caught.exception, lockd.CtlError)
+                self.assertEqual((caught.exception.code, caught.exception.status), ('not-running', 503))
+                with self.assertRaises(lockd.tcweb.Unanswered):                # the call's own limit
+                    lockd.tcweb.Client(path).call('presence', timeout=0.3)
+                accepted = [server.accept()[0] for _ in range(2)]
+                for conn in accepted:
+                    conn.close()
+                # an answer that cannot be read (closed at once): a CtlError as before, not an OSError
+                def close_at_once():
+                    conn, _ = server.accept()
+                    conn.recv(4096)
+                    conn.close()
+                helper = threading.Thread(target=close_at_once)
+                helper.start()
+                with self.assertRaises(lockd.CtlError) as caught:
+                    client.call('presence')
+                helper.join(5)
+                self.assertNotIsInstance(caught.exception, OSError)
+            finally:
+                server.close()
+        with self.assertRaises(lockd.CtlError) as caught:                      # not running: as before
+            lockd.tcweb.Client(os.path.join(tmp, 'none.sock')).call('presence')
+        self.assertNotIsInstance(caught.exception, OSError)
+
     def test_with_the_old_main_process_not_known_only_a_kiosk_of_new_sways_has_ended(self):
         system, _calls, _run = self.ended_system(states=(('active', 90),))
         system.end_began = 200
@@ -1659,6 +1749,43 @@ class LockerTest(unittest.TestCase):
         self.assertFalse(self.locker.stuck)
         self.assertFalse(self.locker.covering, 'the cover off: the session ends as usual')
         self.assertIsNotNone(self.locker.end_done)
+
+    def test_a_failure_in_a_step_of_the_end_does_not_keep_the_end_from_coming(self):
+        def broken(proc, cdp):
+            raise RuntimeError('the browser cannot be stopped')
+        self.system.stop_browser = broken
+        self.system.idle = 60 * 60 + 60
+        with mock.patch.object(lockd.tclock, 'log') as said:
+            self.locker.tick()
+        self.assertEqual(self.system.ended, ['idle'], 'the end came all the same')
+        self.assertIn(mock.call('lock: ending the lock browser failed (RuntimeError); the session ends all the same'),
+                      said.call_args_list)
+
+    def test_no_thread_for_the_end_restarts_the_pc_with_the_cover_on(self):
+        def no_thread(call):
+            raise RuntimeError("can't start new thread")
+        self.locker.spawn = no_thread
+        self.system.order = ()
+        self.system.idle = 60 * 60 + 60
+        with mock.patch.object(lockd.tclock, 'log'):
+            self.locker.tick()
+        self.assertEqual(self.system.order, ('report', 'restart'))
+        self.assertTrue(self.locker.stuck)
+        self.assertTrue(self.locker.covering)
+
+    def test_a_report_that_fails_goes_on_to_the_restart(self):
+        self.system.end_session = lambda reason, before_restart=None, stuck_seconds=None: False
+        self.system.order = ()
+
+        def broken():
+            self.system.order = tuple(self.system.order) + ('report',)
+            raise OSError('no socket')
+        self.system.report_stuck = broken
+        self.system.idle = 60 * 60 + 60
+        with mock.patch.object(lockd.tclock, 'log') as said:
+            self.locker.tick()
+        self.assertEqual(self.system.order, ('report', 'look', 'restart'))
+        self.assertIn(mock.call('lock: the fault report failed (OSError)'), said.call_args_list)
 
     def test_a_failure_in_the_end_goes_on_to_the_restart(self):
         def broken(reason, before_restart=None, stuck_seconds=None):

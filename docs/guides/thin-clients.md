@@ -5859,7 +5859,9 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   program gone (also every thread of it), and nothing left in the kiosk's own group of processes (systemd may call the
   kiosk "failed" while some of it still runs: that is not stopped). Before the cover goes off, whatever else the ended
   session left (a browser that hangs, say) is ended too, within 5 seconds; what still remains is written to the log,
-  and the end goes on. A session service that does not answer never keeps the kiosk from being stopped. A kiosk
+  and the end goes on. A session service that does not answer never keeps the kiosk from being stopped, and the lock
+  waits at most 10 seconds for it when it asks who is signed in. A kiosk start that is refused is logged and asked once
+  more. A failure in any step of the end or the restart is logged and the rest goes on. A kiosk
   that has not stopped after two minutes is killed;
   if it still does not end in 30 seconds, the screens stay covered and its end is still looked for, every 0.2 seconds,
   for `lock.stuck_restart_seconds` (5 minutes): one that ends meanwhile ends the session as usual (the cover off, the

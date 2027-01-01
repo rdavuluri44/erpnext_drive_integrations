@@ -39,6 +39,11 @@ class CtlError(Exception):
         return {'error': self.code, 'message': self.message}
 
 
+class Unanswered(CtlError, OSError):
+    """The other side did not answer in time or broke the connection (Client.call): a CtlError ('not-running', 503)
+    that is also the OSError it came from, so a caller that catches either keeps its behaviour."""
+
+
 # ---------- file names ----------
 
 def safe_name(name):
@@ -152,32 +157,41 @@ class Client:
     """The kiosk side of the control socket: one request per connection. call() returns the answer's header and,
     for a file, a stream to read its bytes from (the caller closes it)."""
 
-    def __init__(self, path=None):
+    def __init__(self, path=None, timeout=60):
         self.path = path or SOCK
+        self.timeout = timeout
 
-    def call(self, verb, args=None, body=None, size=0):
+    def call(self, verb, args=None, body=None, size=0, timeout=None):
+        """`timeout`: the seconds each step may take (connect, send, the answer), else the client's own. Not running:
+        CtlError; a timeout or a broken connection once connected: Unanswered (a CtlError and an OSError)."""
         sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        sock.settimeout(60)
+        sock.settimeout(self.timeout if timeout is None else timeout)
         try:
             sock.connect(self.path)
         except OSError:
             sock.close()
             raise CtlError('not-running', 'the Browser is not running on this thin client', 503) from None
-        send_header(sock, {'verb': verb, 'args': args or {}, 'size': size})
-        left = size
-        while left > 0:
-            chunk = body.read(min(CHUNK, left))
-            if not chunk:
-                break
-            sock.sendall(chunk)
-            left -= len(chunk)
-        stream = sock.makefile('rb')
+        stream = None
         try:
+            send_header(sock, {'verb': verb, 'args': args or {}, 'size': size})
+            left = size
+            while left > 0:
+                chunk = body.read(min(CHUNK, left))
+                if not chunk:
+                    break
+                sock.sendall(chunk)
+                left -= len(chunk)
+            stream = sock.makefile('rb')
             header = read_header(stream)
-        except CtlError:
+        except CtlError:                    # an answer that cannot be read: as before
             stream.close()
             sock.close()
             raise CtlError('not-running', 'the Browser did not answer', 503) from None
+        except OSError as exc:              # no answer in time, or the connection broke
+            if stream is not None:
+                stream.close()
+            sock.close()
+            raise Unanswered('not-running', 'the Browser did not answer', 503) from exc
         if not header.get('ok'):
             stream.close()
             sock.close()

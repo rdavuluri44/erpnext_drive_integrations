@@ -16548,6 +16548,12 @@ check themselves in keep their existing workflows.
   does not answer (a timeout or broken connection, `OSError`) no longer stops the end before the kiosk is stopped. With
   the old main process not known, a running kiosk counts as ended only when every sway of the kiosk user started after
   this end began, so a healthy new kiosk is not taken for a stuck one.
+- **Fifth reading, 1 January 2027:** each step of the end and of the restart is caught and logged on its own (with no
+  thread for the end: reported and restarted at once); presence and status are asked of the profile service with a
+  10-second limit, the end keeps 60; `tcweb.Client.call` raises `Unanswered` (a `CtlError` that is also an `OSError`)
+  for a timeout or broken connection, so callers of either kind keep their behaviour (all callers checked: the one
+  that catches both separately, Switch off in the menu, answers "failed" either way); a refused kiosk start is logged
+  and asked once more.
 - **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
   what the person would have to do. A report not yet sent goes after the restart from the queue, once.
 - **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",

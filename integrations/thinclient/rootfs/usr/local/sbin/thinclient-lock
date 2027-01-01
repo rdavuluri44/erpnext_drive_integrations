@@ -126,6 +126,8 @@ PROC = '/proc'
 CGROUP_ROOT = '/sys/fs/cgroup'
 KIOSK_CGROUP = '/system.slice/' + KIOSK_UNIT     # the unit's cgroup when systemd does not name one
 SWAY = '/usr/bin/sway'
+PROFILE_ASK_SECONDS = 10    # presence and status asked of thinclient-profile-ctl (under the lock's own lock): at most
+KIOSK_START_AGAIN_SECONDS = 2   # a kiosk start that was refused is asked once more after this
 SCOPE_KILL_SECONDS = 5     # the old kiosk's session scope emptied (cgroup.kill) before the cover goes off, at most
 LEFT_NAMES_MOST = 10       # names of programs still in that scope, logged, at most
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
@@ -243,7 +245,9 @@ class System:
 
     def __init__(self):
         self.kiosk = pwd.getpwnam(KIOSK_USER)
-        self.profile = tcweb.Client(PROFILE_SOCK)
+        # presence and status: short, as the lock's rounds wait on them; the session's end keeps tcweb's 60 s
+        self.profile = tcweb.Client(PROFILE_SOCK, timeout=PROFILE_ASK_SECONDS)
+        self.profile_end = tcweb.Client(PROFILE_SOCK)
         self.sway_ = tcwindow.Sway()
         self.personal_uid = tcwindow.user_uid(tcwindow.PERSONAL_USER)     # Personal's windows are this user's
         self.events = None          # the cover's subscription to sway's events
@@ -308,7 +312,7 @@ class System:
         self.stuck_pid, self.old_start, self.old_scope = 0, None, None
         self.end_began = self.boot_ticks()
         try:
-            self.profile.call('end', {'reason': reason})
+            (getattr(self, 'profile_end', None) or self.profile).call('end', {'reason': reason})
         except (CtlError, OSError):     # not answering (a timeout, a broken connection): the kiosk is stopped anyway
             pass
         # The kiosk stopped first and waited for, with the cover still on: until its sway has ended, a monitor that comes
@@ -346,8 +350,26 @@ class System:
         self.clear_scope()
         if before_restart:
             before_restart()
-        subprocess.run(['systemctl', 'start', '--no-block', KIOSK_UNIT], capture_output=True)
+        self.start_kiosk()
         return True
+
+    def start_kiosk(self):
+        """The kiosk started again (queued: --no-block). Refused or not answered: logged, and asked once more after
+        KIOSK_START_AGAIN_SECONDS. Whether systemd took it."""
+        for attempt in (1, 2):
+            try:
+                done = subprocess.run(['systemctl', 'start', '--no-block', KIOSK_UNIT], capture_output=True, timeout=30)
+                if done.returncode == 0:
+                    return True
+                why = f'exit {done.returncode}'
+            except (OSError, subprocess.SubprocessError) as exc:
+                why = type(exc).__name__
+            if attempt == 1:
+                tclock.log(f'lock: the kiosk did not start ({why}); asked once more')
+                time.sleep(KIOSK_START_AGAIN_SECONDS)
+            else:
+                tclock.log(f'lock: the kiosk did not start again either ({why})')
+        return False
 
     def _kiosk_ended(self, old_pid, since, seconds):
         """Whether the kiosk ended within `seconds` of `since`: inactive or failed with no process of it left in its
@@ -549,7 +571,7 @@ class System:
         self.clear_scope()
         if before_restart:
             before_restart()
-        subprocess.run(['systemctl', 'start', '--no-block', KIOSK_UNIT], capture_output=True)
+        self.start_kiosk()
         return True
 
     def _kill_kiosk(self, old_pid):
@@ -1015,11 +1037,20 @@ class Locker:
             return
         self.ending, self.end_done = self.clock(), None
         tclock.log(f'lock: the session ends: {why}')
-        self._picture_off()                                 # plain grey while the session ends
-        self.system.stop_browser(self.proc, self.cdp)       # the cover stays on meanwhile
+        # Each step on its own: a failure in one must not keep the end (or the restart) from coming.
+        for name, step in (('the picture', self._picture_off),                  # plain grey while the session ends
+                           ('the lock browser', lambda: self.system.stop_browser(self.proc, self.cdp))):    # covered
+            try:
+                step()
+            except Exception as exc:        # noqa: BLE001
+                tclock.log(f'lock: ending {name} failed ({type(exc).__name__}); the session ends all the same')
         self.proc = self.cdp = None
         reason = 'idle' if why == 'idle' else 'unknown'
-        stuck_seconds = self.settings()['stuck_restart_seconds']
+        try:
+            stuck_seconds = self.settings()['stuck_restart_seconds']
+        except Exception as exc:            # noqa: BLE001
+            tclock.log(f'lock: the settings could not be read ({type(exc).__name__}); the default wait')
+            stuck_seconds = tclock.DEFAULTS['stuck_restart_seconds']
 
         def end():
             try:
@@ -1033,17 +1064,21 @@ class Locker:
                 self.end_done = self.clock()
             if not ended:
                 self._restart_stuck()
-        self.spawn(end)
+        try:
+            self.spawn(end)
+        except Exception as exc:            # noqa: BLE001 - no thread for the end: the session runs on behind the cover
+            tclock.log(f'lock: the session\'s end could not start ({type(exc).__name__}); the PC restarts')
+            self.stuck = True
+            self.end_done = self.clock()
+            self._report_stuck()
+            self._restart_pc()
 
     def _restart_stuck(self):
         """The kiosk did not end even when killed, and not in lock.stuck_restart_seconds after: the fault report first
         (written and synced on TC_DATA, best effort), then the PC restarts. The cover stays on until then; nothing of
         the session is shown."""
         tclock.log('lock: the PC restarts: the kiosk did not end even when killed')
-        if self.system.report_stuck():
-            tclock.log('lock: the fault report is kept on this PC')
-        else:
-            tclock.log('lock: the fault report could not be kept on this PC; the PC restarts all the same')
+        self._report_stuck()
         try:
             late = self.system.late_end(self._cover_stop)   # one more look just before the restart
         except Exception as exc:            # noqa: BLE001 - the restart goes on
@@ -1055,7 +1090,24 @@ class Locker:
                 self.stuck = False
                 self.end_done = self.clock()
             return
-        self.system.restart_pc()
+        self._restart_pc()
+
+    def _report_stuck(self):
+        try:
+            kept = self.system.report_stuck()
+        except Exception as exc:            # noqa: BLE001 - the restart goes on
+            tclock.log(f'lock: the fault report failed ({type(exc).__name__})')
+            kept = False
+        if kept:
+            tclock.log('lock: the fault report is kept on this PC')
+        else:
+            tclock.log('lock: the fault report could not be kept on this PC; the PC restarts all the same')
+
+    def _restart_pc(self):
+        try:
+            self.system.restart_pc()
+        except Exception as exc:            # noqa: BLE001 - nothing more can be done from here
+            tclock.log(f'lock: the restart failed ({type(exc).__name__}); the screens stay covered')
 
     def _unlock(self):
         tclock.log('lock: the signed-in person passed; unlocking')
