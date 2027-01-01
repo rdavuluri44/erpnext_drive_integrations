@@ -247,7 +247,8 @@ Made against: frappe_docker `0ad1a11`, bench 5.31.1, Node 24.22.1, Yarn 1.22.22
 - **Workaround to retire:** the per-size detector, once `setInputSize` works again in OpenCV 5.
 ## Frappe
 
-Made against: v16.60.2 (`2df0425`).
+Made against: v16.60.2 (`2df0425`). Entries say themselves when they were read again against v16.69.1 (`2ac00f511`); "read" means the two
+versions' source was compared, not that it was tried on a site.
 
 ### FRAPPE-MCP Frappe's MCP endpoint kept off (P187)
 
@@ -271,17 +272,21 @@ Made against: v16.60.2 (`2df0425`).
   `guard_share` lets through the row by which Frappe shares an account with its own person at every save (`User.share_with_self`), and
   `guard_custom_role` the report rights ERPNext and Frappe HR write for the first company of a country, only word for word as
   they ship them (`COUNTRY_REPORTS`; read in their `regional/*/setup.py`). `keep_level` gives the fields Frappe HR adds to Employee their
-  level at once, and makes ERPNext's two bank fields for Italy (`ITALY`) without "fetch from". `refuse_login` takes "Administrator"
-  without a session (`frappe.local.session_obj`) for nobody: with an empty cache `frappe.init` connects as Administrator.
+  level at once, and makes ERPNext's two bank fields for Italy (`ITALY`) without "fetch from".
   `CustomizeGuard` is mixed into Customize Form, because `update_in_custom_field` writes with `db_update` past every hook; virtual fields on
   record types with hidden fields are refused (`Document.get_valid_dict` computes them with the whole record). `personal_data._show_nowhere`
   takes the hidden fields out of the search index (`frappe.utils.global_search` asks no level; ERPNext ships `Employee.personal_email` in it).
-  `personal_doors.py`: classes mixed into Document Naming Settings, Notification, Webhook, Audit Trail and RQ Job; `dashboard_chart.get` and
-  `form.utils.get_next` replaced by ours, which ask first and then call theirs; checks on Document Naming Rule, Workflow and Personal Data
+  `personal_doors.py`: classes mixed into Document Naming Settings, Notification, Webhook, Audit Trail and RQ Job; `dashboard_chart.get`
+  replaced by ours, which asks first and then calls theirs; checks on Document Naming Rule, Workflow and Personal Data
   Download Request. Read again: every whitelisted function or form of a new version that calls `get_doc`, `get_last_doc` or `get_query`
   without a right (`get_query` ignores all rights unless told otherwise).
 - **Upgrade:** **re-check:** "New site" (`.github/workflows/new-site.yml`) runs by itself when a pin changes and must pass.
 - **Made against:** Frappe 16.63.1, ERPNext 16.62.0, Frappe HR 16.60.2.
+- **Checked against Frappe 16.69.1 (read, 1 January 2027):** three of our workarounds are retired, because Frappe does it itself now. (1) "Next record" asks for
+  the right to the record and to the sort field (16.68.0). (2) The versions beside a form are cut by the levels of the fields (16.69.0). (3) With an
+  empty cache `get_installed_apps` no longer connects as Administrator (16.69.0), so a sign-in is not taken for the built-in account. "New site" asks the first
+  two on a real site (`tools/new_site/records.py`); the third shows there as a refused sign-in. New functions read: a spreadsheet's preview, tags,
+  icons and groups by assignee; each asks for a right to the record or shows none.
 
 ### FRAPPE-1 Sign-in callback replaced (high priority)
 
@@ -304,6 +309,8 @@ Made against: v16.60.2 (`2df0425`).
   row's `userid` with `uid` of authentik's list of users (the subject of `sub_mode` `hashed_user_id`): **re-check** both at an authentik upgrade.
 - **Tests:** `tests/test_logout_and_signin.py`, `tests/test_signin_settings.py`, `tests/test_app_signin_return.py`
   (fake Frappe, not real Frappe).
+- **Checked against 16.69.1 (read, 1 January 2027):** `login_oauth_user` now signs in the account that has the mail address, and ends quietly when
+  there is none; its arguments and the OAuth state are the same. `oauth2_logins.py` did not change. **Re-check** as above.
 
 ### FRAPPE-2 Request rewriting: portal redirects, logout, injected session script
 
@@ -319,6 +326,8 @@ Made against: v16.60.2 (`2df0425`).
   signed-out phone sign-in on test comes back to the app; **silent** (the app waits on the sign-in page) if Frappe
   changes that redirect or the authorize path.
 - **Tests:** `tests/test_portal_deep_link.py`, `tests/test_logout_and_signin.py`, `tests/test_app_signin_return.py`.
+- **Checked against 16.69.1 (read, 1 January 2027):** `app.py` and the authorize redirect did not change. New: an account switched off while it was
+  signed in is refused at its next request.
 
 ### FRAPPE-3 Legacy `?cmd=` calls refused on every path
 
@@ -331,6 +340,7 @@ Made against: v16.60.2 (`2df0425`).
 - **Tests:** `tests/test_hook_composition.py`, `tests/onboarding/test_respond.py`.
 - **Upstream:** frappe/frappe#48437 drops `cmd` dispatch in v17 (not backported);
   we asked there for an opt-in v16 setting (26 November 2026). Workaround until v17.
+- **Checked against 16.69.1 (read, 1 January 2027):** `cmd` is still dispatched: the guard stays.
 
 ### FRAPPE-4 Desk logout replaced and idle sessions recovered in the browser
 
@@ -354,6 +364,8 @@ Made against: v16.60.2 (`2df0425`).
   row shows in the Desk and Insights menus and that an edited form is reported. **Silent** if
   `user_menu_options`, the row's `name` or `cur_frm.is_dirty` changes.
   Test: `tests/test_desk_signout.py` (static).
+- **Checked against 16.69.1 (read, 1 January 2027):** every name the script uses is there. The release adds `opts.silent` to `frappe.call`; we do not
+  use it.
 
 ### FRAPPE-5 Module header and menus drawn over the Desk sidebar
 
@@ -467,6 +479,8 @@ Made against: v16.60.2 (`2df0425`).
   headers and tab names, and open CRM on its Workspace "CRM" by overriding `Sidebar.module_landing_route` for that one
   module. Display and landing only: no record, address or permission changes. **Check:** the three modules open from
   the menu with matching headers on computer and phone; if upstream names them consistently, remove this.
+- **Checked against 16.69.1 (read, 1 January 2027):** every name and class the script and styles use is there, `sidebar.js` did not change. The key
+  `/` is now read from the typed character, so the search shortcut also works on other keyboards. A folded sidebar hides its cards.
 
 ### FRAPPE-6 Boot information rewritten (menus, dock, apps by role)
 
@@ -483,6 +497,7 @@ Made against: v16.60.2 (`2df0425`).
   show everything or nothing); **loud** (Desk does not load) if an internal moves.
 - **Tests:** `tests/onboarding/test_access.py`, `tests/onboarding/test_api.py` (fake
   bootinfo shape).
+- **Checked against 16.69.1 (read, 1 January 2027):** `boot.py` and the dock did not change; `bootinfo` has one more key, `flow_turned_off`.
 
 ### FRAPPE-7 Portal home built from Frappe's app list
 
@@ -496,6 +511,7 @@ Made against: v16.60.2 (`2df0425`).
   application's `__version__` and its `app_title` hook. Search no longer calls the framework from the Desk: the
   person picks one application and that application's own search runs in its pane (FRAPPE-5's "The Desk's search
   in the business system"). **Upgrade: re-check** the notifications in the Inbox and About.
+- **Checked against 16.69.1 (read, 1 January 2027):** `get_app_data` did not change.
 
 ### FRAPPE-8 Items added to upstream sidebars at migrate
 
@@ -507,6 +523,8 @@ Made against: v16.60.2 (`2df0425`).
 - **Upgrade:** **re-check** the items appear. **Loud** (migrate fails) if the function
   moves; **silent** if upstream renames a sidebar.
 - **Tests:** none.
+- **Checked against 16.69.1 (read, 1 January 2027):** `add_site_sidebar_item` did not change. An added item that leads nowhere is now judged by the
+  right to its kind; ours all lead somewhere.
 
 ### FRAPPE-9 Website Settings written on every migrate
 
@@ -516,6 +534,7 @@ Made against: v16.60.2 (`2df0425`).
 - **How:** `erpnext_drive_integrations/bootstrap.py`, `portal/combined.py`.
 - **Upgrade:** **re-check:** **silent** if field names change.
 - **Tests:** `tests/test_brand_assets.py`.
+- **Checked against 16.69.1 (read, 1 January 2027):** Website Settings did not change.
 
 ### FRAPPE-10 Sign-in key, site settings and OAuth clients written by the configure step
 
@@ -526,6 +545,7 @@ Made against: v16.60.2 (`2df0425`).
   migrate).
 - **Upgrade:** **re-check** field names.
 - **Tests:** `tests/test_test_oauth_clients.py`.
+- **Checked against 16.69.1 (read, 1 January 2027):** Social Login Key and OAuth Client did not change.
 
 ### FRAPPE-11 Native-app OAuth codes and tokens bound to the browser session
 
@@ -537,6 +557,8 @@ Made against: v16.60.2 (`2df0425`).
 - **Upgrade:** **re-check** a native-app sign-in on test. Loud (sign-in refused) or
   **silent** (binding skipped) if Frappe's OAuth provider changes how it saves these.
 - **Tests:** `tests/portal/test_mobile.py` (fake Frappe).
+- **Checked against 16.69.1 (read, 1 January 2027):** the two record types did not change. A `code_verifier` for a code that was asked for without a
+  `code_challenge` is now refused; our app always sends both. **Re-check** a native sign-in.
 
 ### FRAPPE-12 Approval push uses workflow internals
 
@@ -547,6 +569,8 @@ Made against: v16.60.2 (`2df0425`).
 - **Upgrade:** **re-check** an approval push on test. Fails only in the background job,
   so users **silently** get no pushes.
 - **Tests:** none.
+- **Checked against 16.69.1 (read, 1 January 2027):** `get_next_possible_transitions` answers one more field (`send_email_to_creator`); the four
+  functions keep their arguments.
 
 ### FRAPPE-13 Push through the Frappe push relay
 
@@ -554,6 +578,7 @@ Made against: v16.60.2 (`2df0425`).
   `Push Notification Settings`; the browser loads Firebase SDK 10.8.0.
 - **How:** `erpnext_drive_integrations/portal/push.py`, `public/push-client.js`.
 - **Upgrade:** **re-check** when Frappe or HRMS change their push setup. **Silent.**
+- **Checked against 16.69.1 (read, 1 January 2027):** the push relay's code did not change.
 
 ### FRAPPE-14 Proxy routes that name Frappe endpoints
 
@@ -578,6 +603,10 @@ Made against: v16.60.2 (`2df0425`).
   `/.well-known/` route on the ERP host, the Bearer route method-free behind `check_access`). **Re-check** on a
   Frappe upgrade that `/.well-known/` is still answered by Frappe itself (if Frappe starts serving the file or
   offers a hook, drop the rewrite).
+- **Checked against 16.69.1 (read, 1 January 2027):** the endpoints have the same names. Frappe now serves files an app ships in `www/.well-known/`.
+  Ours is made from the deployment's settings and holds the signing key's fingerprint, so it cannot be a shipped file: the rewrite stays.
+  `X-Forwarded-For` is now read from the right and only from a private address; our nginx sends exactly one address, so the result is the same, as
+  long as nginx reaches the backend from a private address.
 
 ### FRAPPE-15 Realtime server: Node preload that wraps Frappe's code (high priority)
 
@@ -591,6 +620,7 @@ Made against: v16.60.2 (`2df0425`).
 - **Tests:** none. **To verify:** nothing in the repository reads the headers it adds
   or the `netbird_auth_trusted_proxies` site setting; the consumer may be private
   or left over.
+- **Checked against 16.69.1 (read, 1 January 2027):** `authenticate.js` and `frappe_request` did not change; only Frappe's own chat handlers did.
 
 ### FRAPPE-16 Backend start wrapper
 
@@ -598,6 +628,8 @@ Made against: v16.60.2 (`2df0425`).
   `FORWARDED_ALLOW_IPS`, then starts upstream's `/usr/local/bin/start.sh`.
 - **How:** `deployment/erp/backend_start.py`.
 - **Upgrade:** **re-check** on frappe_docker bumps. **Loud** (no start) if `start.sh` moves.
+- **Checked against 16.69.1 (read, 1 January 2027):** not part of Frappe's source; it goes by the frappe_docker pin, which this upgrade does not
+  change.
 
 ### FRAPPE-17 Frappe's bundled Gantt library loaded by path
 
@@ -606,6 +638,7 @@ Made against: v16.60.2 (`2df0425`).
 - **How:** `erpnext_drive_integrations/onboarding/page/construction_schedule/construction_schedule.js`.
 - **Upgrade:** **re-check** the page draws. **Silent** (blank page) if Frappe moves or
   upgrades the library.
+- **Checked against 16.69.1 (read, 1 January 2027):** frappe-gantt has the same version.
 
 ### FRAPPE-18 Our own permission rows on Project and Task
 
@@ -616,6 +649,8 @@ Made against: v16.60.2 (`2df0425`).
 - **Upgrade:** **re-check:** compare upstream's standard permissions for Task and
   Project on each ERPNext upgrade and carry over what is new.
 - **Tests:** none.
+- **Checked against 16.69.1 (read, 1 January 2027):** the permissions of Project and Task are ERPNext's: see the ERPNext part. Frappe's way of
+  reading Custom DocPerm did not change.
 
 ### FRAPPE-19 Test-copy quarantine relies on Frappe's tables
 
@@ -627,6 +662,8 @@ Made against: v16.60.2 (`2df0425`).
   message or job that is not switched off. **To verify:** whether payment payouts
   and Insights alerts are covered.
 - **Tests:** `tests/test_logout_and_signin.py`.
+- **Checked against 16.69.1 (read, 1 January 2027):** the session id is still stored as a hash. A new hourly job sends trial feedback to Frappe, only
+  from a site hosted by Frappe; it is a Scheduled Job Type, so it is stopped here like the others.
 
 ### FRAPPE-20 Minimum Frappe version
 
@@ -634,6 +671,7 @@ Made against: v16.60.2 (`2df0425`).
   mail-sender flaw).
 - **Upgrade:** none while versions move forward; a test fails on a downgrade
   (`tests/test_logout_and_signin.py`).
+- **Checked against 16.69.1 (read, 1 January 2027):** the pin is above the minimum. No published advisory names a version above 16.63.1 as the fix.
 
 ### FRAPPE-21 Mail health check uses an Email Account internal
 
@@ -647,6 +685,7 @@ Made against: v16.60.2 (`2df0425`).
   alert, or a renamed switch, status or field silently hides suspended or stuck mail (check that
   `frappe.email.queue` still reads `suspend_email_queue` and that queued mail still starts as "Not Sent").
 - **Tests:** `tests/onboarding/test_monitor.py`, `tests/test_check_erp_mail.py`.
+- **Checked against 16.69.1 (read, 1 January 2027):** `suspend_email_queue`, "Not Sent" and `get_smtp_server` did not change.
 
 ### FRAPPE-22 One-time module rename patches
 
@@ -656,6 +695,7 @@ Made against: v16.60.2 (`2df0425`).
 - **Upgrade:** none once applied everywhere. Lesson: after Frappe 16.60.2, module
   sync ran before `pre_model_sync` patches (see Lessons).
 - **Tests:** `tests/test_custom_hr.py`.
+- **Checked against 16.69.1 (read, 1 January 2027):** `migrate.py` and the module sync did not change.
 
 ### FRAPPE-23 Our checks on User, File and Contact
 
@@ -665,6 +705,9 @@ Made against: v16.60.2 (`2df0425`).
 - **How:** `portal/hooks.py`, `custom_hr/hooks.py`, `onboarding/hooks.py`.
 - **Upgrade:** **re-check.**
 - **Tests:** `tests/test_hook_composition.py`.
+- **Checked against 16.69.1 (read, 1 January 2027):** our hooks still run before the secret is stored and after the primary values are set. New in
+  Frappe: API secrets of users are kept as a one-way hash, "Restrict IP" takes networks (CIDR), a contact is linked to an account only by somebody
+  who may write accounts.
 
 ### FRAPPE-24 Test-data scrambler names upstream doctypes
 
@@ -675,6 +718,8 @@ Made against: v16.60.2 (`2df0425`).
 - **Upgrade:** **re-check** the schema changes of every upgrade. **Silent:** new personal
   data fields would not be scrubbed on test.
 - **Tests:** `tests/test_cripple_snapshot.py`.
+- **Checked against 16.69.1 (read, 1 January 2027):** one new record type, `Tag App` (names of apps). No new field on User or Contact. The lists stay
+  as they are.
 
 ### FRAPPE-25 Native settings set by hand
 
@@ -684,6 +729,8 @@ Made against: v16.60.2 (`2df0425`).
   install and legacy File-field property setters that were never reconciled
   (`docs/rebuild-verification.md`). Live values are in the private companion.
 - **Upgrade:** **re-check** these settings survive the migrate.
+- **Checked against 16.69.1 (read, 1 January 2027):** no patch touches these settings. "Restrict IP" of users is rewritten by one (`10.0.0` becomes
+  `10.0.0.0/24`).
 
 ### FRAPPE-26 Never uninstall our app with bench
 

@@ -135,7 +135,6 @@ custom_hr.personal_doors.NotificationPreview.preview_subject
 custom_hr.personal_doors.WebhookPreview.preview_meets_condition
 custom_hr.personal_doors.WebhookPreview.preview_request_body
 custom_hr.personal_doors.chart
-custom_hr.personal_doors.next_record
 custom_hr.personal_window.download_template
 custom_hr.presence.bulk_submit_cancel_or_update
 custom_hr.presence.bulk_workflow_approval

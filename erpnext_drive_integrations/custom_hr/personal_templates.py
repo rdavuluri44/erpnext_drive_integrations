@@ -15,7 +15,7 @@ saved:
   Which calls and arguments pass stands on a short list (personal_calls.py); whatever is not understood is refused.
 * The conditions of a workflow and of a web form's list (`get_workflow_safe_globals`) read through the same door.
 
-Read in Frappe 16.63.1: look again at every upgrade (docs/upstream-customizations.md, HRMS-6).
+Read in Frappe 16.63.1, and what changed up to 16.69.1: look again at every upgrade (docs/upstream-customizations.md, HRMS-6).
 """
 import functools
 import hashlib
@@ -37,7 +37,8 @@ _LOG = re.compile(r'^\W*insert\s+into\s+[`"]?tabError Log\b', re.IGNORECASE)
 WHOLE = ('get_doc', 'get_cached_doc', 'get_last_doc')   # they answer the whole record
 IN_FRAPPE = (*WHOLE, 'get_list', 'get_all')
 IN_DB = ('get_list', 'get_all', 'get_value', 'get_single_value', 'exists', 'count')
-# Every other function Frappe 16.63.1 gives a text. One that comes with a new version is not there until it was looked at.
+# Every other function Frappe 16.63.1 gives a text. One that comes with a new version is not there until it was looked at. Those of
+# `frappe.utils` are not on a list: new in 16.66 are seven that tell a name or a mail address of an account, which a text reads already.
 _PLAIN = frozenset({
     'format', 'format_value', 'format_date', 'bold', 'errprint', 'get_meta', 'get_hooks', 'get_system_settings', 'get_url', 'render_template',
     'msgprint', 'throw', 'get_fullname', 'get_gravatar', 'get_identicon', 'sanitize_html', 'log_error', 'log', 'json_handler'})

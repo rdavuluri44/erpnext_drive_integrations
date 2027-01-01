@@ -13,7 +13,6 @@ name, department, phone and account. The owner sees what the owner saw before th
 * `guard_about`: nobody sends personal records out by a notification, a web hook or a mailed report, nor runs a script in the
   HR Head's browser.
 """
-import json
 
 import frappe
 
@@ -131,38 +130,13 @@ def kept_permission(doc, ptype=None, user=None, **_kwargs):
         doc.get('owner') == user or not access.is_manager(user) or doctype != 'Prepared Report' and about in _reads(user))
 
 
-def _shown_versions(rows, doctype, user):
-    """The versions of a record without the fields this person may not read."""
-    meta = frappe.get_meta(doctype)
-    levels = {int(level) for level in meta.get_permlevel_access('read', user=user)} | {0}
-    hidden = {field.fieldname for field in meta.fields if int(field.get('permlevel') or 0) not in levels}
-    if not hidden:
-        return rows
-    shown = []
-    for row in rows:
-        try:
-            data = json.loads(row.get('data') or '{}')
-        except ValueError:
-            continue
-        for part in ('changed', 'added', 'removed', 'row_changed'):
-            if isinstance(data.get(part), list):
-                data[part] = [each for each in data[part] if not (each and each[0] in hidden)]
-        if any(data.get(part) for part in ('changed', 'added', 'removed', 'row_changed')):
-            shown.append(type(row)(row, data=json.dumps(data)))
-    return shown
-
-
 def watch_forms():
-    """auth_hooks: Frappe's form calls (open, save, cancel) all take the versions and the files from these two functions of
-    `frappe.desk.form.load`. Each is wrapped once in a process."""
+    """auth_hooks: Frappe's form calls (open, save, cancel) all take the files from this function of `frappe.desk.form.load`. It is
+    wrapped once in a process. The versions beside them Frappe cuts by the levels of the fields itself (since 16.69.0)."""
     from frappe.desk.form import load
-    if getattr(load.get_versions, 'personal', False):
+    if getattr(load.get_attachments, 'personal', False):
         return
-    versions, attachments = load.get_versions, load.get_attachments
-
-    def get_versions(doc):
-        rows = versions(doc)
-        return _shown_versions(rows, doc.doctype, frappe.session.user) if rows and doc.doctype in ('Employee', 'User') else rows
+    attachments = load.get_attachments
 
     def get_attachments(dt, dn):
         rows = attachments(dt, dn)
@@ -170,8 +144,8 @@ def watch_forms():
             return rows
         photo = frappe.db.get_value('Employee', dn, 'image')
         return [row for row in rows if photo and row.get('file_url') == photo]
-    get_versions.personal = get_attachments.personal = True
-    load.get_versions, load.get_attachments = get_versions, get_attachments
+    get_attachments.personal = True
+    load.get_attachments = get_attachments
 
 
 # ---------- files ----------

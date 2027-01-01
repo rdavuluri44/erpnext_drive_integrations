@@ -628,18 +628,6 @@ class Records(OwnerSite):
         self.assertTrue(personal_data.kept_permission(Row(doctype='Comment', reference_doctype='Leave Application', owner='x@x'), 'read', 'worker@x'),
                         'whoever may open the record goes by Frappe\'s own rule')
 
-    def test_a_form_brings_no_old_value_of_a_hidden_field(self):
-        fields = [Row(fieldname='department', permlevel=0), Row(fieldname='bank_ac_no', permlevel=1), Row(fieldname='documents', permlevel=2)]
-        meta = types.SimpleNamespace(fields=fields, get_permlevel_access=lambda kind, user=None: [0] if user == A else [0, 1, 2])
-        rows = [Row(name='V1', data=json.dumps({'changed': [['department', 'a', 'b'], ['bank_ac_no', '1', '2']],
-                                                'row_changed': [['documents', 0, 'r', [['number', 'x', 'y']]]], 'added': [['documents', {'number': 'z'}]]})),
-                Row(name='V2', data=json.dumps({'changed': [['bank_ac_no', '2', '3']]})), Row(name='V3', data='broken')]
-        with mock.patch.object(fake, 'get_meta', lambda doctype: meta, create=True):
-            seen = personal_data._shown_versions(rows, 'Employee', A)
-            self.assertEqual([r['name'] for r in seen], ['V1'])
-            self.assertEqual(json.loads(seen[0]['data']), {'changed': [['department', 'a', 'b']], 'row_changed': [], 'added': []})
-            self.assertEqual(len(personal_data._shown_versions(rows, 'Employee', PERSON)), 3)
-
     def test_the_papers_of_an_employee(self):
         paper = Row(doctype='File', attached_to_doctype='Employee', attached_to_name='EMP-1', owner='hr@x', file_url='/private/files/id.pdf')
         with mock.patch.object(fake.db, 'get_value', lambda *a, **k: '/files/photo.jpg', create=True):
