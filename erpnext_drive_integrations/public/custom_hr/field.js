@@ -6,7 +6,7 @@ const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&
 const $=s=>root.querySelector(s), $$=s=>[...root.querySelectorAll(s)];
 const uuid=()=>crypto.randomUUID();
 let contextAt=Date.now(),alive=true;
-function toast(message,error=false){document.querySelector('.toast')?.remove();const d=document.createElement('div');d.className='toast'+(error?' error':'');d.role='status';d.textContent=message;document.body.append(d);setTimeout(()=>d.remove(),6500);}
+function toast(message,error=false){document.querySelector('.toast')?.remove();const d=document.createElement('div');d.className='toast'+(error?' error':'');d.role='status';d.textContent=message;document.body.append(d);setTimeout(()=>d.remove(),6500);return d;}
 async function api(method,args={},post=false){
  if(!navigator.onLine)throw Error('You are offline. Nothing has been submitted. Reconnect and retry.');
  let url='/api/method/erpnext_drive_integrations.custom_hr.api.'+method;
@@ -29,8 +29,8 @@ async function api(method,args={},post=false){
 function faultReport(io){let box=null;const NEVER=['bad_request','too_big','id_taken'];
  async function send(b,report,at){const a=await io.open(Object.assign({},report,{ago_s:Math.max(0,Math.min(604800,Math.round((io.now()-at)/1000)))}));
   if(a&&a.ok===true&&typeof a.case==='string'&&a.case){b.say('Sent. Case '+a.case+'.');b.waiting=false;return;}if(a&&NEVER.includes(a.code)){b.say('Not sent. Tell your administrator.');b.waiting=false;return;}
-  b.say('Will be sent.');io.later(()=>void send(b,report,at),a&&a.code==='too_many'&&a.wait_s>0?a.wait_s*1000:60000);}
- return{async failed(e){const message=e.message;if(!e.fault||!await io.offer()){io.toast(message);return;}if(box)box.remove();const b=box=io.box("Didn't work.","Sends this message and the page's name.",()=>{if(b.pressed)return;b.pressed=b.waiting=true;
+  b.say('Not sent yet. Keep this page open.');io.later(()=>void send(b,report,at),a&&a.code==='too_many'&&a.wait_s>0?a.wait_s*1000:60000);}
+ return{async failed(e){const message=e.message;/* said at once; the ERP's word about reports has 3 seconds, and without it the message stays alone */const told=io.toast(message);if(!e.fault||!await Promise.race([io.offer(),new Promise(r=>io.later(()=>r(false),3000))]))return;told.remove();if(box)box.remove();const b=box=io.box("Didn't work.","Sends this message and the page's name.",()=>{if(b.pressed)return;b.pressed=b.waiting=true;
    void send(b,{v:1,id:io.id(),client:'desk',version:'1',kind:'other',page:'www.field_team',code:'SERVER_ERROR',message:"Didn't work."},io.now());});},
   /* the page works again: the sentence goes, but not one that still says what became of a report */
   over(){if(box&&!box.waiting){box.remove();box=null;}}};}

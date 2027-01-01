@@ -17,10 +17,10 @@ MODEL = PAGE[PAGE.index('/* P107-MODEL-BEGIN */'):PAGE.index('/* P107-MODEL-END 
 RULES = json.loads((ROOT / 'erpnext_drive_integrations/error_reports/grey.json').read_text(encoding='utf-8'))
 
 STAND_IN = """
-const out={said:[],sent:[],took:[],waiting:[]},LATER=[];let T=0,ANSWER=()=>({ok:true,case:'D-1042'}),HOST=null,N=0;
-const it=deskReporting({host:()=>HOST,open:async r=>{out.sent.push(r);return ANSWER(r);},id:()=>String(++N).repeat(32),now:()=>T,later:(f,ms)=>LATER.push([ms,f]),waiting:n=>out.waiting.push(n)});
+const out={said:[],sent:[],took:[],waiting:[],late:[]},LATER=[];let SEEN=true,T=0,ANSWER=()=>({ok:true,case:'D-1042'}),HOST=null,N=0;
+const it=deskReporting({host:()=>HOST,open:async r=>{out.sent.push(r);return ANSWER(r);},id:()=>String(++N).repeat(32),now:()=>T,later:(f,ms)=>LATER.push([ms,f]),waiting:n=>out.waiting.push(n),late:(id,t)=>out.late.push(t)});
 const WHAT={page:'www.admin_alerts',code:'SERVER_ERROR',message:'This page did not open. Nothing was changed.'},PLACE={all:true,boxes:[],labels:[],names:['First Person']};
-const press=()=>it.press(WHAT,PLACE,t=>out.said.push(t)),settle=()=>new Promise(r=>setTimeout(r,5));
+const press=()=>it.press(WHAT,PLACE,t=>{out.said.push(t);return SEEN;}),settle=()=>new Promise(r=>setTimeout(r,5));
 const next=async()=>{const[ms,f]=LATER.shift();T+=ms;f();await settle();return ms;};
 """
 
@@ -57,7 +57,7 @@ class Report(unittest.TestCase):
         out = self.run_it("ANSWER=()=>null;await press();out.ms=[];for(let n=0;n<4;n++)out.ms.push(await next());ANSWER=()=>({ok:false,code:'too_many',wait_s:7});await next();ANSWER=()=>({ok:true,case:'D-9'});out.ms.push(await next());")
         self.assertEqual(out['ms'], [60000, 300000, 900000, 3600000, 7000])
         self.assertEqual({r['id'] for r in out['sent']}, {'1' * 32})
-        self.assertEqual((set(out['said'][:-1]), out['said'][-1], out['waiting'][-1]), ({'Will be sent.'}, 'Sent. Case D-9.', 0))
+        self.assertEqual((set(out['said'][:-1]), out['said'][-1], out['waiting'][-1]), ({'Not sent yet. Keep this page open.'}, 'Sent. Case D-9.', 0))
         self.assertEqual(out['sent'][1]['ago_s'], 60)
 
     def test_one_the_erp_will_never_take(self):
@@ -65,12 +65,25 @@ class Report(unittest.TestCase):
         self.assertEqual((out['said'], out['waiting']), (['Not sent. Tell your administrator.'], [0]))
 
     def test_an_answer_without_a_case_is_not_sent(self):
-        self.assertEqual(self.run_it('ANSWER=()=>({ok:true});await press();')['said'], ['Will be sent.'])
+        self.assertEqual(self.run_it('ANSWER=()=>({ok:true});await press();')['said'], ['Not sent yet. Keep this page open.'])
+
+    def test_one_that_a_client_kept_before_this_page_was_loaded(self):
+        out = self.run_it("const a='a'.repeat(32),b='b'.repeat(32);it.state(a,'waiting');it.state(b,'waiting');out.left=it.left();it.state(a,'sent','W-7');it.state(a,'sent','W-7');it.state(b,'failed');")
+        self.assertEqual((out['waiting'], out['left'], out['late']), ([1, 2, 1, 0], {'all': 2, 'here': 0}, ['Report sent. Case W-7.', 'Report not sent. Tell your administrator.']))
+
+    def test_the_end_is_told_elsewhere_only_when_its_button_is_away(self):
+        for seen, late in (('true', []), ('false', ['Report sent. Case W-7.'])):
+            out = self.run_it("HOST={take:async()=>true};await press();SEEN=%s;it.state('1'.repeat(32),'waiting');it.state('1'.repeat(32),'sent','W-7');" % seen)
+            self.assertEqual(out['late'], late)
+
+    def test_one_that_only_this_page_has_is_counted_apart(self):
+        out = self.run_it("ANSWER=()=>null;await press();it.state('a'.repeat(32),'waiting');out.left=it.left();")
+        self.assertEqual(out['left'], {'all': 2, 'here': 1})
 
 
 STOPPED = """
-const out={},LATER=[];let SURE=true,QUICK=true,CHANGED=0,ASKED=0;
-const it=deskStopped({later:(f,ms)=>LATER.push([ms,f]),sure:()=>SURE,quick:async()=>{ASKED++;return QUICK;},changed:()=>{CHANGED++;}});
+const out={},LATER=[];let OTHERS=0,SURE=true,QUICK=true,CHANGED=0,ASKED=0;
+const it=deskStopped({later:(f,ms)=>LATER.push([ms,f]),sure:()=>SURE,quick:async()=>{ASKED++;return QUICK;},changed:()=>{CHANGED++;},named:n=>n,others:()=>OTHERS});
 const next=async()=>{const x=LATER.shift();if(!x)return null;await x[1]();return x[0];},MAIL='https://mail.example.com',FILES='https://drive.example.com';
 """
 
@@ -122,6 +135,18 @@ class Stopped(unittest.TestCase):
         out = self.run_it("it.watch('a',{origin:FILES,talks:true});it.watch('b',{origin:FILES,talks:true});it.heard('a');it.failed({origin:FILES,code:'NO_ANSWER'});out.states=[it.state('a'),!!it.state('b')];")
         self.assertEqual(out['states'], [None, True])
 
+    def test_a_page_that_works_is_never_covered_by_a_word_about_another(self):
+        for why, scenario in {
+                'it has spoken': "it.watch('a',{origin:FILES,talks:true});it.heard('a');",
+                'it has opened': "it.watch('a',{origin:FILES,talks:false});it.loaded('a',200);",
+                'two have not opened': "it.watch('a',{origin:FILES,talks:true});it.watch('b',{origin:FILES,talks:true});",
+                'a page of Admin is there': "it.watch('a',{origin:FILES,talks:false});OTHERS=1;"}.items():
+            self.assertIsNone(self.run_it(scenario + "it.failed({origin:FILES,code:'SERVER_ERROR'});out.state=it.state('a');")['state'], why)
+        # the client says which: that one and no other, and nothing for one that the Desk does not watch
+        out = self.run_it("it.watch('a',{origin:FILES,talks:false});it.loaded('a',200);it.watch('b',{origin:FILES,talks:true});it.failed({origin:FILES,code:'NO_ANSWER',frame:'admin'});out.none=[it.state('a'),it.state('b')];"
+                          "it.failed({origin:MAIL,code:'NO_ANSWER',frame:'b'});out.other=it.state('b');it.failed({origin:FILES,code:'NO_ANSWER',frame:'b'});out.one=[it.state('a'),!!it.state('b')];")
+        self.assertEqual(out, {'none': [None, None], 'other': None, 'one': [None, True]})
+
     def test_the_page_of_erpnext_never_names_a_record(self):
         out = self.run_it("out.pages=[['Form','Sales Invoice','SINV-1'],['List','Employee','List'],['query-report','Face Check Results'],['field-attendance'],['print','Salary Slip','X 1'],['First Person'],[],null].map(erpPage);")
         self.assertEqual(out['pages'], ['erp.sales_invoice', 'erp.employee', 'report.face_check_results', 'page.field_attendance', 'erp.salary_slip', 'desk.erpnext', 'desk.erpnext', 'desk.erpnext'])
@@ -132,8 +157,8 @@ class Stopped(unittest.TestCase):
 
 FIELD = (ROOT / 'erpnext_drive_integrations/public/custom_hr/field.js').read_text(encoding='utf-8')
 FAULT = FIELD[FIELD.index('/* FAULT-MODEL-BEGIN */'):FIELD.index('/* FAULT-MODEL-END */')] + """
-const out={toasts:[],said:[],sent:[],removed:0},LATER=[];let OFFER=true,ANSWER=()=>({ok:true,case:'D-7'}),PRESS=null,N=0,T=0;
-const it=faultReport({toast:m=>out.toasts.push(m),now:()=>T,later:(f,ms)=>LATER.push([ms,f]),id:()=>String(++N).repeat(32),offer:async()=>OFFER,open:async r=>{out.sent.push(r);return ANSWER(r);},
+const out={toasts:[],gone:0,said:[],sent:[],removed:0},LATER=[];let OFFER=true,ANSWER=()=>({ok:true,case:'D-7'}),PRESS=null,N=0,T=0;
+const it=faultReport({toast:m=>{out.toasts.push(m);return{remove(){out.gone++;}};},now:()=>T,later:(f,ms)=>LATER.push([ms,f]),id:()=>String(++N).repeat(32),offer:async()=>OFFER,open:async r=>{out.sent.push(r);return ANSWER(r);},
   box:(a,b,press)=>{out.said.push(a,b);PRESS=press;return{say:t=>out.said.push(t),remove:()=>{out.removed++;}};}});
 const fault=Object.assign(Error('Could not complete this action.'),{fault:true}),settle=()=>new Promise(r=>setTimeout(r,5));
 """
@@ -149,17 +174,21 @@ class FieldAttendance(unittest.TestCase):
     def test_a_server_error_has_the_button_and_one_press_is_one_report(self):
         out = self.run_it("await it.failed(fault);PRESS();PRESS();await settle();it.over();")
         self.assertEqual(out['said'], ["Didn't work.", "Sends this message and the page's name.", 'Sent. Case D-7.'])
-        self.assertEqual((out['toasts'], len(out['sent']), out['removed']), ([], 1, 1))
+        self.assertEqual((len(out['toasts']), out['gone'], len(out['sent']), out['removed']), (1, 1, 1, 1))
         from erpnext_drive_integrations.error_reports import rules
         self.assertEqual(rules.check(out['sent'][0])['page'], 'www.field_team')
 
     def test_a_refusal_and_a_site_without_reports_keep_the_old_message(self):
         out = self.run_it("await it.failed(Error('Under 18'));OFFER=false;await it.failed(fault);")
-        self.assertEqual((out['toasts'], out['said']), (['Under 18', 'Could not complete this action.'], []))
+        self.assertEqual((out['toasts'], out['gone'], out['said']), (['Under 18', 'Could not complete this action.'], 0, []))
+
+    def test_it_is_said_at_once_and_stays_while_the_erp_says_nothing_about_reports(self):
+        out = self.run_it("OFFER=new Promise(()=>{});const over=it.failed(fault);out.atonce=out.toasts.length;const[ms,f]=LATER.shift();f();await over;out.ms=ms;")
+        self.assertEqual((out['atonce'], out['ms'], out['gone'], out['said']), (1, 3000, 0, []))
 
     def test_without_an_answer_it_is_sent_later_with_the_same_id(self):
-        out = self.run_it("ANSWER=()=>null;await it.failed(fault);PRESS();await settle();it.over();out.kept=out.removed;const[ms,f]=LATER.shift();T=ms;ANSWER=()=>({ok:true,case:'D-7'});f();await settle();out.ms=ms;")
-        self.assertEqual((out['said'][2:], out['kept'], out['ms']), (['Will be sent.', 'Sent. Case D-7.'], 0, 60000))
+        out = self.run_it("ANSWER=()=>null;await it.failed(fault);PRESS();await settle();it.over();out.kept=out.removed;LATER.shift();const[ms,f]=LATER.shift();T=ms;ANSWER=()=>({ok:true,case:'D-7'});f();await settle();out.ms=ms;")
+        self.assertEqual((out['said'][2:], out['kept'], out['ms']), (['Not sent yet. Keep this page open.', 'Sent. Case D-7.'], 0, 60000))
         self.assertEqual((len({r['id'] for r in out['sent']}), out['sent'][1]['ago_s']), (1, 60))
 
     def test_only_500_and_above_is_a_fault(self):
@@ -252,11 +281,89 @@ class InTheDesk(shared.Browser):
         self.run_on(page, 20000)
         self.assertIsNotNone(self.stands(page), 'the ERP is back, the page is not')
 
-    def test_in_a_browser_a_silent_page_gets_a_bar_that_covers_nothing(self):
+    ADMIN = {'id': 'admin', 'name': 'Admin', 'url': '/admin-board', 'logo': 'x', 'tabs': [{'id': 'admin', 'name': 'Admin', 'url': '/admin-board'}, {'id': 'alerts', 'name': 'Alerts', 'url': '/admin-alerts'}]}
+
+    def test_a_broken_page_of_admin_never_covers_an_open_erpnext(self):
+        page = self.client(own='<!doctype html><title>x</title><input id="typed">', apps=[*wc.APPS, self.ADMIN])
+        page.route('**/admin-board*', lambda route: route.fulfill(status=502, content_type='text/html', body=BAD_GATEWAY))
+        self.go(page, 'erpnext')
+        erp = lambda: next(f for f in page.frames if '/desk/' in f.url)
+        erp().fill('#typed', 'not saved yet')
+        self.go(page, 'admin')
+        for word in ({}, {'frame': 'place-holder-admin-admin'}):
+            page.evaluate("w=>ON.frame(Object.assign({origin:'https://erp.example.com',code:'SERVER_ERROR'},w))", word)
+            self.run_on(page, 1000)
+            self.assertEqual(self.stands(page)[0], 'This page did not open. Nothing was changed.')
+            self.go(page, 'erpnext')
+            self.assertIsNone(self.stands(page), word)
+            self.assertEqual(erp().input_value('#typed'), 'not saved yet')
+            self.go(page, 'admin')
+        # ERPNext itself
+        page.evaluate("ON.frame({origin:'https://erp.example.com',code:'NO_ANSWER',frame:'place-holder-erpnext'})")
+        self.go(page, 'erpnext')
+        self.assertEqual(self.stands(page), ["ERP didn't open.", ['Try again', 'Report error'], False])
+
+    def test_the_bar_lies_below_the_message_field_and_can_be_closed(self):
+        with mock.patch.object(wc, 'APP_PAGE', SILENT + '<input id="message" style="position:fixed;bottom:0;left:0;right:0;height:40px">'):
+            page = self.base(client=False)
+            self.go(page, 'chat', 25000)
+            places = lambda: page.evaluate('''()=>{const f=document.querySelector('[name=place-holder-chat]').getBoundingClientRect(),b=[...document.querySelectorAll('#ph-frames>.ph-tab-low')].find(x=>!x.hidden),r=b&&b.getBoundingClientRect(),all=document.getElementById('ph-frames').getBoundingClientRect();
+              return{page:[f.top-all.top,f.bottom],bar:r&&[r.top,r.bottom],all:all.bottom,seen:b&&b.contains(document.elementFromPoint(r.left+r.width/2,r.top+3))};}''')
+            with_bar = places()
+            self.assertEqual(self.stands(page), ["Chat didn't open.", ['Try again', 'Report error', '×'], True])
+            self.assertGreater(with_bar['bar'][1] - with_bar['bar'][0], 20)
+            self.assertEqual((with_bar['page'][0], with_bar['bar'][1], with_bar['seen']), (0, with_bar['all'], True))
+            self.assertLessEqual(with_bar['page'][1], with_bar['bar'][0] + 0.5)
+            chat = next(f for f in page.frames if 'chat.example.com' in f.url)
+            chat.fill('#message', 'hello')
+            box = chat.locator('#message').bounding_box()
+            self.assertLessEqual(box['y'] + box['height'], with_bar['bar'][0] + 0.5)
+            page.click('#ph-frames >> text="×"')
+            self.run_on(page, 1000)
+            self.assertEqual((self.stands(page), places()['page'][1]), (None, with_bar['all']))
+            self.go(page, 'mail')
+            self.go(page, 'chat', 30000)
+            self.assertIsNone(self.stands(page), 'closed for this page')
+            self.assertEqual(chat.input_value('#message'), 'hello')
+
+    def signs_out(self, page):
+        """What the question says, or '' when there is none; the person stays."""
+        page.evaluate("document.getElementById('ph-signout').click()")
+        self.run_on(page, 3000)
+        if not page.evaluate("document.getElementById('ph-leave').open"):
+            return ''
+        said = page.inner_text('#ph-leave-title') + ': ' + page.inner_text('#ph-leave-text')
+        page.click('#ph-leave button[value=stay]')
+        return said
+
+    def test_a_report_kept_by_the_client_is_told_after_the_desk_loads_and_before_a_sign_out(self):
+        page = self.client()
+        page.evaluate("ON.report({id:'a'.repeat(32),state:'waiting',case:''})")
+        self.run_on(page, 1000)
+        self.assertEqual(self.notice(page), '1 report not sent yet.')
+        self.assertEqual(self.signs_out(page), 'Not sent yet: 1 report not sent yet. It goes when you sign in here again.')
+        page.evaluate("ON.report({id:'a'.repeat(32),state:'sent',case:'W-7'})")
+        self.run_on(page, 1000)
+        self.assertEqual(self.notice(page), 'Report sent. Case W-7.')
+        self.assertEqual(self.signs_out(page), '')
+
+    def test_in_a_browser_it_says_to_keep_the_page_open(self):
+        self.answers('error_reports.api.open', 'nothing of this form')
         with mock.patch.object(wc, 'APP_PAGE', SILENT):
             page = self.base(client=False)
             self.go(page, 'mail', 25000)
-            self.assertEqual(self.stands(page), ["Mail didn't open.", ['Try again', 'Report error'], True])
+            page.click('#ph-frames >> text="Report error"')
+            self.run_on(page, 1000)
+            self.assertEqual(page.inner_text('#ph-frames .ph-report-say >> visible=true'), 'Not sent yet. Keep this page open.')
+            self.assertEqual(self.notice(page), '1 report not sent yet.')
+            self.assertEqual(self.signs_out(page), 'Not sent yet: 1 report not sent yet. If you sign out now, it will be lost.')
+            self.assertEqual(page.evaluate("Object.keys(localStorage).concat(Object.keys(sessionStorage)).filter(k=>/report/i.test(k))"), [], 'nothing is stored')
+
+    def test_in_a_browser_a_silent_page_gets_a_bar(self):
+        with mock.patch.object(wc, 'APP_PAGE', SILENT):
+            page = self.base(client=False)
+            self.go(page, 'mail', 25000)
+            self.assertEqual(self.stands(page), ["Mail didn't open.", ['Try again', 'Report error', '×'], True])
             self.go(page, 'erpnext')
             self.assertIsNone(self.stands(page), 'the person left it')
             self.go(page, 'mail')

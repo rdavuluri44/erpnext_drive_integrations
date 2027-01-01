@@ -40,6 +40,14 @@ test('files that come before the page listens all wait for it, in their order an
   assert.deepEqual([got.length, later.map(f => f.name)], [5, ['e.pdf']]);
 });
 
+test('what became of a report waits for the page too, every one of them', async () => {
+  const d = desk(), got = [];
+  for (const id of ['1', '2']) d.tell('report', { id, state: 'sent', case: 'W-' + id });
+  d.api.on('report', r => got.push(r.case));
+  await d.settle();
+  assert.deepEqual(got, ['W-1', 'W-2']);
+});
+
 test('a call goes to the app with its name, its kind and its time', () => {
   const d = desk(), said = () => d.sent.filter(x => x[1] === 'call').map(x => JSON.parse(x[2]));
   d.api.call({ name: 'Ravi', room: false, left: 90000, more: 1 });

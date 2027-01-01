@@ -515,12 +515,13 @@ class RightsTime {
   asks(now) { if (now - this.#asked < (this.#known && this.#answered ? RightsTime.BEAT : RightsTime.SOON)) return false; this.#asked = now; this.#answered = false; return true; }
 }
 
-// A page inside the Desk's page that did not open, or null. Not one that was stopped (-3) or that we refused ourselves (-20, -22). Never more of the address than its origin.
-function frameFailure(address, status, error) {
+// A page inside the Desk's page that did not open, or null. Not one that was stopped (-3) or that we refused ourselves (-20, -22). Never more of the address than its
+// origin; `frame` is the name that the Desk gave the frame, when it has the form of one: several frames have the same origin.
+function frameFailure(address, status, error, name) {
   let u; try { u = new URL(address); } catch { return null; }
   if (u.protocol !== 'https:') return null;
-  if (status >= 500) return { origin: u.origin, code: 'SERVER_ERROR' };
-  return error < 0 && ![-3, -20, -22].includes(error) ? { origin: u.origin, code: 'NO_ANSWER' } : null;
+  const code = status >= 500 ? 'SERVER_ERROR' : error < 0 && ![-3, -20, -22].includes(error) ? 'NO_ANSWER' : '';
+  return code ? { origin: u.origin, code, frame: typeof name === 'string' && /^place-holder-[\w-]{1,100}$/.test(name) ? name : '' } : null;
 }
 
 // A call of window.desktopClient -> {what, ...}, or null for anything that is not exactly one of them. A file is not in here: its

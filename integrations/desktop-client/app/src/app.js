@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { webFrameMain, app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeImage, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
+const { webFrameMain, app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
 const core = require('./core.js');
 const { Boxes } = require('./boxes.js');
 const colours = require('./colours.js');
@@ -13,7 +13,7 @@ const { Files, again } = require('./files.js');
 const { Hangs, processes, stands } = require('./faults.js');
 const { Node } = require('./node.js');
 const { Outside } = require('./outside.js');
-const { Reports, cover, paint, drawGrey, PICTURE, SIDE } = require('./report.js');
+const { Reports, words, drawGrey, PICTURE, SIDE } = require('./report.js');
 const { Rights } = require('./rights.js');
 const { Silent } = require('./silent.js');
 const win = require('./win.js');
@@ -707,7 +707,6 @@ class App {
         if (s.ready) this.tellDesk('update', { version: s.ready });
         if (s.on) this.tellDesk('support', { type: 'state', state: 'allowed', helper: s.on.name });
         if (this.rights.view) this.tellDesk('rights', { type: 'open', case: this.rights.case });      // the Desk loaded again
-        this.reports.soon();
         break;
       case 'takesKeys': s.takesKeys = true; break;      // this page answers a key that has an id
       case 'keyTaken': this.silent.taken(call.id); break;
@@ -896,7 +895,7 @@ class App {
   // ---- "Report error" (report.js; CONTRACT.md 24)
   // A page directly inside the Desk's own page did not open: the Desk says so, and has the button.
   frameFailed(wc, frame, address, status, error) {
-    const failed = this.onDesk() && frame && frame.parent === wc.mainFrame ? core.frameFailure(address, status, error) : null;
+    const failed = this.onDesk() && frame && frame.parent === wc.mainFrame ? core.frameFailure(address, status, error, frame.name) : null;
     if (failed) { this.log(`page inside the Desk: did not open (${status || error})`); this.tellDesk('frame', failed); }
   }
 
@@ -928,26 +927,15 @@ class App {
     this.reports.take(call, person, picture, win.lastOf(this.logger.file, 256 * 1024));
     return '';
   }
-  // The Desk's page area, covered before it leaves the memory. Of a page that is covered whole no picture is taken at all: the grey one is drawn.
+  // Grey, of the size of the Desk's page area, with the fixed words and the sentence. No picture of the page is taken.
   async reportPicture(call, message) {
-    const wc = this.desk.webContents, scale = screen.getDisplayMatching(this.window.getBounds()).scaleFactor, at = this.desk.getBounds(), width = Math.round(at.width * scale), height = Math.round(at.height * scale);
+    const scale = screen.getDisplayMatching(this.window.getBounds()).scaleFactor, at = this.desk.getBounds(), width = Math.round(at.width * scale), height = Math.round(at.height * scale);
     if (!(width > 0 && height > 0 && width <= SIDE && height <= SIDE)) return null;
-    let hidden = cover(call, message, this.reports.grey, width, height);
-    if (!hidden.all) {
-      const image = await wc.capturePage(), of = Math.max(...image.getScaleFactors()), bytes = image.toBitmap({ scaleFactor: of });
-      // The boxes count in pixels of this size; a picture of any other could show what they cover.
-      if (image.getSize(of).width === width && paint(bytes, width, height, hidden.boxes)) {
-        let out = nativeImage.createFromBitmap(bytes, { width, height });
-        for (let n = 0; n < 5; n++) { const jpeg = out.toJPEG(85); if (jpeg.length <= PICTURE) return jpeg; out = out.resize({ width: Math.round(out.getSize().width * 0.7) }); }
-        return null;
-      }
-      hidden = cover({ ...call, all: true }, message, this.reports.grey, width, height);
-    }
     const view = new WebContentsView({ webPreferences: { session: this.ownSession, sandbox: true, contextIsolation: true, nodeIntegration: false } });
     try {
       view.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
       await view.webContents.loadURL('about:blank');
-      const address = await view.webContents.executeJavaScript(`(${drawGrey})(${width}, ${height}, ${JSON.stringify(hidden.words)})`), jpeg = Buffer.from(String(address).replace(/^data:image\/jpeg;base64,/, ''), 'base64');
+      const address = await view.webContents.executeJavaScript(`(${drawGrey})(${width}, ${height}, ${JSON.stringify(words(call, message, this.reports.grey, width, height))})`), jpeg = Buffer.from(String(address).replace(/^data:image\/jpeg;base64,/, ''), 'base64');
       return jpeg.length && jpeg.length <= PICTURE ? jpeg : null;
     } finally { view.webContents.close(); }
   }
@@ -991,6 +979,7 @@ class App {
   // Somebody is in the Desk. When no page said that the last one signed out, and the ERP names the same user, only a sign-in was renewed. Anybody
   // else gets the Desk again, after the wipe.
   async arrived() {
+    void this.reports.back().catch(() => {}).then(() => this.reports.soon());
     const page = this.page, before = this.wiping, who = await this.person(), wiping = before || this.wiping;
     if (this.state.ending || this.page !== page) return;
     const other = this.mixed || (this.first !== page && !core.samePerson(this.who, who));
