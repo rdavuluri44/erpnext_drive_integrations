@@ -42,6 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import openpyxl
 from filter_trial import look_at, refused_so_far
+from openpyxl.comments import Comment
 from openpyxl.formatting.rule import CellIsRule, ColorScaleRule, DataBarRule, FormulaRule, IconSetRule
 from openpyxl.styles import PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -161,7 +162,11 @@ def book(kind='address', table=False, rules=False):
                 b.defined_names['Numbers'] = DefinedName('Numbers', attr_text='Data[No]')        # a rule or a list that names the table itself: Excel refuses the workbook
                 a.conditional_formatting.add('F27', FormulaRule(formula=['SUM(Numbers)>1'], fill=blue))
         if kind.startswith('one '):                        # one rule: 'one A2:A100 | A2=A3'
-            where, formula = kind[4:].split(' | ')
+            where, formula, *hidden = kind[4:].split(' | ')
+            if hidden:                                     # a filter hides this row: 'one A10:A20 | B1>5 | 13'
+                b.active.auto_filter.ref = 'D9:D20'
+                b.active.auto_filter.add_filter_column(0, ['D%d' % r for r in range(10, 21) if r != int(hidden[0])])
+                b.active.row_dimensions[int(hidden[0])].hidden = True
             b.active.conditional_formatting.add(where, FormulaRule(formula=[formula], fill=PatternFill(bgColor='99CCFF', fill_type='solid')))
         if kind.startswith('onto '):                       # a rule on Sheet1, and one more: 'onto 1 B2:C3', on Sheet2
             sheet, where = kind.split()[1:]
@@ -940,7 +945,7 @@ def rule():
              [(do('A1', "asc_renameWorksheet('My data')"), moved(sheet="'My data'")), (undo, moved()), (do('A1', "asc_renameWorksheet('My data')"), moved(sheet="'My data'"))])
     def one(kind, where, act, want):
         def steps(both, last, wait, ask):
-            places, formula = kind.split(' | ')
+            places, formula = kind.split(' | ')[:2]
             start, after, first = [[','.join(sorted(places.split())), formula]], [list(want)], act if callable(act) else do(where, act)
             for what, step, right in (('before', None, start), ('done', first, after), ('undone', undo, start), ('redone', redo if len(both) == 1 else first, after)):
                 if step:
@@ -1007,6 +1012,12 @@ def rule():
                 ('at the end of the sheet, the last one is pushed off', 'F1048570:F1048576 | $A1048570>5', do('1:1', insert('insrow')), ('F1048571:F1048576', '$A1048571>5')),
                 ('the first row looks round to the last one', 'F1:F99 | A1048576>5', do('3:3', insert('insrow')), ('F1:F100', 'A1048576>5'))):
             case(what, people, one(kind, None, act, want or tuple(kind.split(' | '))), 'one ' + kind)
+    # Rows 12 and 14 go in one step. The rule stands on them and looks at cells above, which stay: each of the two rows moves what it looks at, for the colleague too
+    for looks, all_people in (('', (1, 2)), ('Sheet2!', (2,))):
+        for people in all_people:
+            kind = 'A10:A20 | %sB1>5 | 13' % looks
+            case('two rows of a rule deleted in one step, one between them hidden; it looks at cells above%s' % (' on another sheet' if looks else ''), people,
+                 one(kind, '12:14', delete('delrow'), ('A10:A18', '%sB3>5' % looks)), 'one ' + kind)
     case('the cell deleted and the formula typed again, sent together, both undone', 2, together, 'one F20 | $C$5="go"')
     for n, (kind, where, act, want) in enumerate(PLACES, 1):
         for people in (1, 2) if n in (1, 3, 4, 5, 9) else (1,):
@@ -1263,6 +1274,70 @@ def otherstyle():
             ok = kept == right and all([x.lstrip('=') for x in one] == right[:2] for one in shown)
             print('%-5s %s' % ('ok' if ok else 'WRONG', name), flush=True)
             print('      the pages of A and B: %s; the saved file: %s%s' % (shown, kept, '' if ok else '; right is %s' % right), flush=True)
+            if not ok:
+                bad.append(name)
+        except Stopped as e:
+            UNKNOWN.append(name)
+            print('NOT KNOWN %s: %s' % (name, e), flush=True)
+        except Exception as e:
+            bad.append(name)
+            print('WRONG %s\n      the trial broke: %s' % (name, ('%s: %s' % (type(e).__name__, e))[:600]), flush=True)
+        finally:
+            for p in both:
+                p.close()
+    return bad
+
+
+def noteplace():
+    """A note whose row or column is deleted and brought back, after a row or column step that was taken back. ONLYOFFICE then has no place for the note's window on
+    the other person's side, and leaves such a note out when it writes a file. Is the note on both pages, and in the saved file? Not repaired: it tells."""
+    bad = []
+    def act(where, code):
+        return lambda p: p.call(where, code)
+    undo = Person.undo
+    above, gone, column = act('3:4', insert('insrow')), act('10:10', delete('delrow')), act('F:F', delete('delcol'))
+    for name, made, steps in (
+            ('only the row of the note, undone', False, 'Bg Bu'),
+            ('B puts rows in above and takes them back; A deletes the row of the note and takes that back', False, 'Ba Bu Ag Au'),
+            ('the same, and A has made the note on the page', True, 'Ba Bu Ag Au'),
+            ('B puts rows in above and takes them back; A deletes the column of the note and takes that back', False, 'Ba Bu Ac Au'),
+            ('B does and takes back both', False, 'Ba Bu Bg Bu'),
+            ('B does both, and takes back both after that', False, 'Ba Bc Bu Bu')):
+        book()
+        both = []
+        try:
+            if not made:
+                w = openpyxl.load_workbook(io.BytesIO(FILE['data']))
+                w.worksheets[0]['F10'].comment = Comment('keep', 'someone')
+                out = io.BytesIO()
+                w.save(out)
+                FILE['data'] = out.getvalue()
+            both += [page(who) for who in 'AB']
+            a, b = both
+            a.p.wait_for_timeout(4000)
+            if made:
+                a.comment('F10', 'keep')
+                a.p.wait_for_timeout(4000)
+            start = [p.notes() for p in both]
+            for one in steps.split():
+                dict(a=above, g=gone, c=column, u=undo)[one[1]](dict(A=a, B=b)[one[0]])
+                a.p.wait_for_timeout(5000)
+            shown, said, same = [p.notes() for p in both], [p.told() for p in both], a.read() == b.read()
+            errors = a.errors + b.errors
+            for p in both:
+                p.close()
+            both = []
+            for _ in range(90):
+                if FILE['saved']:
+                    break
+                time.sleep(1)
+            else:
+                raise RuntimeError('nothing was saved')
+            sheet = openpyxl.load_workbook(io.BytesIO(FILE['saved'])).worksheets[0]
+            kept = ['%s %s' % (c.coordinate, c.comment.text) for line in sheet.iter_rows() for c in line if c.comment]
+            ok = len(start[0]) == 1 and shown == start and same and not errors and len(kept) == 1 and kept[0].startswith('F10 ') and 'keep' in kept[0]
+            print('%-5s %s' % ('ok' if ok else 'WRONG', name), flush=True)
+            print('      %s' % json.dumps({'before': start, 'A and B see': shown, 'the saved file': kept, 'told': said, 'the same cells': same, 'errors': errors})[:1500], flush=True)
             if not ok:
                 bad.append(name)
         except Stopped as e:
@@ -2028,7 +2103,7 @@ if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
     named = sys.argv[1] in ('cases', 'tables', 'attached', 'more', 'notes')
-    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else sign() if sys.argv[1] == 'sign' else typed() if sys.argv[1] == 'typed' else otherstyle() if sys.argv[1] == 'otherstyle' else onto() if sys.argv[1] == 'onto' else rulespeed() if sys.argv[1] == 'rulespeed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
+    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else sign() if sys.argv[1] == 'sign' else typed() if sys.argv[1] == 'typed' else otherstyle() if sys.argv[1] == 'otherstyle' else onto() if sys.argv[1] == 'onto' else rulespeed() if sys.argv[1] == 'rulespeed' else noteplace() if sys.argv[1] == 'noteplace' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
