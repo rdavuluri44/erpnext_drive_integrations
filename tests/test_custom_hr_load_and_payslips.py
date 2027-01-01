@@ -547,6 +547,35 @@ class PayPrivacy(Harness):
             'hrms.payroll.doctype.salary_slip.salary_slip.make_salary_slip_from_timesheet'],
             'erpnext_drive_integrations.custom_hr.pay_privacy.make_salary_slip_from_timesheet')
 
+    def test_the_sums_of_a_promotion_ask_the_pay_rule_first(self):
+        pay, asked = self.m.pay, []
+        where = 'hrms.hr.doctype.employee_promotion.employee_promotion'
+        names = [where.rsplit('.', n)[0] for n in range(4, 0, -1)] + [where]
+        theirs = types.ModuleType(where)
+        for call in ('get_current_salary', 'get_revised_salary_details', 'calculate_revised_base'):
+            setattr(theirs, call, lambda *a, _call=call: asked.append(_call) or {'ctc': 1})
+        live, parse = [], lambda value: json.loads(value) if isinstance(value, str) else value
+        promotion = json.dumps({'employee': 'EMP-W', 'revised_base': 1})
+        calls = (lambda: pay.get_current_salary('EMP-W', '2030-01-20'), lambda: pay.get_revised_salary_details(promotion), lambda: pay.calculate_revised_base(promotion))
+        mock = unittest.mock
+        with mock.patch.dict(sys.modules, {**{name: types.ModuleType(name) for name in names}, where: theirs}), \
+                mock.patch.object(self.frappe, 'parse_json', parse, create=True), \
+                mock.patch.object(pay.personal_window, 'live', lambda user, kind=None: (user, kind) in live):
+            for user in ('pm@x', 'hr@x', 'admin@x'):
+                self.frappe.session.user = user
+                for call in (*calls, lambda: pay.get_revised_salary_details('[]'), lambda: pay.calculate_revised_base('{}')):
+                    with self.assertRaises(PermissionError):
+                        call()
+            self.assertEqual(asked, [])
+            live.append(('admin@x', 'pay'))   # the owner opened a window for pay
+            for user in ('worker@x', 'head@x', 'admin@x'):
+                self.frappe.session.user = user
+                self.assertEqual([call() for call in calls], [{'ctc': 1}] * 3, user)
+        self.assertEqual(len(asked), 9)
+        from erpnext_drive_integrations.custom_hr import pay_hooks
+        for call in set(asked):
+            self.assertEqual(pay_hooks.override_whitelisted_methods[f'{where}.{call}'], f'erpnext_drive_integrations.custom_hr.pay_privacy.{call}')
+
     def test_the_employee_counts(self):
         pay = self.m.pay
         passed = []

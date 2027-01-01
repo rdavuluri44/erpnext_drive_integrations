@@ -1590,6 +1590,9 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
   itself (`database/query.py`, `check_filter_field_permission`): look at it again, our guide relies on it.
   **Upgrade: re-check** each of these, new modules for Insights' list (`personal_rules.OPEN_MODULES`, also for texts and reports: `OPEN_TEXT`, `OPEN_REPORTS`), new personal types and fields, and the tests of the SOP [personal data](sop/personal-data.md), "Checks on the test site".
   **Silent** if a wrapped function moves: old values or files show again.
+  **Checked against Frappe HR 16.62.1** (1 January 2027): yearly pay stays with the HR Head, and bank details stay at their level.
+  `personal_data.setup` makes sure of both after every migrate (`_pay_level_closed`): only the HR Head, Owner Records and the window for pay have rights
+  there. `tools/new_site/pay_levels.py` signs in as an HR Exec, a manager and an employee and looks.
   Since P403 also India Payroll (`TAX_PAPERS`, its rows of System Manager become Owner Records and the HR Head gets read, report, export and print; five fields on Employee), the roles of
   payment_integration_utils and razorpayx_integration (`PAYING`), and Frappe's `Access Log.page` on level 2 (`frappe.utils.print_format.report_to_pdf` keeps the whole report there). "New site"
   asks a real site with all our apps for every record type with such a field that an administrator reads, and stops at one nobody has looked at (`tools/new_site/records.py`, `REVIEWED`).
@@ -1635,6 +1638,8 @@ Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
       `remove_document`, `review_request`) drop the bank account and the bank change requests for anyone but the
       person, the HR Head and the admin; `get_bank_number` is refused for them. The page reads the bank fields with
       `frappe.db.get_value`, which no permission level stops;
+    - Frappe HR's promotion form (`hrms.hr.doctype.employee_promotion.employee_promotion`, since 16.62.1): `get_current_salary`,
+      `get_revised_salary_details` and `calculate_revised_base`;
     - `frappe.desk.notifications.get_open_count` for Employee: someone else's Employee record counts no pay records.
       The Employee dashboard itself is cached for everyone, so it is not changed.
   - DocShare, ToDo and Assignment Rule `validate`: no share or open assignment of a pay record to anyone but its

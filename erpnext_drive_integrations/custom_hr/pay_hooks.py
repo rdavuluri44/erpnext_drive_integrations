@@ -16,8 +16,10 @@ has_permission = {doctype: f"{PAY}.has_permission" for doctype in PAY_DOCTYPES}
 doc_events = {"DocShare": {"validate": f"{PAY}.share_guard"}, "ToDo": {"validate": f"{PAY}.assignment_guard"},
               "Assignment Rule": {"validate": f"{PAY}.assignment_rule_guard"}}
 PROFILE = "hrms.hr.page.employee_profile.employee_profile"
+PROMOTION = "hrms.hr.doctype.employee_promotion.employee_promotion"
 override_whitelisted_methods = {
     "hrms.payroll.doctype.salary_slip.salary_slip.make_salary_slip_from_timesheet": f"{PAY}.make_salary_slip_from_timesheet",
+    **{f"{PROMOTION}.{call}": f"{PAY}.{call}" for call in ("get_current_salary", "get_revised_salary_details", "calculate_revised_base")},
     # Frappe HR's Employee Profile page: every call that answers its private part, and the bank number
     **{f"{PROFILE}.{call}": f"{PAY}.{call}" for call in ("get_profile", "get_bank_number", "save_details",
                                                          "upload_document", "review_document", "request_document",

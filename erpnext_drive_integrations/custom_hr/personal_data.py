@@ -280,6 +280,7 @@ def setup():
         for level in (rules.PAY_LEVEL, rules.PERSONAL_LEVEL):
             if role != 'HR User' or level == rules.PERSONAL_LEVEL:
                 _right('Employee', role, level, ('read', 'write'))
+    _pay_level_closed()
     _right('Employee', rules.ADMIN_ROLE, 0, ('read',))
     _right('Employee', rules.OWNER_ROLE, 0, ('read', 'write'))   # the owner links the HR Head's and the administrators' records (`user_id`)
     for role in (rules.HEAD, rules.OWNER_ROLE):
@@ -451,6 +452,15 @@ def _right(doctype, role, level, allowed):
         add_permission(doctype, role, level)
     for right in allowed:
         update_permission_property(doctype, role, level, right, 1, validate=False)
+
+
+def _pay_level_closed():
+    """The pay level of Employee (yearly pay, bank details) belongs to the HR Head, the owner's role and the window for pay. Any other right on
+    it goes, whoever put it there."""
+    kept = {rules.HEAD, rules.OWNER_ROLE, personal_window.ROLES['pay']}
+    for row in frappe.get_all('Custom DocPerm', filters={'parent': 'Employee', 'permlevel': rules.PAY_LEVEL}, fields=['name', 'role']) or []:
+        if row['role'] not in kept:
+            _drop(row)
 
 
 def _only(doctype, role, level, allowed):

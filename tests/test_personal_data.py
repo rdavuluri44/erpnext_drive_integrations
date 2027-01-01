@@ -399,6 +399,21 @@ class TheWayBack(OwnerSite):
         self.assertEqual(site.effective(), before)
         self.assertEqual({row['field_name'] for row in site.rows['Property Setter'].values()} & set(personal_rules.EMPLOYEE_PERSONAL_FIELDS), set())
 
+    def test_nobody_else_keeps_a_right_on_the_pay_level(self):
+        """Yearly pay and bank details: the HR Head, the owner's role and the window for pay, whatever was there before."""
+        site, window_role = Rights(), window.ROLES['pay']
+        for role in (HEAD, personal_rules.OWNER_ROLE, window_role, EXEC, 'Employee', 'A role of a later version'):
+            site.add('Custom DocPerm', parent='Employee', role=role, permlevel=personal_rules.PAY_LEVEL, if_owner=0, read=1, write=1)
+        for role, level in ((EXEC, 0), ('Employee', 0), (EXEC, personal_rules.PERSONAL_LEVEL)):
+            site.add('Custom DocPerm', parent='Employee', role=role, permlevel=level, if_owner=0, read=1)
+        site.add('Custom DocPerm', parent='Task', role='Employee', permlevel=1, if_owner=0, read=1)
+        with mock.patch.multiple(fake, get_all=site.get_all, delete_doc=site.delete_doc, create=True):
+            personal_data._pay_level_closed()
+        left = site.effective()['Employee']
+        self.assertEqual({role for role, level, _ in left if level == personal_rules.PAY_LEVEL}, {HEAD, personal_rules.OWNER_ROLE, window_role})
+        self.assertEqual(len(left), 6)
+        self.assertEqual(len(site.effective()['Task']), 1)
+
     def test_not_while_a_window_is_open(self):
         with self.on_server(), mock.patch.object(ownership, 'read', lambda: {'open': {'C': {'user': A}}}):
             self.assertEqual(self.code(personal_data.way_back), 'window_open_already')

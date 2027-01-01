@@ -135,6 +135,40 @@ def make_salary_slip_from_timesheet(source_name, target_doc=None):
     return original(source_name, target_doc)
 
 
+def _pay_first(employee):
+    if not (may_see(employee, frappe.session.user) or personal_window.live(frappe.session.user, 'pay')):
+        frappe.throw('Only the person or the HR Head may see this pay.', frappe.PermissionError)
+
+
+@frappe.whitelist()
+def get_current_salary(employee, on_date):
+    """Frappe HR's call for the promotion form, with the pay rule first."""
+    _pay_first(employee)
+    from hrms.hr.doctype.employee_promotion.employee_promotion import get_current_salary as original
+    return original(employee, on_date)
+
+
+def _promotion(promotion):
+    promotion = frappe.parse_json(promotion)
+    _pay_first(promotion.get('employee') if isinstance(promotion, dict) else None)
+    return promotion
+
+
+@frappe.whitelist()
+def get_revised_salary_details(promotion):
+    """Frappe HR's sums on a promotion not saved yet, with the pay rule first."""
+    promotion = _promotion(promotion)
+    from hrms.hr.doctype.employee_promotion.employee_promotion import get_revised_salary_details as original
+    return original(promotion)
+
+
+@frappe.whitelist()
+def calculate_revised_base(promotion):
+    promotion = _promotion(promotion)
+    from hrms.hr.doctype.employee_promotion.employee_promotion import calculate_revised_base as original
+    return original(promotion)
+
+
 PROFILE = 'hrms.hr.page.employee_profile.employee_profile'
 
 
