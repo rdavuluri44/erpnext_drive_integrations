@@ -10,11 +10,11 @@ discussion that led to a decision is not repeated here.
   a virus refused as before; no step for an administrator. The same in Mail, Chat, Drive and Documents. "build the file rule into the current build".
 - **What:** the page File Rule has one box for each kind of file in each of the four places, with these defaults. **It replaces** "archives with a password stay in the mail" (31 December 2026), the list of
   endings for chat (`chat_refused_types`) and the switch `mail_refuse_programs`.
-- **This part:** mails in both directions, files put into mails, files sent in chat that are kept in Drive, files attached to ERP records that are kept in Drive, and mails written in the ERP.
+- **This part:** mails in both directions, files put into mails, files sent in chat that are kept in Drive, files attached to ERP records that are kept in Drive, files picked or dropped on Drive's own page, and mails written in the ERP.
+- **On Drive's page a file is looked at in the browser, before the upload starts.** Alternative: refuse it after the upload; then the person has already left the file to Drive.
 - **We find the locks ourselves,** in one module for the ERP and the mail server's filter. Alternative: the virus scanner's own switches for encrypted files; they name a locked PDF and a locked Word file
   alike, so PDFs could not be let in alone.
-- **A damaged file is not a locked one.** Alternative: refuse what cannot be read, as an upload by a stranger does; then our people could not send a file that other programs still open.
-- **Mails of our own people follow the same table, also to outsiders.** One that cannot be read to the end goes and is counted. Alternative: hold it; then a fault of ours would stop a person's mail.
+- **Mails of our own people follow the same table, also to outsiders.**
 - **Locked files are `file_locked`, programs stay `type_refused`,** so that an app that knows only the old code still works.
 - **Excel's built-in password counts as a lock,** because the scanner cannot read such a file either.
 - **State:** built, not on the test site yet; tried with our own tests, not on a real mail server.

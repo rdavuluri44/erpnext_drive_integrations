@@ -15,6 +15,7 @@ Files for signed-in people (P181, P73, P74; `inside.py`, `inside_rules.py`):
   `drive_store.api.files`).
 - `chat_link`, `chat_upload`: a file sent in a chat room is kept in Drive and the message keeps a link.
 - `chat_file`: that file, for a person who is in the room.
+- `file_rule`: which kinds of file Drive does not take (P17).
 
 Every call here is called with the business system's own token, like every other call of the app. The link page's
 own open calls (no sign-in) are in `public.py`.
@@ -167,6 +168,17 @@ def chat_upload(room=None, name=None, always_latest=None, request_id=None, peopl
             content=content))
     finally:
         taken[0].close()
+
+
+@frappe.whitelist(methods=['GET'])
+@quiet.call
+def file_rule():
+    """Answers {refused: [kinds], more: [endings that count as programs too]} for Drive, from the page File Rule. Drive's own page asks it through
+    the Desk before an upload starts. Refusals: not_signed_in."""
+    from erpnext_drive_integrations.file_links import rule_table
+    service.crash.require_user()
+    values = rule_table.settings()
+    return {'refused': sorted(rule_table.refused('drive', values)), 'more': rule_table.more(values)}
 
 
 @frappe.whitelist(methods=['GET'])

@@ -3063,6 +3063,9 @@ re-checked on the test site from main before that release, and again for the fin
 - **Theirs, left as it is (seen on 29 December 2026):** after cutting and pasting, ownCloud Web 12.5.0 says "2 items were copied successfully", although they were
   moved. Its `useFileActionsPaste.ts` empties the clipboard before the work is done and then takes the kind of transfer from it; the same on its main branch.
   Not reported upstream yet.
+- **Files looked at before the upload (P17, 1 January 2027; made against ownCloud Web 12.3.6 and 12.5.0, read in their sources):** the last block of the script puts itself before
+  `$uppyService.uppy.addFiles`, which it finds at `#owncloud`'s `__vue_app__`, and shows a refusal through the store `messages` (`showErrorMessage`). **Upgrade: re-check** in the browser: pick a program,
+  drop a folder with a locked file, and see the sentence. **Silent** if `uppyService.ts` no longer passes every picked and dropped file to `addFiles`. Test: `tests/test_drive_file_rule.py`.
 - **Inside the Desk (P111, P115; made against ownCloud Web 12.5.0):** a second block of the same
   script, which does nothing when Drive is not inside the Desk. It flattens `#web-content-header`
   (the blue band) to no height and makes it invisible, except in the editors (P138: not drawn at all, it took

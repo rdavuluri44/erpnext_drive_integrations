@@ -100,7 +100,7 @@ file. The list is `KINDS` in `programs.py`, a part of the kinds an upload by lin
 - **A virus has an answer of its own.** When the filter finds a program it asks the ERP's scanner. If that finds a virus, the answer is `infected`. If nobody answers within 30
   seconds, the program is refused as a program.
 - **From where makes no difference,** as long as the mail comes in without a sign-in: a vendor, a machine, a mail that somebody forwards to us.
-  A mail one of us sends after signing in, also to a colleague, is looked at by the same table; the app shows the sentence. One that cannot be read to the end goes, and is counted as `left_partly`.
+  A mail one of us sends after signing in, also to a colleague, is looked at by the same table; the app shows the sentence.
 - **A mail attached to a mail** is looked into, and a program in it refuses the whole mail. The same for signed mails and those with an
   invitation. A delivery report that brings back a mail with a file somebody here sent is let through, because they must learn that it did not arrive. The filter knows
   such a mail by the fingerprint of its Message-ID, for the last 20,000 sent mails and until it restarts; after that the report counts like any mail.
@@ -282,15 +282,6 @@ When a mail is missing in the archive, follow [its steps](../sop/mail-missing-in
 
 ## 7. Known limits
 
-- A file inside an encrypted mail cannot be seen, so it is neither taken out nor refused.
-- Which locked files are not seen stands in [the table's guide](virus-scanning.md#4-which-files-nobody-can-send-attach-or-keep).
-- A program is not seen, and arrives in its mail, when it is: under a harmless name in a RAR or 7z; in another archive or a disk
-  image; in `winmail.dat` or an S/MIME mail that is one sealed piece; in a mail attached as an ordinary `.eml` file; more than three zips deep, in a
-  zip of more than 5000 names, or after the first 20,000 names of all zips of a mail; in a zip in a zip, once the files before it have used up the room for unpacking (64 MB and the size
-  of the mail), or when it unpacks to much more than the mail itself; a script called `x.com`, `x.pl` or `x.run` with a space, `www.` or an `@` in its name, when it begins neither with `#!` nor like a Windows or Linux program; a script under a harmless ending. The same holds for every mail
-  that passes without a look: over 110 MB, too slow to read or made so that reading it needs more memory than five times its size and 48 MB (such a mail passes at once), no free place to read it for 20 seconds, or while `pass-whole` is on.
-- Three more kinds of file are not opened: an Outlook message saved as a file (`.msg`), a OneNote file (`.one`), and a file written into the text itself in the old way (`begin 644 name`).
-  Reading the names in a `.msg` would need a reader of its own for that format, in the place that handles strangers' bytes.
 - A zip of a website or of source code holds scripts, so its mail is refused.
 - When the ERP's answer is lost, the sender's server sends the mail again and the file is kept a second time under a
   new link. The first copy goes at the end of its time.

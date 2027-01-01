@@ -82,12 +82,13 @@ unlocked and sent again.
 
 - **Mail:** every arriving mail; every mail our people send, also to outsiders; a file put into a mail in the webmail or the phone app, from the computer or from Drive; a mail written in the ERP.
 - **Chat:** every file sent in chat that is kept in Drive, also one picked from Drive.
-- **Drive:** every file attached to an ERP record that is kept in Drive.
+- **Drive:** every file attached to an ERP record that is kept in Drive; files picked or dropped on Drive's own page, before the upload starts.
+  Drive's page asks for the table through the Desk, with the person's own sign-in, and uses the one that ships when nobody answers.
 
 **Rules**
 
 - A locked file in an open zip counts, up to three zips deep. So does a locked PDF where the table refuses those.
-- A file counts as locked only when it says so itself. A damaged file is not locked; it goes the way of every other file.
+- A file counts as locked only when it says so itself.
 - An Excel file that was locked with Excel's own built-in password opens without a question. It is still a locked file and is refused.
 - A PDF that opens without a password but forbids printing or copying counts as a locked PDF.
 - An encrypted mail (PGP, S/MIME) is no locked file; it passes as before. An encrypted file attached to an ordinary mail is one.
@@ -97,16 +98,13 @@ unlocked and sent again.
 - "More endings" on the page: endings that count as programs too, by the name of the file itself. The endings that were added to the
   earlier list for chat (`chat_refused_types`) were carried over by the update. `mail_refuse_programs`, the earlier switch, was not.
 
-**Known limits:** a lock or another name inside a RAR or a 7z is not seen, nor are locks of older archives, a file in a saved Outlook message, and what lies beyond the
-[limits for one mail](files-in-mail.md). Key files with a password (`.pfx`, KeePass) are not refused. A record's file that is kept on the ERP's own disk, and a link made by hand on the link page, do not ask the table.
-
 **For apps:** the refusal codes are `type_refused` (a program), `file_locked` and `file_macros`, each with the sentence to show. The start answer's
 `mail_files.refused_types` has the endings an app may refuse before it uploads anything.
 
 **In the code:** `file_links/rule_table.py` reads and saves the table, for every caller and for any other page that shows it later; the boxes are
 `<kind>_<place>`, for example `locked_pdf_mail`, each `Allowed` or `Refused`, and `more_programs` (at most 100 lines of 12 letters or digits). `file_links/file_rule.py` finds the kinds in a file;
 it stands word for word in `integrations/mail/filter/` too. The mail server's filter gets the table every half minute, keeps the last one it knew, and uses the one that ships until it has heard of any.
-Tests: `tests/test_file_rule.py`, `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`.
+Drive's page has the same rule in `integrations/drive/workspace.js`; `file_links.api.file_rule` tells it the table. Tests: `tests/test_file_rule.py`, `tests/test_drive_file_rule.py`, `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`.
 
 ## 5. The rules (logic)
 
