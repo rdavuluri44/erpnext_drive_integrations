@@ -161,6 +161,10 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   Enforcing "phone only" belongs to the **sign-in service**, not the thin client: the thin client cannot tell a key
   from a phone. A separate item for the owner: restrict the passkeys the sign-in service accepts (for example
   authentik's WebAuthn settings for allowed authenticator types). Not changed here.
+  Note (P422, 1 January 2027): the code way ("Signing in with a code from the phone", below) skips Chromium's QR step
+  for people of our own, as the owner accepted on 1 January 2027 ("yes, the browser's check can go away for code
+  sign-ins"). The passkey stays on the phone: the phone app asks for it with the person's finger before it sends
+  anything, so this is still a sign-in by the person's phone only. "Show QR" keeps today's step for everybody.
 - **Bluetooth firmware for all common chips** (owner, 2 December 2026: "add firmware for all common chips, intel
   mediatek broadcom"): Realtek, Intel, MediaTek, Qualcomm/Atheros and the Broadcom chips Debian ships; nothing from
   outside Debian.
@@ -6123,7 +6127,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 | Where | What |
 |---|---|
 | `rootfs/usr/local/sbin/thinclient-lock`, `thinclient-lock.service` | The root service: `now` (lock at once; Win+L until 25 December 2026; the log says who asked: "lock: locked (Lock in the person's menu)" for the kiosk user, "(asked by root on the thin client)" for root, since 29 December 2026), `name`, `status` on `/run/thinclient/lock.sock` (kiosk user and root); the idle lock and the session's end; the lock window, its control pipe and the unlock check; the watchdog |
-| `rootfs/usr/local/lib/thinclient/tclock.py` | The texts (`TEXTS`, `PHONE_TEXTS`), `same_person`, `account`, `signin_url`, `whoami`, `due`, the lock state for `tcwindow` (`locked_pid`, `while_locked`), `Cdp`; P422: `page_url`'s phone part, `code_chars`, `typed_in`, `computer_signin` |
+| `rootfs/usr/local/lib/thinclient/tclock.py` | The texts (`TEXTS`, `PHONE_TEXTS`), `same_person`, `account`, `signin_url`, `whoami`, `due`, the lock state for `tcwindow` (`locked_pid`, `while_locked`), `Cdp`; P422: `page_url`'s phone part, `code_chars`, `typed_in`, `code_unlock`, `end_signin` |
 | `rootfs/usr/share/thinclient/pages/lock.html` | The lock page: logo, text, Unlock |
 | `rootfs/usr/local/lib/thinclient/tclock-wait` | The still picture while the lock page starts (1 January 2027): `layout`, `logo_path`, `read_svg`, `read_png`, `picture`, `Screens` (one background-layer surface per monitor); started and ended by `thinclient-lock` (`System.start_picture`, `stop_picture`, `Locker._picture_on`, `_picture_off`); text `tclock.TEXTS['waiting']` |
 | `rootfs/usr/share/thinclient/sway/config` | The mode `thinclient-lock` (Win+L and the closing keys bound to `nop`). Win+L's `exec /usr/local/sbin/thinclient-lock now` in the default mode is gone since 25 December 2026 (P198, section 18.12.6) |
@@ -8016,11 +8020,30 @@ browser side and the lock; the contract between the phone, the ERP and the PCs i
   `unlock` and `listening`. Its browser runs without extensions and its control pipe is browser level only (it cannot
   run a page's script), so the page puts the typed characters after its fragment (`k=`, `location.replace`, no history
   entry) and `thinclient-lock` reads them from the pipe's `Target.targetInfoChanged`. `thinclient-lock` then runs the
-  same flow itself, in a cookie jar of its own that starts empty and is thrown away (`tclock.computer_signin`), over
-  the same way as the lock browser and its "who am I" (the sign-in gate), asks "who am I" with the sign-in it got, and
-  compares the person exactly as after a passkey (`tclock.same_person`). Only that unlocks, through `_unlock`;
-  anything else keeps the screen locked. The lock never signs in to the business system. This differs from the
-  contract's words "its browser runs the same flow": no new signed answer is needed either way.
+  sign-in service's `computer-unlock` flow itself (the same steps and fields as `computer-signin`; its note is made
+  for unlocking, and each flow refuses the other's note), in a cookie jar in memory made for this one run
+  (`tclock.code_unlock`). F comes from this run's own GET. It asks "who am I" with the login it got, then ends that
+  login at once at the sign-in service (`/api/v3/flows/executor/default-invalidation-flow/` in the same jar, also
+  after an error, a refusal or a time-out), and empties the jar. It compares the person exactly as after a passkey
+  (`tclock.same_person`). Only the same person, with that login ended (the service then refuses "who am I" in the
+  jar), unlocks, through `_unlock`; anything else keeps the screen locked and says "Not signed in. Start again on
+  your phone.". The lock never signs in to the business system. This differs from the contract's words "its browser
+  runs the same flow": no new signed answer is needed either way. The conditions of 1 January 2027 from the
+  contract's side, and how each is met:
+  - **Memory only:** F, N, the note and the jar live in the thread that runs the flow; no file, no log, no other
+    process, no command line.
+  - **The login ends at once:** the invalidation flow's logout stage ends the session of the request it runs in,
+    this jar's only. It does not end the Desk's sign-in behind the lock, and it is not a computer session: the jar
+    talks only to the sign-in service, never to the Desk or the business system, where one computer session a person
+    is counted (P172, `portal/sso.py`). Today's passkey unlock differs here: it deletes the lock browser's cookies but
+    leaves its login at the sign-in service until it lapses.
+  - **The same way as the lock browser:** no proxy (`tclock.flow_opener`, `ProxyHandler({})`; the lock browser starts
+    with no proxy flag, no proxy in its environment and `DnsOverHttpsMode` off), and the sign-in host by name through
+    the hosts file, where `thinclient-tailnet` puts the sign-in gate's private-network address (P193). So the gate
+    rule at the sign-in service sees the same address as for the passkey step.
+  - **The headers in one place** (`tclock.FLOW_HEADERS`, `FLOW_POST_HEADERS`, `FLOW_CSRF_HEADER`): JSON, no Referer,
+    no Origin, no CSRF token, until the contract side's test says otherwise.
+  - **Only the same person:** every error, every other answer and every doubt leaves the desk locked.
 - **N and the note** are never in an address, the history, a log or the console: on the page they live in one
   function's memory and go to the sign-in service in a request's body; on the lock only in the thread that runs the
   flow. The characters alone are worth nothing without N and the PC's key.
@@ -8033,8 +8056,8 @@ browser side and the lock; the contract between the phone, the ERP and the PCs i
 | `consent-extension/phone-signin.js` | The card (line, field, bar, Show QR), the "offered" asks, the flow, the texts at rest after a reload |
 | `consent-extension/background.js` | `phonePage`, `phoneFromPage`, `phoneField`, `phoneAnswer`: the relay to `thinclient-consent-host`, for our sign-in host's flow pages only |
 | `consent-extension/manifest.json` | The two scripts, top frame, at document start; the page's one after `bluetooth-main.js` |
-| `rootfs/usr/local/sbin/thinclient-lock` | `_phone_round`, `_phone_typed`, `_phone_run`, `_phone_note`, `_phone_finish`; `System.phone` (the helper, `/run/thinclient/phone.sock`) and `System.computer_signin` |
-| `rootfs/usr/local/lib/thinclient/tclock.py` | `PHONE_TEXTS`, `PHONE_ALPHABET`, `page_url`'s phone part, `code_chars`, `typed_in`, `computer_signin` |
+| `rootfs/usr/local/sbin/thinclient-lock` | `_phone_round`, `_phone_typed`, `_phone_run`, `_phone_note`, `_phone_finish`; `System.phone` (the helper, `/run/thinclient/phone.sock`) and `System.code_unlock` |
+| `rootfs/usr/local/lib/thinclient/tclock.py` | `PHONE_TEXTS`, `PHONE_ALPHABET`, `page_url`'s phone part, `code_chars`, `typed_in`; `code_unlock`, `computer_unlock`, `end_signin`, `flow_opener`, `UNLOCK_EXECUTOR`, `END_EXECUTOR`, the headers (`FLOW_HEADERS`, `FLOW_POST_HEADERS`, `FLOW_CSRF_HEADER`) |
 | `rootfs/usr/share/thinclient/pages/lock.html` | The lock page's line, field, bar and texts |
 
 The helper's messages (part A): the page's `phone-offered` -> `{sign_in, listening}`, `phone-field` `{seconds_left}`,
@@ -8050,7 +8073,9 @@ and `phone-state` (listed in `thinclient-lock`'s docstring).
 | A held passkey question is let go only younger than | 5 min | fixed, ours (`HOLD_MOST_MS`) |
 
 Tests: `tests/test_thinclient_phone_signin_page.py`, `tests/test_thinclient_phone_signin_lock.py`;
-`tests/test_thinclient_lock.py` (the old two digits gone).
+`tests/test_thinclient_lock.py` (the old two digits gone). In the lock's file: `FlowTest` (the flow, "who am I" and
+the end, also after errors and time-outs), `MemoryTest` (no file, process or log), `RouteTest` (no proxy, the hosts
+file).
 
 ### Setup checklist
 
@@ -8064,7 +8089,14 @@ Tests: `tests/test_thinclient_phone_signin_page.py`, `tests/test_thinclient_phon
 
 ### Not done or not checked
 
-- The sign-in service's `computer-signin` flow does not exist yet; the calls are written against the contract.
+- The sign-in service's `computer-signin` and `computer-unlock` flows do not exist yet; the calls are written against
+  the contract. Whether the executor takes the lock's POST from a program (an empty jar, JSON, no Referer, no CSRF
+  token) is being tried on the contract's side.
+- That `default-invalidation-flow` ends only the jar's own login on our sign-in service (our blueprint carries an
+  edited copy of it): not checked live.
+- The phone-key rules at the sign-in service (P173's session gate, on its own branch): a QR or second-device login
+  ends the person's other second-device logins there. Whether that reaches the Desk's sign-in behind the lock, for
+  today's QR unlock or for `computer-unlock`, is for the sign-in service's side to settle; not checked live.
 - That Chromium reports the lock page's fragment change over the browser-level pipe (`Target.targetInfoChanged`),
   and the card's place over authentik's page: not checked on a real PC.
 - "A press on 'Initiate login on your phone' ends the PC's quiet time" (the contract's busy-office rule): the line is

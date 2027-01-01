@@ -1232,10 +1232,17 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   answer saying `unlock` and the Bluetooth listening, the lock page shows "Initiate login on your phone" and "Show QR"
   (today's Unlock, for everybody), and a field with a bar while a start is heard. The page puts the typed characters
   after its fragment (`k=`, with `location.replace`); `thinclient-lock` reads them over the browser-level pipe, runs
-  the sign-in service's `computer-signin` flow itself in a cookie jar of its own (`tclock.computer_signin`; the lock
-  browser has no extension and its pipe cannot run a page's script), asks "who am I" with the sign-in it got and
-  unlocks only through `tclock.same_person` and `_unlock`. Every other outcome keeps it locked. Replaces Decision 2's
-  two digits. The helper's calls (part A, `/run/thinclient/phone.sock`) are in the service's docstring.
+  the sign-in service's `computer-unlock` flow itself (same steps and fields as `computer-signin`; its note is made
+  for unlocking and each flow refuses the other's) in a cookie jar in memory made for this one run
+  (`tclock.code_unlock`; the lock browser has no extension and its pipe cannot run a page's script), asks "who am I"
+  with the login it got, and ends that login at once at the sign-in service (`default-invalidation-flow` in the same
+  jar, also after an error or a time-out; the jar is emptied). It unlocks only for the same person
+  (`tclock.same_person`) whose login was ended, through `_unlock`. Every other outcome keeps it locked. Its requests
+  take the lock browser's way: no proxy (`tclock.flow_opener`), the sign-in host by name through the hosts file, so
+  through the sign-in gate (P193). Its headers are in one place (`tclock.FLOW_HEADERS`, `FLOW_POST_HEADERS`,
+  `FLOW_CSRF_HEADER`): JSON, no Referer, no CSRF token. F, N, the note and the jar are in no file, command line or
+  log. Replaces Decision 2's two digits. The helper's calls (part A, `/run/thinclient/phone.sock`) are in the
+  service's docstring.
 - **Lock and Switch off in the person's menu (P198, 25 December 2026):** the Desk's page asks through the consent
   extension (the Desk's own origin only) and `thinclient-consent-host`. `{"type":"lock"}` is `thinclient-lock now`
   (answer `ok`, or `error` `not-signed-in`, `failed`). `{"type":"switch-off"}` goes to `thinclient-profile-ctl`
@@ -1631,7 +1638,9 @@ Later builds record theirs in the release record.
 
 - The real stick and desktop option on the office's PCs (real TPMs, real firmware, a real Secure Boot update), and the
   admin screen that lists the nodes (P196).
-- P422 on a real thin client: the sign-in service's `computer-signin` flow (not built yet on the sign-in service),
+- P422 on a real thin client: the sign-in service's `computer-signin` and `computer-unlock` flows (not built yet on
+  the sign-in service; whether the executor takes the lock's POST without a browser's headers is being tried there),
+  that `default-invalidation-flow` ends only the lock's own login,
   the held passkey call with authentik's own step, the card's place on the page, and that Chromium reports the lock
   page's fragment change over the browser-level pipe (`Target.targetInfoChanged`).
 - Bluetooth phone sign-in on real hardware and real adapters; the two real printers (driverless printing is
