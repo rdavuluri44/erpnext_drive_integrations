@@ -881,7 +881,8 @@
         "tests/test_mail_picker.py",
         "tests/test_downloads_to_drive.py",
         "tests/test_drive_open_dialog.py",
-        "tests/test_drive_recent.py"
+        "tests/test_drive_recent.py",
+        "tests/test_drive_share_wait.py"
       ],
       "depends_on": [
         "authentik-identity"
@@ -891,7 +892,8 @@
         "tests/test_mail_picker.py",
         "tests/test_downloads_to_drive.py",
         "tests/test_drive_open_dialog.py",
-        "tests/test_drive_recent.py"
+        "tests/test_drive_recent.py",
+        "tests/test_drive_share_wait.py"
       ],
       "upstream": [
         {
