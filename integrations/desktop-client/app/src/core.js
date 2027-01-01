@@ -422,6 +422,8 @@ function parseNodeLine(line) {
       return /^[0-9a-f]{16}$/.test(j.id) ? { t: j.t, id: j.id, why: text('why', 20) } : null;
     case 'phone_note':
       return /^[0-9a-f]{16}$/.test(j.id) && /^[0-9a-f]{16}$/.test(j.number) && typeof j.note === 'string' && j.note && j.note.length <= 1000 ? { t: j.t, id: j.id, note: j.note, number: j.number } : null;
+    case 'phone_quiet':
+      return typeof j.on === 'boolean' ? { t: j.t, on: j.on } : null;
     case 'phone_hears':
       return { t: j.t };
     case 'phone_deaf':

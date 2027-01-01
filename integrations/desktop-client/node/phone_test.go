@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -38,7 +39,8 @@ type phoneERP struct {
 	air     func(nearby.Number, int)
 	deaf    string // Windows does not listen, and says why
 	listens int
-	hearing int // how often it said that it listens
+	hearing int    // how often it said that it listens
+	quiet   []bool // what it said about the quiet time
 }
 
 const phoneF, phoneNote = "0123456789abcdef0123456789abcdef", "the.note"
@@ -143,6 +145,8 @@ func phoneTest(t *testing.T, test func(e *phoneERP)) {
 			defer e.mu.Unlock()
 			if l := m.(phoneLine); l.T == "phone_hears" {
 				e.hearing++
+			} else if l.T == "phone_quiet" {
+				e.quiet = append(e.quiet, *l.On)
 			} else {
 				e.lines = append(e.lines, l)
 			}
@@ -509,11 +513,15 @@ func TestPhoneStaysQuiet(t *testing.T) {
 		for b := byte(10); b < 13; b++ {
 			e.hears(b, -60, time.Second)
 			e.opens()
+			e.say(func() { e.p.press() }) // no quiet time yet: it counts on
 			e.passes(16 * time.Second)
 		}
 		e.hears(13, -60, time.Second)
 		if n := e.count("heard"); n != 3 {
 			t.Fatal("asked", n, "times")
+		}
+		if !slices.Equal(e.quiet, []bool{true}) {
+			t.Error("said about the quiet time:", e.quiet)
 		}
 		e.say(func() { e.p.press() }) // a press ends it at once, for the phone that is still there
 		e.passes(time.Second)
@@ -526,7 +534,12 @@ func TestPhoneStaysQuiet(t *testing.T) {
 			e.hears(b, -60, time.Second)
 			e.passes(16 * time.Second)
 		}
-		e.passes(5 * time.Minute)
+		if e.passes(4 * time.Minute); !slices.Equal(e.quiet, []bool{true}) {
+			t.Error("said after four minutes:", e.quiet)
+		}
+		if e.passes(time.Minute); !slices.Equal(e.quiet, []bool{true, false}) {
+			t.Error("said after five minutes:", e.quiet)
+		}
 		e.hears(1, -60, time.Second)
 		e.opens()
 	})

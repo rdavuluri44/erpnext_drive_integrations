@@ -404,7 +404,7 @@ counted apart for Windows clients) are the thin clients' settings, shared
 | "No connection" appears | after 5 seconds without the private network, once the Desk has been open |
 | The two characters | 15 seconds to type them; the sign-in ends 30 seconds after the typing at the latest |
 | Whether the phone's way is on | asked every 10 minutes while the sign-in page stands; an answer counts 15 minutes |
-| Starts near this PC that nobody uses | after 3 within 5 minutes the field stays away for 5 minutes; a press on the line brings it back at once |
+| Starts near this PC that nobody uses | after 3 within 5 minutes the field stays away for 5 minutes; only then the line is a button, and a press ends that time |
 | The passkey question behind "Show QR" | older than 4 minutes, or used before: the page is loaded again and asks anew |
 | The Desk is tried again | after 2, 5, 15, then every 30 seconds |
 | The node is started again if it ends | after 1, 2, 5, 15, 30, then every 60 seconds |

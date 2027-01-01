@@ -39,7 +39,7 @@ App to node:
   and never the old one again (section 7). When it is missing or too short, the relay takes nobody until the node starts again. The Desk's
   `POST /session/end` alone ends LocalSend only.
 - Signing in with two characters from the phone (P422): `{"t":"phone","at":""|"page"|"held"}` says where the person is: `page` at the sign-in page, `held` with our part in front.
-  The node listens and signs only at `held`, and never while somebody is signed in by its own knowledge (`node/README.md`). `{"t":"phone_press"}`: a press on the line.
+  The node listens and signs only at `held`, and never while somebody is signed in by its own knowledge (`node/README.md`). `{"t":"phone_press"}`: a press on the line, which is a button only while `phone_quiet` is on; it ends that.
   `{"t":"phone_typed","id","characters","browser"}`: `browser` is the 32 hex digits of this browser's flow, empty when the app could not get them (the start ends).
   `{"t":"phone_end","id","end":"signed_in"|"other_way"|"failed"}`.
 - `{"t":"fault_sign","seq":N,"sha256"}` asks for the signature of a fault report (section 23): 64 lower-case hex digits, six a minute at most.
@@ -51,6 +51,7 @@ Node to app:
   exactly one `support_ended`, also after Decline or no answer; the app then closes the question or the bar. An ask while
   the window is put away brings the window to the front first, as on the thin client.
 - For P422: `{"t":"phone_way","on","known"}` whether the business system offers it; `{"t":"phone_hears"}`, `{"t":"phone_deaf","why"}` whether this PC listens;
+  `{"t":"phone_quiet","on"}`: after 3 unused starts within 5 minutes this PC opens no field by itself for 5 minutes;
   `{"t":"phone_window","id","seconds"}` shows the field, again with another time when a second phone starts; then `{"t":"phone_closed","id"}`, `{"t":"phone_refused","id","why":"wrong_code"|"failed"}`
   or `{"t":"phone_note","id","note","number"}`. The note and the number (16 hex digits) go into the body of the app's own request to the sign-in service only. No script
   of any page gets them, nor the characters or `browser`; no log has the values of these lines.

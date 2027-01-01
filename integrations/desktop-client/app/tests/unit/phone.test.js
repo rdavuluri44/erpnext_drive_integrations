@@ -76,7 +76,7 @@ test('the last word counts a quarter of an hour; a page that stands changes only
 test('the line only while this PC can hear a phone; "Show QR" always', t => {
   const it = make(t);
   it.way(true); it.phone.holds(); it.phone.asked();
-  assert.deepEqual(it.phone.state, { code: 'rest', hears: false });
+  assert.deepEqual(it.phone.state, { code: 'rest', hears: false, quiet: false });
   it.phone.said({ t: 'phone_deaf', why: 'no_radio' }); it.phone.said({ t: 'phone_deaf', why: 'no_radio' });
   assert.deepEqual([it.phone.state.hears, it.log], [false, ['phone: not listening, no_radio']]);
   it.phone.said({ t: 'phone_hears' });
@@ -85,6 +85,23 @@ test('the line only while this PC can hear a phone; "Show QR" always', t => {
   assert.equal(it.phone.state.hears, false);
   it.phone.qr();
   assert.equal(it.passed, 1);
+});
+
+test('the line can be pressed only while this PC is quiet', t => {
+  const it = make(t), presses = () => it.sent.filter(m => m.t === 'phone_press').length;
+  it.way(true); it.phone.holds(); it.phone.asked(); it.phone.said({ t: 'phone_hears' });
+  it.phone.press();
+  assert.deepEqual([presses(), it.phone.state.quiet], [0, false]);
+  it.phone.said({ t: 'phone_quiet', on: true });
+  assert.equal(it.phone.state.quiet, true);
+  const shown = it.phone.state.code;
+  it.phone.press();
+  assert.deepEqual([presses(), it.phone.state.code, it.passed, it.reloads], [1, shown, 0, 0], 'and nothing else');
+  it.phone.said({ t: 'phone_quiet', on: false });
+  it.phone.press();
+  assert.equal(presses(), 1);
+  it.phone.said({ t: 'phone_quiet', on: true }); it.phone.lost();
+  assert.equal(it.phone.state.quiet, false);
 });
 
 test('"Show QR" is today\'s question; after it was used, or after an hour, the page is loaded again and it goes through at once', t => {
@@ -190,7 +207,7 @@ test('a page is told only what it shows: never the note, the number, the charact
   assert.equal(it.done, 1);
   assert.ok(shown.length >= 3);
   for (const s of shown) {
-    assert.deepEqual(Object.keys(JSON.parse(s)).filter(k => !['code', 'hears', 'id', 'left'].includes(k)), []);
+    assert.deepEqual(Object.keys(JSON.parse(s)).filter(k => !['code', 'hears', 'quiet', 'id', 'left'].includes(k)), []);
     for (const secret of [N, NOTE, F, 'K7']) assert.ok(!s.includes(secret), s);
   }
 });
@@ -282,7 +299,7 @@ test('F and the end, from the service\'s own words only', () => {
 
 test('lines of the node and words of the page that are let in', () => {
   const line = o => core.parseNodeLine(JSON.stringify(o));
-  for (const ok of [{ t: 'phone_way', on: true, known: true }, { t: 'phone_hears' }, { t: 'phone_deaf', why: 'no_radio' }, { t: 'phone_window', id: ID, seconds: 15 }, { t: 'phone_note', id: ID, note: NOTE, number: N }]) assert.deepEqual(line(ok), ok);
+  for (const ok of [{ t: 'phone_way', on: true, known: true }, { t: 'phone_hears' }, { t: 'phone_quiet', on: true }, { t: 'phone_deaf', why: 'no_radio' }, { t: 'phone_window', id: ID, seconds: 15 }, { t: 'phone_note', id: ID, note: NOTE, number: N }]) assert.deepEqual(line(ok), ok);
   for (const no of [{ t: 'phone_way', on: 1, known: true }, { t: 'phone_window', id: ID, seconds: 0 }, { t: 'phone_window', id: 'x', seconds: 5 }, { t: 'phone_note', id: ID, note: NOTE, number: 'x' }, { t: 'phone_note', id: ID, note: 'x'.repeat(1001), number: N }, { t: 'phone_closed' }]) assert.equal(line(no), null);
   assert.deepEqual(core.parsePageCall('phone', 'act', ['typed', 'K7']), { what: 'act', act: 'typed', id: 'K7' });
   assert.deepEqual(core.parsePageCall('phone', 'act', ['qr']), { what: 'act', act: 'qr' });

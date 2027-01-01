@@ -32,7 +32,7 @@ const somebody = (status, text) => { const u = readJson(text).user; return statu
 // in front and can be used; passkeys() how many passkey questions are open.
 class Phone {
   #way = { on: false, known: false, at: -Infinity }; #at = ''; #passes = false; #late = null; #after = null;
-  constructor(it) { Object.assign(this, { page: null, window: null, text: '', hears: false }, it); }
+  constructor(it) { Object.assign(this, { page: null, window: null, text: '', hears: false, quiet: false }, it); }
 
   get way() { return !this.#way.known || this.now() - this.#way.at >= KEPT ? '' : this.#way.on ? 'on' : 'off'; }
   get able() { return !!this.config.hasNode && !!this.config.sign_in_site && this.config.sign_in_site !== this.config.deskOrigin; }
@@ -80,7 +80,7 @@ class Phone {
   // hears: without it the line is left out, for nobody would hear the phone; "Show QR" stays.
   get state() {
     const w = this.window;
-    return w ? { code: w.typed ? 'busy' : 'type', hears: true, id: w.id, left: Math.max(0, Math.round((w.until - this.now()) / 100) / 10) } : { code: this.text || 'rest', hears: this.hears };
+    return w ? { code: w.typed ? 'busy' : 'type', hears: true, id: w.id, left: Math.max(0, Math.round((w.until - this.now()) / 100) / 10) } : { code: this.text || 'rest', hears: this.hears, quiet: this.quiet };
   }
 
   // ---- what the person does ----------------------------------------------------------------------------------------------
@@ -96,7 +96,8 @@ class Phone {
     this.look();
     this.refresh();
   }
-  press() { if (this.shows) this.send({ t: 'phone_press' }); }
+  // After several starts that nobody used, this PC opens no field for a while (the node counts). Only then the line can be pressed, and that ends it.
+  press() { if (this.shows && this.quiet && !this.window) this.send({ t: 'phone_press' }); }
 
   async typed(text) {
     const w = this.window;
@@ -119,6 +120,7 @@ class Phone {
         this.#way = { on: line.on, known: line.known, at: this.now() };
         if (this.page && !this.page.shown && !this.page.used) { if (this.way === 'on') this.#show(); else this.#off(); }
         break;
+      case 'phone_quiet': if (this.quiet !== line.on) { this.quiet = line.on; this.refresh(); } break;
       case 'phone_hears': if (!this.hears) { this.hears = true; this.log('phone: listening'); this.refresh(); } break;
       case 'phone_deaf': if (this.hears || this.deaf !== line.why) { this.hears = false; this.deaf = line.why; this.log('phone: not listening, ' + line.why); this.refresh(); } break;
       case 'phone_window':
@@ -137,7 +139,7 @@ class Phone {
   // The node has gone, and this start with it.
   lost() {
     this.#at = '';
-    this.hears = false;
+    this.hears = this.quiet = false;
     const w = this.window;
     if (w && w.noted) w.over = true;      // nobody can tell the business system that it went well: it ends that sign-in
     else if (w && w.typed) this.#fails('failed'); else if (w) this.window = null;

@@ -105,6 +105,7 @@ type phoneSignin struct {
 	window     *phoneWindow
 	stateNext  time.Time
 	tried      time.Time // the last typing
+	saidQuiet  bool
 }
 
 func newPhoneSignin(ctx context.Context, calls viewCalls, get getter, send func(any), lit, nobody func() bool) *phoneSignin {
@@ -184,7 +185,12 @@ func (p *phoneSignin) where(at string) {
 	}
 }
 
-func (p *phoneSignin) press() { p.quiet, p.unused = time.Time{}, nil }
+// press: a press on the line ends the quiet time. At any other time it is none.
+func (p *phoneSignin) press() {
+	if time.Now().Before(p.quiet) {
+		p.quiet, p.unused = time.Time{}, nil
+	}
+}
 
 func (p *phoneSignin) typed(id, characters, browser string) {
 	w := p.window
@@ -279,6 +285,10 @@ func (p *phoneSignin) look() {
 	if p.known && now.Sub(p.wayAt) >= wayKept {
 		p.known, p.on = false, false
 		p.sayWay()
+	}
+	if quiet := now.Before(p.quiet); quiet != p.saidQuiet { // only then the line can be pressed
+		p.saidQuiet = quiet
+		p.send(phoneLine{T: "phone_quiet", On: &quiet})
 	}
 	if p.at != "" && !p.busy && !now.Before(p.wayNext) {
 		p.askWay()

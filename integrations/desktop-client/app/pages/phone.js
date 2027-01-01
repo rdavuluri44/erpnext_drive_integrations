@@ -13,7 +13,7 @@
     sent = field.readOnly = true;
     wc.act('typed', t);
   });
-  for (const [b, name] of [['line', 'press'], ['qr', 'qr']]) $(b).addEventListener('click', (e) => {
+  for (const [b, name] of [['again', 'press'], ['qr', 'qr']]) $(b).addEventListener('click', (e) => {
     if (!e.isTrusted || performance.now() < (pressed[name] || 0)) return;
     pressed[name] = performance.now() + 3000;      // one press, one word, until the app says something new; the other button is free
     wc.act(name);
@@ -26,7 +26,10 @@
     code = String(s.code || 'rest');
     id = String(s.id || '');
     const open = code === 'type' || code === 'busy';
-    $('line').hidden = s.hears !== true;
+    // Plain text, and a button only while this PC is quiet: a press ends that.
+    const quiet = s.quiet === true && !open;
+    $('line').hidden = s.hears !== true || quiet;
+    $('again').hidden = s.hears !== true || !quiet;
     field.hidden = time.hidden = !open;
     for (const name of ['wrong', 'failed']) $(name).hidden = code !== name;
     $('qr').hidden = code === 'busy';

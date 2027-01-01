@@ -100,12 +100,14 @@ const table = [
   ['signin-failed', {}, 'The sign-in could not be finished and was ended. Sign in again.\nSign in again', {'Sign in again': 'sign_in'}],
   ['no-bluetooth', {code: 'off'}, 'Bluetooth is off. Turn it on to sign in with your phone.\nOpen Bluetooth settings', {'Open Bluetooth settings': 'bluetooth_settings'}],
   ['no-bluetooth', {code: 'none'}, 'Phone sign-in is not available on this PC right now. Ask your administrator.', {}],
-  ['phone', {code: 'rest', hears: true}, 'Initiate login on your phone\nShow QR', {'Initiate login on your phone': 'press', 'Show QR': 'qr'}],
+  ['phone', {code: 'rest', hears: true}, 'Initiate login on your phone\nShow QR', {'Show QR': 'qr'}],
+  ['phone', {code: 'rest', hears: true, quiet: true}, 'Initiate login on your phone\nShow QR', {'Initiate login on your phone': 'press', 'Show QR': 'qr'}],
+  ['phone', {code: 'rest', hears: false, quiet: true}, 'Show QR', {'Show QR': 'qr'}],
   ['phone', {code: 'rest', hears: false}, 'Show QR', {'Show QR': 'qr'}],
-  ['phone', {code: 'type', hears: true, id: 'aabbccddeeff0011', left: 15}, 'Initiate login on your phone\nShow QR', {'Initiate login on your phone': 'press', 'Show QR': 'qr'}],
-  ['phone', {code: 'busy', hears: true, id: 'aabbccddeeff0011', left: 9}, 'Initiate login on your phone', {'Initiate login on your phone': 'press'}],
-  ['phone', {code: 'wrong', hears: true}, 'Initiate login on your phone\nWrong code. Start again on your phone.\nShow QR', {'Initiate login on your phone': 'press', 'Show QR': 'qr'}],
-  ['phone', {code: 'failed', hears: true}, 'Initiate login on your phone\nNot signed in. Start again on your phone.\nShow QR', {'Initiate login on your phone': 'press', 'Show QR': 'qr'}],
+  ['phone', {code: 'type', hears: true, id: 'aabbccddeeff0011', left: 15}, 'Initiate login on your phone\nShow QR', {'Show QR': 'qr'}],
+  ['phone', {code: 'busy', hears: true, id: 'aabbccddeeff0011', left: 9}, 'Initiate login on your phone', {}],
+  ['phone', {code: 'wrong', hears: true}, 'Initiate login on your phone\nWrong code. Start again on your phone.\nShow QR', {'Show QR': 'qr'}],
+  ['phone', {code: 'failed', hears: true}, 'Initiate login on your phone\nNot signed in. Start again on your phone.\nShow QR', {'Show QR': 'qr'}],
   ['offline', {}, 'No connection. Trying again by itself.', {}],
   ['offline', {items: {inbox: [{title: 'Leave: two days', detail: 'Yesterday'}, '<img src=x onerror=said.push(1)>', 7, null], tasks: ['Call back']}},
     `${LAST} Deciding needs a connection.\nLeave: two days\nYesterday\n<img src=x onerror=said.push(1)>\n${LAST} Changing a task needs a connection.\nCall back`, {}],
@@ -186,7 +188,7 @@ test('"Load again" takes no click in the first second, nor one that began there;
 });
 
 test('a press on the line does not hold back Show QR', async () => {
-  const p = await open('phone', {code: 'rest', hears: true}, {width: 380, height: 260});
+  const p = await open('phone', {code: 'rest', hears: true, quiet: true}, {width: 380, height: 260});
   const click = async (text) => {
     const [x, y] = await p.run(`(()=>{const r=[...document.querySelectorAll('button')].find(b=>b.textContent.trim()===${JSON.stringify(text)}).getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
     for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1});
@@ -196,6 +198,15 @@ test('a press on the line does not hold back Show QR', async () => {
   await click('Show QR');
   await click('Show QR');
   assert.deepEqual(await p.run('said'), ['press', 'qr']);
+  await p.run(`tell({code: 'rest', hears: true, quiet: false})`);
+  const [x, y] = await p.run(`(()=>{const r=document.getElementById('line').getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2]})()`);
+  for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', {type, x, y, button: 'left', clickCount: 1});
+  assert.deepEqual(await p.run(`[said.length, document.getElementById('line').tabIndex]`), [2, -1], 'plain text at any other time');
+  await p.run(`tell({code: 'rest', hears: true, quiet: true})`);
+  await p.key('Tab', 9);
+  assert.equal(await p.run('document.activeElement.id'), 'again');
+  await p.key('Enter', 13);
+  assert.deepEqual(await p.run('said'), ['press', 'qr', 'press'], 'by the keyboard too');
   await p.close();
 });
 
