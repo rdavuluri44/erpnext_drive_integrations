@@ -965,6 +965,23 @@ class LockerTest(unittest.TestCase):
         self.assertIn('[con_id=40] move container to workspace personal', self.system.sway_cmds[0])
         self.assertTrue(any('covered again' in x for x in said), said)
 
+    def test_the_monitor_with_the_lock_window_is_never_switched_off(self):
+        # review of the join, 31 December 2026: foreign windows that keep coming onto the lock's workspace are moved
+        # away each round; the monitor with the Unlock button stays on
+        self.locked_with_window()
+        self.system.personal_uid = 2001
+        self.system.model = SwayModel({'A': 'thinclient-lock', 'B': 'thinclient-lock-B'}, 'A')
+        self.system.views_ = [{'id': 9, 'pid': 4242, 'uid': 1000, 'workspace': 'thinclient-lock'},
+                              {'id': 40, 'pid': 77, 'uid': 2001, 'workspace': 'thinclient-lock'}]
+        self.system.sway_cmds.clear()
+        with mock.patch.object(tclock, 'log', lambda *_: None):
+            self.locker.cover_round()
+            self.now[0] += lockd.UNCOVERED_SECONDS + 1
+            self.locker.cover_round()
+        self.assertFalse(any('power off' in c for c in self.system.sway_cmds), self.system.sway_cmds)
+        self.assertEqual(self.locker.powered_off, set())
+        self.assertIn('[con_id=40] move container to workspace personal', self.system.sway_cmds[-1])
+
     def test_a_monitor_that_stays_uncovered_is_switched_off_until_the_unlock(self):
         now = self.now
         sway = SwayModel({'A': 'desk', 'B': 'personal'}, 'B')
@@ -1221,6 +1238,17 @@ class LockerTest(unittest.TestCase):
         self.assertNotIn(self.START, calls)
         self.assertEqual(logged, [f'lock: the kiosk did not stop in {lockd.KIOSK_STOP_SECONDS} s; it is killed',
                                   'lock: the kiosk did not end even when killed; the screens stay covered'])
+
+    def test_a_main_process_not_known_before_the_stop_is_never_taken_for_a_new_one(self):
+        # review of the join, 31 December 2026: systemd silent before the stop (old_pid 0), then the old process seen
+        calls, _logged, ended = self.end_with_kiosk_states([None, ('deactivating', 41)])
+        self.assertFalse(ended)
+        self.assertNotIn('cover off', calls)
+        self.assertNotIn(self.START, calls)
+        # the same, then inactive: ended
+        calls, _logged, ended = self.end_with_kiosk_states([None, ('deactivating', 41), ('inactive', 0)])
+        self.assertTrue(ended)
+        self.assertIn('cover off', calls)
 
     def test_a_silent_systemd_keeps_the_cover_for_good(self):
         calls, logged, ended = self.end_with_kiosk_states([None])

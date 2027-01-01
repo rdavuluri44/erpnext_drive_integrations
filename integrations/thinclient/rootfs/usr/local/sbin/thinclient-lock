@@ -315,10 +315,11 @@ class System:
 
     def _kiosk_ended(self, old_pid, since, seconds):
         """Whether the kiosk became inactive or failed, or runs a new main process, within `seconds` of `since`. Not
-        known (systemd does not answer) counts as not ended."""
+        known (systemd does not answer) counts as not ended. When its main process was not known before the stop
+        (old_pid 0), only inactive or failed counts: any process seen then may be the old one."""
         while True:
             state, pid = self.kiosk_state()
-            if state in ('inactive', 'failed') or (pid and pid != old_pid):
+            if state in ('inactive', 'failed') or (old_pid and pid and pid != old_pid):
                 return True
             if time.monotonic() - since >= seconds:
                 return False
@@ -646,7 +647,12 @@ class Locker:
                     tclock.log('lock: a monitor showed something else; covered again: ' + ', '.join(new) +
                                ('' if taken else ' (sway did not take all of it)'))
                     self.logged.update(new)
-            late = [n for n, since in self.uncovered.items() if now - since >= UNCOVERED_SECONDS and n in lit]
+            # never the monitor with the lock window (its Unlock button): windows that keep coming there are moved
+            # away each round instead
+            window_on = next((w.get('output') for w in workspaces or [] if isinstance(w, dict) and
+                              w.get('name') == tclock.WORKSPACE), None)
+            late = [n for n, since in self.uncovered.items() if now - since >= UNCOVERED_SECONDS and n in lit and
+                    n != window_on]
             if late and self.system.sway('; '.join(f'output {_quoted(n)} power off' for n in late)):
                 self.powered_off.update(late)
                 tclock.log('lock: still not covered, switched off until the unlock: ' + ', '.join(late))
