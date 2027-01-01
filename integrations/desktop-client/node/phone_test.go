@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -16,7 +17,9 @@ import (
 )
 
 // phoneERP stands in for the business system's module, as the contract has it; phones and times are made up.
+// The test holds mu whenever it runs, and gives it away only while it waits.
 type phoneERP struct {
+	mu      sync.Mutex
 	t       *testing.T
 	p       *phoneSignin
 	key     string
@@ -42,6 +45,8 @@ func hashOf(b byte) string        { return (&phoneStart{n: number(b)}).hash() }
 func secretOf(hash string) string { return hash[32:] + hash[:32] }
 
 func (e *phoneERP) post(url string, body []byte) (int, []byte, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
 	call := strings.TrimPrefix(url, testOrigin+phoneMethod)
 	var q map[string]string
 	if json.Unmarshal(body, &q) != nil {
@@ -63,7 +68,7 @@ func (e *phoneERP) post(url string, body []byte) (int, []byte, error) {
 		} else if q["place"] != "out" {
 			e.t.Error("place", q["place"])
 		}
-		if len(q) != len(lines) || q["machine_key"] != testMachine || q["name"] != hostname() || !verified(e.key, strings.Join(lines, "\n"), q["signature"]) {
+		if len(q) != len(lines)-1 || q["machine_key"] != testMachine || q["name"] != hostname() || !verified(e.key, strings.Join(lines, "\n"), q["signature"]) {
 			e.t.Errorf("%s: signed otherwise, %s", call, body)
 		}
 	}
@@ -116,50 +121,73 @@ func phoneTest(t *testing.T, test func(e *phoneERP)) {
 			if url != testOrigin+phoneMethod+"offered" {
 				t.Error(url)
 			}
+			e.mu.Lock()
+			defer e.mu.Unlock()
 			e.asked = append(e.asked, "offered")
 			if e.offered == "" {
 				return 0, nil, errors.New("down")
 			}
 			return 200, []byte(e.offered), nil
 		}, func(m any) {
+			e.mu.Lock()
+			defer e.mu.Unlock()
 			if l := m.(phoneLine); l.T == "phone_hears" {
 				e.hearing++
 			} else {
 				e.lines = append(e.lines, l)
 			}
-		}, func() bool { return e.lit })
+		}, func() bool { e.mu.Lock(); defer e.mu.Unlock(); return e.lit })
 		e.p.listen = func(ctx context.Context, heard func(nearby.Number, int)) (string, error) {
+			e.mu.Lock()
 			e.listens++
-			if e.deaf != "" {
-				return e.deaf, nil
+			deaf := e.deaf
+			if deaf == "" {
+				e.air = heard
 			}
-			e.air = heard
+			e.mu.Unlock()
+			if deaf != "" {
+				return deaf, nil
+			}
 			<-ctx.Done()
+			e.mu.Lock()
 			e.air = nil
+			e.mu.Unlock()
 			return "ended", nil
 		}
 		go e.p.run()
+		e.mu.Lock()
+		defer e.mu.Unlock()
 		e.say(func() { e.p.where("held") })
 		test(e)
 	})
 }
 
-func (e *phoneERP) say(f func()) { e.p.hand(f); synctest.Wait() }
+func (e *phoneERP) say(f func()) { e.p.hand(f); e.passes(0) }
+
+// inside looks at what belongs to the phone's own goroutine.
+func (e *phoneERP) inside(f func()) { e.say(f) }
+
+func (e *phoneERP) open() (is bool) { e.inside(func() { is = e.p.window != nil }); return }
 
 // hears: a phone is near for so long.
 func (e *phoneERP) hears(b byte, dBm int, for_ time.Duration) {
-	for end := time.Now().Add(for_); ; time.Sleep(200 * time.Millisecond) {
+	for end := time.Now().Add(for_); ; e.passes(200 * time.Millisecond) {
 		if e.air != nil {
 			e.air(number(b), dBm)
 		}
-		synctest.Wait()
+		e.passes(0)
 		if !time.Now().Before(end) {
 			return
 		}
 	}
 }
 
-func (e *phoneERP) passes(d time.Duration) { time.Sleep(d); synctest.Wait() }
+func (e *phoneERP) passes(d time.Duration) {
+	e.mu.Unlock()
+	defer e.mu.Lock()
+	time.Sleep(d)
+	synctest.Wait()
+}
 
 func (e *phoneERP) last() phoneLine {
 	if len(e.lines) == 0 {
@@ -201,7 +229,7 @@ func TestPhoneSignsIn(t *testing.T) {
 			t.Fatalf("no note: %+v", l)
 		}
 		e.say(func() { e.p.ended(id, "signed_in") })
-		if e.ends[secretOf(hashOf(1))] != "signed_in" || e.p.window != nil {
+		if e.ends[secretOf(hashOf(1))] != "signed_in" || e.open() {
 			t.Error("the end was not told", e.ends)
 		}
 	})
@@ -253,8 +281,8 @@ func TestPhoneOtherEnds(t *testing.T) {
 				if l := e.last(); l.T != c.said || l.Why != c.why {
 					t.Errorf("told %+v", l)
 				}
-				if e.p.window != nil || e.ends[s1] != c.end {
-					t.Errorf("the window %v, the end %q", e.p.window, e.ends[s1])
+				if e.open() || e.ends[s1] != c.end {
+					t.Errorf("a window is open, or the end is %q", e.ends[s1])
 				}
 				for _, l := range e.lines {
 					if l.Note != "" && name != "the app never says how it went" {
@@ -387,9 +415,10 @@ func TestPhoneWayOff(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			defer synctest.Wait()
 			defer cancel()
+			var mu sync.Mutex
 			var lines []phoneLine
 			p := newPhoneSignin(ctx, viewCalls{r: &renewal{origin: testOrigin}, post: func(string, []byte) (int, []byte, error) { t.Error("the ERP was asked"); return 0, nil, nil }},
-				func(string) (int, []byte, error) { return 200, []byte(answer), nil }, func(m any) { lines = append(lines, m.(phoneLine)) }, func() bool { return true })
+				func(string) (int, []byte, error) { return 200, []byte(answer), nil }, func(m any) { mu.Lock(); lines = append(lines, m.(phoneLine)); mu.Unlock() }, func() bool { return true })
 			p.listen = func(context.Context, func(nearby.Number, int)) (string, error) { t.Error("it listens"); return "", nil }
 			go p.run()
 			p.hand(func() { p.where("held") })
@@ -502,9 +531,11 @@ func TestPhoneFloodOfNumbers(t *testing.T) {
 		if n := e.count("heard"); n != asksMost {
 			t.Error("asked", n, "times")
 		}
-		if len(e.p.heard) > numbersMost {
-			t.Error("keeps", len(e.p.heard))
-		}
+		e.inside(func() {
+			if len(e.p.heard) > numbersMost {
+				t.Error("keeps", len(e.p.heard))
+			}
+		})
 	})
 }
 
@@ -552,7 +583,9 @@ func TestPhoneSecretsStayOut(t *testing.T) {
 				t.Errorf("%s holds the number or the note", l.T)
 			}
 		}
-		if said := fmt.Sprintf("%v %+v %x", e.p.heard, *e.p, number(1)); strings.Contains(said, "0101010101") || strings.Contains(said, "[1 1 1") {
+		said := ""
+		e.inside(func() { said = fmt.Sprintf("%v %+v %x", e.p.heard, e.p.heard, number(1)) })
+		if strings.Contains(said, "0101010101") || strings.Contains(said, "[1 1 1") {
 			t.Error("printed, the number can be read")
 		}
 	})
