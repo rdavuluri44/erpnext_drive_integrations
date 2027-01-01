@@ -356,7 +356,7 @@ In the Windows client the page in the tab never calls the ERP: the Desk does it 
 - **Work items:** P219, P231, P257, P374, P397; P190 (downloads from the Desk itself), P189 (Desk App Access).
 - **Register entries:** DRIVE-7a, DRIVE-7d.
 
-## 7. The name and the time over the Web window (thin client, 27 December 2026)
+## 8. The name and the time over the Web window (thin client, 27 December 2026)
 
 **State:** built 27 December 2026 on the thin client's branch, not in an image yet; tried with unit tests only (the
 look on a real thin client is not checked). It needs the ERP's call `web_sites_api.mark_for_pc`

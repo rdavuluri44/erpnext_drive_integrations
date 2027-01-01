@@ -423,8 +423,7 @@ Machine settings in the signed thin-client settings (operator):
   `until`, otherwise "Guest is off on this computer." (the ERP offers none: the site's switch off, or restricted hours
   without short sessions; the thin client cannot tell which); `not-allowed` says "Guest is not open to you. Ask your
   administrator." (the ERP's policy says `allowed: false`: the role removed or the site switched off). The person
-  sees the text alone, as agreed. Open on the ERP side: the Desk's page (`www/place_holder.html`) still puts its own
-  words in front of it; that prefix goes in the ERP's change, not here.
+  sees the text alone, as agreed.
 
 **The block list:** StevenBlack/hosts at a pinned release (`integrations/thinclient/blocklist-lock.json`), only its
 sources whose licence allows commercial use (MIT, CC BY 4.0, CC BY-SA 4.0), each file checked by SHA-256 at the build.

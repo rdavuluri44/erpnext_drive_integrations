@@ -99,7 +99,6 @@ start. No other word of the note on the stick is sent.
 and reports it after that start: kind `screen_frozen`, part `screen`, with `kiosk_not_ended` at second 0 of `log`. It is always a report of its own. Without a data
 part on the stick it is lost. The same with `kiosk_not_started`, when the screen program does not start again after a session ended. (Owner, 1 January 2027.)
 
-
 ## 4. Code
 
 - `erpnext_drive_integrations/fault_logs/`: `rules.py` (the form, what happened before), `tech.py` (technical lines; the thin client carries the same file),
