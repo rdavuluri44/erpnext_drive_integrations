@@ -273,17 +273,6 @@ recorded it.
 - Not covered: a field's own file (Attach and Attach Image fields), a file attached before the record is first
   saved, files chosen from the library or by address, and existing attachments (not migrated).
 
-### Ways a full copy can still leave (not closed by this work)
-
-- **Mail written in the webmail or the phone app's mail client.** Until their screens use the calls of
-  [section 7 of the guide](../../docs/guides/files-and-links.md), they attach the file itself. The mail server's filter refuses
-  attached files once it is switched on ([files in mails](../../docs/guides/files-in-mail.md)).
-- **The ERP's own mails:** closed for every mail that goes through Frappe's queue, whoever writes it. A server program that talks to a mail
-  server by itself would pass by; ours that do (`onboarding/respond.py`, the one-time codes) carry no file.
-- **By hand.** A person who may read a file can download it and attach it to any mail.
-- **Other links.** Drive's own public links are off (register DRIVE-11); one made before still opens. Frappe's public files are
-  not switched off. Both: `docs/guides/files-and-links.md`, section 3.
-
 ### Files in a mail (webmail and phone app; built 29 December 2026, on no server yet)
 
 One link for each outside recipient, one for all our own people, put into the mail by the mail server's filter; the sender sees names and sizes

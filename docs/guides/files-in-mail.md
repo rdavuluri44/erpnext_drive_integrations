@@ -285,10 +285,7 @@ When a mail is missing in the archive, follow [its steps](../sop/mail-missing-in
 - A zip of a website or of source code holds scripts, so its mail is refused.
 - When the ERP's answer is lost, the sender's server sends the mail again and the file is kept a second time under a
   new link. The first copy goes at the end of its time.
-- A file put into a mailbox without sending a mail is seen by nobody here, neither the filter nor the archive. Everybody who may write
-  in that mailbox can do it: its owner, the members of a shared mailbox, and whoever has it opened with the right to write.
 - A mail that is written to the archive's own address stays whole, because the archive gets no second copy of it.
-- Somebody who was sent a mail by us knows its Message-ID and could write a false delivery report about it. What it brings back is not looked at.
 - While every switch is off the filter sees no mail. A kept file whose link is sent on in that time is not kept longer for it.
 - Another mail to the same person in the same minutes can count as the mail that is asked about, when the site has no
   slips. The answer is then "sent" although this one was not.

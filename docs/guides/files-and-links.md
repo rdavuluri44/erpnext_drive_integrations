@@ -223,14 +223,6 @@ list and a note; it is recorded (Full Copy Record). See the SOP.
 - A record type that is not listed, a field's own file, a file attached before the record is first saved: Frappe
   keeps it on the ERP's disk as before.
 
-**Ways a full copy can still leave (not closed yet):**
-- **Mail written in the webmail or the phone app's mail client.** The webmail's Files picker still attaches the
-  file itself (up to 25 MB), and nothing on the mail server refuses an attachment. The call `mail_links` is there
-  for both clients to use; using it is their screens' work.
-- **By hand.** A person who may read a file can download it and attach it to any mail.
-- **Other links.** Drive's own public links are off (below), but one made before still opens. Frappe's public files are not
-  switched off: see "Files anybody can open in the ERP" below.
-
 **Drive's own public links are off (built 29 December 2026; not yet on the test site).** Such a link opened for whoever had it,
 without our page, its code and its record.
 - **Nobody can make one,** the administrator included, in the browser, with Drive's programs or with a call of one's own. In the
@@ -270,7 +262,7 @@ Planned exceptions: without signal a file waits encrypted on the phone for at mo
 | Rule | Decided | State |
 |:--|:--|:--|
 | Drive is the one home; links, not copies | owner, 4 December | the Drive file functions are built; the rest is planned |
-| Full documents by mail only where legally required; not negotiable | owner | built for all mails of the ERP and as a call for mail clients; see "Ways a full copy can still leave" |
+| Full documents by mail only where legally required; not negotiable | owner | built for all mails of the ERP and as a call for mail clients |
 | Every size goes as a link in mail; small signature images stay | owner; images: agent proposal | built as a call (`mail_links`) and for the ERP's own mails (section 8); the mail clients' screens are planned. Images inside a mail's text are not touched |
 | Mails the ERP sends follow the same rule | owner, 4 and 29 December | built for every mail of the ERP (`cloud_features.erp_mail_links`), section 8 |
 | ~~In a mail, an ordinary file gets one link for the mail's recipients; a file with a code gets one link for each recipient, and none for a hidden recipient~~ | agent default, 5 December | replaced 29 December: one link for each outside recipient, hidden ones too (section 7). `mail_links` still works the old way; the ERP's mails do not |
@@ -1007,8 +999,7 @@ cannot leave `file_needed`, `file_too_large`, `file_gone`, `not_a_file`, `paysli
 **Limits**
 - Whether an address of ours is shared is asked of the mail server's list; without it such a payslip waits. A family's shared address outside is not found.
 - The bytes beside a waiting mail are shown to nobody in the Desk; the files beside a refused one go after `erp_mail_refused_days`.
-- The queue keeps the text a person wrote and the files' names. An amount typed into a text by hand is not found.
-- A payslip that a program attaches as bare bytes, with no word of its record, is not known as one. Frappe HR's own way names it.
+- The queue keeps the text a person wrote and the files' names.
 - Switched off again, mails that already wait stay in the queue until it is on; the administrators are told after
   `erp_mail_waiting_alert_minutes`. The days until a mail is given up count from its first failure, not while the switch is off.
 - The ERP sends to an address with an apostrophe or another unusual sign (`d'souza@`). A person who types one into the Desk's mail dialog or the

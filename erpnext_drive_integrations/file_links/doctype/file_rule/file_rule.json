@@ -12,7 +12,7 @@
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
- "description": "Which files nobody can send, attach or keep in Mail, Chat, Drive and Documents. A file with a virus is always refused.",
+ "description": "Which files nobody can send, attach or keep in Mail, Chat, Drive and Documents. A file with a virus is always refused. Drive follows this table when it is opened from the Desk.",
  "permissions": [
   {
    "role": "System Manager",

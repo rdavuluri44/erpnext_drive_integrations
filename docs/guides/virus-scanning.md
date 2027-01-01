@@ -58,9 +58,6 @@ The administrator is not told of each refused file (the apps' own logs record it
 the **scanner** is down or its signatures are old (alert key `virus-scanner`, critical, through the alert inbox and
 mail).
 
-**Mail sent between our own people** inside the webmail does not pass through SMTP and is not scanned at sending;
-its attachments come from Drive or from mail that was scanned when it arrived.
-
 ## 4. Which files nobody can send, attach or keep
 
 Besides viruses there is one table for everything else (owner, 1 January 2027, P17). It has one row for each kind of file and one column each

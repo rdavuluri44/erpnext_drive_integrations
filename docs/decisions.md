@@ -44,7 +44,6 @@ discussion that led to a decision is not repeated here.
 - **Mails that passed unread are told to the administrators** through the counts the filter already sends to the ERP. Alternative: a new way out of the mail server's machine; it would do the same.
 - **A delivery report about our own mail passes** with what it brings back; ours is what the filter saw leave with a file. Alternative: every report passes, or none; then a program would pass, or
   a colleague would not learn that their mail did not arrive.
-- **What it does not see** stands in the guide under "Known limits".
 - **State:** built, not on the test site yet; tried with the filter's own tests, not on a real mail server.
 - **Where:** guide `docs/guides/files-in-mail.md`; SOP `docs/sop/file-links.md`; `erpnext_drive_integrations/file_links/programs.py`, `mail_arrivals.py`; `integrations/mail/filter/`; patch
   `operations/patches/programs_by_mail.py` (gone since 1 January 2027); tests `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`. AI-assisted by Claude Code.
