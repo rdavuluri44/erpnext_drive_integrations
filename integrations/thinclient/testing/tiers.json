@@ -151,6 +151,7 @@
         "integrations/thinclient/rootfs/usr/local/sbin/*",
         "integrations/thinclient/rootfs/usr/local/bin/*",
         "integrations/thinclient/rootfs/usr/local/lib/thinclient/*",
+        "integrations/thinclient/rootfs/usr/local/lib/thinclient/grey/*",
         "integrations/thinclient/rootfs/usr/share/thinclient/**",
         "integrations/thinclient/rootfs/etc/systemd/system/*",
         "integrations/thinclient/rootfs/etc/systemd/system/*.d/*",

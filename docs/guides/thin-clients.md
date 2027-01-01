@@ -7548,6 +7548,199 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 **Setup checklist.** Nothing to set on the thin client. The ERP's side as the [fault reports guide](fault-logs.md)
 says, section 5 (the record, the site's `host_name`, the public proxy's rule for the one call).
 
+## "Report error", the thin client's part, first step (P107; owner, 29 and 30 December 2026, "build" 1 January 2027)
+
+**Why.** A person who is stopped and can't go on should not have to explain the fault to somebody: one press sends the
+page, the error code, a covered picture and the log to the administrators, and the person gets a case number. The
+button shows only where a person is stopped (a page does not open, no sign-in), never on a page that works and never
+beside something that is still being sent; faults in sending report themselves (the fault reports above). The phone
+app, the thin client and the Windows client work the same way. The ERP's side (the calls, the case, the limits, the
+grey rule) is the server side's (its own guide, `docs/guides/report-error.md`, on its branch); the Desk draws the
+button and its answers.
+
+**Workflow.**
+
+| Situation | What the person sees (the Desk's, not the thin client's) | What the person can do next |
+|:--|:--|:--|
+| Stopped on a Desk page (it does not open, the sign-in failed) | "Didn't work." with the button "Report error" | press it, or go on elsewhere |
+| Pressed, and the case is open | "Sent. Case T-1042." (the number as the ERP gives it) | nothing; the case is with the administrators |
+| Pressed, no answer of the ERP yet (no network, the ERP busy) | "Will be sent." | nothing: it goes by itself |
+| Nobody signed in | no button and no QR code (the SMS way is off on every site for now) | as before |
+
+The thin client draws nothing of its own in this step: its own pages get no button yet (see "Not built" below).
+
+**Logic.**
+- **One press is one case.** The Desk makes the report's `id` when the person presses; the thin client keeps it with
+  that `id`, and the same `id` again sends nothing new. The ERP answers a repeat with the same case.
+- **What goes, and how.** The thin client opens the case (`error_reports.api.open`) with the report's fields (client
+  `thin`, this PC's name, the version, the kind, the page's code, the error code, the sentence the person read, the
+  seconds since the press, counted again at every try, and the id of the automatic fault report of the last two
+  minutes, if any), then sends the log and the picture (`attach`, one call each, with their SHA-256, and with the
+  client and the PC's name beside the ticket, contract version 5). The proof is the open Work session's ticket, as for
+  fault reports; the ERP takes the person from it, never from the report. Nothing
+  is sent while nobody is signed in to Work, or while Guest runs.
+- **Kept, and for whom.** In `TC_DATA/faults/error-reports.json` (in memory without a TC_DATA, lost with a restart),
+  root only: 5 at most (a sixth drops the oldest), 7 days. Each belongs to the person who pressed, kept as
+  HMAC-SHA-256 of the sign-in name in lower case with this PC's own key (never the name or the ticket, and no plain
+  hash, which could be guessed from a list of names; contract version 6), and goes only with that person's ticket.
+- **Whose it is, asked once at the press** (contract version 7, section 3). `thinclient-faults` asks who is signed in
+  to Work at the press, beside the picture, and hands that answer on to the names, the owner binding and the sending;
+  it is not asked again while the log is read (which can take 15 seconds). If somebody else is signed in by the time
+  the picture is taken, nothing is kept and the Desk is told `failed`.
+- **Cases first.** The sender opens every waiting case of the person first, then sends the parts, the one tried
+  longest ago first, so a log or a picture that keeps failing holds up no other report.
+- **This PC's key** (`tcreport.report_key`): 32 random bytes, made once on the PC and kept root only (0600 in a 0700
+  folder) in its vault, `/run/thinclient-vault/error-reports/key`, which only this PC opens (sealed to its TPM, or bound
+  to its hardware), so a copy of the stick does not carry it. The key is in no report, no log and no queue; the queue
+  keeps only a keyed value of a fixed text (`key_id`), to know its key again. Without an open vault (a PC that keeps no
+  vault), a new key is made for this start only, in memory. **A new key** (none was kept, the vault is new, or the PC
+  started again with the key in memory) can't match the kept reports: they are dropped at once, with their log and
+  picture, and their state is `failed`. They are never sent with no owner binding: they would then go with whoever
+  signs in next, under that person's name. At most 5 reports are lost, and the person can press again.
+- **Stray files:** at the start, a log or a picture of no kept report (a stop between writing it and the queue, a
+  half-written `.new`) is deleted. The ERP's refusals:
+  `bad_request`, `too_big`, `id_taken`: given up (for a log or a picture: that part only, the case stays);
+  `not_known`: it waits until the person signs in again; `off`: an hour; `too_many`: as long as `wait_s` says;
+  anything else or no answer: after 1, 5 and 15 minutes, then every hour. A sent report is deleted at once. "Sent" is
+  never said before the ERP's `ok`.
+- **The log.** This start's last 3000 journal lines of the thin client's own services (the support report's list, so
+  never iwd's, which name the networks it sees; less `thinclient-ssh`, whose lines name the account an administrator
+  typed, `REPORT_LEFT_OUT`) and of this service, and one line for each automatic fault report that
+  waits. Each line keeps its time (UTC) and place: `YYYY-MM-DD HH:MM:SS place: text`, one line each, the newest last,
+  at most 256 KB (the older lines are cut). First our own scrub, always: named passwords, passphrases (Wi-Fi too),
+  tokens, tickets, keys, signatures and cookies (their value), Bearer and Basic credentials, private key blocks, signed
+  web tokens, the private network's keys, runs of 40 or more hex digits, runs of 40 or more letters and digits that
+  mix capitals, small letters and digits, and the network's name in the path of an iwd network file (its file is
+  named after the network, and a phone's hotspot is often named after its owner; an error text can carry the path). Then the grey rule's `log`, with the names this PC knows (below), and every
+  one of those names still in a line is grey.
+- **No names from our own programs** (the server side asked, 1 January 2027; read across every collected unit on
+  1 January 2027). None of the collected services writes a sign-in name, a full or first name or a phone number: the
+  programs that hold them (the lock, the session control, the Web window's control and the file sharing)
+  run in units that are not collected, and the lock browser's output is discarded. Left: a Wi-Fi network's name in
+  an error text's path (now removed by the scrub, above), an administrator's typed SSH login (the unit is left out),
+  and a USB device's maker and product name in the USB block's lines (the maker's text, not the owner's; kept). Not
+  checked: what the kiosk's Chromium writes on its own (no logging switch is set, but its default warnings reach the
+  kiosk unit's journal), sway's default output, and the Desk's own pages. The grey rule's `log` and our names pass
+  run over all of it all the same.
+- **The names, and the error sentence greyed again** (the server side, 1 January 2027; contract versions 4, 6 and 7).
+  The names this PC knows are the signed-in person's sign-in name and the part before its `@` (from the Work ticket),
+  the person's full name as the Desk last showed it (the `tc-name` message the lock screen gets too; the consent helper
+  keeps it in memory and adds it to the report's `names`), and the Desk's `names` (at most 200, of 2 to 80
+  characters). They are used only for cleaning, in memory, and are never kept or sent. The sentence the Desk sends
+  (`message`) is greyed again here: our scrub first, then the grey rule's `sentence(message, [], names)`, then cut at
+  300 characters. So one name the Desk missed is not enough to let it through. The same greyed sentence is kept, sent
+  and drawn on the picture. After the grey rule, our own pass greys every name and every word of three letters or
+  more of it that is still there (any case, never inside a longer word), with **one pattern for all the names** and
+  **one search over the whole log** (the grey rule's `log` also gets the whole log in one call): 200 names and 3000
+  lines are one pass, not one for each line and name.
+- **The grey rule** is the server side's `grey.json` with its reader `grey.py`, carried unchanged in
+  `integrations/thinclient/rootfs/usr/local/lib/thinclient/grey/` (on the PC `/usr/local/lib/thinclient/grey/`,
+  `tcreport.GREY_FILE`) and swapped whole when the server side makes a new one (the server side, 1 January 2027: a
+  new one is coming, with new page names); nothing of the thin client's own code or tests names a page, a label or a
+  sample of one particular copy. `tcreport.Grey` loads the reader from there and calls its `sentence`, `log` (with the
+  names, when the reader takes them), `private_page` and `label`. Without them, or with a reader that can't be read, the safe side: every page counts as private, a
+  sentence without its list is all grey, a log line loses what stands in quotation marks, no button's word is drawn.
+  A page that the file does not name as open is covered whole.
+- **The picture, covered before it is kept.** Everything is grey unless the Desk says `all: false` with at most 32
+  boxes of four numbers (more, or one of another form: all grey, not refused) and the grey rule names the page as
+  open. On a grey page, only after the grey is painted, the buttons (`labels`, only words on `grey.json`'s list) and
+  the error sentence (`message_box`, the same text that goes to the ERP; a `▇` as a solid block) are drawn again as
+  text in DejaVu Sans Bold (tcmark's reader, standard library only): smaller to fit, down to 0.3 of the size, then cut
+  at the box, never drawn outside it; a box not wholly in the picture is left out. The picture goes as PNG, at most
+  2 MB and 8192 pixels a side, or not at all; the case goes either way.
+- **Taking the picture** (`tccapture`; coordinator's choice of option 2, 1 January 2027). Our own small Wayland client,
+  standard library only, like `tcwayland`: it connects to sway's main socket in the kiosk user's runtime folder, asks
+  sway's IPC which monitor has the focus, and takes one frame of it through wlr-screencopy
+  (`zwlr_screencopy_manager_v1`, version 1) into a shared-memory buffer of its own (memfd: memory only, never a file).
+  It reads XRGB8888 and ARGB8888, the formats sway offers on a usual PC, rows bottom first too; any other format, a
+  failed frame, a size of no screen, or no frame within 1.5 seconds (`tccapture.SECONDS`): no picture, and the case
+  and its log go all the same. `report-taken` goes as soon as the frame is in memory, so within 2 seconds. Nothing of
+  the frame is written anywhere before the cover is painted on it. The service may use 150 MB (its unit's
+  `MemoryMax`), so the frame is read straight from its buffer and turned into RGB 64 rows at a time, and the PNG is
+  compressed row by row: no second whole copy is made. A frame over 64 MB (`tccapture.RAW_MOST`; a 5K monitor still
+  fits) gives no picture. The buffer is sealed against shrinking, so the compositor can't end the service while it is
+  read. No package is added, nothing listens, and no VNC
+  server runs: "Get help"'s rule stays as it is (its VNC server runs only after the person's Allow). sway gives
+  screen capture to programs on its main socket; the Web browser's own socket is refused it (`tcwayland`).
+- **Only the Desk on the screen, or all of it grey** (the reviewer, 1 January 2027). The frame is the whole focused
+  monitor, but the Desk's boxes know only its own page. So sway is asked "Get help"'s question (`tccover.desk_alone`
+  through `tccapture.desk_alone`): is the Desk's own window the only window on the screen, with the keyboard, and the
+  screen not locked? It is asked three times (`tcreport.looked_frame`): look, wait 0.25 seconds (`tcreport.LOOK_GAP`),
+  look again, take the frame, look a last time. A window that closed just before the press can stay on the screen for
+  about 200 ms after sway stops listing it; the wait lets it go before the frame. If any answer is no, or can't be told
+  (no answer from sway), the picture is all grey and neither the buttons nor the sentence are drawn again
+  (`tcreport.not_alone`), also on an open page: a website beside or over the Desk, a window it opened, or the lock
+  screen with the first name stay covered.
+- **One deadline for the looks and the frame** (the reviewer, 1 January 2027). The Desk paints again 2 seconds after
+  the press, so its boxes could belong to an older page than a later frame. All three looks and the frame keep within
+  1.7 seconds (`tcreport.FRAME_SECONDS`) of the press; each step gets only the time left (sway is asked within 0.3
+  seconds at most, the frame within `tccapture.SECONDS` at most). Past it, or with no time left for a step: no
+  picture, and the case and its log go all the same. `report-taken` goes right after.
+- **The press's time is the extension's own** (the reviewer, 1 January 2027). `desk-support.js` puts `at`
+  (`Date.now()`, when the Desk's message reaches it) on the report it rebuilds; an `at` from the page is never used.
+  The background and `thinclient-consent-host` pass it on as a finite number only, and `tcreport.from_desk` takes it
+  the same way; it is neither kept nor sent to the ERP (the contract is unchanged). When `thinclient-faults` reads
+  the press, its age is `time.time()` less `at` (`tcreport.press_arrived`), and the 1.7 seconds count from that
+  moment less the age, so the time on the way from the Desk's click to `faults.sock` counts too. No `at`, an age
+  below 0, or over 1.7 seconds: no picture, and the case goes all the same. A clock set back while the press is on its
+  way moves the limit by that much; accepted, because it must happen within that same moment.
+- **The road.** The Desk's page posts `{source: 'desk', type: 'report', ...}` on its own window; `desk-support.js` (top
+  frame) and the background take it only from the Desk's own address and top frame, rebuild it with its own fields
+  (`names` too), and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's
+  page only: `report-taken` (the picture is taken; the Desk paints nothing new until then, 2 seconds at most) and
+  `report-state` (`waiting`, `sent` with the case, or `failed`); a waiting report is asked again every 5 seconds for a
+  minute, then every minute for an hour, and the Desk is told when it changes. `tc-info`'s `can` has `report`; without
+  it the Desk sends the case itself, without a picture or a log.
+- **A page inside the Desk that did not open** (the server side's contract, section 24, 1 January 2027), so ordinary
+  people meet the button too: the Desk's page is told `{source: 'thinclient', type: 'frame-failed', origin, code}`
+  through the same `desk-support.js` path, to the Desk's own origin and top frame, in the Desk's own tab of the Desk's
+  window only. `origin` is the address's origin, never its path. `NO_ANSWER`: the frame's load failed
+  (`webNavigation.onErrorOccurred`); `SERVER_ERROR`: the server answered 500 or above, which the frame's own document
+  reads from its answer (`frame-status.js`, `PerformanceNavigationTiming.responseStatus`) and the background checks.
+  Only a frame whose parent is the Desk's top frame; not for a load that was stopped (`net::ERR_ABORTED`) or that the
+  thin client itself refused (`net::ERR_BLOCKED_BY_ADMINISTRATOR`, `net::ERR_BLOCKED_BY_CLIENT`); the same origin and
+  code once in 10 seconds for a tab. **Not as agreed:** on 1 January 2027 the server side named
+  `webRequest.onCompleted` as the source for `SERVER_ERROR`. It is not used, because it would need the extension to
+  watch every site's requests, and P252 allows its `webRequest` the sign-in gateway's return address only. So an
+  answer of 400 or above with an empty body, which Chromium replaces with its own error page (where no script of ours
+  runs; `net::ERR_HTTP_RESPONSE_CODE_FAILURE`), is not told: the server answered, and whether it was 500 or above is
+  not known there. Not checked in a browser. Without any of this nothing breaks.
+
+**Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcreport.py`: `from_desk` (the Desk's message),
+`scrub` (the secrets), `Grey` (the grey rule), `known_names`, `name_words`, `names_form`, `grey_names`, `grey_message`
+(the names), `journal_rows`, `fault_rows`, `log_text` (the log), `cover`,
+`words_in_box`, `png`, `covered_picture` and `capture` (the picture; `tccapture.py`: `capture`, `focused_output`,
+`kiosk_display`, `to_rgb`), `call`, `read_offer`, `button_shown`,
+`report_key`, `key_id`, `who`,
+`Reports` (the queue and the ERP's answers). `thinclient-faults`: `work`, `journal_units`, `journal_lines`,
+`Service.report` (a press, on its own thread), `last_fault`, `report_log`, the words `report` and `report_state` on its
+socket (at most `WORD_MOST` bytes, 128 KB, for 200 names), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:
+`REPORT_CAPABILITY`, `report_word`, `KNOWN_NAME`, `report_tell`, `report_state`, `IN_MOST` (one message from the extension, 128 KB). `consent-extension/background.js` (`reportShape`,
+`DESK_ONLY`, `frameFailed`) and `desk-support.js` (`reportShape`, `toDesk`), `frame-status.js`. Limits, as constants in `tcreport` from the server side's
+contract: `KEPT` 5, `KEPT_SECONDS` 7 days, `LOG_MOST` 256 KB, `PICTURE_MOST` 2 MB, `SIDE_MOST` 8192, `BOXES_MOST` and
+`LABELS_MOST` 32, `MESSAGE_MOST` 300, `NAMES_MOST` 200, `NAME_MOST` 80; our own: `NAME_LEAST` 2, `JOURNAL_LINES` 3000, `LINE_MOST` 1000 characters. Tests:
+`tests/test_thinclient_report_error.py` (also every example of the carried `grey.json`) and
+`tests/test_thinclient_capture.py` (the capture against a fake compositor).
+
+**Not built in this step, and why.**
+- **The picture on a real screen:** the capture is tested against a fake compositor only; its first run on the
+  virtual PC (sway, real monitors, the time it takes) comes before the image. Which monitor's size the Desk's boxes
+  are measured in, with a display scale other than 1 or a turned monitor, is checked in that run too.
+- **A button on the thin client's own pages** (the sign-in page that did not load, the sign-in that keeps failing, the
+  locked screen whose unlock did not work, a desk that did not start, the enrolment page that finds no set-up service):
+  nobody is signed in to Work on most of them, nothing could be sent without the SMS way, and their texts are for the
+  owner to agree first. `tcreport.read_offer` and `button_shown` are ready for it.
+- **The SMS way** for a person who is not signed in, and its QR code: off on every site for now.
+- **"1 report not sent yet." before a sign-out:** the Desk's; the thin client's part (how many of the person's reports
+  wait) is not asked for yet.
+- Not tried on a PC, a virtual PC or the test site: every part is checked by the unit tests only (run on the build VM
+  or GitHub), the extensions' files by reading and `node --check`.
+
+**Setup checklist.** Nothing to set on the thin client. When the server side makes a new `grey.json` or `grey.py`,
+replace both files whole in `usr/local/lib/thinclient/grey/`, never edit them here. The tests compare them byte for
+byte with the server side's once both are on one branch, and run every example of the new file through the reader and
+through `tcreport.Grey`; the pages and labels they check are read from the file itself.
+
 ## The last copy without a connection (P198; owner, 29 December 2026)
 
 The Windows client's "last copy" (its guide, [the Windows client](desktop-client.md), "The last copy", and its CONTRACT

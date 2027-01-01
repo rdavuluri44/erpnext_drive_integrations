@@ -5,7 +5,7 @@
 # Never in the menu's tool modes.
 [Unit]
 Description=Thin client: fault reports to the ERP
-After=thinclient-journal.service thinclient-settings.service thinclient-profile-ctl.service
+After=thinclient-journal.service thinclient-settings.service thinclient-profile-ctl.service thinclient-vault.service
 ConditionKernelCommandLine=!tc_mode=install
 ConditionKernelCommandLine=!tc_mode=remove
 ConditionKernelCommandLine=!tc_mode=makestick

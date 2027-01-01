@@ -94,7 +94,15 @@ Fault reports (P198; owner, 28 December 2026; docs/guides/fault-logs.md): the ex
 pages, {"type": "fault", "what": "beat" | "hung" | "back" | "crashed" | "sign_in", "part", "n"}, and every box opened
 or closed (as for thinclient-web-ctl), go to thinclient-faults (/run/thinclient/faults.sock, the kiosk user's
 group) in tcfaults.from_kiosk's fixed form: a word, a part and a number, never an address or a text. Nothing comes
-back; a faults service that is not there changes nothing."""
+back; a faults service that is not there changes nothing.
+
+"Report error" (P107; owner, 29 and 30 December 2026, "build" 1 January 2027; docs/guides/thin-clients.md): "tc-info"'s
+"can" has "report". The extension passes the Desk's {"type": "report", id, kind, page, code, message, all, boxes,
+message_box, labels} (its own address and top frame only); this helper rebuilds it with those fields only and hands it
+to thinclient-faults on the same socket, on a thread of its own. Back to the Desk's page go {"type": "report-taken", id}
+once the picture is taken, and {"type": "report-state", id, state, case}: "waiting" (kept, it goes by itself), "sent"
+with the case, or "failed"; a waiting one is asked again (REPORT_ASK) and told when it changes. Without an answer of
+thinclient-faults: report-taken, then failed."""
 import json
 import math
 import os
@@ -112,6 +120,7 @@ import tcbox  # noqa: E402  28 December 2026: a box in the Desk
 import tcfaults  # noqa: E402  P198: fault reports (the words thinclient-faults takes)
 import tcfrozen  # noqa: E402  1 January 2027: a Desk that does not answer Ctrl+`
 import tclook  # noqa: E402  P198: the person's colour for the Web window
+import tcreport  # noqa: E402  P107: "Report error" (the report's shape)
 import tcshort  # noqa: E402  the short number (tc_version)
 import tcweb  # noqa: E402  P258: thinclient-profile-ctl's socket
 
@@ -183,6 +192,15 @@ UPDATE_TEXTS = {'no-update': 'There is no update waiting.',          # = tcupdat
                 'busy': 'An update is being written. Try again in a minute.',
                 'signed-in': 'Sign out first, then restart.',
                 'not-answered': UPDATE_NOT_ANSWERED}
+# P107 "Report error": the Desk hands its report to this image (the picture, its cover, the log and the sending are
+# thinclient-faults'); without this word the Desk sends the case itself, without a picture or a log
+REPORT_CAPABILITY = 'report'
+CAN = CAN + (REPORT_CAPABILITY,)
+REPORT_FIELDS = ('id', 'kind', 'page', 'code', 'message', 'all', 'boxes', 'message_box', 'labels', 'names', 'at')
+IN_MOST = 128 * 1024           # one message from the extension at most (P107: a report with up to 200 names of 80)
+REPORT_TAKEN_SECONDS = 5       # the picture: the Desk paints nothing new for 2 seconds at most
+REPORT_KEPT_SECONDS = 30       # the log read and the report kept
+REPORT_ASK = ((5, 12), (60, 60))   # a waiting report asked again: every 5 s for a minute, then every minute for an hour
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', '/run/thinclient/faults.sock')   # P198: thinclient-faults
@@ -293,12 +311,17 @@ def bluetooth_answer(msg, sock_path=None):
     return {'type': 'bluetooth', 'state': state if state in BT_STATES else 'none'}
 
 
+KNOWN_NAME = {'name': ''}       # P107: the last full name the Desk showed (tc-name), in memory, for cleaning a report
+
+
 def lock_name(msg, call=None):
     """The session lock: the full name the Desk shows and its user, handed to thinclient-lock for the lock screen's
-    first name. Nothing comes back; a lock service that is not there changes nothing."""
+    first name. Nothing comes back; a lock service that is not there changes nothing. The name is also kept here, in
+    memory only, so a report's log and sentence are cleaned of it (report_word)."""
     name, user = msg.get('name'), msg.get('user')
     if not isinstance(name, str) or not isinstance(user, str) or not name.strip() or len(name) > 140 or len(user) > 254:
         return False
+    KNOWN_NAME['name'] = name.strip()[:tcreport.NAME_MOST]
     call = call or (lambda verb, args: tcweb.Client(LOCK_SOCK).call(verb, args))
     try:
         call('name', {'user': user, 'name': name})
@@ -394,6 +417,88 @@ def fault_tell(msg, path=None):
     except OSError:
         return False
     return True
+
+
+def report_word(msg):
+    """P107: the Desk's report for thinclient-faults, rebuilt with its own fields only, or None (not a report: no id of
+    its form or a kind not known; tcreport.from_desk checks it all again on the root side)."""
+    if tcreport.from_desk(msg) is None:
+        return None
+    report = {k: msg[k] for k in REPORT_FIELDS if k in msg}
+    if 'at' in report and tcreport.press_at(report['at']) is None:
+        del report['at']                          # a finite number only (when the press reached desk-support.js)
+    names = [n for n in (msg.get('names') if isinstance(msg.get('names'), list) else []) if isinstance(n, str)]
+    if KNOWN_NAME['name'] and KNOWN_NAME['name'] not in names:
+        names.insert(0, KNOWN_NAME['name'])       # the person's full name, as the Desk showed it (contract version 6)
+    if names:
+        report['names'] = names[:tcreport.NAMES_MOST]
+    return {'what': 'report', 'report': report}
+
+
+def _faults_lines(word, seconds, path=None):
+    """One word to thinclient-faults and its answer's lines, as they come ([] without a service)."""
+    conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    conn.settimeout(seconds)
+    try:
+        conn.connect(path or FAULTS_SOCK)
+        conn.sendall(json.dumps(word).encode('utf-8') + b'\n')
+        buffer = b''
+        while True:
+            while b'\n' in buffer:
+                line, buffer = buffer.split(b'\n', 1)
+                try:
+                    yield json.loads(line.decode('utf-8'))
+                except ValueError:
+                    return
+            chunk = conn.recv(4096)
+            if not chunk:
+                return
+            buffer += chunk
+    except OSError:
+        return
+    finally:
+        conn.close()
+
+
+def report_state(report_id, path=None):
+    """(state, case) of a report kept by thinclient-faults, ('failed', '') without an answer."""
+    for answer in _faults_lines({'what': 'report_state', 'id': report_id}, 5, path):
+        if isinstance(answer, dict) and answer.get('state') in ('sent', 'waiting', 'failed'):
+            case = answer.get('case') if isinstance(answer.get('case'), str) else ''
+            return answer['state'], case[:32]
+    return 'failed', ''
+
+
+def report_tell(msg, send, path=None, sleep=time.sleep):
+    """P107: one press of "Report error", to thinclient-faults and back to the Desk's page (send)."""
+    word = report_word(msg)
+    if word is None:
+        return
+    rid, taken, state = msg['id'], False, None
+    answers = _faults_lines(word, REPORT_KEPT_SECONDS, path)
+    for answer in answers:
+        if not isinstance(answer, dict):
+            continue
+        if answer.get('taken') is True and not taken:
+            taken = True
+            send({'type': 'report-taken', 'id': rid})
+        if answer.get('state') in ('sent', 'waiting', 'failed'):
+            state = answer['state']
+            break
+    answers.close()
+    if not taken:
+        send({'type': 'report-taken', 'id': rid})
+    state, case = (state, '') if state in ('waiting', 'failed') else report_state(rid, path) if state else ('failed', '')
+    send({'type': 'report-state', 'id': rid, 'state': state, 'case': case})
+    for every, times in REPORT_ASK:
+        for _ in range(times):
+            if state != 'waiting':
+                return
+            sleep(every)
+            now, case = report_state(rid, path)
+            if now != state:
+                state = now
+                send({'type': 'report-state', 'id': rid, 'state': state, 'case': case})
 
 
 def lock_answer(call=None):
@@ -517,7 +622,7 @@ def read_native(stream):
     if len(head) < 4:
         return None
     size = struct.unpack('=I', head)[0]
-    if size > 65536:
+    if size > IN_MOST:
         return None
     return json.loads(stream.read(size).decode('utf-8'))
 
@@ -706,6 +811,8 @@ def main():
             # 29 December 2026 (tcbox.py, the net): the Desk's top frame answered none of our questions; one line, no address
             sys.stderr.write("thinclient-consent-host: box: no script in the Desk's page\n")
             sys.stderr.flush()
+        elif isinstance(msg, dict) and msg.get('type') == 'report':    # P107: "Report error", on a thread of its own
+            threading.Thread(target=report_tell, args=(msg, lambda m: write_native(out, m, lock)), daemon=True).start()
         elif isinstance(msg, dict) and msg.get('type') == 'lock':      # P198: Lock in the person's menu
             write_native(out, lock_answer(), lock)
         elif isinstance(msg, dict) and msg.get('type') == 'switch-off':   # P198: Switch off in the person's menu
