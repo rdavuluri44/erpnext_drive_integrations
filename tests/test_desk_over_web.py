@@ -212,6 +212,27 @@ class ThinClient(shared.Browser):
     def test_the_hello_names_it(self):
         self.assertIn('keys-1228', self.outside().evaluate('HELLO')[0])
 
+    def test_a_key_taken_from_the_desks_own_window_is_answered_and_is_none_of_the_browsers(self):
+        page = self.outside()
+        page.evaluate("window.TAKEN=[];addEventListener('message',e=>{if(e.source===window&&e.data?.source==='desk'&&e.data.type==='key-taken')TAKEN.push(e.data.id);});document.querySelector('[data-app-id=erpnext]').click()")
+        self.run_on(page, 100)
+        self.assertEqual(page.evaluate(self.FRONT)[:2], [False, ['erpnext']])
+        send = lambda *all_: [page.evaluate("m=>postMessage({source:'thinclient',type:'key',...m},location.origin)", m) for m in all_] and page.wait_for_timeout(40)
+        send({'key': 'app-next', 'id': 't-1', 'front': 'desk'})
+        self.assertTrue(self.open(page))
+        self.assertEqual(page.evaluate(self.FRONT)[:2], [False, ['erpnext']], 'the Browser is not taken for the window in front')
+        marked = lambda: page.locator('#ph-switcher [aria-selected=true]').inner_text()
+        first = marked()
+        send({'key': 'app-next', 'id': 't-2', 'front': 'desk'})
+        self.assertNotEqual(marked(), first)
+        send({'key': 'app-previous', 'id': 't-3', 'front': 'desk'})
+        self.assertEqual(marked(), first, 'with Shift one back')
+        send({'key': 'cancel'}, {'key': 'ctrl-up'})
+        self.assertEqual(page.evaluate('TAKEN'), ['t-1', 't-2', 't-3'])
+        page.evaluate("(()=>{const f=document.createElement('iframe');document.body.append(f);f.contentWindow.eval(\"parent.postMessage({source:'thinclient',type:'key',key:'app-next',id:'t-4',front:'desk'},'*')\");})()")
+        page.wait_for_timeout(40)
+        self.assertEqual(page.evaluate('TAKEN.length'), 3, 'from a page inside')
+
     def test_a_quick_press_in_its_browser_and_the_count_that_comes_with_it(self):
         page = self.outside()
         page.evaluate("WEBNOW.switched=1;WEBNOW.open=true;WEBNOW.shown=false")

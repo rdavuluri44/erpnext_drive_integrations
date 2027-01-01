@@ -146,7 +146,7 @@ class InABrowser(shared.Browser):
     def test_a_link_from_the_thin_client(self):
         page = self.thin()
         sent = lambda kind: [m for m in page.evaluate('SENT') if m['type'] == kind]
-        self.assertEqual(sent('hello'), [{'source': 'desk', 'type': 'hello', 'can': ['open-link', 'blocked', 'upload-off', 'download-off', 'uploaded', 'download', 'keys-1228', 'over-1228', 'tab-keys-1228']}])
+        self.assertEqual(sent('hello'), [{'source': 'desk', 'type': 'hello', 'can': ['open-link', 'blocked', 'upload-off', 'download-off', 'uploaded', 'download', 'keys-1228', 'over-1228', 'tab-keys-1228', 'key-taken']}])
         page.evaluate("postMessage({source:'thinclient',type:'hello'},location.origin);postMessage({source:'thinclient',type:'open-link',path:'/desk/task/T-9'},location.origin);postMessage({source:'thinclient',type:'open-link',path:'/api/x'},location.origin)")
         self.settle(page)
         self.assertEqual(len(sent('hello')), 2)

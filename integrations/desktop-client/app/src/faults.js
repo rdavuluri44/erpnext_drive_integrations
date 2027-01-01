@@ -25,7 +25,7 @@ const DONE = new Set(['bad_request', 'too_big', 'too_old', 'off']);      // the 
 const CODES = [
   [/^start: refused/, 'program_error'], [/^start: /, 'program_started'], [/^(end$|window: ends)/, 'program_ended'], [/^engine: did not start/, 'program_error'], [/^program: /, 'program_error'],
   [/^page: slow to answer/, 'page_slow'], [/^page: answers again/, 'page_answers'], [/^page: (its process ended|ended)/, 'page_crashed'], [/^(web: a page|rights: its page) ended by itself/, 'page_crashed'],
-  [/^page: did not load, (-?\d{1,6})/, 'page_not_loaded'], [/^page: the sign-in failed, (\d{1,3})/, 'sign_in_failed'], [/^page: certificate refused/, 'certificate_refused'], [/^page: [a-z-]+$/, 'page_loaded'],
+  [/^page: did not load, (-?\d{1,6})/, 'page_not_loaded'], [/^page: the sign-in failed, (\d{1,3})/, 'sign_in_failed'], [/^page: certificate refused/, 'certificate_refused'], [/^page: ([a-z-]+|the person loads the Desk again)$/, 'page_loaded'],
   [/^(site: (a page load was refused|blocked)|web: an address was refused|web: that site is|rights: another address)/, 'page_refused'],
   [/^(download: given to the Desk|web: a file (for the Desk|was given))/, 'file_downloaded'], [/^(download: (did not finish|not begun|stopped)|web: a file (did not|could not))/, 'file_failed'],
   [/^(download: blocked|(web|rights): an? (upload|download) was refused)/, 'file_refused'],

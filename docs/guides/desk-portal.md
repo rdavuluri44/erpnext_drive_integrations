@@ -934,7 +934,7 @@ client's side is built and was tried with a stand-in Desk; the thin client's sid
 
 | Keys (thin client and Windows client; a plain browser keeps its own) | What they do |
 | --- | --- |
-| Ctrl + the key above Tab, by its place on the keyboard (Shift: back) | The applications in rotation; "User", the person's menu, is a stop |
+| Ctrl + the key above Tab, by its place on the keyboard (Shift: back) | The applications in rotation; "User", the person's menu, is a stop. On a Desk that hangs the client asks after 6 seconds whether to wait or to load it again (owner, 1 January 2027; [texts and rules](desktop-client.md)) |
 | Ctrl+Tab (Shift: back) | The tabs of the application in front (both: [the two popups](#the-two-popups-about-and-shortcuts-28-december-2026)) |
 | Alt+Space | The command box; in the Windows client only while it is in front |
 | ~~Alt+Home~~ Alt + the key above Tab, by its place (28 December 2026, owner: everything with the left hand) | The Desk's Home. Alt+Home, the key before, still works and is no longer listed. With Shift or Ctrl held too: nothing |

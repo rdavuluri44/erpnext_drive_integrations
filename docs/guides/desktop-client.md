@@ -252,6 +252,22 @@ unless a line says otherwise.
 **What is typed right after Alt+Space** goes to the command box in order; Enter, Tab, Escape and other keys do nothing until the box has the keyboard, 1.5 seconds at most. After a key that switches applications, letters do nothing
 for that moment either. What an input method (Chinese, Japanese) composes is not held.
 
+**The Desk does not answer** (owner, 1 January 2027; the same on the thin client; CONTRACT.md, section 9). ~~Ctrl + the key above Tab is only the Desk's~~ (25 December 2026) -> while the Desk's page hangs, this key also brings the
+client's own small box. The person presses it once; 6 seconds without an answer from the Desk's page, and the box is there.
+
+| Situation | Text | The person can |
+|:--|:--|:--|
+| The Desk answers within 6 seconds (a big sheet keeps it busy for some) | nothing | go on |
+| No answer for 6 seconds | "The Desk isn't answering.", under it "What isn't saved will be lost." | "Wait" (also Enter and Esc), "Load again"; in the box's first second no key counts, and no click on "Load again", because it can come up while the person types or clicks; "Wait" takes the mouse at once |
+| The Desk answers while the box is open | the box goes by itself, nothing was loaded | go on |
+| "Wait" | nothing; it comes again only after the key and another 6 seconds | wait, or press the key again |
+| "Load again" | our start page, then the Desk | sign in only if the sign-in has ended |
+
+Nothing loads again by itself. "Load again" ends the page's process, because a page that hangs does not leave; it asks nothing about unsaved work, the box has said it. Only the Desk loads: outside websites, an update and the program go on.
+No box at the sign-in, on the locked PC, over another box or question, or when another program is in front; with Shift the key brings none. A Desk's page that is older than this is never asked about. A page that **crashes** still comes
+back by itself after 2, 5, 15 or 30 seconds. Code: `src/silent.js`, `loadAgain` and `deskKey` in `src/app.js`; the Desk's answer: `deskKeys.answer` in `www/place_holder.html`. Any answer to that key or a later one counts: a key held down sends many. The box is a small window of our own (`pages/silent.html`, `askSilent` in `src/app.js`), because Windows' own message box takes every key at once. The 6 seconds and the
+1 second are constants (`Silent.AFTER`, `Silent.QUIET`), not settings: the same on both clients.
+
 **A box of Windows is open** (a page's own message, a file or print window; 29 December 2026): it is in front of our window, over a website too, and has the keyboard. A click on the window behind it, a second start, the icon's Open and a
 clicked notification bring that box; the keys of the Desk do nothing until it is closed. When it closes, our window has the front, unless the person works in another program by then. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
 ends by itself,** the page in front gets the keyboard back, so both pairs of keys work without a click.
