@@ -136,6 +136,8 @@ with sync_playwright() as play:
             staff.get_by_text('Use email instead').click()
             staff.locator('input[name=uidField]').fill('ann@staff.example', timeout=60000)
             staff.locator('button[type=submit]').click()
+            closed(staff)                   # the stand-in shuts the window once on every page, so here again
+            staff.locator('button.pf-m-primary').click()
             check('code=' in came_back(staff), 'chromium: one of the staff at that browser gets in with "Use email instead"')
 
             german = fresh(browser, 99, 'de-DE')
