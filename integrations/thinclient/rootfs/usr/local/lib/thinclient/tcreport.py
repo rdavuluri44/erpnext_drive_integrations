@@ -474,14 +474,25 @@ def cover(pixels, width, height, everything, boxes, labels=(), message='', messa
     return drawn
 
 
-def png(pixels, width, height):
-    """An RGB picture as PNG (standard library only)."""
+def png(pixels, width, height, most=None):
+    """An RGB picture as PNG (standard library only), compressed row by row, so no second copy of the picture is
+    made. None as soon as it grows past `most` bytes."""
     def chunk(tag, data):
         return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
     stride = width * 3
-    raw = b''.join(b'\0' + bytes(pixels[y * stride:(y + 1) * stride]) for y in range(height))
+    packer, parts, size = zlib.compressobj(6), [], 0
+    for y in range(height):
+        part = packer.compress(b'\0' + pixels[y * stride:(y + 1) * stride])
+        if part:
+            parts.append(part)
+            size += len(part)
+            if most is not None and size > most:
+                return None
+    parts.append(packer.flush())
+    if most is not None and size + len(parts[-1]) > most:
+        return None
     return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 2, 0, 0, 0))
-            + chunk(b'IDAT', zlib.compress(raw, 6)) + chunk(b'IEND', b''))
+            + chunk(b'IDAT', b''.join(parts)) + chunk(b'IEND', b''))
 
 
 def covered_picture(taken, request, grey, font=None):
@@ -498,8 +509,8 @@ def covered_picture(taken, request, grey, font=None):
     labels = [(t, b) for t, b in request['labels'] if grey.label(t)]
     cover(pixels, width, height, everything, request['boxes'], labels, request.get('message', ''),
           request['message_box'], font)
-    data = png(pixels, width, height)
-    return data if len(data) <= PICTURE_MOST else None
+    data = png(pixels, width, height, PICTURE_MOST)
+    return data if data and len(data) <= PICTURE_MOST else None
 
 
 def capture():

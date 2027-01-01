@@ -7428,7 +7428,11 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   It reads XRGB8888 and ARGB8888, the formats sway offers on a usual PC, rows bottom first too; any other format, a
   failed frame, a size of no screen, or no frame within 1.5 seconds (`tccapture.SECONDS`): no picture, and the case
   and its log go all the same. `report-taken` goes as soon as the frame is in memory, so within 2 seconds. Nothing of
-  the frame is written anywhere before the cover is painted on it. No package is added, nothing listens, and no VNC
+  the frame is written anywhere before the cover is painted on it. The service may use 150 MB (its unit's
+  `MemoryMax`), so the frame is read straight from its buffer and turned into RGB 64 rows at a time, and the PNG is
+  compressed row by row: no second whole copy is made. A frame over 64 MB (`tccapture.RAW_MOST`; a 5K monitor still
+  fits) gives no picture. The buffer is sealed against shrinking, so the compositor can't end the service while it is
+  read. No package is added, nothing listens, and no VNC
   server runs: "Get help"'s rule stays as it is (its VNC server runs only after the person's Allow). sway gives
   screen capture to programs on its main socket; the Web browser's own socket is refused it (`tcwayland`).
 - **Only the Desk on the screen, or all of it grey** (the reviewer, 1 January 2027). The frame is the whole focused

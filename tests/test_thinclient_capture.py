@@ -111,6 +111,8 @@ class Compositor(threading.Thread):
             pool, size = struct.unpack_from('=Ii', payload)
             self.objects[pool] = 'pool'
             self.pool = (self.fds.pop(0), size)
+            import fcntl
+            self.seals = fcntl.fcntl(self.pool[0], getattr(fcntl, 'F_GET_SEALS', 1034))
         elif kind == 'pool' and opcode == 0:                        # create_buffer
             (buffer,) = struct.unpack_from('=I', payload)
             self.objects[buffer] = 'wl_buffer'
@@ -151,6 +153,11 @@ class Capture(unittest.TestCase):
     def test_the_focused_monitor_in_xrgb(self):
         self.check(self.take(), 8, 4, screen=1)
         self.assertEqual(self.fake.captured, 1)
+        self.assertTrue(self.fake.seals & tccapture.F_SEAL_SHRINK, 'the buffer can not be made smaller under us')
+
+    def test_more_rows_than_one_strip(self):
+        self.check(self.take(width=3, height=tccapture.STRIP * 2 + 5, stride=16, y_invert=True), 3,
+                   tccapture.STRIP * 2 + 5, screen=1)
 
     def test_argb_with_padded_rows_bottom_first(self):
         self.check(self.take(form=tccapture.ARGB8888, width=5, height=3, stride=32, y_invert=True), 5, 3, screen=1)
@@ -219,6 +226,18 @@ class Rgb(unittest.TestCase):
         raw = bytes((1, 2, 3, 255, 4, 5, 6, 0))
         self.assertEqual(tccapture.to_rgb(raw, 2, 1, 8), bytearray((3, 2, 1, 6, 5, 4)))
         self.assertEqual(tccapture.to_rgb(raw + bytes(8), 1, 2, 8, y_invert=True), bytearray((0, 0, 0, 3, 2, 1)))
+
+    def test_in_strips_the_same_as_whole(self):
+        width, height, stride = 3, 7, 16
+        raw = bytes((x * 7 + y * 3 + k) % 256 for y in range(height) for x in range(stride // 4) for k in range(4))
+        for y_invert in (False, True):
+            whole = tccapture.to_rgb(raw, width, height, stride, y_invert, strip=height)
+            for strip in (1, 2, 3, 64):
+                self.assertEqual(tccapture.to_rgb(raw, width, height, stride, y_invert, strip=strip), whole, strip)
+
+    def test_a_frame_too_big_for_the_service_is_refused(self):
+        self.assertLessEqual(tccapture.RAW_MOST, 64 * 1024 * 1024)
+        self.assertGreaterEqual(tccapture.RAW_MOST, 5120 * 2880 * 4, 'a 5K monitor still fits')
 
 
 class Rules(unittest.TestCase):

@@ -472,6 +472,8 @@ class Cover(unittest.TestCase):
         self.assertEqual(struct.unpack('>II', data[16:24]), (self.W, self.H))
         raw = zlib.decompress(data[data.index(b'IDAT') + 4:data.index(b'IEND') - 8])
         self.assertNotIn(b'\xff\x00\x00', raw, 'without grey.py every page is private: all grey')
+        self.assertIsNone(tcreport.png(bytearray(os.urandom(self.W * self.H * 3)), self.W, self.H, most=100),
+                          'it stops as soon as it is too big')
         self.assertIsNone(tcreport.covered_picture(None, request, grey))
         self.assertIsNone(tcreport.covered_picture((0, 10, bytearray()), request, grey))
         self.assertIsNone(tcreport.covered_picture((10, 10, bytearray(5)), request, grey))

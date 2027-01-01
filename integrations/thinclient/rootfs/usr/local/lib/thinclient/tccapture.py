@@ -26,13 +26,23 @@ import time
 
 import tcwayland
 
+try:
+    import fcntl
+except ImportError:     # not Linux: no capture (memfd_create is missing there too)
+    fcntl = None
+
 SCREENCOPY = 'zwlr_screencopy_manager_v1'
 ARGB8888, XRGB8888 = 0, 1           # wl_shm formats: 32 bits, in memory blue, green, red, then alpha or nothing
 FORMATS = (ARGB8888, XRGB8888)
 Y_INVERT = 1                        # zwlr_screencopy_frame_v1.flags: the rows come bottom first
 SECONDS = 1.5                       # the frame in memory within this, or no picture (report-taken: 2 s at most)
 SIDE_MOST = 8192                    # pixels a side (the contract's limit for a picture)
-RAW_MOST = 8192 * 4320 * 4          # bytes of one frame at most
+RAW_MOST = 64 * 1024 * 1024         # bytes of one frame at most: a 5K monitor (5120 x 2880) fits; the service may use
+                                    # 150 MB, and the frame, its RGB copy and the Python around them must fit in it
+STRIP = 64                          # rows converted at a time, so no second whole copy of the frame is made
+MFD_ALLOW_SEALING = getattr(os, 'MFD_ALLOW_SEALING', 2)
+F_ADD_SEALS = getattr(fcntl, 'F_ADD_SEALS', 1033)
+F_SEAL_SHRINK = getattr(fcntl, 'F_SEAL_SHRINK', 2)
 KIOSK_USER = 'kiosk'
 SWAYSOCK = os.environ.get('THINCLIENT_SWAYSOCK', '/run/thinclient-sway/ipc.sock')
 IPC_MAGIC, GET_OUTPUTS, GET_TREE = b'i3-ipc', 3, 4
@@ -105,18 +115,26 @@ def desk_alone(tree_fn=None, locked_fn=None, kiosk_uid=None, uid_fn=None):
         return False
 
 
-def to_rgb(raw, width, height, stride, y_invert=False):
-    """A frame of XRGB8888 or ARGB8888 (bytes blue, green, red, x per pixel, `stride` bytes a row) as RGB, a
-    bytearray of width * height * 3, the top row first. Slices only: no loop over the pixels."""
-    row = width * 4
-    if stride == row:
-        rows = raw[:row * height]
-    else:
-        rows = b''.join(raw[y * stride:y * stride + row] for y in range(height))
-    if y_invert:
-        rows = b''.join(rows[y * row:(y + 1) * row] for y in reversed(range(height)))
+def to_rgb(raw, width, height, stride, y_invert=False, strip=STRIP):
+    """A frame of XRGB8888 or ARGB8888 (bytes blue, green, red, x per pixel, `stride` bytes a row; `raw` bytes or the
+    mapped buffer itself) as RGB, a bytearray of width * height * 3, the top row first. `strip` rows at a time, with
+    slices only: no loop over the pixels, and no second whole copy of the frame."""
+    row, out = width * 4, width * 3
     rgb = bytearray(width * height * 3)
-    rgb[0::3], rgb[1::3], rgb[2::3] = rows[2::4], rows[1::4], rows[0::4]
+    for first in range(0, height, strip):
+        n = min(strip, height - first)
+        if stride == row:
+            block = raw[first * stride:(first + n) * stride]
+        else:
+            block = b''.join(raw[(first + i) * stride:(first + i) * stride + row] for i in range(n))
+        part = bytearray(n * out)
+        part[0::3], part[1::3], part[2::3] = block[2::4], block[1::4], block[0::4]
+        if not y_invert:
+            rgb[first * out:(first + n) * out] = part
+        else:
+            for i in range(n):
+                to = height - 1 - (first + i)
+                rgb[to * out:(to + 1) * out] = part[i * out:(i + 1) * out]
     return rgb
 
 
@@ -214,8 +232,10 @@ def capture(display=None, want=None, seconds=SECONDS, clock=time.monotonic, conn
                 and stride * height <= RAW_MOST):
             raise CaptureError('a frame of no screen size')
         size = stride * height
-        fd = os.memfd_create('thinclient-report', getattr(os, 'MFD_CLOEXEC', 1))
+        fd = os.memfd_create('thinclient-report', getattr(os, 'MFD_CLOEXEC', 1) | MFD_ALLOW_SEALING)
         os.ftruncate(fd, size)
+        # the compositor can't make it smaller under our reading (that would end this service with SIGBUS)
+        fcntl.fcntl(fd, F_ADD_SEALS, F_SEAL_SHRINK)
         pool, buffer = conn.new_id(), conn.new_id()
         conn.send(tcwayland.message(shm, 0, struct.pack('=Ii', pool, size)), fds=[fd])      # wl_shm.create_pool
         conn.send(tcwayland.message(pool, 0, struct.pack('=IiiiiI', buffer, 0, width, height, stride, form)))
@@ -231,8 +251,7 @@ def capture(display=None, want=None, seconds=SECONDS, clock=time.monotonic, conn
                 raise CaptureError('the compositor could not copy the frame')
         c.until(on_copy)
         with mmap.mmap(fd, size, mmap.MAP_SHARED, mmap.PROT_READ) as view:
-            raw = bytes(view)
-        return width, height, to_rgb(raw, width, height, stride, flags['y_invert'])
+            return width, height, to_rgb(view, width, height, stride, flags['y_invert'])
     except (CaptureError, tcwayland.WaylandError, OSError, ValueError, struct.error):
         return None
     finally:
