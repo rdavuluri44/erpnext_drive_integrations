@@ -74,6 +74,8 @@ saves and recovers stuck files.
   says "Your filter did not work just now. Try again." (owner, 22 December 2026; it replaced "Your filter or sort was not applied: your own view
   could not be made just now. Try again in a moment."). It has no button and goes after 6 seconds
   or at the next filter (owner, 30 December 2026; ~~"Back to my view", and a notice when a person stays in a view that isn't their own~~).
+- **Two people make their first filter at the same moment:** ONLYOFFICE may refuse one of them with its own window, "The existing sheet view cannot be edited and the new ones
+  cannot be created at the moment as some of them are being edited." Nothing is filtered yet. Press OK; if the line above shows, filter again (seen in the page trial, 1 January 2027).
 - **A person is in a colleague's view** (they picked it by hand) and filters: the filter goes into a fresh view of their own, without the colleague's filters.
 - **The connection was lost and the file is newer in Drive:** the editor opens the file again in the same tab. A filter waiting at that moment is not applied (the same line).
   - Limit: after a file is opened again in the tab the first filter may not be applied; the same line says so.

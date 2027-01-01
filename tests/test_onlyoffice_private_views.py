@@ -859,6 +859,22 @@ class WhichCasesTheTrialRuns(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 self.trial.chosen(args)
 
+    def at_once(self, **other):
+        own = [["Private - Tester *"], ["Private - Tester (2) *"]]
+        return {"errors": [], "the second one's page": [], "rows": [[4, 6, 10, 12], [2, 6, 10, 14]], "rows, next filter": [[6, 12, 18, 24], [4, 8, 12, 16]],
+                "in": own, "in, next filter": own, "views": ["Private - Tester *", "Private - Tester (2)"], "windows": [[], []], "filtered again": [False, False],
+                "our line": [[], []], **other}
+
+    def test_two_at_the_same_moment_one_may_be_refused_and_filters_again(self):
+        right, known, line = self.trial.right_at_once, self.trial.BEING_EDITED, self.trial.LINE
+        self.assertIn(line, EJS)
+        refused = {"windows": [[], [known]], "filtered again": [False, True], "our line": [[], [line]]}
+        for said in ({}, refused, {"windows": [[known], []]}):                  # no refusal; refused and filtered again; refused and our page's second try worked
+            self.assertTrue(right(self.at_once(**said)), said)
+        for wrong in ({"windows": [[], ["Another text"]]}, {"windows": [[], [known, "Another text"]]}, {**refused, "our line": [[], []]}, {**refused, "windows": [[], []]},
+                      {"our line": [[line], []]}, {**refused, "rows": [[4, 6, 10, 12], [1, 2, 3, 4]]}, {**refused, "rows, next filter": [[6, 12, 18, 24], [2, 6, 10, 14]]}):
+            self.assertFalse(right(self.at_once(**wrong)), wrong)
+
 
 @unittest.skipUnless(CHROME, "Chrome is not installed")
 class NoDrawingBeforeTheDocumentIsOpen(unittest.TestCase):

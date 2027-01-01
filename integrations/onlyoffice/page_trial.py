@@ -21,6 +21,8 @@ import filter_trial as t
 import table_trial as tables
 
 LINE = 'Your filter did not work just now. Try again.'
+# ONLYOFFICE's own window when somebody else is making or changing a view on the sheet at that moment (LockedEditView)
+BEING_EDITED = 'The existing sheet view cannot be edited and the new ones cannot be created at the moment as some of them are being edited.'
 # Runs in the editor's frame before any script of its own: what is painted in every frame, who asks for a redraw and when.
 # Our page looks into that frame early. When its document has not come yet, the browser runs this in the empty one before it, keeps the window for the
 # real one and does not run it again. So it waits for the right address, and begins once for each document.
@@ -212,6 +214,27 @@ def same_name(browser, name):
     return said
 
 
+def read_and_close(x):
+    """ONLYOFFICE's windows on this page: their texts, each closed with its button as a person does."""
+    texts = []
+    while x.window() and len(texts) < 5:
+        box = x.frame.locator('.asc-window:visible', has=x.frame.locator('.info-box')).last
+        texts.append(' '.join(box.locator('.info-box').inner_text().split()))
+        box.locator('.btn.primary, button.primary').first.click()
+        x.rest(1)
+    return texts
+
+
+def right_at_once(s):
+    """One of the two may be refused, with the one window we know. Whoever still sees every row after that has our line, and filters again. Any other window is wrong."""
+    told, again, lines = s['windows'], s['filtered again'], s['our line']
+    return (not s['errors'] and not s["the second one's page"] and s['rows'] == [[4, 6, 10, 12], [2, 6, 10, 14]]
+            and s['rows, next filter'] == [[6, 12, 18, 24], [4, 8, 12, 16]] and s['in'] == s['in, next filter'] and len(s['views']) == 2
+            and len(s['in'][0]) == len(s['in'][1]) == 1 and s['in'][0] != s['in'][1]
+            and all(text == BEING_EDITED for texts in told for text in texts)
+            and all(lines[i] == ([LINE] if again[i] else []) and (told[i] or not again[i]) for i in (0, 1)))
+
+
 def same_name_at_once(browser, name):
     """Two people with the same full name filter at the very same moment, before the editor's list of people is complete: each one keeps their own view and rows, also at the next filter."""
     v = t.Visit(browser, t.book())
@@ -226,16 +249,29 @@ def same_name_at_once(browser, name):
     at = v.js('()=>Date.now()+1500')
     for x, _, _ in both:
         x.js("(at)=>{setTimeout(()=>{document.querySelector('.filter-dlg.autofilter .btn.primary, .filter-dlg.autofilter button.primary').click()},at-Date.now())}", at)
-    said, waited = {}, 0
+    said, waited, told, again = {}, 0, [[], []], [False, False]
     active = lambda: [[n for n in x.views() if n.endswith(' *')] for x in (v, b)]
+
+    def look():
+        for texts, x in zip(told, (v, b)):
+            texts += read_and_close(x)
     while waited < 40 and (t.rows(v) == t.ALL or t.rows(b) == t.ALL):          # one of the two may be refused at first; our page tries again
         v.rest(2)
         waited += 2
+        look()
     v.rest(3)
+    look()
+    said['rows at first'] = [t.rows(v), t.rows(b)]
+    for i, (x, cell, word) in enumerate(both):                                 # refused, and our page gave up after its 20 seconds: the person filters again
+        if told[i] and said['rows at first'][i] == t.ALL:
+            again[i] = True
+            x.filter(cell=cell, word=word, wait=16)
+            look()
     said.update(waited=waited, rows=[t.rows(v), t.rows(b)], **{'in': active()})
     v.filter(word='khan')                                                      # the next filter: in the same own view
     b.filter(cell='F2', word='n2')
-    said.update(seen(v), windows=v.window() + b.window(), **{'rows, next filter': [t.rows(v), t.rows(b)], 'in, next filter': active(), 'views': v.views(), "the second one's page": seen(b)['errors']})
+    look()
+    said.update(seen(v), windows=told, **{'filtered again': again, 'our line': [seen(x)['bar'] for x in (v, b)], 'rows, next filter': [t.rows(v), t.rows(b)], 'in, next filter': active(), 'views': v.views(), "the second one's page": seen(b)['errors']})
     b.picture(name)
     b.page.close()
     v.page.close()
@@ -612,9 +648,7 @@ CASES = {
     'renamed by one of two people who filter it': (renamed, right_renamed),
     'two people with the same name': (same_name, lambda s: quiet(s) and not s['bar'] and not s['windows'] and s['the second starts with'] == [1, 2, 3, 4] and s['first'] == [4, 6, 10, 12]
                                        and s['second'] == [2, 6, 10, 14] and len(s['views']) == 2 and s['views'][0] == t.OWN and re.fullmatch(re.escape(t.OWN) + r' \([0-9a-z]{4}\) \*', s['views'][1])),
-    'two people with the same name filter at the same moment': (same_name_at_once, lambda s: not s['errors'] and not s["the second one's page"] and s['rows'] == [[4, 6, 10, 12], [2, 6, 10, 14]]
-                                                                and s['rows, next filter'] == [[6, 12, 18, 24], [4, 8, 12, 16]] and s['in'] == s['in, next filter'] and len(s['views']) == 2
-                                                                and len(s['in'][0]) == len(s['in'][1]) == 1 and s['in'][0] != s['in'][1]),
+    'two people with the same name filter at the same moment': (same_name_at_once, right_at_once),
     'everybody is in the list of people by the own id': (in_the_list, lambda s: len(s) == 4 and all(one['own'] for one in s.values()) and s['a guest by a link']['guest'] and not s['signed in']['guest']),
     'a person of the same name joins, the list of people comes late': (late_list, lambda s: s['loads'] == 1 and not s['errors'] and not s["the first one's page"] and not s['windows'] and not s['bar']
                                                                        and s['looked while the list was not there'] and s['the second starts with'] == t.ALL and s['the second starts in'] == []
@@ -692,9 +726,15 @@ def main():
                     good = bool(right(said))
                     break
                 except Exception:
-                    said, good = {'the trial broke': traceback.format_exc()[-900:]}, False
-                    for page in [page for c in browser.contexts for page in c.pages]:
-                        page.screenshot(path=t.OUT / f'page-{number}-broke{attempt}.png')
+                    steps = [f'{s.lineno}: {s.line}' for s in traceback.extract_tb(sys.exc_info()[2]) if s.filename == __file__]
+                    said, good = {'the trial broke': traceback.format_exc()[-900:], 'at': steps[-1:], 'windows open': []}, False
+                    for nth, page in enumerate([page for c in browser.contexts for page in c.pages], 1):
+                        for frame in page.frames:
+                            try:
+                                said['windows open'] += [f'page {nth}: {text}' for text in frame.evaluate('()=>[...document.querySelectorAll(".asc-window .info-box")].map(e=>e.innerText)')]
+                            except Exception:
+                                pass
+                        page.screenshot(path=t.OUT / f'page-{number}-broke{attempt}-{nth}.png')
                         page.close()
             print(('ok    ' if good else 'WRONG ') + name + '\n      ' + json.dumps(said), flush=True)
             if not good:
