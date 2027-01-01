@@ -790,7 +790,9 @@ section, starting with its `state:` line.
   when Bluetooth is switched off during use (a flight-mode key). When it stays, read the
   `thinclient-bluetooth-on@rfkillN` lines in the services section: "blocked again ... left blocked" means something
   switched it off again at once (a key held down, or the PC's firmware); press the key once more or restart the thin
-  client. Otherwise open a work item with the report.
+  client. If the switch changed more than five times within 10 seconds (every change starts the step, our own lift
+  too), systemd stops starting the step for a moment (its start limit), so a block can stay with no line of the step
+  for it; press the key again after 10 seconds. Otherwise open a work item with the report.
 - "not powered": no block, but BlueZ did not switch the adapter on. Restart the thin client once; if it stays, open a
   work item with the report.
 Meanwhile a USB Bluetooth adapter works.
