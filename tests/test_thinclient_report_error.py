@@ -1011,6 +1011,9 @@ class FrameStatus(unittest.TestCase):
         self.assertEqual(self.run_case(where='nested', entry={'responseStatus': 500}), [], 'deeper inside')
         self.assertEqual(self.run_case(where='child', entry={}, later={'responseStatus': 500}),
                          [{'type': 'frame-status', 'status': 500}], 'read again once the document is there')
+        self.assertEqual(self.run_case(where='child', entry={'responseStatus': 0}, later={'responseStatus': 502}),
+                         [{'type': 'frame-status', 'status': 502}], 'a 0 at the start is no answer yet')
+        self.assertEqual(self.run_case(where='child', entry={'responseStatus': 0}, later={'responseStatus': 0}), [])
 
 
 class DeskSupportFrame(unittest.TestCase):

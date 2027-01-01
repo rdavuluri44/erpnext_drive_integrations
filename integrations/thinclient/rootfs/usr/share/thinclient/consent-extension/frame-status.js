@@ -14,12 +14,12 @@
     let entry = null;
     try { entry = performance.getEntriesByType('navigation')[0] || null; } catch (e) { entry = null; }
     const status = entry && entry.responseStatus;
-    if (typeof status !== 'number') return;
+    if (typeof status !== 'number' || !(status > 0)) return;   // 0: not known yet (or not told); looked at again
     told = true;
     if (status >= 500 && status <= 599) {
       try { chrome.runtime.sendMessage({type: 'frame-status', status}, () => void chrome.runtime.lastError); } catch (e) { /* gone */ }
     }
   };
   look();
-  if (!told) document.addEventListener('DOMContentLoaded', look, {once: true});
+  if (!told) document.addEventListener('DOMContentLoaded', look, {once: true});   // also after a 0 at the start
 })();
