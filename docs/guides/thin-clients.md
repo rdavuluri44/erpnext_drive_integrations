@@ -7448,9 +7448,16 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   screen with the first name stay covered.
 - **One deadline for the looks and the frame** (the reviewer, 1 January 2027). The Desk paints again 2 seconds after
   the press, so its boxes could belong to an older page than a later frame. All three looks and the frame keep within
-  1.7 seconds (`tcreport.FRAME_SECONDS`) of the moment the press reached `faults.sock`; each step gets only the time
-  left (sway is asked within 0.3 seconds at most, the frame within `tccapture.SECONDS` at most). Past it, or with no
-  time left for a step: no picture, and the case and its log go all the same. `report-taken` goes right after.
+  1.7 seconds (`tcreport.FRAME_SECONDS`) of the press; each step gets only the time left (sway is asked within 0.3
+  seconds at most, the frame within `tccapture.SECONDS` at most). Past it, or with no time left for a step: no
+  picture, and the case and its log go all the same. `report-taken` goes right after.
+- **The press's time is the extension's own** (the reviewer, 1 January 2027). `desk-support.js` puts `at`
+  (`Date.now()`, when the Desk's message reaches it) on the report it rebuilds; an `at` from the page is never used.
+  The background and `thinclient-consent-host` pass it on as a finite number only, and `tcreport.from_desk` takes it
+  the same way; it is neither kept nor sent to the ERP (the contract is unchanged). When `thinclient-faults` reads
+  the press, its age is `time.time()` less `at` (`tcreport.press_arrived`), and the 1.7 seconds count from that
+  moment less the age, so the time on the way from the Desk's click to `faults.sock` counts too. No `at`, an age
+  below 0, or over 1.7 seconds: no picture, and the case goes all the same.
 - **The road.** The Desk's page posts `{source: 'desk', type: 'report', ...}` on its own window; `desk-support.js` (top
   frame) and the background take it only from the Desk's own address and top frame, rebuild it with its own fields
   (`names` too), and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's

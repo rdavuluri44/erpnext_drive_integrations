@@ -550,11 +550,13 @@ class Service:
         rows = tcreport.journal_rows(journal_lines(self.units)) + tcreport.fault_rows(waiting)
         return tcreport.log_text(rows, self.grey, names=names)
 
-    def report(self, conn, msg, arrived=None):
+    def report(self, conn, msg, arrived=None, wall=None):
         """One press of "Report error" on its own connection (the kiosk's helper): the picture first, then the line
-        {"taken": true}; then it is covered, the log collected and the report kept: the line {"state"}. `arrived`:
-        when the press reached the socket (monotonic); the looks and the frame keep within tcreport.FRAME_SECONDS."""
+        {"taken": true}; then it is covered, the log collected and the report kept: the line {"state"}. `arrived` and
+        `wall`: when the press reached the socket (monotonic, and time.time()); with the press's `at` (when it reached
+        desk-support.js) the looks and the frame keep within tcreport.FRAME_SECONDS of the press."""
         arrived = time.monotonic() if arrived is None else arrived
+        wall = time.time() if wall is None else wall
         try:
             request = tcreport.from_desk(msg.get('report'))
             if request is None or self.faults.quiet:      # not a report, or Personal runs (nobody signed in to Work)
@@ -570,8 +572,9 @@ class Service:
             asking = threading.Thread(target=lambda: asked.setdefault('work', self.reports.work()), daemon=True)
             asking.start()
             # the Desk alone on the screen at each look (look, wait, look, the frame, look), or all of it grey (Get
-            # help's rule); past tcreport.FRAME_SECONDS from the press's arrival, no picture (the case goes all the same)
-            taken, alone = tcreport.looked_frame(arrived)
+            # help's rule); past tcreport.FRAME_SECONDS from the press (its `at`, or none), no picture (the case goes)
+            pressed = tcreport.press_arrived(request.get('at'), arrived, wall)
+            taken, alone = tcreport.looked_frame(pressed) if pressed is not None else (None, False)
             if taken and not alone:
                 tcreport.not_alone(request)
             conn.sendall(b'{"taken": true}\n')
@@ -640,7 +643,7 @@ class Service:
                         data += chunk
                     raw = json.loads(data.split(b'\n', 1)[0].decode('utf-8'))
                     if isinstance(raw, dict) and raw.get('what') == 'report':      # P107: on its own thread
-                        threading.Thread(target=self.report, args=(conn.dup(), raw, time.monotonic()),
+                        threading.Thread(target=self.report, args=(conn.dup(), raw, time.monotonic(), time.time()),
                                          daemon=True).start()
                         continue
                     if isinstance(raw, dict) and raw.get('what') == 'report_state':

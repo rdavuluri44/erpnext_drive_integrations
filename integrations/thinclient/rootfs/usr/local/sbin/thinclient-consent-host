@@ -181,7 +181,7 @@ CAN = CAN + (KEYS_1229,)
 # thinclient-faults'); without this word the Desk sends the case itself, without a picture or a log
 REPORT_CAPABILITY = 'report'
 CAN = CAN + (REPORT_CAPABILITY,)
-REPORT_FIELDS = ('id', 'kind', 'page', 'code', 'message', 'all', 'boxes', 'message_box', 'labels', 'names')
+REPORT_FIELDS = ('id', 'kind', 'page', 'code', 'message', 'all', 'boxes', 'message_box', 'labels', 'names', 'at')
 IN_MOST = 128 * 1024           # one message from the extension at most (P107: a report with up to 200 names of 80)
 REPORT_TAKEN_SECONDS = 5       # the picture: the Desk paints nothing new for 2 seconds at most
 REPORT_KEPT_SECONDS = 30       # the log read and the report kept
@@ -404,6 +404,8 @@ def report_word(msg):
     if tcreport.from_desk(msg) is None:
         return None
     report = {k: msg[k] for k in REPORT_FIELDS if k in msg}
+    if 'at' in report and tcreport.press_at(report['at']) is None:
+        del report['at']                          # a finite number only (when the press reached desk-support.js)
     names = [n for n in (msg.get('names') if isinstance(msg.get('names'), list) else []) if isinstance(n, str)]
     if KNOWN_NAME['name'] and KNOWN_NAME['name'] not in names:
         names.insert(0, KNOWN_NAME['name'])       # the person's full name, as the Desk showed it (contract version 6)

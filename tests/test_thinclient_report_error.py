@@ -78,6 +78,12 @@ class FromDesk(unittest.TestCase):
                                'message': 'The page did not open.', 'all': False, 'boxes': [(10, 20, 40, 60)],
                                'labels': [], 'message_box': None, 'names': []})
 
+    def test_the_press_time_goes_through_as_a_finite_number_only(self):
+        self.assertEqual(tcreport.from_desk(desk(at=1_800_000_000_123))['at'], 1_800_000_000_123.0)
+        for bad in ('1800000000123', True, None, float('nan'), float('inf'), [1]):
+            self.assertNotIn('at', tcreport.from_desk(desk(at=bad)), bad)
+        self.assertNotIn('at', tcreport.from_desk(desk()))
+
     def test_no_report_without_an_id_or_a_known_kind(self):
         for bad in (desk(id='A' * 32), desk(id='a' * 31), desk(id=None), desk(kind='crash'), desk(kind=None), [], None):
             self.assertIsNone(tcreport.from_desk(bad), bad)
@@ -524,6 +530,18 @@ class Queue(unittest.TestCase):
     def press(self, r, rid=RID, log='2027-01-15 08:00:00 unit: line\n', picture=None):
         return r.take(tcreport.from_desk(desk(id=rid)), log, picture, fault='c' * 32)
 
+    def test_the_press_time_is_neither_kept_nor_sent(self):
+        r = self.reports()
+        at = 1_799_999_999_777.0
+        r.take(tcreport.from_desk(desk(at=at)), 'line\n', None, fault='c' * 32)
+        kept = json.loads((self.dir / 'error-reports.json').read_text(encoding='utf-8'))
+        self.assertEqual(kept['queue'][0]['at'], self.clock.now, "the queue's own time, not the press's `at`")
+        self.assertNotIn(str(int(at)), json.dumps(kept))
+        self.net.answers = [(200, {'ok': True, 'case': 'T-1', 'state': 'open', 'joined': False}), (200, {'ok': True})]
+        r.send_one()
+        self.assertNotIn('at', json.loads(self.net.calls[0][2]['report']))
+        self.assertNotIn(str(int(at)), json.dumps(self.net.calls))
+
     def test_open_then_attach_then_gone(self):
         r = self.reports()
         self.assertEqual(self.press(r, picture=b'\x89PNGpicture'), 'waiting')
@@ -744,9 +762,11 @@ class FaultsService(unittest.TestCase):
         conn.close.assert_called_once()
         return [json.loads(line) for call in conn.sendall.call_args_list for line in call.args[0].splitlines()]
 
-    def press_frame(self, msg, alone, arrived=None):
-        """A press with a frame of red, the Desk alone or not at the three looks; the request the cover got (None: no
-        picture was covered)."""
+    def press_frame(self, msg, alone, arrived=None, age=0.05):
+        """A press with a frame of red, the Desk alone or not at the three looks, `age` seconds after it reached
+        desk-support.js (None: no `at`); the request the cover got (None: no picture was covered)."""
+        if age is not None and 'at' not in msg:
+            msg = dict(msg, at=(time.time() - age) * 1000)
         seen = []
         real = tcreport.covered_picture
 
@@ -773,6 +793,17 @@ class FaultsService(unittest.TestCase):
         got = self.press_frame(desk(id='e' * 32, page=page, **words), [True, True, True])
         self.assertFalse(got['all'], 'alone at every look: the open page keeps its picture but the boxes')
         self.assertEqual(len(got['labels']), 1)
+
+    def test_no_picture_without_a_good_press_time_the_case_goes(self):
+        for n, (age, at) in enumerate(((None, None), (-1, None), (tcreport.FRAME_SECONDS + 0.2, None),
+                                       (None, 'soon'), (None, float('nan')))):
+            rid = '%x' % (n + 1) * 32
+            msg = desk(id=rid) if at is None else desk(id=rid, at=at)
+            self.assertIsNone(self.press_frame(msg, [True, True, True], age=age), (age, at))
+            self.assertFalse((self.dir / (rid + '.png.b64')).exists())
+        kept = json.loads((self.dir / 'error-reports.json').read_text(encoding='utf-8'))
+        self.assertEqual(len(kept['queue']), 5, 'each case goes all the same')
+        self.assertIsNotNone(self.press_frame(desk(id='e' * 32), [True, True, True], age=1.0), 'a second old: taken')
 
     def test_a_press_that_reached_the_service_too_long_ago_goes_without_a_picture(self):
         got = self.press_frame(desk(), [True, True, True], arrived=time.monotonic() - tcreport.FRAME_SECONDS - 1)
@@ -914,8 +945,30 @@ class LookedFrame(unittest.TestCase):
 
     def test_the_service_passes_when_the_press_arrived(self):
         text = (SBIN / 'thinclient-faults').read_text(encoding='utf-8')
-        self.assertIn('args=(conn.dup(), raw, time.monotonic())', text)
-        self.assertIn('tcreport.looked_frame(arrived)', text)
+        self.assertIn('args=(conn.dup(), raw, time.monotonic(), time.time())', text)
+        self.assertIn("tcreport.press_arrived(request.get('at'), arrived, wall)", text)
+        self.assertIn('tcreport.looked_frame(pressed)', text)
+
+    def test_a_second_on_the_way_leaves_0_7_seconds(self):
+        wall, mono = 1_800_000_000.0, 100.0
+        pressed = tcreport.press_arrived((wall - 1) * 1000, mono, wall)
+        self.assertAlmostEqual(pressed, 99.0, places=6)
+        clock, asked = Clock(mono), []
+
+        def look(seconds=None):
+            asked.append(seconds)
+            return True
+        with mock.patch.object(tcreport, 'desk_alone', side_effect=look), \
+                mock.patch.object(tcreport, 'capture', return_value=self.FRAME):
+            tcreport.looked_frame(pressed, clock=clock, sleep=lambda s: None)
+        self.assertAlmostEqual(asked[0], 0.7, places=6)
+
+    def test_missing_negative_or_too_old_no_deadline(self):
+        wall = 1_800_000_000.0
+        for at in (None, 'x', True, float('inf'), float('nan'), (wall + 0.5) * 1000,
+                   (wall - tcreport.FRAME_SECONDS - 0.01) * 1000):
+            self.assertIsNone(tcreport.press_arrived(at, 100.0, wall), at)
+        self.assertAlmostEqual(tcreport.press_arrived(wall * 1000, 100.0, wall), 100.0)
 
 
 class ConsentHost(unittest.TestCase):
@@ -936,6 +989,11 @@ class ConsentHost(unittest.TestCase):
     def test_report_is_in_can(self):
         self.assertIn('report', self.host.CAN)
         self.assertIn('report', self.host.tc_info('boot=live')['can'])
+
+    def test_the_press_time_is_passed_on_as_a_finite_number(self):
+        self.assertEqual(self.host.report_word(desk(at=1_800_000_000_123))['report']['at'], 1_800_000_000_123)
+        for bad in ('x', float('nan'), True):
+            self.assertNotIn('at', self.host.report_word(desk(at=bad))['report'], bad)
 
     def test_the_word_for_thinclient_faults(self):
         self.assertEqual(self.host.report_word(desk(extra='x', source='desk')),
@@ -1111,6 +1169,47 @@ class FrameStatus(unittest.TestCase):
         self.assertEqual(self.run_case(where='child', entry={'responseStatus': 0}, later={'responseStatus': 502}),
                          [{'type': 'frame-status', 'status': 502}], 'a 0 at the start is no answer yet')
         self.assertEqual(self.run_case(where='child', entry={'responseStatus': 0}, later={'responseStatus': 0}), [])
+
+
+# desk-support.js in a fake top frame: the Desk's page posts a report; what goes to the background comes back.
+SUPPORT_HARNESS = r"""
+const fs = require('fs'); const vm = require('vm');
+const [script, caseJson] = process.argv.slice(1);
+const c = JSON.parse(caseJson);
+const sent = []; const listeners = {};
+const win = {addEventListener: (name, f) => { listeners[name] = f; }, postMessage: () => {}};
+win.top = win;
+const sandbox = {window: win, location: {origin: c.origin},
+                 chrome: {runtime: {id: 'x', sendMessage: (m, cb) => { sent.push(m); if (cb) cb(); },
+                                    lastError: undefined, onMessage: {addListener: () => {}}}},
+                 Date: {now: () => c.now}};
+vm.runInNewContext(fs.readFileSync(script, 'utf-8'), sandbox);
+listeners.message({source: win, origin: c.origin, data: c.data});
+process.stdout.write(JSON.stringify(sent));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node is not installed')
+class DeskSupportReport(unittest.TestCase):
+    def run_case(self, data, now=1_800_000_000_500):
+        case = {'origin': 'https://erp.example.com', 'now': now, 'data': data}
+        out = subprocess.run(['node', '-e', SUPPORT_HARNESS, str(EXTENSION / 'desk-support.js'), json.dumps(case)],
+                             capture_output=True, text=True, check=True, timeout=30)
+        return json.loads(out.stdout)
+
+    def test_the_press_time_is_the_scripts_own_never_the_pages(self):
+        [sent] = self.run_case(desk(at=1))
+        self.assertEqual(sent['at'], 1_800_000_000_500, "the page's `at` is never used")
+        [sent] = self.run_case(desk())
+        self.assertEqual(sent['at'], 1_800_000_000_500)
+
+
+class BackgroundReport(unittest.TestCase):
+    def test_the_press_time_passes_as_a_finite_number(self):
+        background = (EXTENSION / 'background.js').read_text(encoding='utf-8')
+        shape = background[background.index('function reportShape(m) {'):]
+        shape = shape[:shape.index('\n}\n')]
+        self.assertIn("if (typeof m.at === 'number' && Number.isFinite(m.at)) out.at = m.at;", shape)
 
 
 class DeskSupportFrame(unittest.TestCase):

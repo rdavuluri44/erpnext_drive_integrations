@@ -126,7 +126,9 @@ def from_desk(msg):
     loses its secrets (scrub) and is cut at MESSAGE_MOST (greyed again with the names by grey_message, before it is
     kept). A label or a message box not of its form is left out; more than LABELS_MOST labels: none. Whether a label
     may be drawn is Grey.label's. `names` (the names the Desk knows, contract version 4): texts of NAME_LEAST to
-    NAME_MOST characters, the first NAMES_MOST; only for cleaning, never kept or sent."""
+    NAME_MOST characters, the first NAMES_MOST; only for cleaning, never kept or sent. `at` (when the press reached
+    desk-support.js, milliseconds since 1970, put on by the extension): a finite number, for the picture's deadline
+    only (press_arrived), never kept or sent."""
     if not isinstance(msg, dict) or not (isinstance(msg.get('id'), str) and ID.match(msg['id'])):
         return None
     if msg.get('kind') not in KINDS:
@@ -154,7 +156,29 @@ def from_desk(msg):
     if isinstance(msg.get('names'), list):
         out['names'] = [n.strip() for n in msg['names'][:NAMES_MOST]
                         if isinstance(n, str) and NAME_LEAST <= len(n.strip()) <= NAME_MOST]
+    if press_at(msg.get('at')) is not None:
+        out['at'] = press_at(msg['at'])
     return out
+
+
+def press_at(at):
+    """`at` as a float (milliseconds since 1970), or None when it is not a finite number."""
+    if isinstance(at, bool) or not isinstance(at, (int, float)) or not math.isfinite(at):
+        return None
+    return float(at)
+
+
+def press_arrived(at, mono, wall, most=None):
+    """When the press reached desk-support.js, on the monotonic clock: `mono` less its age (`wall` less `at`), both read
+    when the press reached this service. None (no picture; the case goes all the same) when `at` is missing or not a
+    number, the age is below 0, or over FRAME_SECONDS: the Desk may already show another page."""
+    at = press_at(at)
+    if at is None:
+        return None
+    age = wall - at / 1000
+    if not 0 <= age <= (FRAME_SECONDS if most is None else most):
+        return None
+    return mono - age
 
 
 def known_names(work, desk_names=()):

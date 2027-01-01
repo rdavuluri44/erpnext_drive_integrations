@@ -25,7 +25,9 @@
 //
 // Its shape: everything grey unless `all` is exactly false and there are at most 32 boxes of four numbers (else all
 // grey, never refused); at most 32 labels {text (1 to 40 characters), box}, else none; message_box four numbers or
-// none. The thin client checks it all again, and whether a label may be drawn.
+// none. The thin client checks it all again, and whether a label may be drawn. This script puts its own `at` on it
+// (Date.now() when the Desk's message arrives here, never a value from the page): the thin client takes no picture of
+// a press that took too long to reach it, because the Desk paints again 2 seconds after the press.
 //
 // When the page goes away (a full load, a reload, sign-out, the tab closing) after it handed a view over, this script
 // sends support-close itself (pagehide), so the gate covers everything and ends the view before the next page shows;
@@ -64,6 +66,7 @@
     if (d.message_box !== undefined && d.message_box !== null) out.message_box = box(d.message_box);
     // the names the Desk knows (contract version 4): for cleaning only (the log, the error sentence), never kept or sent
     if (Array.isArray(d.names)) out.names = d.names.slice(0, 200).filter((n) => typeof n === 'string' && n.length >= 1 && n.length <= 80);
+    out.at = Date.now();   // when the press reached this script: ours, never the page's `at`
     return out;
   }
 

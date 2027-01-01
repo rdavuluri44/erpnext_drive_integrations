@@ -260,7 +260,7 @@ class Rules(unittest.TestCase):
         self.assertIn('tccapture.capture()', (LIB / 'tcreport.py').read_text(encoding='utf-8'))
         faults = (ROOT / 'integrations/thinclient/rootfs/usr/local/sbin/thinclient-faults').read_text(encoding='utf-8')
         body = faults[faults.index('    def report(self, conn, msg'):faults.index('    def serve(self):')]
-        taken = body.index('tcreport.looked_frame(arrived)')
+        taken = body.index('tcreport.looked_frame(pressed)')
         self.assertGreater(body.find("conn.sendall(b'{\"taken\": true}\\n')", taken), taken, 'taken once in memory')
         self.assertLess(body.index('covered_picture('), body.index('self.reports.take('), 'covered before it is kept')
         self.assertLessEqual(tccapture.SECONDS, 1.8)

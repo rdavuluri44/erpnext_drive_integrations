@@ -242,6 +242,8 @@ function reportShape(m) {
   if (m.message_box !== undefined && m.message_box !== null) out.message_box = box(m.message_box);
   // the names the Desk knows (contract version 4): for cleaning only (the log, the error sentence), never kept or sent
   if (Array.isArray(m.names)) out.names = m.names.slice(0, 200).filter((n) => typeof n === 'string' && n.length >= 1 && n.length <= 80);
+  // when the press reached desk-support.js (its own Date.now()): for the picture's deadline only, never kept or sent
+  if (typeof m.at === 'number' && Number.isFinite(m.at)) out.at = m.at;
   return out;
 }
 // A gate message for the Desk's page: to the top frame of every tab that shows the Desk's address.
