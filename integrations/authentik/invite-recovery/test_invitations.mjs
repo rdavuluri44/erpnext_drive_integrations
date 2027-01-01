@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { InvitationClient, FLOW_SLUG, RECOVERY_FLOW_SLUG, STAFF_KEYS, approved, invitationKind } from "./public/invitations.mjs";
+import { InvitationClient, FLOW_SLUG, RECOVERY_FLOW_SLUG, STAFF_KEYS, APPLE_GROUP, approved, invitationKind } from "./public/invitations.mjs";
 
 const baseUser = { pk: 7, name: "Test user", username: "test-user", email: "test@example.invalid",
   type: "internal", is_active: true, groups_obj: [{ name: "Workspace Users" }], attributes: {}, last_login: null };
+const inApple = { ...baseUser, groups_obj: [...baseUser.groups_obj, { name: APPLE_GROUP }] };
 const flow = { pk: "enrollment-id", slug: FLOW_SLUG, designation: "enrollment" };
 const recoveryFlow = { pk: "recovery-id", slug: RECOVERY_FLOW_SLUG, designation: "enrollment" };
 const testFlow = { pk: "test-enrollment-id", slug: "mobile-attendance-qa-enroll", designation: "enrollment" };
@@ -14,10 +15,11 @@ const OLD_KINDS = ["fbfc3007-154e-4ecc-8c0b-6e020557d7bd", "d548826e-79b4-db40-a
 function fixture({ user = baseUser, devices = [], admin = true, csrf = true,
   sendFails = false, cleanupFails = false, duplicate = false, activeInvite = false,
   missingRecovery = false, listFails = false, test = false, delivery = adminEmail,
-  attemptsAvailable = false, activeSingleUse = true, kinds = OLD_KINDS, otherKinds = [] } = {}) {
+  attemptsAvailable = false, activeSingleUse = true, kinds = OLD_KINDS, otherKinds = [],
+  recoveryKinds = kinds, appleGroup } = {}) {
   const requests = [], invitations = [];
   const client = new InvitationClient({
-    test, attemptsAvailable,
+    test, attemptsAvailable, appleGroup,
     origin: () => "https://sso.example.invalid", now: () => now,
     cookie: () => csrf ? "authentik_csrf=test-csrf" : "", uuid: () => "test-attempt",
     fetcher: async (url, request) => {
@@ -32,8 +34,9 @@ function fixture({ user = baseUser, devices = [], admin = true, csrf = true,
         if (query.get("slug") === testFlow.slug) return page([testFlow]);
         return page(query.get("slug") === FLOW_SLUG ? [flow] : missingRecovery ? [] : [recoveryFlow]);
       }
-      if (path === "flows/bindings/") return page([{ target: query.get("target"), stage: "make" }, { target: query.get("target"), stage: "login" }]);
+      if (path === "flows/bindings/") return page([{ target: query.get("target"), stage: query.get("target") === recoveryFlow.pk ? "make-again" : "make" }, { target: query.get("target"), stage: "login" }]);
       if (path === "stages/authenticator/webauthn/") return page([{ pk: "make", device_type_restrictions: kinds },
+        { pk: "make-again", device_type_restrictions: recoveryKinds },
         { pk: "of-another-flow", device_type_restrictions: otherKinds }]);
       if (path === "authenticators/admin/webauthn/") return listFails ? reply({}, 500)
         : page(devices.map((d) => ({ user: { pk: user.pk }, ...d })));
@@ -118,7 +121,7 @@ export async function runTests() {
   });
   await check("the words follow the passkeys the step takes, read at every sending", async () => {
     const template = async (options) => {
-      const f = fixture(options); await f.client.send(7, 24);
+      const f = fixture({ user: inApple, ...options }); await f.client.send(7, 24);
       return f.requests.find((r) => r.path.endsWith("/send_email/")).data.template;
     };
     const recovery = { devices: [{ pk: 4 }] };
@@ -130,8 +133,30 @@ export async function runTests() {
       assert.equal(await template({ kinds, ...recovery }), "email/cloud-recovery-invitation.html");
     }
     assert.equal(await template({ kinds: OLD_KINDS, otherKinds: STAFF_KEYS }), "email/cloud-enrollment-invitation.html");
-    assert.equal((await fixture({ kinds: STAFF_KEYS }).client.load()).staffKeys, true);
-    assert.equal((await fixture().client.load()).staffKeys, false);
+  });
+  await check("the page's words follow the flow this person's link opens", async () => {
+    const person = async (options) => (await fixture(options).client.load()).users[0];
+    const recovery = { devices: [{ pk: 4 }] };
+    for (const [first, again] of [[STAFF_KEYS, OLD_KINDS], [OLD_KINDS, STAFF_KEYS]]) {
+      const options = { kinds: first, recoveryKinds: again };
+      assert.equal((await person(options)).staffKeys, first === STAFF_KEYS);
+      assert.equal((await person({ ...options, ...recovery })).staffKeys, again === STAFF_KEYS);
+    }
+  });
+  await check("under the staff's rule nothing is sent to a person outside the Apple group", async () => {
+    for (const devices of [[], [{ pk: 4 }]]) {
+      const f = fixture({ kinds: STAFF_KEYS, devices });
+      assert.equal((await f.client.load()).users[0].appleGroupMissing, true);
+      await assert.rejects(f.client.send(7, 24), { message: "Not in the Apple group" }); assert.equal(writes(f).length, 0);
+      const g = fixture({ kinds: STAFF_KEYS, devices, user: inApple }); await g.client.send(7, 24);
+      assert.equal(g.invitations.length, 1);
+      const h = fixture({ devices }); await h.client.send(7, 24); // without the rule the group is not asked for
+      assert.equal(h.invitations.length, 1);
+    }
+    const own = { kinds: STAFF_KEYS, appleGroup: "Our Macs" };
+    await assert.rejects(fixture({ ...own, user: inApple }).client.send(7, 24), /Not in the Apple group/);
+    const f = fixture({ ...own, user: { ...baseUser, groups_obj: [...baseUser.groups_obj, { name: "Our Macs" }] } });
+    await f.client.send(7, 24); assert.equal(f.invitations.length, 1);
   });
   await check("unconfigured recovery does not fall back to first-time enrollment", async () => {
     const f = fixture({ devices: [{ pk: 4 }], missingRecovery: true });

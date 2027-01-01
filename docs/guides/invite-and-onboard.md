@@ -117,6 +117,7 @@ people can check that the person is who they say they are, and that the phone ca
 |:--|:--|:--|:--|
 | Attempts per invitation (in the form) | 5 | 1 to 5 | admin, per invitation |
 | `attemptsAvailable` in the site's `invite-mode.mjs` | off | on once the policies are updated | operator |
+| `appleGroup` in the site's `invite-mode.mjs` | Apple Passwords Exception | the same group as `apple_group` of the app-keys rule; under that rule nothing is sent to a person outside it | operator |
 | Approved providers (`passkey-providers.json`) | the five listed in [sign-in](sign-in.md) | any list; every copy is rewritten by the sync tool, and a test fails on a difference | owner decides, operator applies by pull request |
 | `identity_brand`, `identity_template_prefix` | `Cloud`, `cloud-` | the names the sign-in service's database refers to | operator |
 | First administrator: `FIRST_ADMIN_EMAIL`, `FIRST_ADMIN_NAME`, `FIRST_ADMIN_YES`, `FIRST_ADMIN_BASE_URL` | asked at the terminal | — | operator |
