@@ -87,7 +87,14 @@ for user, role in ((%(head)r, "HR Manager"), (%(payroll)r, "Payroll Manager")):
     make(doctype="User", email=user, first_name=user.split("@")[0], send_welcome_email=0, new_password=%(password)r, roles=[{"role": role}])
 person = make(doctype="Employee", first_name="Marked", employee_name="Marked", company=company, gender="Female", date_of_birth="1990-01-02",
               date_of_joining="2020-01-02", status="Active", pan_number=%(pan)r, uan_number=%(amount)r, esic_card_no=%(amount)r, bank_ac_no=%(amount)r, bank_name="Bank", salary_mode="Bank")
-make(doctype="Version", ref_doctype="Employee", docname=person, data=json.dumps({"changed": [["employee_name", "Called before", "Marked"], ["pan_number", "EARLIER-" + %(pan)r, "x"]]}))
+def before(about, name, data):
+    make(doctype="Version", ref_doctype=about, docname=name, data=data if isinstance(data, str) else json.dumps(data))
+kept = make(doctype="Employee", first_name="Kept", employee_name="Kept", company=company, gender="Female", date_of_birth="1990-01-02", date_of_joining="2020-01-02", status="Active")
+before("Employee", kept, {"changed": [["employee_name", "Called before", "Kept"], ["pan_number", "EARLIER-" + %(pan)r, "x"]],
+                            "added": [["documents", {"document_number": "ROW-ADDED-" + %(pan)r}]], "removed": [["documents", {"document_number": "ROW-REMOVED-" + %(pan)r}]],
+                            "row_changed": [["documents", 0, "row", [["document_number", "ROW-CHANGED-" + %(pan)r, "x"]]]]})
+before("Employee", kept, "broken " + %(pan)r)
+before("User", %(first)r, {"changed": [["first_name", "Called before", "First"], ["birth_date", "EARLIER-" + %(pan)r, "x"]]})
 back = make(doctype="TDS Return", company=company, financial_year=year, quarter="Q4", form_type="24Q", return_type="Original", tan="ABCD12345E", total_amount_paid=%(amount)s,
             deductees=[{"employee": person, "employee_name": "Marked", "pan": %(pan)r, "amount_paid": %(amount)s, "tax_deducted": %(amount)s}])
 paper = make(doctype="Form 16", company=company, financial_year=year, employee=person, employee_name="Marked", pan=%(pan)r, tds_return=back, gross_salary=%(amount)s)
@@ -98,7 +105,7 @@ seen = make(doctype="Access Log", user=%(head)r, method="PDF", file_type="PDF", 
 file = make(doctype="File", file_name="form16.txt", content=%(pan)r, attached_to_doctype="Form 16", attached_to_name=paper, is_private=1)
 frappe.db.commit()
 rights = {t: {r.role: r.permlevel for r in frappe.get_all("Custom DocPerm", filters={"parent": t, "read": 1}, fields=["role", "permlevel"])} for t in %(papers)r}
-print("LOOK" + json.dumps({"Employee": person, "Form 16": paper, "TDS Return": back, "TDS Challan": paid, "Integration Request": request,
+print("LOOK" + json.dumps({"Employee": person, "kept": kept, "Form 16": paper, "TDS Return": back, "TDS Challan": paid, "Integration Request": request,
                            "Access Log": seen, "File": file, "url": frappe.db.get_value("File", file, "file_url"), "rights": rights}))
 '''
 
@@ -116,7 +123,7 @@ def look_at(first, user, check, in_the_site, browser):
     check('the first administrator holds no role that opens pay, payments or people', not gone, sorted(gone))
 
     password = secrets.token_hex(12) + 'Aa!'
-    made = in_the_site(MAKE % {'site': SITE, 'head': HEAD, 'payroll': PAYROLL, 'password': password, 'pan': PAN, 'amount': AMOUNT, 'papers': PAPERS})
+    made = in_the_site(MAKE % {'site': SITE, 'first': user, 'head': HEAD, 'payroll': PAYROLL, 'password': password, 'pan': PAN, 'amount': AMOUNT, 'papers': PAPERS})
     print('    who reads the tax papers:', json.dumps(made['rights']))
     head, payroll = browser(HEAD, password), browser(PAYROLL, password)
 
@@ -163,15 +170,36 @@ def look_at(first, user, check, in_the_site, browser):
     check('the administrator reads the name on the employee', answer.status_code == 200 and 'Marked' in answer.text, answer.text[-300:])
     answer = head.http.get(f'{head.web}/api/resource/Employee/{made["Employee"]}', timeout=60)
     check('the HR Head sees them on the employee', PAN in answer.text and AMOUNT in answer.text, answer.text[-600:])
-    form = {'params': {'doctype': 'Employee', 'name': made['Employee']}, 'timeout': 60}
-    answer = first.http.get(f'{first.web}/api/method/frappe.desk.form.load.getdoc', **form)
-    check('the form of the employee: the administrator sees the earlier name, not the earlier PAN', 'Called before' in answer.text and not told(answer),
-          (answer.status_code, answer.text[-600:]))
-    answer = head.http.get(f'{head.web}/api/method/frappe.desk.form.load.getdoc', **form)
-    check('and the HR Head both', 'Called before' in answer.text and 'EARLIER-' + PAN in answer.text, (answer.status_code, answer.text[-600:]))
+    earlier(first, head, user, made['kept'], told, check)
     EMPLOYEE.append(made['Employee'])
     tick(first, made['Employee'], check, in_the_site)
     doors(first, head, made['Employee'], check)
+
+
+def earlier(first, head, user, employee, told, check):
+    """The versions beside a form, which Frappe cuts by the levels of the fields: at opening and in the answer to a save."""
+    def opened(b, kind, name):
+        return b.http.get(f'{b.web}/api/method/frappe.desk.form.load.getdoc', params={'doctype': kind, 'name': name}, timeout=60)
+
+    def saved(b, answer, **values):
+        doc = {**answer.json()['docs'][0], **values, '__unsaved': 1}
+        return b.post('/api/method/frappe.desk.form.save.savedocs', doc=json.dumps(doc), action='Save')
+
+    for kind, name in (('Employee', employee), ('User', user)):
+        answer = opened(first, kind, name)
+        check(f'{kind}, opened: the administrator sees the earlier name and no earlier hidden value', answer.status_code == 200 and 'Called before' in answer.text
+              and not told(answer), (answer.status_code, answer.text[-600:]))
+    answer = saved(first, answer, bio='Changed on the form')
+    check('User, saved: the same in the answer', answer.status_code == 200 and 'Called before' in answer.text and not told(answer), (answer.status_code, answer.text[-900:]))
+    answer = saved(first, opened(first, 'Employee', employee))
+    print('    an employee saved by the administrator:', answer.status_code)
+    check('Employee, saved or refused: no hidden value in the answer', not told(answer), (answer.status_code, answer.text[-900:]))
+    marks = ('Called before', *(mark + PAN for mark in ('EARLIER-', 'ROW-ADDED-', 'ROW-REMOVED-', 'ROW-CHANGED-')))
+    answer = opened(head, 'Employee', employee)
+    check('Employee, opened: the HR Head sees every earlier value', all(mark in answer.text for mark in marks), (answer.status_code, [m for m in marks if m not in answer.text]))
+    answer = saved(head, answer)
+    check('Employee, saved: the HR Head too', answer.status_code == 200 and all(mark in answer.text for mark in marks),
+          (answer.status_code, [m for m in marks if m not in answer.text], answer.text[-600:]))
 
 
 TICKED = '''
@@ -236,6 +264,8 @@ def doors(first, head, employee, check):
     after = {'doctype': 'Employee', 'value': employee, 'prev': 0}
     answer = first.post('/api/method/frappe.desk.form.utils.get_next', sort_field='pan_number', **after)      # Frappe's own rule since 16.68
     check('the next employee by PAN: refused to the administrator', answer.status_code == 403, (answer.status_code, answer.text[-500:]))
+    answer = first.post('/api/method/frappe.desk.form.utils.get_next', filters=json.dumps([['Employee', 'pan_number', 'like', PAN[:3] + '%']]), **after)
+    check('the next employee among those with a PAN: refused to the administrator', answer.status_code == 403, (answer.status_code, answer.text[-500:]))
     answer = first.post('/api/method/frappe.desk.form.utils.get_next', **after)
     check('the next employee still opens', answer.status_code == 200, (answer.status_code, answer.text[-500:]))
     refused('the data of somebody else', first.rest('POST', 'Personal Data Download Request', user=HEAD))
