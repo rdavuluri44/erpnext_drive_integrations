@@ -646,7 +646,7 @@
       "summary": "Goods are entered at the gate and accepted after the check, and a vendor's bill is due counted from the arrival (P418). With ERPNext's own receipt, quality inspection, rejected warehouse and payment terms.",
       "readme": "erpnext_drive_integrations/purchase_dates/README.md",
       "paths": ["erpnext_drive_integrations/purchase_dates/**", "tests/test_purchase_dates.py"],
-      "depends_on": ["erp-addon-shell"],
+      "depends_on": ["erp-addon-shell", "day-closing"],
       "tests": ["tests/test_purchase_dates.py"],
       "upstream": [
         {"name": "Frappe Framework", "license": "MIT", "url": "https://github.com/frappe/frappe"},
@@ -894,7 +894,8 @@
         "tests/test_mail_picker.py",
         "tests/test_downloads_to_drive.py",
         "tests/test_drive_open_dialog.py",
-        "tests/test_drive_recent.py"
+        "tests/test_drive_recent.py",
+        "tests/test_drive_share_wait.py"
       ],
       "depends_on": [
         "authentik-identity"
@@ -904,7 +905,8 @@
         "tests/test_mail_picker.py",
         "tests/test_downloads_to_drive.py",
         "tests/test_drive_open_dialog.py",
-        "tests/test_drive_recent.py"
+        "tests/test_drive_recent.py",
+        "tests/test_drive_share_wait.py"
       ],
       "upstream": [
         {
