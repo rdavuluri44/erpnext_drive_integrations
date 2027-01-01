@@ -582,4 +582,80 @@ class OtherApprovalsTest {
         assertNull(OtherApprovals.othersLine(item("others" to listOf(mapOf("user" to "x@example.com", "name" to null)))))
         assertNull(OtherApprovals.othersLine(item("others" to null)))
     }
+
+    private fun fact(field: String, label: String, value: Any?, vararg changes: Pair<String, Any?>) =
+        mapOf("field" to field, "label" to label, "type" to "Currency", "value" to value, "currency" to "INR") + changes
+
+    private val claimed = fact("total_claimed_amount", "Claimed", "150000.00")
+    private val granted = fact("total_sanctioned_amount", "Granted", "120000.50")
+
+    private fun claim(vararg changes: Pair<String, Any?>) = item("doctype" to "Expense Claim", "about" to "petty_cash", "amount" to "120000.50", *changes)
+
+    @Test
+    fun p27_everyFactIsShownInTheServersOrderByItsLabelAndExact() {
+        val all = listOf(claimed, granted, fact("total_taxes_and_charges", "Taxes", "18.125"), fact("total_advance_amount", "From advance", "-500"),
+            fact("grand_total", "To be paid", "0.00"), fact("a_new_field", "Something new", "7", "currency" to "USD"))
+        val shown = claim("facts" to all)
+        assertEquals(listOf("Claimed" to "₹1,50,000.00", "Granted" to "₹1,20,000.50", "Taxes" to "₹18.125", "From advance" to "-₹500.00", "To be paid" to "₹0.00",
+            "Something new" to "USD 7"), shown.facts!!.map { it.label to it.value })
+        assertFalse(shown.factsMissing)
+        assertEquals(listOf("Approve", "Reject"), OtherApprovals.offered(shown))
+        assertNull(OtherApprovals.notHere(shown))
+        // The order is the server's, never the app's.
+        assertEquals(all.reversed().map { it["label"] }, claim("facts" to all.reversed()).facts!!.map { it.label })
+    }
+
+    @Test
+    fun p28_aFactThatCannotBeReadLeavesOnlyTheReject() {
+        val bad = listOf<Any?>(null, "Taxes", emptyMap<String, Any?>(), fact("t", "Taxes", null), fact("t", "Taxes", "12,5"), fact("t", "Taxes", 12.5), fact("t", "Taxes", "1e3"),
+            fact("t", "Taxes", "0.1234567891"), fact("t", "", "1"), fact("t", "\u200B", "1"), fact("t", "Taxes", "1", "currency" to null), fact("t", "Taxes", "1", "currency" to "\u200B"),
+            fact("t", "Taxes", "1", "type" to "Data"), fact("t", "Taxes", "1", "type" to null), fact("", "Taxes", "1"))
+        val lists = bad.map { listOf(claimed, granted, it) } + listOf<Any?>("[", null, emptyMap<String, Any?>())
+        for (facts in lists) {
+            for (shown in listOf(claim("facts" to facts), item("facts" to facts))) { // a claim, and any other type
+                val what = "${shown.doctype}: $facts"
+                assertTrue(what, shown.factsMissing)
+                assertNull("$what: never a shorter list", shown.facts)
+                assertTrue(what, OtherApprovals.withheld(shown, "Approve"))
+                assertEquals(what, listOf("Reject"), OtherApprovals.offered(shown))
+                assertNull("$what: the reject stays", OtherApprovals.notHere(shown))
+            }
+        }
+        // One damaged entry never empties the Inbox's list.
+        assertEquals(2, OtherApprovals.page(mapOf("items" to listOf(raw(), raw("facts" to "[")), "more" to false, "next" to null))!!.items.size)
+    }
+
+    @Test
+    fun p28_aClaimWithoutItsGrantedAmountIsNotApproved() {
+        for (facts in listOf(listOf(claimed), emptyList(), listOf(claimed, fact("other", "Granted", "1")))) {
+            val shown = claim("facts" to facts)
+            assertTrue(shown.factsMissing)
+            assertEquals("what can be read is shown", facts.map { it["label"] }, shown.facts!!.map { it.label })
+            assertEquals(listOf("Reject"), OtherApprovals.offered(shown))
+        }
+        // The server's label is not looked at, only the field.
+        assertFalse(claim("facts" to listOf(claimed, granted + ("label" to "Allowed"))).factsMissing)
+        // Only a claim needs it.
+        assertFalse(item("facts" to listOf(claimed)).factsMissing)
+        // Nothing left to offer: the page says why; a rejected claim (one line, no action) keeps its own sentence.
+        assertEquals(OtherApprovals.AMOUNT_UNREAD, OtherApprovals.notHere(claim("facts" to listOf(claimed), "actions" to listOf("Approve"))))
+        assertEquals("You cannot decide this one now. If you think you should, ask your admin.", OtherApprovals.notHere(claim("facts" to listOf(claimed), "actions" to emptyList<String>())))
+    }
+
+    @Test
+    fun p28_theServersIntentsSayWhichActionIsAReject() {
+        val actions = listOf("Grant", "Refuse", "Ask again", "Reject")
+        val shown = claim("facts" to "[", "actions" to actions, "intents" to mapOf("Grant" to "positive", "Refuse" to "negative", "Reject" to "positive"))
+        assertEquals("a word it does not know, or one the server calls positive, is held back", listOf("Refuse"), OtherApprovals.offered(shown))
+        assertEquals("with every amount read, all of them", actions, OtherApprovals.offered(claim("facts" to listOf(claimed, granted), "actions" to actions)))
+    }
+
+    @Test
+    fun p29_withoutFactsNothingChanges() {
+        val shown = claim()
+        assertNull(shown.facts)
+        assertFalse(shown.factsMissing)
+        assertEquals(listOf("Approve", "Reject"), OtherApprovals.offered(shown))
+        assertNull(OtherApprovals.notHere(shown))
+    }
 }

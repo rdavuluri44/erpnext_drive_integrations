@@ -198,7 +198,7 @@ class CockpitFrameTest {
                 AppFrame(
                     FrameState(Palettes.LIGHT, testBuild = true, emptyList(), phone, "Test Phone", "0.1.0", true, true, false, lux = 24f, settings = settings,
                         attendance = attendance, inbox = if (other) otherInbox else inbox, tasks = if (other) otherTasks to "other@example.com" else tasks to ME, screens = screens,
-                        person = if (other) null else "Vasu Dev", signInScope = signInScope),
+                        person = if (other) null else "Vasu Dev", signinUser = "user.a@example.com", signInScope = signInScope),
                     { _, done -> done(true, null) }, AlertActions({}, {}, {}, {}, { false }, {}), {}, {}, {}, inboxChanged = changed, today = { phoneDay },
                 )
             }
@@ -465,6 +465,7 @@ class CockpitFrameTest {
         // The route's own screen: its steps and its Scan button (the steps also name the button).
         reach(compose.onNode(hasText(com.example.erp.app.hybrid.ComputerWords.SCAN) and hasClickAction())).assertIsDisplayed()
         reach(compose.onNodeWithText(com.example.erp.app.hybrid.ComputerWords.STEPS)).assertIsDisplayed()
+        reach(compose.onNodeWithText("user.a@example.com")).assertIsDisplayed() // P383: from the frame's state to the card
         place(Place.COCKPIT).assertIsSelected()
         absent(COMPUTER_LATER)
         absent(com.example.erp.app.hybrid.ComputerWords.TABLET)

@@ -101,7 +101,7 @@ tap leads to a finished screen. This folder currently holds the foundation every
     5 s, 15 s, 60 s and then every 5 minutes while something on screen still fails; at most one every 2 s, nothing
     while locked. A pass reads again what could not be read for the connection (Cockpit and its figures, the bar's
     numbers, Inbox, Tasks, HR, attendance and team, away-day incidents, number checks, other sign-ins, sign-up
-    checks, faces of the team, the admin's Phones, Receivers, People, Settings and Site setup, and Files), asks `request_status` for a check-in or mark whose answer was lost (settled once it
+    checks, faces of the team, the admin's Phones, Receivers, People, Settings and Site setup, Site zones (only without a connection), and Files), asks `request_status` for a check-in or mark whose answer was lost (settled once it
     arrived, never sent twice), and looks for the place again (a rough fix or outside the site: every 3 s for 20 s;
     location off: every 3 s; no fix: at the pass). The waits are shared by all screens: one pass serves every screen,
     and while any screen still fails, all wait the same steps. "Try again" shows only after the fast tries, or after a
@@ -416,9 +416,9 @@ tap leads to a finished screen. This folder currently holds the foundation every
   deleted with its record (b109). Only the signed-in person's items are shown or sent; the sign-out question lists them before
   they are erased, with what waits outside the outbox (P370, `otherUnsent`: a kept site walk, the signed
   fences drawn on the map (read from the safe when the question opens), a sealed leave draft, site
-  entry and exit times, the receiver's messages, how many chat messages (`ChatStore.unsentCount`; while chat is closed the number in `noBackupFilesDir/chat/unsent`, a count only; a chat sign-in that made a new, empty store notes 0 there), team marks and drawn fences refused for good; past the offline hours only how many); a key erase and another person erase them too, and so does `no_access`. An outbox that
+  entry and exit times, the receiver's messages, how many chat messages (`ChatStore.unsentCount`; while chat is closed the number in `noBackupFilesDir/chat/unsent`, while it is open the higher of the two, a count only; a chat sign-in that made a new, empty store notes 0 there), team marks and drawn fences refused for good; past the offline hours only how many); a key erase and another person erase them too, and so does `no_access`. An outbox that
   cannot be read (`Safe.read`: stored, but not opened by the open key; never a locked app) is never written over: a line over
-  the app and the sign-out question say so, and `no_access` or `account_disabled` erases it uncounted; both take the kept site walk, the sealed leave draft and the signed drawn fences too (`Account.forgetUnsent`; a fence the server had refused goes uncounted), counted with the site times and the unsent chat messages that go at the same moment; the same person let in again before they read the count reads it once in the app (`OutboxStore.tellErased`). The question is read off the main thread (`unsentParts`, at most 5 s); until then "Sign out" cannot be tapped. **Not yet:** team face marking without
+  the app and the sign-out question say so, and `no_access` or `account_disabled` erases it uncounted; both take the kept site walk, the sealed leave draft and the signed drawn fences too (`Account.forgetUnsent`; a fence the server had refused goes uncounted), counted with the site times and the unsent chat messages that go at the same moment; the same person let in again before they read the count reads it once in the app (`OutboxStore.tellErased`). The question is read off the main thread (`unsentParts`; `SignOutDialog` waits at most 5 s in all); until then "Sign out" cannot be tapped. **Not yet:** team face marking without
   signal (the next piece), sending while the app is closed, an offline check-out without the offline copies (b34),
   the correction (`self_correct`: a late save, but no screen calls it), and the ASK rows (leave, chat, mail, a
   manager's done on someone else's task) until the owner decides. Cleanup row 2.78. Only a phone shows the camera's step and the
@@ -966,7 +966,9 @@ tap leads to a finished screen. This folder currently holds the foundation every
 - **Other approvals of any kind** (R12): a workflow document without its own kind code (a Journal Entry, a Sales
   Order, a Task) opens on the same approval page as payments and purchases, through the same `approval` and
   `approval_decide` calls and the same signed decision; a document without a kind is money unless the server sends `money` false, so one without
-  its amount is "Amount hidden from you" and not decided (fail closed); such rows never promise a fingerprint in Cockpit's counts. Only a kind code this app does not know is not decided,
+  its amount is "Amount hidden from you" and not decided (fail closed); such rows never promise a fingerprint in Cockpit's counts.
+  Where the server sends `facts` (an expense claim: claimed, granted, and taxes, an advance or what is left to pay where there are any), the page shows
+  every entry by the server's label above the decision; one that cannot be read, or a claim without its granted amount, leaves only the reject. Only a kind code this app does not know is not decided,
   with words that never point to the web.
 - **Attendance exceptions** (`core` `Exceptions`, `app` `ExceptionsScreen.kt`; AD3, the owner's API.md "Attendance
   exceptions"): under More (group Work) for the admin, HR and a project manager (core `Access.exceptions`, R18), only
@@ -1597,7 +1599,10 @@ tap leads to a finished screen. This folder currently holds the foundation every
   key, with its own sentence), before the relay or the advert (H24); a fault while starting opens the one-at-a-time
   gate again; the handshake is tested against a computer without the QR code's private key (its frames are never
   accepted) and against a fixed-key vector from an independent Noise library (noiseprotocol 0.3.1;
-  made again with `tools/noise_vector.py`, not run by `checkAll`). Whether the test site's sign-in service
+  made again with `tools/noise_vector.py`, not run by `checkAll`). Under the title a card shows the exact name to type on
+  the computer (P383; the start answer's `signin_user`, never guessed), whole at every text size, or whom to ask when the server
+  has not told it. It is there only before scanning. "Copy" marks the name private for the clipboard; a long press does nothing;
+  Android 12 and older then shows "Copied.", newer ones say it themselves. The name is in no log line. Whether the test site's sign-in service
   accepts a computer signed in through the app's key is not known here.
   Risk notes: (L6) the Bluetooth nearness check proves that the computer heard this phone's advert, not that it is in
   the room: someone with a Bluetooth relay near the phone can forward the advert to a computer far away, and the

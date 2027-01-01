@@ -163,7 +163,7 @@ class ServerApprovals(private val reader: Transport, writer: Transport, tracer: 
 
     private companion object {
         /** `approval`'s fields that are a list or an object; every other field is read as the text it came as. */
-        val NESTED = setOf("actions", "sent_by", "others", "intents")
+        val NESTED = setOf("actions", "sent_by", "others", "intents", "facts")
     }
 }
 
@@ -362,7 +362,7 @@ internal fun ApprovalPage(
     fun decide(decision: OtherDecision, again: Boolean) {
         val doc = item ?: return
         // S5: what may not be decided from the app is never sent, on any path; a new decision only as the server offers.
-        if (busy || OtherApprovals.blocked(doc) != null || (!again && decision.action !in doc.actions)) return
+        if (busy || OtherApprovals.withheld(doc, decision.action) || OtherApprovals.blocked(doc) != null || (!again && decision.action !in doc.actions)) return
         val action = decision.action
         trouble = null
         asking = true
@@ -393,7 +393,7 @@ internal fun ApprovalPage(
     val inBar = item != null && (said == null || said?.second?.lookAgain == true) && !sending && OtherApprovals.notHere(item) == null
     val bar: (@Composable ColumnScope.() -> Unit)? = if (!inBar || item == null) null else ({
         DecisionBar(seen, { seen = it }, trouble, onRemind) {
-            for (action in item.actions) {
+            for (action in OtherApprovals.offered(item)) {
                 // b132 (the designer's E4, review of 628e1cdd): a button's look never comes from its words. The server's
                 // `intents` (positive / negative) pick the primary and the danger look; without them every action is the
                 // same outlined button with the fingerprint.
@@ -457,14 +457,17 @@ private fun Shown(
     // b132 (the designer's E4): the amount in its own block (20 dp corners, 16 dp inside), at 28 sp, in main's words "Amount: X";
     // P320: smaller where that does not fit on one line, down to 18 sp, then on two lines; the number is never broken.
     val amount = OtherApprovals.amount(item)
-    if (OtherApprovals.amountHidden(item) || OtherApprovals.currencyMissing(item) || amount != null) {
+    if (OtherApprovals.amountHidden(item) || OtherApprovals.currencyMissing(item) || amount != null || !item.facts.isNullOrEmpty()) {
         Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(Look.Corner), color = Look.Soft, contentColor = Look.Ink, border = BorderStroke(Look.LineWidth, Look.Line)) {
             Column(Modifier.padding(Look.Gap), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 when {
                     OtherApprovals.amountHidden(item) -> Status(StatusKind.INFO, "Amount hidden from you")
                     OtherApprovals.currencyMissing(item) -> Status(StatusKind.INFO, "Currency not sent")
-                    else -> Text("Amount: $amount", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp), color = Look.Ink, autoSize = WholeWords(28, 18))
+                    // P27: where the server sends `facts`, their labels carry the words, so the figure has none of ours.
+                    amount != null -> Text(if (item.facts == null && !item.factsMissing) "Amount: $amount" else amount, style = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp), color = Look.Ink, autoSize = WholeWords(28, 18))
                 }
+                // P27: every amount the server sends, in its order, above the decision.
+                item.facts?.forEach { DocLineText(it) }
             }
         }
     }
@@ -487,6 +490,8 @@ private fun Shown(
         }
         // b129: the look and the actions are in the bar at the foot of the page.
         else -> {
+            // P28: why only a reject is offered.
+            if (item.factsMissing) Notice(StatusKind.INFO, OtherApprovals.AMOUNT_UNREAD)
             Text("Its lines, taxes and attachments are in the whole document.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
             document()
             // P311 (SignedDecision SD16): how this kind behaves without signal, from the server's hours, before the fingerprint.

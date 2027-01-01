@@ -270,7 +270,7 @@ internal fun DocumentPage(
 }
 
 @Composable
-private fun DocLineText(line: DocLine) = Text("${line.label}: ${line.value}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+internal fun DocLineText(line: DocLine) = Text("${line.label}: ${line.value}", style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
 
 /** One table (items, taxes): [ApprovalDocument.ROWS_AT_ONCE] lines at a time, "Show more lines" for the next. */
 @Composable

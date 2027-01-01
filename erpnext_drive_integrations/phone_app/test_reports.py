@@ -626,7 +626,8 @@ def read_log():
         return []
     with open(path, encoding='utf-8') as stored:
         lines = [json.loads(line) for line in stored if line.strip()]
-    return sorted(lines, key=lambda e: e['at'], reverse=True)
+    # Turned round first: `at` has whole seconds, and of the same second the later written is the newer.
+    return sorted(reversed(lines), key=lambda e: e['at'], reverse=True)
 
 
 def _found(name, form=rules.NAME):

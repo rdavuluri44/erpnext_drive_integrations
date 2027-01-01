@@ -2234,6 +2234,42 @@ class OutboxStoreTest {
         }
     }
 
+    /** One limit for the whole wait: what changes while the question is read never starts it anew. A late answer, and a change after it, still show. */
+    @Test
+    fun p370_aChangeWhileTheSignOutQuestionIsReadStartsNoNewWait() {
+        val (held, go) = java.util.concurrent.CountDownLatch(1) to java.util.concurrent.CountDownLatch(1)
+        val holder = kotlin.concurrent.thread { synchronized(ChatStore) { held.countDown(); go.await() } }
+        try {
+            held.await()
+            store().keep(checkIn())
+            compose.setContent { ErpTheme(Palettes.LIGHT) { SignOutDialog({}, {}) } }
+            compose.onNodeWithText("Sign out").assertIsNotEnabled()
+            // A change each second, for much longer than the limit.
+            for (second in 1..20) {
+                if (compose.onAllNodesWithText("Loading…").fetchSemanticsNodes().isEmpty()) break
+                store().keepClock(second.toLong())
+                Thread.sleep(1_000)
+                compose.waitForIdle()
+            }
+            compose.onNodeWithText("Loading…").assertDoesNotExist()
+            compose.onNodeWithText(Outbox.CANNOT_READ_ERASED, substring = true).assertIsDisplayed()
+            compose.onNodeWithText("Sign out").assertIsEnabled()
+            store().keepClock(99)
+            compose.waitForIdle()
+            compose.onNodeWithText("Sign out").assertIsEnabled()
+        } finally {
+            go.countDown()
+            holder.join()
+        }
+        fun named() = compose.onAllNodesWithText("Check in at Site A, without signal", substring = true).fetchSemanticsNodes().isNotEmpty()
+        compose.waitUntil(30_000) { named() }
+        compose.onNodeWithText(Outbox.CANNOT_READ_ERASED, substring = true).assertDoesNotExist()
+        store().remove(ID)
+        compose.waitUntil(30_000) { !named() }
+        listed()
+        compose.onNodeWithText("Sign out").assertIsEnabled()
+    }
+
     /** P370 rows 1 to 5: every other value sign-out erases, put on the phone as the app keeps it; [run], then all of it goes. */
     private fun keptElsewhere(run: () -> Unit) {
         val times = app.getSharedPreferences(SendSafe.FILE, Context.MODE_PRIVATE)
@@ -2320,6 +2356,13 @@ class OutboxStoreTest {
             listed()
             compose.onNodeWithText("Not sent yet, and erased by signing out: Chat messages: 3.").assertIsDisplayed()
             compose.onNodeWithText("Concrete", substring = true).assertDoesNotExist()
+            // Handed over, not named by the library yet: only the number written before it knows of it. A lower one hides nothing.
+            val open = ChatStore.dir(app).apply { mkdirs() }
+            for ((note, all) in listOf(3 to 4, 1 to 3)) {
+                assertTrue(ChatStore.note(open, note))
+                assertEquals("noted $note, queued 2, typed 1", all, ChatStore.unsentCount(app))
+            }
+            java.io.File(open, "unsent").delete()
             // Past the offline hours, or Chat not opened since the app started: the number chat left, and only how many things.
             ChatStore.close()
             assertNull("no number: not known", ChatStore.unsentCount(app))

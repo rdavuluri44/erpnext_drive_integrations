@@ -186,7 +186,8 @@ private sealed interface ZonePage {
 @Composable
 fun ZonesScreen(server: ServerZones, place: PlaceReader, sign: (String, (Boolean, String?) -> Unit) -> Unit, onLeave: () -> Unit, walk: ServerWalk? = null, open: String? = null) {
     var version by remember { mutableIntStateOf(0) }
-    val read = rememberListed(version) { server.sites() }
+    // Without a connection the sites are read again by themselves once it is back.
+    val read = rememberListed(version, byItself = true) { server.sites() }
     var chosen by remember { mutableStateOf<TeamSite?>(null) }
     var asked by remember(open) { mutableStateOf(open) }
     val sites = read?.value
@@ -202,7 +203,7 @@ fun ZonesScreen(server: ServerZones, place: PlaceReader, sign: (String, (Boolean
     AdminPage(onLeave, "Site zones", test = TestPage.SITE_ZONES) {
         when {
             read == null -> Status(StatusKind.WAIT, "Reading your sites.")
-            sites == null -> ActionMessage(if (read.offline) StatusKind.NONE else StatusKind.BAD, read.problem ?: "", "Try again", onAct = { version++ })
+            sites == null -> ListedProblem(read) { version++ }
             sites.isEmpty() -> Notice(StatusKind.INFO, "You look after the zones of no site.")
             else -> {
                 Text("Zones are the places of a site where a check-in counts as at the site.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
@@ -216,10 +217,13 @@ fun ZonesScreen(server: ServerZones, place: PlaceReader, sign: (String, (Boolean
 private fun SiteZonesPage(server: ServerZones, site: TeamSite, place: PlaceReader, sign: (String, (Boolean, String?) -> Unit) -> Unit, walk: ServerWalk?, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     var version by remember { mutableIntStateOf(0) }
-    val read = rememberListed(version) { server.zones(site.name) }
-    val invitations = if (server.admin) rememberListed(version) { server.invitations(site.name) } else null
     var page by remember { mutableStateOf<ZonePage?>(null) }
     val sending = remember { ZoneSending(server, sign, scope) }
+    // Each list is read again by itself once the connection is back, what is drawn and the last answer in words stay; never
+    // while a form, a walk or a drawing is open, or something is signed or sent.
+    val quiet = page == null && !sending.busy
+    val read = rememberListed(version, byItself = quiet) { server.zones(site.name) }
+    val invitations = if (server.admin) rememberListed(version, byItself = quiet) { server.invitations(site.name) } else null
     val again: () -> Unit = { page = null; sending.answer = null; version++ }
     val zones = read?.value
     val zoneWalks = walk?.let { rememberZoneWalks(it) } == true
@@ -247,7 +251,7 @@ private fun SiteZonesPage(server: ServerZones, site: TeamSite, place: PlaceReade
     AdminPage({ if (!sending.busy) onBack() }, "Zones: ${site.label}", test = TestPage.SITE_ZONES) {
         when {
             read == null -> Status(StatusKind.WAIT, "Reading the zones.")
-            zones == null -> ActionMessage(if (read.offline) StatusKind.NONE else StatusKind.BAD, read.problem ?: "", "Try again", onAct = again)
+            zones == null -> ListedProblem(read, byItself = quiet, again = again)
             else -> {
                 if (read.problem != null) ActionMessage(StatusKind.NONE, read.problem, "Try again", onAct = again)
                 val fresh = read.problem == null && !sending.busy
@@ -288,6 +292,7 @@ private fun Invitations(site: TeamSite, read: Listed<List<WalkInvitation>>?, fre
     Eyebrow("Walk invitations")
     Text("Open invitations to walk this site. Cancel one that is no longer needed.", style = MaterialTheme.typography.bodyMedium, color = Look.Muted)
     val list = read?.value
+    if (list != null && read.problem != null) Status(StatusKind.NONE, read.problem) // also over a kept empty list
     when {
         read == null -> Status(StatusKind.WAIT, "Reading the invitations.")
         list == null -> {
@@ -299,7 +304,7 @@ private fun Invitations(site: TeamSite, read: Listed<List<WalkInvitation>>?, fre
             val now = LocalDateTime.now()
             for (one in list) {
                 RowCard(R.drawable.ic_person, one.to, Zones.invitationLine(one, now), pill = StatusKind.WAIT to "Open")
-                if (fresh) OutlineButton("Cancel the invitation of ${one.to}", {
+                if (fresh && read.problem == null) OutlineButton("Cancel the invitation of ${one.to}", {
                     sending.send("Cancel the walk invitation of ${one.to} at ${site.label}", "Cancel a walk invitation", Zones.CANCEL_INVITE, mapOf("token" to one.name)) {
                         "Cancelled. The invitation can no longer be used."
                     }

@@ -120,7 +120,7 @@ Call names are data from the phone, not checked against the calls that exist, an
 `bench_report_screen` prints the JPEG as base64 (`jpeg_base64`) to the command's output; it never writes a file.
 
 `bench --site <site> execute erpnext_drive_integrations.phone_app.test_reports.read_log` lists every reader call
-(who, which report, which part, how signed in, from where, when), newest first, for the last year. A System Manager
+(who, which report, which part, how signed in, from where, when), newest first (also within one second), for the last year. A System Manager
 reads the same on the desk: `GET /api/method/erpnext_drive_integrations.phone_app.test_report_reads.report_reads`.
 
 ## 6. Answers the phone acts on

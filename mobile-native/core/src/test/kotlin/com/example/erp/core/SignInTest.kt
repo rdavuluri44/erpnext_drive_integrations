@@ -412,6 +412,10 @@ class SignInTest {
         assertEquals(emptyList<String>(), older.mailboxes)
         assertNull(older.latestAppVersion)
         assertNull(older.settingsVersion)
+        // P383: the sign-in name as the server tells it; not told yet, blank or an older server: none, never the user ID.
+        fun nameIn(told: Map<String, Any?>) = (SignIn.start(p142 + told, "0.1.0", null) as Start.Go).person.signinUser
+        assertEquals("user.a", nameIn(mapOf("signin_user" to "user.a")))
+        for (told in listOf<Map<String, Any?>>(emptyMap(), mapOf("signin_user" to null), mapOf("signin_user" to " "))) assertNull(nameIn(told))
     }
 
     private val server = address("https", "erp.example.com")

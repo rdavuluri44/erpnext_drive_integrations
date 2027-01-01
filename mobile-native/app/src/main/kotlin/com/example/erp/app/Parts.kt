@@ -64,8 +64,8 @@ import android.media.AudioManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import android.os.Build
 import android.view.HapticFeedbackConstants
 import android.view.View
@@ -195,15 +195,24 @@ const val SIGN_OUT_QUESTION_OWN_KEY = "$SIGN_OUT_QUESTION To use a new phone, sh
  * dialog wherever sign-out is offered. It says first what waits on the phone unsent (core `Outbox`, I2; P370: also what
  * waits outside it, [otherUnsent], and that something cannot be read), each by what
  * it is; with [list] false (past the offline hours, rule 7: nothing kept is shown) only how many. It is read off the main
- * thread ([unsentParts]); until it is known "Sign out" cannot be tapped, "Cancel" can.
+ * thread ([unsentParts]); until it is known "Sign out" cannot be tapped, "Cancel" can. One limit for the whole wait
+ * ([UNSENT_WAIT_MS]): a change meanwhile reads again and never starts it anew; an answer after it still shows.
  */
 @Composable
 fun SignOutDialog(onSignOut: () -> Unit, onCancel: () -> Unit, list: Boolean = true) {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val unsent by produceState<List<String>?>(null, OutboxStore.of(context).changes, list) {
+    val read by produceState<List<String>?>(null, OutboxStore.of(context).changes, list) {
         value = null
         value = unsentParts(context, list)
     }
+    val late by produceState(false, read == null) {
+        value = false
+        if (read == null) {
+            withContext(Dispatchers.Default) { delay(UNSENT_WAIT_MS) } // apart from the reads, which may hang
+            value = true
+        }
+    }
+    val unsent = read ?: if (late) notRead(list) else null
     AppAlertDialog(
         onDismissRequest = onCancel,
         // A build where the app's own key is the only sign-in (no browser sign-in): sign-out is a one-way door for now.
@@ -226,13 +235,16 @@ private const val UNSENT_WAIT_MS = 5_000L
 
 /**
  * P370: the sign-out question's part about what waits ([unsentWords]), read off the main thread, each store once. Empty:
- * nothing waits. Not read in [UNSENT_WAIT_MS], or the read failed: that it cannot be read, so nothing is claimed.
+ * nothing waits. The read failed: [notRead].
  */
 private suspend fun unsentParts(context: Context, list: Boolean): List<String> = withContext(Dispatchers.IO) {
     // On its own: a read that hangs is left behind, a child would be waited for.
     val reading = CoroutineScope(Dispatchers.IO).async { runCatching { listOfNotNull(unsentNow(context, list)) }.getOrNull() }
-    withTimeoutOrNull(UNSENT_WAIT_MS) { reading.await() } ?: listOfNotNull(unsentWords(emptyList(), list, unreadable = true, chatUnknown = true))
+    reading.await() ?: notRead(list)
 }
+
+/** What waits is not known (read too late, or the read failed): that it cannot be read, so nothing is claimed. */
+private fun notRead(list: Boolean): List<String> = listOfNotNull(unsentWords(emptyList(), list, unreadable = true, chatUnknown = true))
 
 private fun unsentNow(context: Context, list: Boolean): String? {
     val outbox = OutboxStore.of(context)

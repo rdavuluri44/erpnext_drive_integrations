@@ -1,11 +1,14 @@
 package com.example.erp.app.hybrid
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.os.PersistableBundle
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -27,6 +30,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import com.example.erp.app.AppKey
@@ -35,6 +39,7 @@ import com.example.erp.app.Look
 import com.example.erp.app.MainButton
 import com.example.erp.app.Notice
 import com.example.erp.app.OutlineButton
+import com.example.erp.app.Panel
 import com.example.erp.app.RefusalNotice
 import com.example.erp.app.Status
 import com.example.erp.app.StatusKind
@@ -61,6 +66,41 @@ internal object ComputerWords {
     const val APP_SETTINGS = "Open the app's settings"
     const val BACK = "Back"
     const val TABLET = "Signing in on a computer works from a phone, not from a tablet."
+
+    // P383: the card with the sign-in name.
+    const val NAME_LEAD = "On the computer, open the sign-in page and type exactly this name:"
+    const val NAME_NEXT = "Then press \"Log in\" on the computer and go on with the steps below."
+    const val NAME_UNKNOWN = "This phone has not been told your sign-in name. Ask your admin for it."
+    const val COPY = "Copy"
+    const val COPIED = "Copied."
+}
+
+/** `ClipDescription.EXTRA_IS_SENSITIVE`, written out because Android has the constant only from 13 on. */
+private const val PRIVATE_COPY = "android.content.extra.IS_SENSITIVE"
+
+/**
+ * P383: the exact name to type on the computer, whole on as many lines as it needs. A long press on it does nothing:
+ * Android's own copy would not be marked private, "Copy" is. Android 13 and newer says itself that something was copied.
+ */
+@Composable
+private fun SignInNameCard(signinUser: String?) {
+    val context = LocalContext.current
+    var copied by remember(signinUser) { mutableStateOf(false) }
+    Panel {
+        if (signinUser == null) Text(ComputerWords.NAME_UNKNOWN, style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+        else {
+            Text(ComputerWords.NAME_LEAD, style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+            Text(signinUser, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Look.Ink)
+            OutlineButton(ComputerWords.COPY, {
+                val clip = ClipData.newPlainText("", signinUser)
+                clip.description.extras = PersistableBundle().apply { putBoolean(PRIVATE_COPY, true) }
+                context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+                copied = Build.VERSION.SDK_INT < 33
+            })
+            if (copied) Status(StatusKind.OK, ComputerWords.COPIED)
+            Text(ComputerWords.NAME_NEXT, style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
+        }
+    }
 }
 
 private sealed interface Shown {
@@ -92,12 +132,12 @@ private tailrec fun Context.activity(): FragmentActivity? = when (this) {
 }
 
 /**
- * More, "Sign in on a computer" (the own QR route, P82): the steps in plain words, Bluetooth and its permission asked
+ * More, "Sign in on a computer" (the own QR route, P82): the sign-in name to type (P383), the steps in plain words, Bluetooth and its permission asked
  * only when the person taps Scan, the QR code through [reader], then where the sign-in stands, and every refusal in
  * plain words. The screen stays on while a sign-in runs. Leaving the screen ends the sign-in.
  */
 @Composable
-internal fun ComputerSignInScreen(scope: KeyScope, reader: QrReader, parts: ComputerParts = remember { ComputerParts() }) {
+internal fun ComputerSignInScreen(scope: KeyScope, signinUser: String?, reader: QrReader, parts: ComputerParts = remember { ComputerParts() }) {
     val context = LocalContext.current
     var view by remember { mutableStateOf<Shown>(Shown.Steps) }
     var stop by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -135,6 +175,7 @@ internal fun ComputerSignInScreen(scope: KeyScope, reader: QrReader, parts: Comp
             Text(ComputerWords.TITLE, style = MaterialTheme.typography.headlineMedium, color = Look.Ink)
             when (val now = view) {
                 Shown.Steps, Shown.Reading -> {
+                    SignInNameCard(signinUser)
                     Text(ComputerWords.STEPS, style = MaterialTheme.typography.bodyLarge, color = Look.Ink)
                     Notice(StatusKind.INFO, ComputerWords.NEAR)
                     MainButton(ComputerWords.SCAN, scan)
@@ -169,9 +210,9 @@ internal fun ComputerSignInScreen(scope: KeyScope, reader: QrReader, parts: Comp
 
 /** For the frame: the screen where the route is offered ([HybridRoute.why]), otherwise why not. */
 @Composable
-fun ComputerScreen(scope: KeyScope? = AppKey.scope()) {
+fun ComputerScreen(scope: KeyScope?, signinUser: String?) {
     val reader = HybridRoute.reader
     val why = HybridRoute.why(LocalContext.current, scope)
-    if (why == null && scope != null && reader != null) ComputerSignInScreen(scope, reader)
+    if (why == null && scope != null && reader != null) ComputerSignInScreen(scope, signinUser, reader)
     else Notice(StatusKind.INFO, why ?: COMPUTER_LATER, Modifier.padding(Look.Gap))
 }

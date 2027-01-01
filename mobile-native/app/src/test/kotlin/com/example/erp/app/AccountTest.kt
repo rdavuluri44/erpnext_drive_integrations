@@ -365,6 +365,25 @@ class AccountTest {
         assertFalse("the sign-in's report thread has ended", it.isAlive)
     }
 
+    /**
+     * The two background jobs that a start answer begins for a person with face work have ended, so each of their requests was
+     * asked and answered: the phone's face check (PhoneFaces.contact), then the face files it begins (FaceFiles.start). Waited
+     * for by the end of the jobs, not by their requests: how many they ask depends on whether the app opened before they ran.
+     */
+    private fun faceReadsDone(server: Pretend) {
+        fun ended(job: String, of: Class<*>) {
+            val line = of.getDeclaredField("worker").apply { isAccessible = true }.get(null) as java.util.concurrent.ExecutorService
+            try {
+                line.submit(Runnable {}).get(10, java.util.concurrent.TimeUnit.SECONDS) // one thread: its turn comes when what was begun before has ended
+            } catch (e: java.util.concurrent.TimeoutException) {
+                throw AssertionError("the sign-in's $job had not ended after 10 s; asked so far: ${server.asked}", e)
+            }
+        }
+        // Twice: a check asked for while an earlier one runs is put in line by that one, perhaps behind the first turn.
+        repeat(2) { ended("face check", com.example.erp.face.PhoneFaces::class.java) }
+        ended("face files", com.example.erp.face.FaceFiles::class.java)
+    }
+
     /** The server ends the sign-in: it accepts no token and renews none. The next call finds out. */
     private fun serverEndsIt(server: Pretend, account: Account) {
         server.valid.clear()
@@ -8281,11 +8300,12 @@ class AccountTest {
         server.boot = bootWith(7, hr = false)
         val account = signedInAndOpen(server)
         until("in") { account.door is Door.In }
+        faceReadsDone(server) // begun by the sign-in, while the app was not locked
         Session.lock()
         val before = server.requests.size
         account.accessAlert()
         account.transport.call(ping, emptyMap(), callId)
-        assertEquals("a locked app sends nothing", before, server.requests.size)
+        assertEquals("a locked app sends nothing", emptyList<String>(), server.asked.drop(before)) // names what came late
         server.boot = bootWith(8, hr = true)
         Session.open(ByteArray(32) { 7 })
         assertTrue(account.opened())

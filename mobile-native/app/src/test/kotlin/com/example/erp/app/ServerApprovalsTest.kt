@@ -1660,4 +1660,75 @@ class ServerApprovalsTest {
         val done = InboxIds.doneToday(java.time.LocalDateTime.now()).single()
         assertEquals("Approved" to true, done.word to done.ok)
     }
+
+    private val claim = kinds.single { it.second == "Expense Claim" }
+
+    private fun fact(field: String, label: String, value: String?) =
+        org.json.JSONObject(mapOf("field" to field, "label" to label, "type" to "Currency", "value" to value, "currency" to "INR")).toString()
+
+    private val claimed = fact("total_claimed_amount", "Claimed", "150000.00")
+
+    /** The claim's page, with [facts] as the transport hands the list on (its JSON text). */
+    private fun openClaim(vararg facts: String) {
+        oneReply = Reply.Answer(200, fields = fields(claim.second, claim.third) + mapOf("amount" to "120018.50", "facts" to facts.joinToString(",", "[", "]")))
+        openItem(claim.first, About.PETTY_CASH)
+        waitFor("Reference: DOC-petty_cash")
+    }
+
+    /** P27: every entry of `facts` by the server's label, in its order, above the decision; no word of ours beside the figure. */
+    @Test
+    fun p27_aClaimShowsEveryAmountAboveApprove() {
+        openClaim(claimed, fact("total_sanctioned_amount", "Granted", "120000.50"), fact("total_taxes_and_charges", "Taxes", "18.00"), fact("grand_total", "To be paid", "120018.50"))
+        // Each is one text, so the screen reader says the label with its amount.
+        val lines = listOf("₹1,20,018.50", "Claimed: ₹1,50,000.00", "Granted: ₹1,20,000.50", "Taxes: ₹18.00", "To be paid: ₹1,20,018.50")
+        val tops = lines.map { compose.onNodeWithText(it).fetchSemanticsNode().positionInRoot.y }
+        assertEquals("in the server's order", tops.sorted(), tops)
+        absent("Amount: ")
+        absent("total_")
+        assertTrue("no picture for a report while it shows", PhoneReports.payShown.get() > 0)
+        look()
+        val approve = compose.onNode(hasText("Approve with your fingerprint") and hasClickAction()).fetchSemanticsNode().positionInRoot.y
+        assertTrue("above Approve", tops.last() < approve)
+        tap("Approve with your fingerprint")
+        waitSent(1)
+        assertEquals("Approve", sent.single().args["action"])
+    }
+
+    /** P28: an entry that cannot be read: no Approve, why, and the reject goes as before. */
+    @Test
+    fun p28_aDamagedAmountLeavesOnlyTheReject() {
+        openClaim(claimed, fact("total_sanctioned_amount", "Granted", "a lot"))
+        shown(OtherApprovals.AMOUNT_UNREAD)
+        absent("Claimed")
+        absent("Amount: ")
+        look()
+        shown("Reject with your fingerprint")
+        absent("Approve with your fingerprint")
+        tap("Reject with your fingerprint")
+        waitSent(1)
+        assertEquals("Reject", sent.single().args["action"])
+    }
+
+    /** P28: a claim whose granted amount the server left out: what came is shown, and Approve is not offered. */
+    @Test
+    fun p28_aClaimWithoutItsGrantedAmountOffersNoApprove() {
+        openClaim(claimed)
+        shown("Claimed: ₹1,50,000.00")
+        shown(OtherApprovals.AMOUNT_UNREAD)
+        look()
+        shown("Reject with your fingerprint")
+        absent("Approve with your fingerprint")
+    }
+
+    /** P29: an older server sends no `facts`: the page as before. */
+    @Test
+    fun p29_aClaimWithoutFactsIsAsBefore() {
+        openItem(claim.first, About.PETTY_CASH)
+        shown("Amount: ₹1,50,000.00")
+        absent("Claimed")
+        absent(OtherApprovals.AMOUNT_UNREAD)
+        look()
+        shown("Approve with your fingerprint")
+        shown("Reject with your fingerprint")
+    }
 }

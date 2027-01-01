@@ -280,7 +280,7 @@ class ReadByTheReader(Base):
             self.refused('not_found', base.web('speed_batches'), name=wrong, exc=fake.DoesNotExistError)
         self.refused('not_found', base.web('report_log'), name, exc=fake.DoesNotExistError)
         self.assertEqual([e['part'] for e in test_reports.read_log()],
-                         ['speed list', 'speed list:nobody@example.com', 'speed'])
+                         ['speed', 'speed list:nobody@example.com', 'speed list'])
         fake.local.request = types.SimpleNamespace(path='/api/method/x')
         self.addCleanup(lambda: setattr(fake.local, 'request', None))
         self.refused('not_allowed', test_reports.bench_speed_batches, exc=fake.PermissionError)

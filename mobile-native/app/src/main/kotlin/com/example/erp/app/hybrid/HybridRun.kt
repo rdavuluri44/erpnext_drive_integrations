@@ -63,6 +63,11 @@ object HybridRoute {
     var ON = BuildConfig.QR_ROUTE
         @VisibleForTesting internal set
 
+    /** This build's sign-in host and key scope, for the frame. Only the tests, whose build has no host, put another here. */
+    @Volatile
+    var scope: () -> KeyScope? = { AppKey.scope() }
+        @VisibleForTesting internal set
+
     /** The QR reader: ZXing core on the app's own CameraX (MD, 5 Dec 2026; [QrScanner]). */
     val reader: QrReader? = { onRead -> QrScanner(onRead) }
 

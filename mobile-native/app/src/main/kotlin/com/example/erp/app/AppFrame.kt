@@ -439,8 +439,10 @@ class FrameState(
     val update: UpdateDesk? = null,
     /** The signed-in person's name as the server gave it at sign-in, for the letters on Cockpit's account button; null: none is held. */
     val person: String? = null,
+    /** P383: the exact name to type on a computer's sign-in page, for that page only; null: the server has not told it. */
+    val signinUser: String? = null,
     /** This build's sign-in host and key scope (P82; [AppKey.scope]): where "Sign in on a computer" may run. Null: none. */
-    val signInScope: com.example.erp.core.KeyScope? = AppKey.scope(),
+    val signInScope: com.example.erp.core.KeyScope? = HybridRoute.scope(),
     /** Chat against the library (P1b), while someone is signed in and only in a build that shows it (P387); null otherwise (a test build then shows the stand-in). */
     val chat: ChatHere? = null,
     /** b74: Mail with the person's own mailboxes, while someone is signed in, in a build that shows it (P387) with the mail values; null: the stand-in (test builds). */
@@ -1275,7 +1277,7 @@ private fun MoreScreen(
                 Tool.TRACE -> TraceScreen(state.traces, showValues = state.testBuild, onAddSample = if (state.testBuild) onAddSample else null)
                 Tool.PHONE -> PhoneScreen(state.phone, state.model, state.version, state.signedIn, state.newerServer, onSignOut, state.updateNotice, if (state.markByFace) ({ com.example.erp.face.FaceWorkCard() }) else null, holdsKey = state.holdsKey, companyNetwork = state.companyNetwork, join = state.joinNetwork, background = { BackgroundRunning(state.alerts, alertActions) }, fence = { com.example.erp.app.fence.FenceCard() }, update = state.update)
                 Tool.LICENCES -> LicencesScreen()
-                Tool.COMPUTER -> ComputerScreen(state.signInScope)
+                Tool.COMPUTER -> ComputerScreen(state.signInScope, state.signinUser)
                 Tool.WELCOME -> TestParts.Welcome()
                 // "It is in Inbox" only while Inbox is the stand-in that has it (walk R14).
                 Tool.DELEGATION -> MadeUp(madeUp) { TestParts.Delegation(testState, sign, realInbox = state.inbox != null) }
