@@ -544,7 +544,7 @@ function parseDeskCall(name, args) {
 }
 
 const PAGE_ACTS = { start: [], approval: [], 'signin-failed': ['sign_in'], 'no-bluetooth': ['bluetooth_settings'], offline: [], 'too-old': ['update_now', 'retry'], 'not-set-up': ['close'], paused: ['close'],
-  'support-ask': [], 'support-bar': ['end_support'], unsaved: ['keep_working', 'close_anyway'], download: ['close'],
+  'support-ask': [], 'support-bar': ['end_support'], unsaved: ['keep_working', 'close_anyway'], silent: ['wait', 'load_again'], download: ['close'],
   web: ['new_tab', 'ask_cancel'], rights: ['end_rights'], mark: ['drawn'], find: ['close'], pick: ['close'] };
 // These name something beside the word: which question, which site, which text, which screen.
 const PAGE_ACTS_OF = { 'support-ask': ['allow', 'decline'], web: ['open_site', 'show_site', 'close_site', 'back', 'forward', 'reload', 'go', 'ask'], find: ['find', 'find_next', 'find_before'], pick: ['pick'] };

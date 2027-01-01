@@ -331,6 +331,7 @@ test('what our own pages may say', () => {
   same(say('support-ask', 'allow', 's1'), { what: 'act', act: 'allow', id: 's1' });
   for (const a of [['allow'], ['allow', ''], ['allow', 1], ['allow', 's1', 's2']]) assert.equal(say('support-ask', ...a), null);      // which question?
   yes(!say('support-bar', 'end_support', 's1') && say('support-bar', 'end_support') && !say('start', 'allow') && !say('unsaved', 'keep_working close_anyway') && !say('constructor', 'x') && !say('unsaved', 'constructor'));
+  yes(say('silent', 'wait') && say('silent', 'load_again') && !say('silent', 'load_again', '1') && !say('silent', 'close'));
   yes(say('paused', 'close') && !say('paused', 'update_now') && !say('download', 'open_file') && say('download', 'close') && c.parsePageCall('start', 'hello', []));
   yes(!c.isPage('strip') && say('web', 'back', 'bank').act === 'back' && !say('web', 'back') && say('web', 'open_site', 'bank').id === 'bank' && say('find', 'find', '') && say('pick', 'pick', '0') && !say('web', 'open_site') && !say('web', 'open_site', '') && !say('start', 'open_site', 'x') && !say('find', 'pick', '0') && !say('constructor', 'open_site', 'x'));
   assert.equal(c.pageFileType('start.html'), 'text/html');

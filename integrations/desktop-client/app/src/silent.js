@@ -3,26 +3,27 @@
 // The key goes to the Desk with an id and the Desk's own page answers with it (CONTRACT.md 9): a page that hangs cannot. Written with AI assistance (Claude).
 'use strict';
 
-const TEXT = { message: "The Desk isn't answering.", detail: "What isn't saved will be lost.", buttons: ['Wait', 'Load again'] };
-
 class Silent {
   static AFTER = 6000;     // ms without an answer. A big sheet keeps the Desk busy for some seconds: that is not worth a question
   static LATE = 1500;      // ms the clock may come late. Later: the PC slept or this program stood still, and the page had no time either
+  static QUIET = 1000;     // ms the open box takes no key: it can come up while the person types. The mouse works at once
   #mine = null; #last = 0;
   // there(): the Desk is in front; may(): a person can see a box of ours now;
-  // box(text, signal) -> Promise of whether to load again; load(); log(text); now()
+  // box(signal) -> Promise of whether to load again; load(); log(text); now()
   constructor(app) { this.app = app; }
   get waits() { return !!this.#mine; }
   get shown() { return !!this.#mine && this.#mine.shown; }
 
   // The id for a key that goes to a Desk that answers. Only the key without Shift starts the time, and once more while one waits is nothing new.
   pressed(word) {
-    const id = 'k' + ++this.#last;
-    if (word === 'app-next' && !this.#mine) this.#wait(this.#mine = { id, shown: false, stop: new AbortController(), timer: null });
-    return id;
+    const n = ++this.#last;
+    if (word === 'app-next' && !this.#mine) this.#wait(this.#mine = { n, shown: false, stop: new AbortController(), timer: null });
+    return 'k' + n;
   }
+  // The answer to that key, or to any after it: the page runs. A late one to a key before says nothing about now.
   taken(id) {
-    if (!this.#mine || this.#mine.id !== id) return;
+    const n = /^k[1-9][0-9]{0,15}$/.test(id) ? Number(id.slice(1)) : 0;
+    if (!this.#mine || n < this.#mine.n || n > this.#last) return;
     if (this.#mine.shown) this.app.log('page: answers again');
     this.clear();
   }
@@ -35,11 +36,13 @@ class Silent {
     if (!this.app.may()) { this.clear(); return; }
     mine.shown = true;
     this.app.log('page: slow to answer, the person is asked');
-    const again = await this.app.box(TEXT, mine.stop.signal).catch(() => false);
+    const again = await this.app.box(mine.stop.signal).catch(() => false);
     if (this.#mine !== mine) return;      // it answered in the same moment, or the page went
     this.#mine = null;
     if (again) this.app.load();
   }
+  // Whether the open box takes this key, `open` ms after it came up. Never one that is held down, nor one with Ctrl, Alt or Win.
+  static takes(input, open) { return input.type !== 'keyDown' || (open >= Silent.QUIET && !input.isAutoRepeat && !input.control && !input.alt && !input.meta); }
   // Another box of Windows has closed. It had stopped the page: the time begins anew.
   freed() { if (this.#mine && !this.#mine.shown) this.#wait(this.#mine); }
   // Something of ours came in front of the Desk.
@@ -53,4 +56,4 @@ class Silent {
   }
 }
 
-module.exports = { Silent, TEXT };
+module.exports = { Silent };

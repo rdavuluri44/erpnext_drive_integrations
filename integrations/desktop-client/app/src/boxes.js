@@ -8,7 +8,7 @@ class Boxes {
   static GIVEN = 1000;    // ms from that sign to our window taking part again; it was a tenth of a second
   static NO_MORE = 'Prevent this app from creating additional dialogs';      // the engine's own words
   #line = Promise.resolve(); #passing = false; #given = -Infinity;
-  // window(), log(text)
+  // window(), log(text); own(): an open box that is a window of ours, or null
   constructor(app) { this.app = app; this.shown = false; }
   get open() { const w = this.app.window(); return !!w && !w.isDestroyed() && !w.isEnabled(); }
 
@@ -56,6 +56,8 @@ class Boxes {
     this.#passing = true;
     setTimeout(() => { this.#passing = false; }, 100);      // our window gets the front for a moment on the way: that is not one more wish
     if (w.isMinimized()) { w.restore(); return; }
+    const own = this.app.own && this.app.own();
+    if (own && !own.isDestroyed()) { own.focus(); return; }
     try {
       const { x, y } = w.getBounds(), passing = new BaseWindow({ parent: w, x, y, width: 1, height: 1, frame: false, show: false, skipTaskbar: true, opacity: 0 });
       passing.show();

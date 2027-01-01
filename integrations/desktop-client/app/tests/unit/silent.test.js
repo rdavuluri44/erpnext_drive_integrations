@@ -3,10 +3,11 @@
 const test = require('node:test'), assert = require('node:assert'), { EventEmitter } = require('node:events');
 const Module = require('node:module'), load = Module._load;
 Module._load = function (name, ...more) { return name === 'electron' ? {} : load.call(this, name, ...more); };
-const { Silent, TEXT } = require('../../src/silent.js'), { App } = require('../../src/app.js'), { eventOf } = require('../../src/faults.js');
+const fs = require('node:fs'), path = require('node:path'), { Silent } = require('../../src/silent.js'), { App } = require('../../src/app.js'), { eventOf } = require('../../src/faults.js');
 const wait = ms => new Promise(done => setTimeout(done, ms));
 test('the texts are the agreed ones, and the time is 6 seconds', () => {
-  assert.deepEqual(TEXT, { message: "The Desk isn't answering.", detail: "What isn't saved will be lost.", buttons: ['Wait', 'Load again'] });
+  const said = fs.readFileSync(path.join(__dirname, '../../pages/silent.html'), 'utf8').split('<main')[1].split('</main>')[0].replace(/^[^>]*>/, '').replace(/<[^>]*>/g, '|').split(/[|\n]+/).filter(Boolean);
+  assert.deepEqual(said, ["The Desk isn't answering.", "What isn't saved will be lost.", 'Wait', 'Load again']);
   assert.equal(Silent.AFTER, 6000);
   Object.assign(Silent, { AFTER: 60, LATE: 400 });      // from here on
 });
@@ -14,7 +15,7 @@ test('the texts are the agreed ones, and the time is 6 seconds', () => {
 function make() {
   const it = { boxes: [], log: [], loads: 0, there: true, may: true, ahead: 0 };
   it.silent = new Silent({ there: () => it.there, may: () => it.may, load: () => it.loads++, log: t => it.log.push(t), now: () => performance.now() + it.ahead,
-    box: (text, signal) => new Promise(done => { const b = { text, done, open: true }; signal.addEventListener('abort', () => { b.open = false; done(false); }); it.boxes.push(b); }) });
+    box: signal => new Promise(done => { const b = { done, open: true }; signal.addEventListener('abort', () => { b.open = false; done(false); }); it.boxes.push(b); }) });
   it.press = () => it.silent.pressed('app-next');
   return it;
 }
@@ -30,12 +31,34 @@ test('each press has an id of its own, as the contract has it; a Desk that answe
 test('one single press without an answer brings the box; more presses bring no other; the answer takes it away and loads nothing', async () => {
   const it = make(), id = it.press();
   await wait(40); it.press(); it.press(); await wait(50);
-  assert.deepEqual([it.boxes.length, it.silent.shown, it.boxes[0].text], [1, true, TEXT], '6 seconds after the first of them');
-  it.press(); it.silent.taken('k999'); it.silent.taken('');
+  assert.deepEqual([it.boxes.length, it.silent.shown], [1, true], '6 seconds after the first of them');
+  it.press(); for (const no of ['k999', 'k0', 'k', '', 'x1', '1']) it.silent.taken(no);
   assert.deepEqual([it.boxes.length, it.boxes[0].open], [1, true], 'an id that nobody waits for');
   it.silent.taken(id); await wait(80);
   assert.deepEqual([it.boxes.length, it.boxes[0].open, it.silent.shown, it.loads], [1, false, false, 0]);
   assert.deepEqual(it.log.map(t => eventOf(t).e), ['page_slow', 'page_answers']);
+});
+
+test('a key held down: 200 repeats, then all answers at once, or only the last of them: no box, and an open one goes', async () => {
+  for (const heard of [ids => ids, ids => ids.slice(-1), ids => ids.slice(70)]) for (const late of [false, true]) {
+    const it = make(), ids = Array.from({ length: 200 }, it.press);
+    await wait(late ? 90 : 20);
+    assert.equal(it.boxes.length, late ? 1 : 0);
+    for (const id of heard(ids)) it.silent.taken(id);
+    await wait(90);
+    assert.deepEqual([it.boxes.length, it.silent.shown, it.silent.waits, it.loads], [late ? 1 : 0, false, false, 0]);
+  }
+  const it = make();
+  it.press(); it.silent.taken(it.silent.pressed('app-previous')); await wait(90);
+  assert.equal(it.boxes.length, 0, 'also the answer to one with Shift after it');
+});
+
+test('the open box takes no key for its first second, and never one that is held down or has Ctrl, Alt or Win', () => {
+  const key = (key, more) => ({ type: 'keyDown', key, isAutoRepeat: false, control: false, alt: false, meta: false, shift: false, ...more });
+  for (const k of ['Enter', ' ', 'Tab', 'Escape', 'a']) assert.deepEqual([0, 999, 1000, 5000].map(ms => Silent.takes(key(k), ms)), [false, false, true, true], k);
+  assert.equal(Silent.takes(key('Tab', { shift: true }), 1000), true);
+  for (const more of [{ isAutoRepeat: true }, { control: true }, { alt: true }, { meta: true }]) assert.equal(Silent.takes(key('Enter', more), 5000), false);
+  assert.equal(Silent.takes(key('Enter'), -Infinity), false, 'not in sight yet');
 });
 
 test('with Shift the key has an id and brings no box', async () => {

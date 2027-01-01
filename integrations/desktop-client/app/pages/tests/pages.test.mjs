@@ -118,6 +118,7 @@ const table = [
   ['download', {code: 'failed'}, 'The file was not downloaded. Try again.\nClose', {Close: 'close'}],
   ['download', {code: 'blocked'}, 'This file was blocked. It is not from one of our sites.\nClose', {Close: 'close'}],
   ['paused', {product: 'ERP Desktop'}, 'ERP Desktop is paused for a security update. Use your phone for now.\nClose', {Close: 'close'}],
+  ['silent', {}, "The Desk isn't answering.\nWhat isn't saved will be lost.\nWait\nLoad again", {Wait: 'wait', 'Load again': 'load_again'}],
   ['unsaved', {items: ['Document', 'Sheet']}, 'You have unsaved work in Document, Sheet. If you close now, it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
   ['unsaved', {items: ['Mail', 'Document'], until: '14:30', product: 'ERP Desktop'}, 'ERP Desktop will pause for a security update at 14:30. Save your work in Mail, Document before then, or it will be lost.\nKeep working\nClose anyway', {'Keep working': 'keep_working', 'Close anyway': 'close_anyway'}],
 ];

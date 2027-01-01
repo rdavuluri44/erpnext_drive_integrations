@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { webFrameMain, app, BaseWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
+const { webFrameMain, app, BaseWindow, BrowserWindow, WebContentsView, Menu, Tray, clipboard, desktopCapturer, dialog, ipcMain, nativeTheme, powerMonitor, screen, session, shell } = require('electron');
 const core = require('./core.js');
 const { Boxes } = require('./boxes.js');
 const colours = require('./colours.js');
@@ -73,10 +73,11 @@ class App {
     this.watch = new core.DeskWatch();
     this.hangs = new Hangs({ pages: () => this.pagesInFront(), boxed: () => !this.window.isEnabled() && !this.silent.shown, box: open => this.boxOpen(open), hung: part => { this.log('page: slow to answer'); this.faults.slow(part); },
       ended: part => { this.log('page: ended by itself, one of its frames'); this.faults.gone(part, ''); this.leaveFrame(); }, back: () => this.log('page: answers again'), waits: part => this.faults.happened('box_waits', part) });
-    this.boxes = new Boxes({ window: () => this.window, log: t => this.log(t) });
+    this.boxes = new Boxes({ window: () => this.window, own: () => this.asks, log: t => this.log(t) });
     this.silent = new Silent({ now: up, log: t => this.log(t), there: () => this.deskRuns() && this.deskInFront() && !this.away && !this.state.ending,
       may: () => this.silent.app.there() && !this.boxes.open && !this.passkeys && !this.pcLocked && this.window.isFocused(), load: () => this.loadAgain(),
-      box: (text, signal) => dialog.showMessageBox(this.window, { type: 'none', title: this.config.name, ...text, defaultId: 0, cancelId: 0, noLink: true, signal }).then(({ response }) => response === 1) });
+      box: signal => this.askSilent(signal) });
+    this.asks = null;       // the small window that asks it
     this.again = false;      // the person loads a Desk that hangs again: we end its process ourselves
     this.block = new core.CopyBlock();
     this.blocked = true;      // no program may copy our window from the screen; see copies()
@@ -114,6 +115,7 @@ class App {
     const view = v => !!v && v.webContents === wc;
     if (view(this.desk)) return this.empties || this.again ? '' : this.state.signIn ? 'sign_in' : 'desk';
     if (this.rights && view(this.rights.view)) return 'rights';
+    if (this.asks && !this.asks.isDestroyed() && this.asks.webContents === wc) return 'program';
     return Object.values(this.slots).some(s => view(s.view)) ? 'program' : 'browser';
   }
 
@@ -615,6 +617,7 @@ class App {
       if (this.state.ending) return;
       const slot = Object.values(this.slots).find(x => x.view.webContents === e.sender);
       if (slot && e.senderFrame && !e.senderFrame.parent && e.senderFrame.origin === core.PAGES) return this.pageSaid(slot, name, parsed(args));
+      if (this.asks && !this.asks.isDestroyed() && e.sender === this.asks.webContents && e.senderFrame && !e.senderFrame.parent && e.senderFrame.origin === core.PAGES) return this.silentSaid(name, parsed(args));
       if (!top(e)) { this.log('bridge: refused, not from its page'); return; }
       const call = core.parseDeskCall(name, parsed(args));
       if (call) this.deskSaid(call); else this.log('bridge: a call was refused');
@@ -1193,6 +1196,48 @@ class App {
     };
     if (fresh) wc.files.start(true).catch(() => this.log('download: files cannot be watched')).then(go); else go();
     this.layout();
+  }
+
+  // The box about a Desk that does not answer: a small window of ours in front of our own, which takes nothing meanwhile. Windows' own box would take every key
+  // at once, also the Enter meant for the Desk. -> whether to load again; no window in front, or none that can be made, is a no.
+  askSilent(signal) {
+    return new Promise(done => {
+      const at = this.window.getBounds(), width = 420, height = 190;
+      const b = this.asks = new BrowserWindow({ parent: this.window, modal: true, show: false, x: Math.round(at.x + (at.width - width) / 2), y: Math.round(at.y + (at.height - height) / 2), width, height, title: this.config.name, backgroundColor: this.shades.canvas,
+        resizable: false, minimizable: false, maximizable: false, fullscreenable: false, skipTaskbar: true, webPreferences: { session: this.ownSession, sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false } });
+      let since = Infinity, kept = -Infinity;
+      const end = again => {
+        signal.removeEventListener('abort', gone);
+        if (this.asks !== b) return;
+        const front = !b.isDestroyed() && b.isFocused();
+        this.asks = this.silentSays = null;
+        if (!b.isDestroyed()) b.destroy();
+        if (front && !this.state.ending && !this.window.isDestroyed()) this.window.focus();
+        done(again);
+      };
+      const gone = () => end(false), wc = b.webContents;
+      this.silentSays = end;
+      signal.addEventListener('abort', gone);
+      wc.on('before-input-event', (e, input) => { if (!Silent.takes(input, up() - since)) { e.preventDefault(); if (input.key === 'F4') kept = up(); } });
+      b.on('page-title-updated', e => e.preventDefault());
+      b.on('close', e => { e.preventDefault(); if (up() - kept > 500) end(false); });      // its X is "Wait"; Alt+F4 does nothing, as in our window
+      wc.on('will-navigate', e => e.preventDefault());
+      wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+      wc.on('render-process-gone', gone);
+      wc.loadURL(`${core.PAGES}/silent.html`).then(() => {
+        if (this.asks !== b) return;
+        if (!this.window.isFocused()) { end(false); return; }      // the person went elsewhere meanwhile
+        b.show();
+        since = up();
+      }).catch(gone);
+    });
+  }
+  silentSaid(name, args) {
+    const call = core.parsePageCall('silent', name, args);
+    if (!call) { this.log("bridge: a page's call was refused"); return; }
+    if (call.what === 'act') { this.silentSays(call.act === 'load_again'); return; }
+    this.asks.webContents.send('wc', 'look', JSON.stringify(this.theme));
+    this.asks.webContents.send('wc', 'state', '{}');
   }
 
   // The person chose it in the box about a Desk that does not answer. Such a page does not give way, so its process is ended: nobody can ask it about unsaved work, and the box has said so.

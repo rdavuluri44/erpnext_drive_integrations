@@ -2908,7 +2908,8 @@ postMessage({source: 'desk', type: 'hello', can: ['key-taken']}, location.origin
 def silent_desk(wc):
     """Ctrl + the key above Tab while the Desk's page hangs: after 6 seconds our box asks whether to wait or to load the Desk again (CONTRACT.md, section 9)."""
     top, others = strip(wc), set(win.windows())
-    box = lambda: [h for h in win.windows() if h not in others and win.class_of(h) == "#32770"]
+    page_box = lambda: [h for h in win.windows() if h not in others and win.class_of(h) == "#32770"]
+    box = lambda: [h for h in win.windows(wc.process.pid) if h not in others and win.class_of(h) == "Chrome_WidgetWin_1" and win.style(h)[0] == wc.window]
     front = lambda: win.user32.GetForegroundWindow()
     seen = lambda: ([(win.class_of(h), win.text_of(h)) for h in box()], win.class_of(front()), log()[-300:])
     crashes = lambda: main.run("JSON.parse(require('node:fs').readFileSync(it.faults.file, 'utf8')).queue.filter(r => r.kind === 'page_crashed' && r.part === 'desk').length") or 0
@@ -2920,6 +2921,10 @@ def silent_desk(wc):
             check("the client knows that this Desk answers", until(lambda: main.run("it.state.takesKeys") is True, 5))
         win.click(700, top + 500)
         time.sleep(0.5)
+
+    def settled():
+        """The box takes keys only after its first second."""
+        time.sleep(1.5)
 
     def hang(seconds):
         desk(f"setTimeout(() => {{ const end = Date.now() + {seconds * 1000}; while (Date.now() < end); }}, 100); 0")
@@ -2954,22 +2959,37 @@ def silent_desk(wc):
     hang(25)
     if asked("busy for 25 seconds"):
         picture("25-the-desk-is-not-answering")
-        names = win.names(box()[0])
-        check("the agreed words", all(t in str(names) for t in ("The Desk isn't answering.", "What isn't saved will be lost.", "Wait", "Load again")), names)
+        words_in = lambda: str(win.names(box()[0])) if box() else ""
+        check("the agreed words", until(lambda: all(t in words_in() for t in ("The Desk isn't answering.", "What isn't saved will be lost.", "Wait", "Load again")), 15), words_in)
         check("one box", len(box()) == 1, seen())
         check("it goes by itself when the Desk answers", until(lambda: not box(), 25), seen())
         check("nothing was loaded again", sites.loads.get("desk") == load and desk("1 + 1") == 2)
         check("our window has the front", until(lambda: front() == wc.window, 5), seen())
 
+    # A key held down: its many answers come all at once when the Desk wakes up.
     fresh()
+    hang(12)
+    main.run("(() => { for (let n = 0; n < 200; n++) it.deskKey('app-next', 'desk') })()")
+    check("200 repeats: one box", until(box, 9) and len(box()) == 1, seen())
+    check("and it goes when they are answered", until(lambda: not box(), 15), seen())
+    time.sleep(7)
+    check("and no other comes", not box() and main.run("it.silent.waits") is False, seen())
+
+    fresh()
+    load_before = sites.loads.get("desk")
     hang(600)
     if asked("hangs for good"):
-        time.sleep(1)
+        for k in ("enter", "escape", "tab", "space"):
+            win.press(k)
+        time.sleep(0.3)
+        check("keys meant for the Desk do nothing in its first second", box() and sites.loads.get("desk") == load_before, seen())
+        settled()
         win.press("enter")
         check("Wait has the keyboard, and closes it", until(lambda: not box(), 5), seen())
         time.sleep(8)
         check("it does not come by itself", not box(), seen())
         asked("after Wait")
+        settled()
         win.press("escape")
         check("Esc is the same as Wait", until(lambda: not box(), 5) and "loads the Desk again" not in log(), seen())
 
@@ -3041,13 +3061,14 @@ def silent_desk(wc):
     win.press("ctrl+grave")
     time.sleep(2)
     desk("setTimeout(() => { window.said = confirm('Really?') }, 100); 0")
-    check("a question of the page is open", until(box, 5), seen())
+    check("a question of the page is open", until(page_box, 5), seen())
     time.sleep(6)
-    check("no second box over it", len(box()) == 1, seen())
+    check("no second box over it", len(page_box()) == 1 and not box(), seen())
     win.press("enter")
     time.sleep(3)
     check("and none at once after it", not box(), seen())
     check("but 6 seconds after it", until(box, 6), seen())
+    settled()
     win.press("escape")
     until(lambda: not box(), 5)
 
