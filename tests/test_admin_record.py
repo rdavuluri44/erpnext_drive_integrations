@@ -221,6 +221,19 @@ class WhatIsWrittenDown(unittest.TestCase):
         self.assertIsNone(rules.act('POST', '/api/v2/mcp/', {'method': 'tools/list'}, 200))
         self.assertEqual(rules.act('POST', '/api/v2/mcp/', {'method': 'tools/list'}, 403)['kind'], 'refused')
         self.assertEqual(rules.act('POST', '/api/v2/mcp', {'method': 'tools/list', 'cmd': 'frappe.client.delete'}, 200)['kind'], 'delete')
+        for asks in ('resources/list', 'resources/read', 'resources/directory/read', 'skills/list', 'skills/get'):     # since 16.69.1
+            self.assertIsNone(rules.act('POST', '/api/v2/mcp', {'method': asks, 'params': {}}, 200), asks)
+        self.assertEqual(rules.act('POST', '/api/v2/mcp', {'method': 'resources/write'}, 200)['kind'], 'change')
+
+    def test_what_only_reads_since_frappe_16_69(self):
+        method = '/api/method/frappe.'
+        for call, form in (('desk.doctype.tag.tag.get_tag_colors', {}), ('desk.doctype.tag.tag.get_tags_for_app', {'app': 'erpnext'}), ('sessions.get_current_build_version', {}),
+                           ('core.doctype.custom_icon.custom_icon.get_custom_icons', {}), ('studio.api.get_island_app', {'app_name': 'a'}), ('desk.listview.get_assignee_groups', {'doctype': 'Item'})):
+            self.assertIsNone(rules.act('GET', method + call, form, 200), call)
+        found = rules.act('POST', method + 'desk.listview.get_assignee_groups', {'doctype': 'Salary Slip', 'group_by': '_assign', 'fields': '[]'}, 200)
+        self.assertEqual((found['kind'], found['what'], found['type']), ('list', 'salary', 'Salary Slip'))
+        self.assertEqual(rules.act('GET', method + 'core.api.file.get_spreadsheet_preview', {'name': 'F1'}, 200)['kind'], 'file', 'what stands in a file was shown')
+        self.assertEqual(rules.act('POST', method + 'desk.doctype.tag.tag.update_document_tags', {'doctype': 'Item', 'docname': 'I'}, 200)['kind'], 'change')
 
     def test_a_get_that_acts_is_written_and_reading_is_not(self):
         method = '/api/method/'

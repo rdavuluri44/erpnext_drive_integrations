@@ -17,9 +17,9 @@ MAX_HOSTS = 1 << 16  # a larger network is checked by its range only
 
 
 def names_network(restrict_ip, network):
-    """Whether a "Restrict IP" value names an address in `network`. Frappe compares a request's address with each
-    comma-separated entry as a text prefix (`10.44.` matches `10.44.0.7`); an entry that is a network or an address
-    counts when it overlaps."""
+    """Whether a "Restrict IP" value names an address in `network`. Since 16.69.1 each comma-separated entry is a
+    network or an address (`10.44.0.0/16`); it counts when it overlaps. Before, it was the beginning of an address (`10.44.`):
+    the update rewrites those it can read, and one it cannot lets nobody in, so such an entry is still named here."""
     net = ipaddress.ip_network(network, strict=False)
     for entry in str(restrict_ip or '').replace('\n', ',').split(','):
         entry = entry.strip()

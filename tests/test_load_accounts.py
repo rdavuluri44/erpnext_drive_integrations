@@ -170,7 +170,7 @@ class Accounts(Harness):
             self.addCleanup(setattr, f, name, getattr(f, name, None))
             setattr(f, name, value)
         f.generate_hash = lambda length: os.urandom(8).hex()
-        password.set_encrypted_password = lambda d, name, value, field: self.secrets.__setitem__((d, name), value)
+        password.set_api_secret = lambda name, value: self.secrets.__setitem__(('User', name), value)
         password.remove_encrypted_password = lambda d, name, field: self.secrets.pop((d, name), None)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -240,6 +240,7 @@ class Accounts(Harness):
         self.test_site()
         w, untouched = self.world, copy.deepcopy(self.world.tables)
         _, keys = self.make()
+        self.assertEqual(self.secrets, {('User', u['user']): u['api_secret'] for u in keys['users']}, 'kept the way Frappe checks a key')
         first = keys['users'][0]['user']
         w.add('Mobile Device', user=first)
         w.add('Notification Record', user=first)
