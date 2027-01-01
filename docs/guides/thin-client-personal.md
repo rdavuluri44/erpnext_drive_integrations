@@ -34,7 +34,7 @@ start screen said under each button: "Your time here is recorded under your name
 **Replaced on 15 December 2026** (owner: the notices go into one user agreement, accepted at registration and once a
 month, which is not built yet; until then they are not shown, a known exception on the private record): the start
 screen, the Guest bar, the Guest start page and the Desk's note on a thin client no longer say that time or use
-is recorded. Personal still says "Nothing is saved". The record itself is unchanged. The Desk's part reaches the
+is recorded. Guest still says "Nothing is saved". The record itself is unchanged. The Desk's part reaches the
 screen with the next ERP release; the thin client's part with the next thin-client update.
 
 ## 2. Setting it up from scratch
@@ -93,7 +93,7 @@ screen with the next ERP release; the thin client's part with the next thin-clie
 - Before a planned end End counts down: "End (5 min)", "End (4 min)" ... five minutes before restricted hours begin,
   "End (1 min)" one minute before a short session ends (177c, replacing the bar's "Guest ends in N min").
 - Downloads go to the session's own Downloads folder, in memory, and go with it.
-- No sound: Personal has no sound device, no microphone and no camera, so a video in it is silent. Whether it gets
+- No sound: Guest has no sound device, no microphone and no camera, so a video in it is silent. Whether it gets
   sound is the owner's choice, still open (28 December 2026); until then it stays so.
 
 ### 3a. What the person sees (items 177-177c; owner, 28 December 2026)
@@ -406,7 +406,7 @@ Machine settings in the signed thin-client settings (operator):
 - `thinclient-profile-ctl` (root): the offer, the choice, the session log, the personal session, its planned end and
   warning (`tcpersonal.plan`: the ERP's `ends_at`, `end_reason` and `warn_seconds`, kept within 30 to 600 seconds),
   and its wipe. The planned end counts on the steady clock from the server's `now` in the same answer, so setting the
-  PC's date or time does not move it (an ERP without `now`: the PC's clock). Sending the log, and the start of a Personal
+  PC's date or time does not move it (an ERP without `now`: the PC's clock). Sending the log, and the start of a Guest
   session, wait for the ERP outside the service's lock: `status` and `personal-end` (End) are answered while the company's server is slow (review of
   29 December 2026).
 - `tcsession.py`: the queue. Events wait on TC_DATA (memory when there is none) until the ERP answers; a session id
