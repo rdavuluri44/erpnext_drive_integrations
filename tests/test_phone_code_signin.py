@@ -940,7 +940,7 @@ class Unlocking(Case):
         self.guard('somebody else sits there by now', changed, (" or it['pcs'][name]['place'] == 'locked' and not _own_desk(name, it['user'])", ''))
 
     def test_an_unlock_told_too_late(self):
-        """The thin client must hear that it wasn't accepted, or the phone says "Not signed in" and the desk stands open."""
+        """The thin client opens the desk only when it was accepted, or the phone says "Not signed in" and the desk stands open."""
         def attack(s):
             self.at(s, RAVI)
             r, secret, characters = s.ready(place='locked')
@@ -960,6 +960,38 @@ class Unlocking(Case):
         self.s.type(self.s.one, secret, characters)
         for _ in range(2):
             self.assertEqual(self.s.m.state(secret=secret, end='unlocked'), {'ok': True, 'state': 'ended', 'accepted': True}, 'the first answer may be lost')
+
+    def test_accepted_is_final(self):
+        """The desk opens on it, so from then on the phone never says "Not signed in" for this start, whatever comes after."""
+        yes = {'ok': True, 'state': 'ended', 'accepted': True}
+
+        def go(s, lost):
+            self.at(s, RAVI)
+            r, secret, characters = s.ready(place='locked')
+            s.type(s.one, secret, characters)
+            s.now += 29
+            if lost:          # written in the cache, then an error: the PC hears no answer
+                write = s.m._write
+
+                def broken(*_, **__):
+                    raise RuntimeError
+                s.m._write = broken
+                self.assertEqual(s.m.state(secret=secret, end='unlocked'), {'ok': False, 'code': 'not_available'})
+                s.m._write = write
+                s.now += 5          # by now the finish time is over
+            self.assertEqual(s.m.state(secret=secret, end='unlocked'), yes)
+            for what in (lambda: None, s.m.sweep, s.m.tick, lambda: s.m.state(secret=secret, end='failed'), lambda: s.phone(RAVI, 'refuse', r),
+                         lambda: s.phone(RAVI, 'answer', r, yes=False), lambda: s.phone(RAVI, 'start', r), lambda: s.phone(RAVI, 'sign_out', r)):
+                what()
+                s.now += 45
+                said = s.phone(RAVI, 'get', r)
+                self.assertEqual((said['ok'], said.get('done'), said.get('purpose')), (True, True, 'unlock'))
+                self.assertEqual(s.m.state(secret=secret, end='unlocked'), yes, 'asked again')
+        for lost in (False, True):
+            with self.subTest(lost=lost):
+                go(Site(self), lost)
+        with self.assertRaises(AssertionError, msg='the test sees it when a later call may end it once more'):
+            go(Site(self, [("    if start['state'] == 'ended':\n        return\n    if _left", "    if _left")]), False)
 
     def test_an_end_that_does_not_fit_is_no_sign_in(self):
         s = self.s

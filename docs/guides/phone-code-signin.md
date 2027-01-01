@@ -47,7 +47,7 @@ The person types the two characters at the one they mean and is signed in there.
 | One try for each desk, not for each PC: the desks of one PC are different people's, and a neighbour's mistyping must not close their field. Three tries for each start is the limit however many desks or PCs there are, and the count over 30 days is for the whole PC | ours | |
 | Who started it and who gave the fingerprint are the same person. The signed note names the person, and the sign-in service compares | ours | |
 | "Not signed in" on the phone is true: however a start ends without success after the code was typed, a sign-in that did happen ends too. Only that one; a sign-in by QR code meanwhile stays | ours | |
-| A thin client locks the desk again when the business system didn't accept its `unlocked` in time. The open work stays. The server can't lock it: the unlock's own login has ended by then | ours | |
+| A locked thin client opens the desk only after the business system accepted its `unlocked`; otherwise it stays locked. Accepted is final: the phone never says "Not signed in" for that start afterwards | ours | |
 | The switch can't be turned on, and the way closes by itself, while the sign-in service doesn't confirm all guards of today's sign-in, the rules of the phones' keys (P173) by name among them | ours | |
 
 **What is actually exchanged.** The two characters only choose the computer. The app makes a secret number, proves the person to the sign-in service with the phone's key for the
@@ -101,7 +101,7 @@ Fixed: the 15 seconds, one try for each computer and start, three for each start
 behind the same gate doesn't close the way for the PCs there; 30000 of each call for each address, against a flood.
 
 **When the sign-in service doesn't answer** while a sign-in must end, a job asks again each second for 95 seconds. After that, and when the sign-in service finds no sign-in to end, the error log says
-"a sign-in could not be ended for sure" with the row of the list; an administrator looks at that computer and, if needed, ends the person's sessions. For an unlock that came too late this line is normal: the thin client has locked again.
+"a sign-in could not be ended for sure" with the row of the list; an administrator looks at that computer and, if needed, ends the person's sessions. For an unlock that came too late this line is normal: the desk stayed locked.
 
 **A computer that never says how it went** is signed out after the finish seconds, when the phone or the computer asks; when neither does, by a job each minute, about 90 seconds after the typing at the latest.
 

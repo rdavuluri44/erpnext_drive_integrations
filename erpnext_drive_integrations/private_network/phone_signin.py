@@ -747,7 +747,7 @@ def _ended(it, name, end):
 @_call
 def state(secret=None, end=None):
     """How a start stands, for a PC that opened its window for it; `end`: how it ended there. Only with `accepted` does the phone say that it is
-    in: a thin client that hears no `accepted` for its `unlocked` locks the desk again."""
+    in, and it is final: a thin client opens the desk on it, and stays locked without it."""
     if end is not None and not (isinstance(end, str) and end in ENDS):
         raise No('bad_request')
     try:
