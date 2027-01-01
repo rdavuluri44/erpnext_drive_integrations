@@ -115,6 +115,8 @@ STRIP_APP = 'lhoaaknafkhmaobgejemdbnnmagkahfd'      # tcsettings.WEB_EXTENSION_I
 # which tells the Desk ("ctrl-up"). "-" or no eighth word: none yet.
 # A ninth word, "SEQ:WORD" (WORD "commands" for Alt+Space or "home" for Alt+Home, pressed in a Web window while the
 # Desk takes them): thinclient-web-ctl tells the Desk the word once per new SEQ. "-" or no ninth word: none yet.
+# 1 January 2027 (tcfrozen.py; CONTRACT section 9): WORD "app-previous" for Ctrl+Shift+` there; thinclient-web-ctl hands
+# it to a Desk that answers key-taken.
 # A tenth word, "SEQ:TEXT" (TEXT in base64url): the letters typed in a Web window after Alt+Space before the Desk's box
 # had the keyboard (keys.js; CONTRACT section 9, "Between the key and the box"), 0 to TYPED_MAX printable characters
 # ("SEQ:" when none: one for each Alt+Space): thinclient-web-ctl hands them to the Desk's command box once per new SEQ,
@@ -124,7 +126,7 @@ STRIP_TITLE = re.compile(r'^tcweb-tabs (-|[a-z][a-z0-9-]{0,31}|\+[0-9]{1,6}) ([0
                          r'(-|([a-z][a-z0-9-]{0,31}):([0-9]{1,9}))'
                          r'(?: (-|([0-9]{1,9}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?'
                          r'(?: (-|([0-9]{1,9}):(\+[0-9]{1,6}):([A-Za-z0-9_-]{1,2800})))?(?: (-|[0-9]{1,9}))?'
-                         r'(?: (-|([0-9]{1,9}):(commands|home)))?'
+                         r'(?: (-|([0-9]{1,9}):(commands|home|app-previous)))?'
                          r'(?: (-|([0-9]{1,9}):([A-Za-z0-9_-]{0,400})))?$')
 TYPED_MAX = 100           # the most letters typed after Alt+Space handed to the Desk's box (keys.js TYPED_MAX)
 ADDRESS_MAX = 2000        # the longest typed address handed over from the strip (CONTRACT section 16)
@@ -704,7 +706,8 @@ class Sway(Compositor):
             return wanted
 
     def take_word(self):
-        """28 December 2026: "commands" or "home" once after Alt+Space or Alt+Home in a Web window, else None."""
+        """28 December 2026: "commands" or "home" once after Alt+Space or Alt+Home in a Web window, else None; 1 January
+        2027: "app-previous" after Ctrl+Shift+` there."""
         with self.lock:
             wanted, self.word_wanted = self.word_wanted, None
             return wanted

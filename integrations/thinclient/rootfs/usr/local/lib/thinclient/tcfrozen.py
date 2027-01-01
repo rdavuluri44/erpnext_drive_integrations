@@ -18,8 +18,9 @@ Today's list of 25 December 2026 said Ctrl+` is only the Desk's: the Desk's page
   consent helper hand it to thinclient-web-ctl ("key-taken" {id}) at once, never behind a slower request.
 - **The box** (Wait below): ANSWER_SECONDS (the signed setting desk_answer_seconds, default 6) after the first
   "app-next" that has no answer, also when it was pressed only once. More presses meanwhile neither start the wait anew
-  nor bring a second box. An answer to that press ends the wait, or takes the box away. After "Wait" it comes only after
-  another press and the time again. Time in which the PC slept (time.monotonic stands still then) or a message box of
+  nor bring a second box. An answer to that press, or to any press or repeat after it, ends the wait, or takes the box
+  away (CONTRACT section 9, 1 January 2027: a key held down sends many ids, and the extension keeps only the newest).
+  After "Wait" it comes only after another press and the time again. Time in which the PC slept (time.monotonic stands still then) or a message box of
   the Desk held the page (tcbox's marks) does not count.
 - **No box** at the sign-in (the Desk's hello is not counted there), while the screen is locked, over a support question
   or view, when neither the Desk nor the Browser is in front (Guest), or after the page has gone (a new document: the
@@ -27,11 +28,13 @@ Today's list of 25 December 2026 said Ctrl+` is only the Desk's: the Desk's page
 - **The box is the thin client's own:** thinclient-desk-box, as the kiosk user, a layer surface on sway's "top" layer
   (above the Desk and the Browser, below the lock window), drawn and clicked while the Desk's page stands still. On the
   thin client only, the Browser comes forward with the box on top, when it is open. "Wait" has the keyboard; Esc is the
-  same; Tab moves between the two buttons; Enter or Space presses the one marked. The lock ends the program
+  same; Tab moves between the two buttons; Enter or Space presses the one marked. Keys count only 1 second after the
+  box came up, Esc too (it can come up while the person types); the mouse and touch at once. The lock ends the program
   (thinclient-lock, as it ends Personal's End), and it takes its surface away itself while the screen is locked.
-- **"Load again"** ends the Desk's page processes (the consent helper, as the kiosk user: the renderer processes of its
-  own browser, never its extensions'), asks the page nothing, and loads the Desk's tab again. The Browser and its
-  websites stay open. Nothing loads again by itself.
+- **"Load again"** closes the Desk's tab without asking the page (the extension: Chromium closes a page that does not
+  answer after its own short time, and ends its page process when nothing else uses it) and loads the Desk in a new tab
+  in the same window. The Browser, its websites and the windows the Desk opened stay open. Nothing loads again by
+  itself. While the consent helper is away (up to a few seconds), the ask waits for it (RELOAD_KEEP_SECONDS).
 
 This module holds the rules (the ids, the wait) and thinclient-web-ctl's side of the box program; thinclient-web-ctl
 decides, tcwindow moves the windows and sets sway's mode. Nothing of a page, an address or a title is read or kept.
@@ -51,6 +54,8 @@ KEY_WORDS = ('app-next', 'app-previous')
 FRONTS = ('desk', 'browser')
 ID = re.compile(r'^[A-Za-z0-9-]{1,64}$')
 SENT_MAX = 64                   # ids waited for at most (the oldest forgotten first)
+SINCE_MAX = 4096                # ids kept since the first unanswered press (about two minutes of a key held down)
+RELOAD_KEEP_SECONDS = 10        # "Load again" waits this long for the consent helper to come back
 RESPAWN_SECONDS = 10            # the box program started again at most this often
 PROGRAM = '/usr/local/sbin/thinclient-desk-box'
 
@@ -84,11 +89,12 @@ class Ids:
 class Wait:
     """The wait for the Desk's answer (pure; `clock` is a steady clock that stands still while the PC sleeps).
 
-    press(id, key): a key was handed to the Desk. The first "app-next" with no wait running starts one (its id is the
-    one that counts); every id is remembered until answered (at most SENT_MAX). answered(id): True when it was the id
-    waited for (the wait ends; the box, if shown, goes). hold(on): a message box of the Desk holds the page (the time
-    does not count). due(): seconds until the box, None without a wait or while held. drop(): the wait ends without a
-    box (Wait pressed, the page gone, the lock); ids already sent are still taken, and forgotten."""
+    press(id, key): a key was handed to the Desk. The first "app-next" with no wait running starts one; every id is
+    remembered until answered (at most SENT_MAX). answered(id): True when it was the first press's id or that of any
+    press or repeat after it (the newest SINCE_MAX) (the wait ends; the box, if shown, goes). hold(on): a message box of
+    the Desk holds the page (the time does not count). due(): seconds until the box, None without a wait or while held.
+    drop(): the wait ends without a box (Wait pressed, the page gone, the lock); ids already sent are still taken, and
+    forgotten; drop(forget=True) (a new page) forgets them and the hold too."""
 
     def __init__(self, clock=time.monotonic, seconds=ANSWER_SECONDS):
         self.clock, self.seconds = clock, seconds
@@ -97,14 +103,25 @@ class Wait:
         self.left = None            # seconds left when held, else None
         self.since = None           # when the running part began
         self.held = False
+        self.after = []             # the ids since the first (the first among them), oldest first
+        self.after_set = set()
 
     def press(self, kid, key):
         self.sent.append(kid)
         del self.sent[:-SENT_MAX]
         if key == 'app-next' and self.first is None:
             self.first, self.left, self.since = kid, float(self.seconds), self.clock()
+            self._after(kid)
             return True
+        if self.first is not None:
+            self._after(kid)
         return False
+
+    def _after(self, kid):
+        self.after.append(kid)
+        self.after_set.add(kid)
+        if len(self.after) > SINCE_MAX:
+            self.after_set.discard(self.after.pop(0))
 
     def waiting(self):
         return self.first is not None
@@ -112,13 +129,13 @@ class Wait:
     def answered(self, kid):
         if kid in self.sent:
             self.sent.remove(kid)
-        if kid is not None and kid == self.first:
+        if kid is not None and self.first is not None and (kid == self.first or kid in self.after_set):
             self._clear()
             return True
         return False
 
     def known(self, kid):
-        return kid in self.sent or kid == self.first
+        return kid in self.sent or kid == self.first or kid in self.after_set
 
     def hold(self, on):
         if self.first is None or bool(on) == self.held:
@@ -141,9 +158,11 @@ class Wait:
         self._clear()
         if forget:
             self.sent = []
+            self.held = False
 
     def _clear(self):
         self.first, self.left, self.since = None, None, None
+        self.after, self.after_set = [], set()
 
 
 class Box:

@@ -530,7 +530,8 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     else if (msg.cmd === 'step' && (msg.by === 1 || msg.by === -1)) step(msg.by);   // Ctrl+Shift+Tab / Ctrl+Tab
     else if (msg.cmd === 'to-desk') { st.sw = (st.sw || 0) + 1; save(); }   // Ctrl+`: to the Desk (thinclient-web-ctl)
     else if (msg.cmd === 'ctrl-up') { st.up = (st.up || 0) + 1; save(); }   // Ctrl let go after Ctrl+` (28 Dec 2026)
-    else if (msg.cmd === 'desk-word' && deskWords && (msg.word === 'commands' || msg.word === 'home')) {
+    else if (msg.cmd === 'desk-word' && deskWords &&
+             (msg.word === 'commands' || msg.word === 'home' || msg.word === 'app-previous')) {   // + Ctrl+Shift+` (1 Jan 2027)
       st.word = {seq: ((st.word && st.word.seq) || 0) + 1, word: msg.word}; save();   // Alt+Space, Alt+Home (28 Dec)
     }
     else if (msg.cmd === 'typed' && deskWords && typedOk(msg.text)) deskTyped(msg.text);   // after Alt+Space (28 Dec)

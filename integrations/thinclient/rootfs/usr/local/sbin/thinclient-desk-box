@@ -20,8 +20,9 @@ and writes one word on its standard output when the person answers, hiding itsel
   Browser, below the lock window (full screen). It is drawn and answered while the Desk's page stands still.
 - **The keyboard:** while shown it has the keyboard (exclusive); "Wait" is marked first. Tab, Shift+Tab and the left
   and right arrows move the mark; Enter or Space presses the marked button; Esc is "Wait". Only a key pressed while the
-  box is shown counts: a key already held when it appears does nothing. Keys are read by their place (evdev codes), so
-  the keyboard layout does not matter. A click or a touch on a button presses it.
+  box is shown counts: a key already held when it appears does nothing. Keys count only KEYS_AFTER_SECONDS (1 second)
+  after the box came up, Esc too: it can come up while the person types (CONTRACT section 9). Keys are read by their
+  place (evdev codes), so the keyboard layout does not matter. A click or a touch on a button presses it, at once.
 - **Never while locked:** it takes its surface away itself while the screen is locked (tclock, looked at every
   LOCK_LOOK_SECONDS) and does not come back by itself; thinclient-lock also ends this program at the lock.
 - Nothing of a page, an address or a title: the words here are all it shows. The end of the input ends the program.
@@ -77,6 +78,7 @@ SHIFT_MASK = 1
 SCALE_RANGE = (0.5, 3.0)
 INPUT_MAX = 4096
 LOCK_LOOK_SECONDS = 0.1
+KEYS_AFTER_SECONDS = 1.0            # keys count only this long after the box came up (the mouse at once)
 
 
 def log(text):
@@ -123,6 +125,11 @@ def hit(x, y, scale):
         if bx <= x < bx + bw and by <= y < by + bh:
             return name
     return None
+
+
+def keys_count(shown_at, now):
+    """Whether a key counts: only KEYS_AFTER_SECONDS after the box came up (shown_at None: no time known, it counts)."""
+    return shown_at is None or now - shown_at >= KEYS_AFTER_SECONDS
 
 
 def key_action(code, shift, marked):
@@ -196,6 +203,8 @@ class Surface:
         self.marked = 'wait'
         self.shift = False
         self.at = (0.0, 0.0)            # the pointer on the surface (sway's pixels)
+        self.clock = time.monotonic
+        self.shown_at = None            # when the box came up (keys count KEYS_AFTER_SECONDS after it)
 
     def new_id(self):
         oid = self.next_id
@@ -263,6 +272,8 @@ class Surface:
     def show(self, scale):
         if self.layer is not None and scale == self.scale:
             return
+        if self.layer is None:
+            self.shown_at = self.clock()    # a new box (not only a new scale): the keys wait their second
         self.hide()
         self.scale, self.configured, self.marked = scale, None, 'wait'
         width, height = size(scale)
@@ -365,7 +376,7 @@ class Surface:
                 self.shift = bool(depressed & SHIFT_MASK)
             elif opcode == 3 and self.layer is not None:                                # key
                 _serial, _time, code, state = struct.unpack_from('=IIII', payload)
-                if state == 1:
+                if state == 1 and keys_count(self.shown_at, self.clock()):
                     action = key_action(code, self.shift, self.marked)
                     if action and action[0] == 'mark':
                         self.marked = action[1]

@@ -67,7 +67,7 @@ handover folder and the internet. This service owns everything around it:
   The request "key-taken" {id} is the Desk's answer. No answer to the first "app-next" within desk_answer_seconds
   (web.json, default 6): the Browser comes forward, when it is open, and thinclient-desk-box (as the kiosk user) shows
   the thin client's own box above it; an answer takes it away. "Wait" ends the wait; "Load again" goes to the consent
-  helper as {"type": "desk-reload"} on "keys" (it ends the Desk's page processes and the extension loads the Desk);
+  helper as {"type": "desk-reload"} on "keys" (the extension loads only the Desk's tab again);
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -302,11 +302,14 @@ class System:
 class DeskKeys:
     """28 December 2026: the Desk's keys from the Web windows, to every listener of the request "keys"."""
 
-    def __init__(self):
+    def __init__(self, clock=None):
         import queue
+        import time as _time
         self.queue = queue
         self.lock = threading.Lock()
         self.listeners = []
+        self.clock = clock or _time.monotonic
+        self.reload_at = None       # 1 January 2027: a "Load again" no listener took yet (tell_reload)
 
     def tell(self, key, kid=None, front=None):
         """A word for the Desk; with an id and where it was pressed (1 January 2027, tcfrozen.py) when both are good."""
@@ -320,11 +323,22 @@ class DeskKeys:
                 q.put(item)
 
     def tell_reload(self):
-        """1 January 2027 (tcfrozen.py): "Load again": the consent helper ends the Desk's page processes, the extension
-        loads the Desk."""
+        """1 January 2027 (tcfrozen.py): "Load again": through the consent helper, the extension loads only the Desk's
+        tab again. While no helper listens (it is starting again), the ask is kept for the next listener, for
+        tcfrozen.RELOAD_KEEP_SECONDS. True when a listener took it now."""
         with self.lock:
+            if not self.listeners:
+                self.reload_at = self.clock()
+                return False
+            self.reload_at = None
             for q in self.listeners:
                 q.put(('reload',))
+            return True
+
+    def forget_reload(self):
+        """A new Desk page (kiosk-start): a kept "Load again" is not for it."""
+        with self.lock:
+            self.reload_at = None
 
     def tell_typed(self, text):
         """28 December 2026: the letters typed after Alt+Space in a Web window, for the Desk's command box."""
@@ -341,6 +355,10 @@ class DeskKeys:
             self.listeners.append(q)
             while len(self.listeners) > KEYS_LISTENERS_MAX:
                 self.listeners.pop(0).put(None)     # the oldest: let go
+            if self.reload_at is not None:          # 1 January 2027: "Load again" while no helper listened
+                if self.clock() - self.reload_at <= tcfrozen.RELOAD_KEEP_SECONDS:
+                    q.put(('reload',))
+                self.reload_at = None
         try:
             while stop is None or not stop.is_set():
                 try:
@@ -944,30 +962,38 @@ class Ctl:
         thread.start()
         return True
 
-    def switch_to_desk(self):
+    def switch_to_desk(self, back=False):
         """20 December 2026 (Alt+Tab until 24 December 2026, then Ctrl+Tab, P198; Ctrl+` from 25 December 2026, the
         agreed list): Ctrl+` in a Web window (the Web extension's keys.js, through the strip's title): the Web window is
         hidden, its pages kept, and the Desk gets the keyboard with Ctrl still held. "switched" in the status goes up by
         one, so the Desk page knows the Web window left by the key (not by its own buttons) and goes on with its
-        switching between apps, with "Web" as the app just left."""
+        switching between apps, with "Web" as the app just left.
+        1 January 2027 (tcfrozen.py; CONTRACT section 9): back (Ctrl+Shift+`, keys.js) goes only to a Desk that answers
+        key-taken, as "app-previous" with an id and front "browser"; the Web window is hidden as for Ctrl+`, and
+        "switched" stays (the Desk has the word itself). Without key-taken it does nothing."""
+        key = 'app-previous' if back else 'app-next'
         with self.lock:
             if not self.browser:
                 return False
-            kid, started = self._press('app-next')      # 1 January 2027 (tcfrozen.py): an id while the Desk answers
+            kid, started = self._press(key)             # 1 January 2027 (tcfrozen.py): an id while the Desk answers
+            if back and kid is None:
+                log('switch: Ctrl+Shift+` in the Web window: the Desk does not take it')
+                return False
             stays = self.desk_over and not self.box_open
             if stays:
                 # 28 December 2026 (tcabove.py): the Desk shows its popup over the Web window, or hides it itself;
                 # never while a box is open in the Desk (its page stands still until the box is answered: tcbox.py)
-                self._tell_key('app-next', kid, 'browser')
+                self._tell_key(key, kid, 'browser')
                 log('switch: Ctrl+` in the Web window: told to the Desk, the Web window stays')
             else:
                 self.window.show_desk()
-                self.switched += 1
+                if not back:
+                    self.switched += 1
                 self.box_raised = False         # the person went to the Desk: the Web window stays hidden after a box
                 self._deaf_sync()
                 self.keys_sync()
         if not stays:
-            self._tell_key('app-next', kid, 'browser')  # 28 December 2026: the Desk hears the press at once (after the hiding)
+            self._tell_key(key, kid, 'browser')         # 28 December 2026: the Desk hears the press at once (after the hiding)
             log('switch: Ctrl+` in the Web window: the Desk is in front')
         if started:
             self._wait_arm()
@@ -1098,8 +1124,9 @@ class Ctl:
         with self.lock:
             self.wait.drop()
         if word == 'reload':
-            self.keys.tell_reload()
-            log('frozen: Load again: the Desk loads again')
+            told = self.keys.tell_reload()
+            log('frozen: Load again: the Desk loads again' if told is not False else
+                'frozen: Load again: kept until the consent helper is back')
         else:
             log('frozen: Wait')
 
@@ -1144,7 +1171,10 @@ class Ctl:
         """28 December 2026: Alt+Space ("commands") or Alt+Home ("home") in a Web window (keys.js, through the strip's
         title, only when the Desk takes them): told to the Desk. For "commands" the Web window is hidden first, so the
         Desk's command box shows, unless the Desk shows its popups over the Web window itself ("over-1228"); for "home"
-        the Desk hides the Web window itself (/web/hide) and shows its home page."""
+        the Desk hides the Web window itself (/web/hide) and shows its home page. 1 January 2027 (tcfrozen.py):
+        "app-previous" is Ctrl+Shift+` there (switch_to_desk, back)."""
+        if word == 'app-previous':
+            return self.switch_to_desk(back=True)
         if word not in ('commands', 'home'):
             return False
         with self.lock:
@@ -1543,6 +1573,7 @@ class Ctl:
                     self.desk_taken = self.desk_support = False
                     self.wait.drop(forget=True)
                     self.frozen_box.stop()
+                    self.keys.forget_reload()
                 self.desk_words = False
             self.wipe()
             if verb == 'kiosk-start':

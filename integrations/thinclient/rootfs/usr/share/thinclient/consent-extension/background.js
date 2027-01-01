@@ -6,8 +6,11 @@ let last = null;   // the latest request or banner, so a page opened meanwhile s
 // 1 January 2027 (a Desk that does not answer; below, at deskTaken): up here, as connect() uses them while loading
 const DESK_ID = /^[A-Za-z0-9-]{1,64}$/;
 const DESK_FRONTS = ['desk', 'browser'];
-const DESK_RELOAD_MS = 500;    // after the helper ended the page's processes
-const deskKeys = {tab: null, taken: false, told: null, ctrlDown: 0, ctrlUp: 0, edges: 0};
+const DESK_RELOAD_MS = 500;        // "Load again": after the old Desk tab has gone, before the Desk loads
+const DESK_RELOAD_MAX_MS = 10000;  // the old tab did not go by then: the Desk loads all the same
+const deskReloads = new Map();     // the old Desk tab's id -> the new tab the Desk loads in
+const deskKeys = {tab: null, taken: false, told: null, ctrlDown: 0, ctrlUp: 0, edges: 0, upAt: 0};
+const DESK_UP_MS = 2000;           // a Ctrl release seen before its press came round counts only this long
 const tokenWaiters = [];   // P219: Desk pages waiting for the Web app's token
 const infoWaiters = [];    // 20 December 2026: Desk pages waiting for tc_desk and tc_version (their user menu)
 // P258: the update notice ("An update is ready. Restart to finish it."): its state from thinclient-profile-ctl, asked
@@ -320,7 +323,7 @@ function connect() {
   });
   if (lastLook) port.postMessage(lastLook.look);   // P198: a look that came while the helper was away
   deskKeys.told = null;
-  deskKeysTell();   // 1 January 2027: whether the Desk answers key-taken, anew
+  deskKeysTell(true);   // 1 January 2027: whether the Desk answers key-taken, always (also "not": a worker started anew)
   boxAgain();   // 28 December 2026 (tcbox.py): a box still open in the Desk while the helper was away
 }
 
@@ -907,8 +910,12 @@ function deskKeyFromWeb(key, id, front) {
     // 1 January 2027 (CONTRACT section 9): taken by sway (front "desk") or in the Web window ("browser"), with an id
     ctrlWordsArm(true);
     deskKeyToDesk(key, {id, front});
-    // Ctrl let go in the Desk's window before this press came round (the frames saw it first): ctrl-up at once, after it
-    if (front === 'desk' && deskKeys.ctrlUp > deskKeys.ctrlDown) deskKeyUp();
+    // Ctrl let go in the Desk's window before this press came round (the frames saw it first): ctrl-up at once, after
+    // it; that release counts once, and only when it is recent (not one from before, say after Ctrl+C)
+    if (front === 'desk' && deskKeys.ctrlUp > deskKeys.ctrlDown && Date.now() - deskKeys.upAt <= DESK_UP_MS) {
+      deskKeys.ctrlUp = 0;
+      deskKeyUp();
+    }
   } else if (key === 'app-next') { ctrlWordsArm(true); deskKeyToDesk('app-next'); }
   else if (key === 'commands' || key === 'home') deskKeyToDesk(key);   // Alt+Space, Alt+Home in the Web window
   else if (key === 'ctrl-up') deskKeyUp();
@@ -921,22 +928,32 @@ function deskKeyFromWeb(key, id, front) {
 // Desk's own sign-in page. "support": a Get help question or view is on (no box then). The Desk's answer, key-taken
 // {id}, goes to the helper as it comes. ctrl-up after a key taken by sway: the frames of the Desk's tab tell when Ctrl
 // goes down and up (ctrl-words.js, only while "taken"), so a release that came before the press's round trip still gives
-// ctrl-up once, after it. "Load again": the helper ended the page's processes; the Desk's tab loads again here.
-function deskKeysTell() {
-  // only while the Desk answers key-taken, or when that ends: nothing new for a Desk that does not name it
+// ctrl-up once, after it.
+// "Load again" (deskReload) loads only the Desk again: a blank tab opens in the Desk's own window (so the window and the
+// kiosk browser stay open), the Desk's tab is closed (Chromium closes a page that does not answer after its own time,
+// and ends its page process when nothing else uses it), and once it has gone the Desk loads in the new tab: not before,
+// so the new Desk is not put in the old process. Nothing else is touched: a print view or popup the Desk opened stays.
+// One small case: such a popup of the Desk's own site shares its page process, which then stays as it was.
+function deskKeysTell(always) {
+  // only while the Desk answers key-taken, or when that ends: nothing new for a Desk that does not name it; `always`
+  // (the helper connected): what is known now, also "not taken", so nothing of an earlier worker stays on
   const now = {taken: deskKeys.taken, support: supportBusy()};
   const before = deskKeys.told;
   if (!port) return;
+  if (always === true) { deskKeys.told = now; port.postMessage(Object.assign({type: 'desk-keys'}, now)); return; }
   if (!now.taken && !(before && before.taken)) { deskKeys.told = now; return; }
   if (before && before.taken === now.taken && before.support === now.support) return;
   deskKeys.told = now;
   port.postMessage(Object.assign({type: 'desk-keys'}, now));
 }
+function deskSignIn(url) {
+  try { return /^\/login(\/|$)/.test(new URL(url).pathname); } catch (e) { return true; }
+}
 function deskTaken(tabId, taken, url) {
-  let signIn = false;
-  try { signIn = /^\/login(\/|$)/.test(new URL(url).pathname); } catch (e) { signIn = true; }
   chrome.tabs.get(tabId, (tab) => {
     if (chrome.runtime.lastError || !tab) return;
+    // the hello's address and the tab's present one (a hello just before the move to the sign-in page)
+    const signIn = deskSignIn(url) || (typeof tab.url === 'string' && tab.url !== '' && deskSignIn(tab.url));
     chrome.windows.getAll({}, (all) => {
       const win = kioskWindow(all || []);
       const own = !!win && win.id === tab.windowId;   // the Desk's own window, never a window it opened
@@ -959,19 +976,33 @@ function deskKeysGone(tabId) {
 function deskCtrlEdge(down) {
   deskKeys.edges += 1;
   if (down) deskKeys.ctrlDown = deskKeys.edges;
-  else deskKeys.ctrlUp = deskKeys.edges;
+  else { deskKeys.ctrlUp = deskKeys.edges; deskKeys.upAt = Date.now(); }
 }
 function deskReload() {
-  const tabId = deskKeys.tab;
-  setTimeout(() => {
-    const load = (id) => chrome.tabs.reload(id, {bypassCache: false}, () => void chrome.runtime.lastError);
-    if (tabId !== null) { load(tabId); return; }
-    chrome.windows.getAll({populate: true}, (all) => {
-      const tab = deskTabOf(kioskWindow(all || []));
-      if (tab) load(tab.id);
+  deskReady.then(() => chrome.windows.getAll({populate: true}, (all) => {
+    if (chrome.runtime.lastError) return;
+    const win = kioskWindow(all || []);
+    if (!win) return;
+    const old = (win.tabs || []).find((t) => t.id === deskKeys.tab) || deskTabOf(win);
+    if (!old || deskReloads.has(old.id)) return;
+    chrome.tabs.create({windowId: win.id, url: 'about:blank', active: true}, (fresh) => {
+      if (chrome.runtime.lastError || !fresh) return;
+      deskReloads.set(old.id, fresh.id);
+      chrome.tabs.remove(old.id, () => void chrome.runtime.lastError);
+      setTimeout(() => deskReloadLoad(old.id), DESK_RELOAD_MAX_MS);
     });
-  }, DESK_RELOAD_MS);
+  }));
 }
+function deskReloadGone(tabId) {
+  if (deskReloads.has(tabId)) setTimeout(() => deskReloadLoad(tabId), DESK_RELOAD_MS);
+}
+function deskReloadLoad(oldId) {
+  const fresh = deskReloads.get(oldId);
+  if (fresh === undefined) return;
+  deskReloads.delete(oldId);
+  chrome.tabs.update(fresh, {url: desk || deskOrigin + '/'}, () => void chrome.runtime.lastError);
+}
+chrome.tabs.onRemoved.addListener((tabId) => deskReloadGone(tabId));
 // 28 December 2026 (CONTRACT section 9, "Between the key and the box"): the letters typed in the Web window after
 // Alt+Space before the Desk's box had the keyboard, to the Desk's own page (its top frame), for its command box;
 // desk-link.js posts them as {source: 'thinclient', type: 'typed', text}. 0 to TYPED_MAX characters without control

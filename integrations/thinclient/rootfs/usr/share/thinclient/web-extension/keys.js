@@ -18,8 +18,12 @@
 //   layout types there). The Web window is the app in front, and the Desk page owns the rotation: here the key asks for
 //   "to-desk", which the strip's title carries to thinclient-web-ctl (its sixth word). It hides the Web window, the Desk
 //   gets the keyboard with Ctrl still held, and the Desk page goes on with its rotation there. A held key (repeat) asks
-//   once. Ctrl+Shift+` and Alt+Tab are not taken. When Ctrl is let go here before the Web window is hidden (a quick
-//   press), the release asks for "ctrl-up" (the title's eighth word), once, so the Desk still hears it (28 December 2026).
+//   once. Alt+Tab is not taken. When Ctrl is let go here before the Web window is hidden (a quick press), the release
+//   asks for "ctrl-up" (the title's eighth word), once, so the Desk still hears it (28 December 2026).
+// - Ctrl+Shift+` (1 January 2027, tcfrozen.py; CONTRACT section 9: the key with and without Shift): while the Desk takes
+//   the keys of 28 December (as Alt+Space below), it is kept from the site and asked for as "desk-word" "app-previous"
+//   (the title's ninth word), once per press; thinclient-web-ctl hands it to a Desk that answers key-taken (the Web
+//   window hidden, as for Ctrl+`) and does nothing otherwise. Then the Ctrl release as after Ctrl+`.
 // - Alt+Space, Alt+` and Alt+Home (28 December 2026, the agreed list; the same words as the Windows client; Alt+` for
 //   Home since the owner's "ya build it" of that day, Alt+Home still working): only when the
 //   Desk's page takes the keys of 28 December (its hello named "keys-1228"; the background learns it from
@@ -103,6 +107,11 @@
     if (!e.shiftKey && e.code === 'Backquote') {
       stop(e);
       if (!e.repeat) { appHeld = true; hold(false); ask({cmd: 'to-desk'}); }
+      return;
+    }
+    if (e.shiftKey && e.code === 'Backquote' && deskWords) {   // 1 January 2027: Ctrl+Shift+`, for the Desk
+      stop(e);
+      if (!e.repeat) { appHeld = true; hold(false); ask({cmd: 'desk-word', word: 'app-previous'}); }
       return;
     }
     if (e.key !== 'Tab') return;

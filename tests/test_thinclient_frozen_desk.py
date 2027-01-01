@@ -15,7 +15,7 @@ import shutil
 import struct
 import tempfile
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -84,10 +84,40 @@ class Rules(unittest.TestCase):
         self.assertFalse(wait.press('k-2', 'app-next'))
         self.assertFalse(wait.press('k-3', 'app-previous'))
         self.assertEqual(wait.due(), 2)
-        self.assertFalse(wait.answered('k-2'), 'an answer to a later press does not end the wait')
-        self.assertTrue(wait.answered('k-1'))
+        self.assertTrue(wait.answered('k-2'), 'an answer to a later press ends the wait too (CONTRACT, 1 January 2027)')
         self.assertIsNone(wait.due())
         self.assertFalse(wait.waiting())
+        self.assertFalse(wait.answered('k-1'), 'the wait is over: a late answer changes nothing')
+
+    def test_an_answer_to_any_press_from_the_first_on_ends_the_wait_not_one_from_before(self):
+        clock = Clock()
+        wait = tcfrozen.Wait(clock=clock)
+        self.assertFalse(wait.press('k-0', 'app-previous'))          # before the wait: not one of its presses
+        self.assertTrue(wait.press('k-1', 'app-next'))
+        for n in range(2, 202):                                      # a key held down: 200 repeats
+            wait.press(f'k-{n}', 'app-next')
+        self.assertFalse(wait.answered('k-0'))
+        self.assertTrue(wait.waiting())
+        self.assertTrue(wait.answered('k-201'), 'the newest repeat')
+        self.assertFalse(wait.waiting())
+        wait.press('k-300', 'app-next')
+        for n in range(301, 301 + tcfrozen.SINCE_MAX + 5):
+            wait.press(f'k-{n}', 'app-next')
+        self.assertTrue(wait.known('k-300'), 'the first stays')
+        self.assertLessEqual(len(wait.after), tcfrozen.SINCE_MAX)
+        self.assertTrue(wait.answered('k-300'))
+
+    def test_a_new_page_forgets_the_hold_too(self):
+        clock = Clock()
+        wait = tcfrozen.Wait(clock=clock)
+        wait.press('k-1', 'app-next')
+        wait.hold(True)
+        wait.drop()
+        self.assertTrue(wait.held, 'Wait or the lock: a box of the Desk still holds the page')
+        wait.drop(forget=True)
+        self.assertFalse(wait.held, 'a new page: no box of the old one holds it')
+        wait.press('k-2', 'app-next')
+        self.assertEqual(wait.due(), 6)
 
     def test_app_previous_alone_starts_no_wait(self):
         wait = tcfrozen.Wait(clock=Clock())
@@ -194,6 +224,33 @@ class BoxProgram(unittest.TestCase):
         self.assertEqual(press(box_prog.KEY_ENTER), ('answer', 'reload'))
         s.layer = None                                      # hidden: a key does nothing
         self.assertIsNone(press(box_prog.KEY_ESC))
+
+    def test_keys_count_only_after_a_second_the_mouse_at_once(self):
+        clock = Clock()
+        s = box_prog.Surface(sock=None)
+        s.clock = clock
+        s.send = lambda data, fds=(): None
+        s.compositor, s.shell, s.keyboard, s.pointer = 3, 4, 5, 6
+        s.show(1.0)
+        press = lambda code: s.event(5, 3, struct.pack('=IIII', 1, 2, code, 1))   # noqa: E731
+        self.assertIsNone(press(box_prog.KEY_ESC), 'Esc too waits its second')
+        self.assertIsNone(press(box_prog.KEY_ENTER))
+        self.assertIsNone(press(box_prog.KEY_TAB))
+        self.assertEqual(s.marked, 'wait')
+        x, y, w, h = box_prog.button_boxes(1.0)['reload']
+        s.at = (x + 1, y + 1)
+        self.assertEqual(s.event(6, 3, struct.pack('=IIII', 1, 2, box_prog.LEFT_BUTTON, 1)), ('answer', 'reload'),
+                         'a click at once')
+        clock.now += 0.9
+        self.assertIsNone(press(box_prog.KEY_ESC))
+        clock.now += 0.1
+        self.assertEqual(press(box_prog.KEY_ESC), ('answer', 'wait'))
+        self.assertEqual(box_prog.KEYS_AFTER_SECONDS, 1.0)
+        s.show(2.0)                                                 # a new scale: the same box, no new second
+        self.assertEqual(press(box_prog.KEY_ENTER), ('answer', 'wait'))
+        s.hide()
+        s.show(1.0)                                                 # a new box: a new second
+        self.assertIsNone(press(box_prog.KEY_ENTER))
 
     def test_a_click_on_a_button(self):
         boxes = box_prog.button_boxes(1.0)
@@ -563,6 +620,61 @@ class WebCtlFrozen(unittest.TestCase):
         self.clock.now += 1
         self.assertTrue(self.ctl.wait_check())
 
+    def test_a_key_held_down_then_all_answers_at_once_no_box(self):
+        self.taken()
+        kids = [self.press() for _ in range(201)]                   # the press and 200 repeats
+        self.assertEqual(len(self.laters), 1, 'one wait')
+        for kid in kids[-tcfrozen.SENT_MAX:]:                       # the extension keeps only the newest 64
+            self.kiosk('key-taken', {'id': kid})
+        self.assertFalse(self.time_up())
+        self.assertEqual(self.boxes, [])
+        self.assertFalse(self.ctl.status()['frozen']['waiting'])
+
+    def test_ctrl_shift_backtick_in_the_browser_goes_as_app_previous(self):
+        self.ctl.show()
+        self.window.focused = True
+        switched = self.ctl.switched
+        self.assertFalse(self.ctl.desk_word('app-previous'), 'a Desk without key-taken: nothing')
+        self.assertEqual(self.told, [])
+        self.taken()
+        self.assertTrue(self.ctl.desk_word('app-previous'))
+        key, kid, front = self.told[-1]
+        self.assertEqual((key, front), ('app-previous', 'browser'))
+        self.assertTrue(tcfrozen.id_ok(kid))
+        self.assertEqual(self.ctl.switched, switched, '"switched" rises only for app-next')
+        self.assertEqual(self.laters, [], 'app-previous alone starts no wait')
+        self.assertRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:app-previous', tcwindow.STRIP_TITLE)
+        self.assertNotRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:app-next', tcwindow.STRIP_TITLE)
+
+    def test_load_again_is_kept_while_the_helper_is_away(self):
+        clock = Clock()
+        keys, sent = ctl_mod.DeskKeys(clock=clock), []
+        self.assertFalse(keys.tell_reload(), 'no helper listens')
+        import threading
+        stop = threading.Event()
+        with mock.patch.object(ctl_mod.tcweb, 'send_header', lambda sock, msg: (sent.append(msg), stop.set())):
+            clock.now += tcfrozen.RELOAD_KEEP_SECONDS - 1
+            t = threading.Thread(target=keys.listen, args=(None, stop))
+            t.start()
+            t.join(5)
+        self.assertEqual(sent, [{'type': 'desk-reload'}], 'the helper back: the Desk loads again')
+        self.assertIsNone(keys.reload_at)
+        keys.tell_reload()
+        clock.now += tcfrozen.RELOAD_KEEP_SECONDS + 1
+        sent.clear()
+        stop.clear()
+        with mock.patch.object(ctl_mod.tcweb, 'send_header', lambda sock, msg: sent.append(msg)):
+            t = threading.Thread(target=keys.listen, args=(None, stop))
+            t.start()
+            while not keys.listeners:
+                pass
+            stop.set()
+            t.join(5)
+        self.assertEqual(sent, [], 'too late: not any more')
+        keys.tell_reload()
+        keys.forget_reload()
+        self.assertIsNone(keys.reload_at, 'a new Desk page forgets it')
+
     def test_the_browsers_ctrl_backtick_goes_with_an_id(self):
         self.ctl.show()
         self.taken()
@@ -646,31 +758,38 @@ class Host(unittest.TestCase):
             raise host_mod.tcweb.CtlError('not-running', 'no service', 503)
         self.assertFalse(host_mod.frozen_tell({'type': 'key-taken', 'id': 'k1-1'}, down))
 
-    def fake_proc(self, root, pid, ppid, argv):
-        d = os.path.join(root, str(pid))
-        os.makedirs(d)
-        with open(os.path.join(d, 'cmdline'), 'wb') as f:
-            f.write(b'\0'.join(a.encode() for a in argv) + b'\0')
-        with open(os.path.join(d, 'stat'), 'wb') as f:
-            f.write(f'{pid} (chrome) S {ppid} 1 1'.encode())
+    def test_load_again_goes_to_the_extension_and_nothing_is_ended_here(self):
+        self.assertFalse(hasattr(host_mod, 'end_desk_pages'), 'no process of the browser is ended by the helper')
+        self.assertEqual(host_mod.desk_key(json.dumps({'type': 'desk-reload'}).encode()), {'type': 'desk-reload'})
 
-    def test_load_again_ends_only_the_page_processes_of_its_own_browser(self):
-        with tempfile.TemporaryDirectory() as root:
-            uid = os.stat(root).st_uid
-            self.fake_proc(root, 100, 1, ['/usr/lib/chromium/chromium', '--kiosk'])
-            self.fake_proc(root, 101, 100, ['/usr/lib/chromium/chromium', '--type=zygote'])
-            self.fake_proc(root, 102, 101, ['/usr/lib/chromium/chromium', '--type=renderer', '--lang=en'])
-            self.fake_proc(root, 103, 101, ['/usr/lib/chromium/chromium', '--type=renderer', '--extension-process'])
-            self.fake_proc(root, 104, 100, ['/usr/lib/chromium/chromium', '--type=gpu-process'])
-            self.fake_proc(root, 201, 1, ['/usr/lib/chromium/chromium'])       # another browser
-            self.fake_proc(root, 202, 201, ['/usr/lib/chromium/chromium', '--type=renderer'])
-            os.makedirs(os.path.join(root, 'self'))
-            self.assertEqual(host_mod.desk_pages(root, browser=100, uid=uid), [102])
-            self.assertEqual(host_mod.desk_pages(root, browser=100, uid=uid + 1), [], "another user's: never")
-            killed = []
-            with redirect_stderr(io.StringIO()):
-                n = host_mod.end_desk_pages(root, kill=lambda pid, sig: killed.append(pid), browser=100, uid=uid)
-            self.assertEqual((n, killed), (1, [102]))
+    def test_the_desks_word_goes_again_when_keys_comes_back(self):
+        joined, out = [], []
+
+        class Conn:
+            def __init__(self, *a):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def connect(self, path):
+                pass
+
+            def sendall(self, data):
+                pass
+
+            def makefile(self, mode):
+                return io.BytesIO(b'{"ok": true}\n{"type": "desk-reload"}\n')
+
+        with mock.patch.object(host_mod.socket, 'socket', Conn), \
+                mock.patch.object(host_mod.socket, 'AF_UNIX', 1, create=True):
+            host_mod.keys_from_web(out.append, path='/x/web-ctl.sock', retry=0, rounds=2,
+                                   joined=lambda: joined.append(1))
+        self.assertEqual(joined, [1, 1], 'each time web-ctl took the request')
+        self.assertEqual(out, [{'type': 'desk-reload'}] * 2)
 
 
 # ---------- the lock ----------
@@ -698,7 +817,10 @@ BG_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
 const [script, stepsJson] = process.argv.slice(1);
 const DESK = 'https://desk.example.com/app/home';
-const toTabs = [], native = [], reloads = [], timers = [];
+const toTabs = [], native = [], reloads = [], timers = [], created = [], removed = [], updated = [];
+let allWin = false;
+const clock = {now: 1000000};
+class FakeDate extends Date { static now() { return clock.now; } }
 let fromNative = null, onMsg = null;
 const ev = () => ({addListener: () => {}});
 const commits = [], closes = [];
@@ -712,29 +834,36 @@ const chrome = {
   tabs: {query: (q, cb) => cb(tabs()), get: (id, cb) => cb(tabs().find((t) => t.id === id)),
          sendMessage: (id, msg, opts, cb) => toTabs.push([id, msg, typeof opts === 'function' ? null : opts]),
          reload: (id, o, cb) => reloads.push(id),
-         update: () => {}, onCreated: ev(), onUpdated: ev(), onRemoved: {addListener: (f) => closes.push(f)}},
+         create: (o, cb) => { created.push(o); if (cb) cb({id: 2, windowId: o.windowId, url: o.url}); },
+         remove: (id, cb) => { removed.push(id); if (cb) cb(); },
+         update: (id, o, cb) => { updated.push([id, o.url]); if (cb) cb(); },
+         onCreated: ev(), onUpdated: ev(), onRemoved: {addListener: (f) => closes.push(f)}},
   webNavigation: {onErrorOccurred: ev(), onCommitted: {addListener: (f) => commits.push(f)}}, webRequest: {onCompleted: ev()},
-  windows: {onCreated: ev(), getAll: (o, cb) => { if (!o || !o.populate) cb([{id: 10, type: 'normal', tabs: tabs()}]); }}};
+  windows: {onCreated: ev(), getAll: (o, cb) => { if (!o || !o.populate || allWin) cb([{id: 10, type: 'normal', tabs: tabs()}]); }}};
 const fetch = () => Promise.resolve({json: () => ({desk: DESK})});
 vm.runInNewContext(fs.readFileSync(script, 'utf-8'), {chrome, fetch, URL,
   setTimeout: (f) => { timers.push(f); return timers.length; }, clearTimeout: () => {},
-  setInterval: () => 0, Map, Set, Date, console, Number, Array, JSON, Object, Math});
+  setInterval: () => 0, Map, Set, Date: FakeDate, console, Number, Array, JSON, Object, Math});
 const DESK_TOP = {tab: {id: 1}, id: 'x', origin: 'https://desk.example.com', url: DESK, frameId: 0};
 const page = (m, s) => onMsg(m, Object.assign({}, DESK_TOP, s || {}), () => {});
 const gate = (m) => fromNative(m);
 const commit = (tabId) => commits.forEach((f) => f({tabId, frameId: 0, url: DESK}));
 const signIn = () => { deskUrl = 'https://desk.example.com/login'; };
 const runTimers = () => timers.splice(0).forEach((f) => { try { f(); } catch (e) { /* not this test's */ } });
+const allWindows = () => { allWin = true; };
+const gone = (tabId) => closes.forEach((f) => f(tabId));
+const later = (ms) => { clock.now += ms; };
 (async () => {
   await new Promise((r) => setImmediate(r));
+  const start = native.filter((m) => m.type === 'desk-keys');
   native.splice(0);
   for (const s of JSON.parse(stepsJson)) {
-    vm.runInNewContext(s, {page, gate, commit, signIn, runTimers});
+    vm.runInNewContext(s, {page, gate, commit, signIn, runTimers, allWindows, gone, later});
     for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
   }
   const desk = toTabs.filter(([, m]) => m.type === 'desk-key').map(([id, m]) => [id, m.key, m.id || null, m.front || null]);
   const taken = toTabs.filter(([, m]) => m.type === 'ctrl-words-armed' && m.taken).length;
-  console.log(JSON.stringify({desk, reloads, taken,
+  console.log(JSON.stringify({desk, reloads, taken, start, created, removed, updated,
     native: native.filter((m) => m.type === 'desk-keys' || m.type === 'key-taken')}));
 })();
 """
@@ -772,6 +901,50 @@ console.log(JSON.stringify({sent: sent.filter((m) => m.what !== 'hello')}));
 """
 
 
+WEB_KEYS_HARNESS = r"""
+const fs = require('fs'), vm = require('vm');
+const [script, deskWords] = process.argv.slice(1);
+const sent = [], on = {keydown: [], keyup: [], keypress: [], blur: [], focus: []};
+const window = {addEventListener: (t, f) => { if (on[t]) on[t].push(f); }};
+window.top = window;
+const chrome = {runtime: {id: 'x', lastError: undefined, onMessage: {addListener: () => {}},
+  sendMessage: (m, cb) => { sent.push(m); if (cb) cb(m.cmd === 'desk-words' ? {on: deskWords === 'on'} : undefined); }}};
+vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, Date, document: undefined});
+let stopped = 0;
+const key = (type, o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false,
+  metaKey: false, repeat: false, preventDefault() { if (type === 'keydown') stopped++; }, stopImmediatePropagation() {}}, o);
+  on[type].forEach((f) => f(e)); };
+key('keydown', {ctrlKey: true, shiftKey: true, key: '~', code: 'Backquote'});
+key('keydown', {ctrlKey: true, shiftKey: true, key: '~', code: 'Backquote', repeat: true});
+key('keyup', {ctrlKey: false, shiftKey: true, key: 'Control', code: 'ControlLeft'});
+key('keyup', {ctrlKey: false, key: 'c', code: 'KeyC'});
+console.log(JSON.stringify({stopped, sent: sent.filter((m) => m.cmd !== 'desk-words')}));
+"""
+
+
+@unittest.skipUnless(shutil.which('node'), 'Node is not installed')
+class BrowserKeys(unittest.TestCase):
+    """CONTRACT section 9 (1 January 2027): Ctrl+` with and without Shift in every frame of the Browser."""
+
+    def keys(self, desk_words):
+        return base.node(WEB_KEYS_HARNESS, str(RFS / 'usr/share/thinclient/web-extension/keys.js'), desk_words)
+
+    def test_ctrl_shift_backtick_goes_to_the_desk_as_app_previous_once_then_ctrl_up_once(self):
+        out = self.keys('on')
+        self.assertEqual(out['sent'], [{'cmd': 'desk-word', 'word': 'app-previous'}, {'cmd': 'ctrl-up'}])
+        self.assertEqual(out['stopped'], 2, 'kept from the site, the repeat too')
+
+    def test_without_the_desks_keys_it_stays_the_sites(self):
+        out = self.keys('off')
+        self.assertEqual(out['sent'], [])
+        self.assertEqual(out['stopped'], 0)
+
+    def test_the_worker_and_the_strip_carry_the_word(self):
+        ext = RFS / 'usr/share/thinclient/web-extension'
+        self.assertIn("msg.word === 'app-previous'", (ext / 'background.js').read_text(encoding='utf-8'))
+        self.assertIn("st.word.word === 'app-previous'", (ext / 'tabs.js').read_text(encoding='utf-8'))
+
+
 @unittest.skipUnless(shutil.which('node'), 'Node is not installed')
 class Extension(unittest.TestCase):
     def bg(self, *steps):
@@ -799,6 +972,12 @@ class Extension(unittest.TestCase):
         self.assertEqual(out['desk'], [[1, 'app-next', None, None]], 'as before')
         out = self.bg('signIn()', "page({type: 'desk-taken', taken: true}, {url: 'https://desk.example.com/login'})")
         self.assertEqual(out['native'], [])
+        out = self.bg('signIn()', "page({type: 'desk-taken', taken: true})")   # a hello just before the move there
+        self.assertEqual(out['native'], [], "the tab's present address counts too")
+
+    def test_the_helper_is_told_at_each_connect_also_not_taken(self):
+        out = self.bg()
+        self.assertEqual(out['start'], [{'type': 'desk-keys', 'taken': False, 'support': False}])
 
     def test_the_key_goes_with_its_id_and_the_answer_comes_back(self):
         out = self.bg("page({type: 'desk-taken', taken: true})",
@@ -826,9 +1005,34 @@ class Extension(unittest.TestCase):
                       "page({type: 'ctrl-words', what: 'ctrl', down: false})")
         self.assertEqual([d[1:3] for d in out['desk']], [['app-next', 'k1-1'], ['app-next', 'k1-2'], ['ctrl-up', None]])
 
-    def test_load_again_loads_the_desks_tab(self):
-        out = self.bg("page({type: 'desk-taken', taken: true})", "gate({type: 'desk-reload'})", 'runTimers()')
-        self.assertEqual(out['reloads'], [1])
+    def test_an_early_release_counts_once_and_not_an_old_one(self):
+        out = self.bg("page({type: 'desk-taken', taken: true})",
+                      "page({type: 'ctrl-words', what: 'ctrl', down: true})",
+                      "page({type: 'ctrl-words', what: 'ctrl', down: false})",      # Ctrl+C, say
+                      'later(5000)',
+                      "gate({type: 'desk-key', key: 'app-next', id: 'k1-1', front: 'desk'})",
+                      "gate({type: 'desk-key', key: 'app-next', id: 'k1-2', front: 'desk'})")
+        self.assertEqual([d[1] for d in out['desk']], ['app-next', 'app-next'], 'no ctrl-up for an old release')
+        out = self.bg("page({type: 'desk-taken', taken: true})",
+                      "page({type: 'ctrl-words', what: 'ctrl', down: true})",
+                      "page({type: 'ctrl-words', what: 'ctrl', down: false})",      # before the press came round
+                      "gate({type: 'desk-key', key: 'app-next', id: 'k1-1', front: 'desk'})",
+                      "gate({type: 'desk-key', key: 'app-next', id: 'k1-2', front: 'desk'})")
+        self.assertEqual([d[1] for d in out['desk']], ['app-next', 'ctrl-up', 'app-next'], 'once')
+
+    def test_load_again_closes_only_the_desks_tab_and_loads_the_desk_in_a_new_one(self):
+        desk = "page({type: 'desk-taken', taken: true})"
+        out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})")
+        self.assertEqual(out['created'], [{'windowId': 10, 'url': 'about:blank', 'active': True}])
+        self.assertEqual(out['removed'], [1], "only the Desk's tab")
+        self.assertEqual(out['updated'], [], 'not before the old tab has gone (its page process)')
+        self.assertEqual(out['reloads'], [], 'no reload in a page that stands still')
+        out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", 'gone(1)', 'runTimers()')
+        self.assertEqual(out['updated'], [[2, 'https://desk.example.com/app/home']])
+        out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", 'runTimers()')
+        self.assertEqual(out['updated'], [[2, 'https://desk.example.com/app/home']], 'not gone: after the longest wait')
+        out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", "gate({type: 'desk-reload'})")
+        self.assertEqual(len(out['created']), 1, 'one new tab')
 
     def test_desk_link_sends_ids_only_to_a_desk_that_answers(self):
         out = self.link("desk({type: 'hello', can: ['keys-1228', 'key-taken']})",

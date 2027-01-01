@@ -62,7 +62,8 @@
     // Desk address is asked for (both are cleared after a few seconds)
     const both = desk.length + addr.length > TITLE_LONG_MAX;
     const up = Number.isInteger(st.up) && st.up > 0 ? String(st.up) : '-';   // Ctrl let go after Ctrl+` (28 Dec 2026)
-    const word = st.word && Number.isInteger(st.word.seq) && (st.word.word === 'commands' || st.word.word === 'home')
+    const word = st.word && Number.isInteger(st.word.seq) &&
+      (st.word.word === 'commands' || st.word.word === 'home' || st.word.word === 'app-previous')
       ? `${st.word.seq}:${st.word.word}` : '-';                               // Alt+Space, Alt+Home (28 Dec 2026)
     const letters = st.typed && Number.isInteger(st.typed.seq) && typeof st.typed.text === 'string'
       ? b64url(st.typed.text) : null;
