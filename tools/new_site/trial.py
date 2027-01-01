@@ -258,6 +258,10 @@ def over_the_web(stamp):
     import closing
     closing.tried(check, in_the_site)
 
+    print('The unfinished papers of the day before, and a paper that comes late')
+    import papers
+    papers.tried(check, in_the_site)
+
     print('Files in a mail, with several calls at the same moment')
     import mail_links
     mail_links.tried(check, in_the_site)

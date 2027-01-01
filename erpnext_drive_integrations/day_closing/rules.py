@@ -4,7 +4,7 @@ from datetime import datetime, time, timedelta
 from typing import NamedTuple
 
 PAPER, TYPE, ROLE = 'Unfinished Paper', 'Unfinished Paper Type', 'Unfinished Paper Role'
-SWITCH, NEXT_WORKING_DAY = 'day_closing', 'closing_next_working_day'
+SWITCH = 'day_closing'
 OPEN, WAITING, SETTLED = 'Open', 'Waiting', 'Settled'
 LATE, CHANGED = 'custom_entered_late', 'custom_changed_late'    # read-only marks on the paper itself
 TOO_OLD = 'too_old_to_post'

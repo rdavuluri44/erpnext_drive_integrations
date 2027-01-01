@@ -60,10 +60,13 @@ def _day_text(day):
     return formatdate(day, 'dd-MMM-yy')
 
 
-def _days_off(company, *days):
-    """The company's days off around these days, for the HR Heads' hour (P417)."""
-    from erpnext_drive_integrations.day_closing import service as papers
-    return frozenset().union(*(papers.days_off(company, getdate(day)) for day in days))
+def days_off(company, *days):
+    """The company's days off around these days, by its holiday list: noon then waits for a working day (P417). None while the setting says the very
+    next day, or without a company."""
+    if not company or setting(rules.NEXT_WORKING_DAY) != 'yes':
+        return frozenset()
+    from erpnext_drive_integrations.thinclient_sessions import free_time
+    return frozenset().union(*(free_time.dates(company, getdate(day)) for day in days))
 
 
 def _too_old(day):
@@ -888,7 +891,7 @@ def _close(site, day, now, people):
     """One site's day: the closing itself, once (`closing_key`), and a row for each person who is missing or waits;
     answers the new rows."""
     names, missing, waiting = _add_rows(people, day, now)
-    off = _days_off(frappe.db.get_value(SITE, site, 'company') if site else None, day, now)
+    off = days_off(frappe.db.get_value(SITE, site, 'company') if site else None, day, now)
     closing = frappe.get_doc(dict(doctype=CLOSING, closing_key=f'{site or "-"}|{day}', site=site, attendance_date=day,
                                   closed_at=now, missing=missing, waiting=waiting,
                                   head_due_at=rules.head_told_from(day, now, int(setting(rules.HEAD_HOUR)), off)))
@@ -935,7 +938,7 @@ def _add_later(day, now, known):
     for site, missing in people.items():
         names = _add_rows(missing, day, now, unpaid=True)[0]
         if names:
-            off = _days_off(frappe.db.get_value(SITE, site, 'company') if site else None, day, now)
+            off = days_off(frappe.db.get_value(SITE, site, 'company') if site else None, day, now)
             frappe.db.set_value(CLOSING, closed[site], {
                 'head_told_at': None, 'head_due_at': rules.head_told_from(day, now, int(setting(rules.HEAD_HOUR)), off)},
                 update_modified=False)
@@ -1001,6 +1004,6 @@ def _tell_heads(now):
                                                 'late_head_told_at': ['is', 'not set']},
                               fields=['name', 'site', 'attendance_date', 'late_at'], limit=0):
         at = get_datetime(row['late_at'])
-        off = _days_off(frappe.db.get_value(SITE, row['site'], 'company') if row['site'] else None, at)
+        off = days_off(frappe.db.get_value(SITE, row['site'], 'company') if row['site'] else None, at)
         if rules.head_told_from(at.date(), at, hour, off) <= now:
             _quietly(lambda: unseen(row))  # noqa: B023

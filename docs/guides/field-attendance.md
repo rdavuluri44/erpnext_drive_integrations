@@ -315,7 +315,7 @@ the online face checks went, by day and site or one failed check at a time:
   6 December 2026: "go with recommendation 1 to 5", item 3, on the developer's OUT-1 on #225; decision "Late saves
   from the phone"). The phone keeps the correction of a returned own check-in (`self_correct`) and sends it later
   with the time it was made (`made_at`, its own clock, and `clock_offset_s`); the server takes it up to
-  `late_save_max_days` after it was made (admin setting "Days a paper made on the phone may still be sent", 5 by default, 1 to 30) and refuses it after that
+  `late_save_max_days` after it was made (admin setting "Days a late paper may still be entered or sent from the phone", 5 by default, 1 to 30) and refuses it after that
   (`too_old_to_save`): the person corrects it again. Its location must be fresh at the time it was made, not at its
   arrival. Approving, rejecting, verifying and paying are never kept for later. Why: a person in the field often has
   no signal; the write should not be lost, and its real time is kept beside its arrival. Replaces: a correction had
@@ -445,7 +445,7 @@ the online face checks went, by day and site or one failed check at a time:
   `attendance_closing_late_seen`; the Desk page `attendance-closing`; the late mark in `service.submit_entry`, `self_capture`, `wfh_check_in` and the two corrections;
   the fields on Attendance in `setup.py`, kept by `guards.before_validate_attendance`. Refusal codes `waits_for_decision`, `already_settled`,
   `computer_only`, `own_record`, `nobody_else`, `status_unknown`, `leave_type_needed`, `leave_type_not_used`, `reason_needed`, `reason_too_long`, `not_active`, `payroll_done`,
-  `attendance_exists`, `you_are_their_approver`, `nothing_to_do`, `day_invalid`, `state_unknown`, `paging_invalid`.
+  `attendance_exists`, `you_are_their_approver`, `too_old_to_enter`, `nothing_to_do`, `day_invalid`, `state_unknown`, `paging_invalid`.
 - **Refusal codes** (the full tables are API.md's "How a call refuses" and "Face refusal codes"): `not_allowed`,
   `own_record`, `own_request`, `no_team`, `other_department`, `already_marked`, `shift_moves_off`, `pm_also_marks`,
   `self_added`, `face_not_registered`, `face_needed`, `mark_by_hand_not_open`, `match_not_confirmed`,
@@ -478,6 +478,8 @@ the online face checks went, by day and site or one failed check at a time:
 | Phone App Settings | `attendance_closing_from_hour` (the list, next morning) | 9 | 5 to 11 |
 | Phone App Settings | `attendance_closing_head_hour` (the HR Head is told, next day) | 12 | 12 to 23 |
 | Phone App Settings | `attendance_closing_on_phone` (owner; HR may enter a missing day on the key phone) | no | yes, no |
+| Phone App Settings | `attendance_closing_hr_until` (how long HR may enter a missing day; the default is a proposal) | payroll | payroll, limit |
+| Phone App Settings | `closing_next_working_day` (noon waits for the next working day; the default is a proposal) | yes | yes, no |
 | Field Attendance Exception Settings | `reminder_days` | 3 | 1 to 14 |
 | Field Attendance Exception Settings | `no_location_review_count` | 3 | 1 to 7 |
 | Field Face Settings | `match_line` (owner) | 0.45 | 0.38 to 0.70 |

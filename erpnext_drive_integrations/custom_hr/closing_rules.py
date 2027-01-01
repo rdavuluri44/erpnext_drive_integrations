@@ -8,6 +8,7 @@ CLOSING = 'Field Day Closing'
 SWITCH, HOURS, FROM_HOUR, HEAD_HOUR, ON_PHONE = ('attendance_closing', 'attendance_closing_hours', 'attendance_closing_from_hour',
                                                  'attendance_closing_head_hour', 'attendance_closing_on_phone')
 HR_UNTIL, UNTIL_PAYROLL, UNTIL_LIMIT = 'attendance_closing_hr_until', 'payroll', 'limit'
+NEXT_WORKING_DAY = 'closing_next_working_day'
 
 MISSING, WAITING, SETTLED, LATE = 'missing', 'waiting', 'settled', 'late'
 STATES = (MISSING, WAITING, SETTLED, LATE)

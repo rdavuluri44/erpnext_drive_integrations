@@ -12,7 +12,7 @@ import datetime
 import frappe
 from frappe.utils import cint, get_datetime, getdate, now_datetime
 
-from erpnext_drive_integrations.custom_hr import closing_rules
+from erpnext_drive_integrations.custom_hr import attendance_closing, closing_rules
 from erpnext_drive_integrations.day_closing import rules
 
 SINCE = 'day_closing_since'     # the day the list was last switched on (Frappe's default values)
@@ -25,20 +25,12 @@ def setting(key):
     return app_settings.value(key)
 
 
-def days_off(company, day):
-    """The company's days off around `day`; none while noon counts on the very next day, or without a company."""
-    if not company or setting(rules.NEXT_WORKING_DAY) != 'yes':
-        return frozenset()
-    from erpnext_drive_integrations.thinclient_sessions import free_time
-    return free_time.dates(company, day)
-
-
 # ---------- a paper that comes late ----------
 
 def is_late(day, entered_at, company=None):
     """Whether a paper of `day` that was entered at `entered_at` came after its noon. Reads only."""
     day = getdate(day)
-    return get_datetime(entered_at) >= rules.settled_by(day, int(setting(closing_rules.HEAD_HOUR)), days_off(company, day))
+    return get_datetime(entered_at) >= rules.settled_by(day, int(setting(closing_rules.HEAD_HOUR)), attendance_closing.days_off(company, day))
 
 
 def _by_itself():
@@ -196,7 +188,7 @@ def _list(kind, since, last, now, department):
                           {'kind': kind.name, 'since': since, 'last': last, 'settled': rules.SETTLED}, as_dict=True)
     hour = int(setting(closing_rules.HEAD_HOUR))
     for row in found:
-        off = days_off(row.company, row.day) | days_off(row.company, now.date())
+        off = attendance_closing.days_off(row.company, row.day, now)
         values = dict(paper_date=row.day, company=row.company, department=row.department or department, state=kind.state, listed_at=now, settled_at=None, told_at=None,
                       due_at=closing_rules.head_told_from(row.day, now, hour, off))
         if row.listed:

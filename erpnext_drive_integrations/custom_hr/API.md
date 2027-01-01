@@ -1525,6 +1525,7 @@ Refusals of the three calls:
 | `nobody_else` (403) | the same, and no other HR person may enter it either: an HR person has to be named |
 | `not_active` | the person did not work here that day |
 | `payroll_done` | a submitted salary slip covers the day |
+| `too_old_to_enter` | only while `attendance_closing_hr_until` is `limit`: the day is longer ago than `late_save_max_days` |
 | `attendance_exists` | a draft for the day lies in the Attendance list |
 | `you_are_their_approver` | `On Leave`: the person entering it is the worker's only leave approver; another HR person asks |
 | `nothing_to_do` | there is no late mark to see |

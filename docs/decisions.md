@@ -4,6 +4,23 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### The day closing of papers, first version (P417; owner, 30 December 2026 and 1 January 2027)
+
+- **Decided (owner, 30 December 2026):** each department has a list in the morning of what is not finished for yesterday, settled by noon; a late paper is taken for 5 days and shown as late.
+  Built into the current build (owner, 1 January 2027). Production reports are left out (owner: "this is not the time").
+- **What is listed:** unfinished leaves, goods receipts, purchase and sales invoices and payments. A receipt is listed as waiting, for its inspection, and nobody is told of it again at noon.
+- **One limit for everything that comes late:** the setting `late_save_max_days`. Alternative: a second setting for papers; then two numbers would say how long "late" is.
+- **The limit is for what a person types.** The system's own work, cancelling, matching payments and a corrected copy that keeps its day pass it. A goods receipt counts at its first entry only.
+- **A cancelled paper, or a corrected copy, of a closed day is marked "Changed late"** and not refused. Alternative: refuse it; then a wrong paper would stay in the books.
+- **Who sees the list is not decided.** It is empty for every type, so nobody sees it and nobody is told; the page says so and the administrators get one alert. Somebody who is let in still sees only papers
+  they may open.
+- **Not decided, each one setting or one place, with a proposal as its default:** HR's own entry (until payroll), the noon after a day off (the next working day), how a late bill counts (its posting date: the day it
+  is entered), month end and payroll (Journal Entry has no limit).
+- **Left out of this version:** production reports; papers nobody started; confirming a day by hand.
+- **Why a list of its own** and not a report: it keeps when a paper was listed and settled, and who was told. Alternative: a saved filter on each paper; it says nothing at noon.
+- **State:** built, not on the test site yet.
+- **Where:** guide `docs/guides/day-closing.md`; SOP `docs/sop/unfinished-papers.md`; `erpnext_drive_integrations/day_closing/`; `custom_hr/closing_rules.py`, `custom_hr/attendance_closing.py`.
+
 ### A mail with a program is not accepted (P17; owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.
