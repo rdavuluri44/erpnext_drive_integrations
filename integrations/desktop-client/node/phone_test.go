@@ -265,9 +265,9 @@ func TestPhoneOtherEnds(t *testing.T) {
 		"stopped on the phone":         {func(e *phoneERP, id string) { e.states[s1] = `{"ok":true,"state":"ended"}`; e.passes(2 * time.Second) }, "phone_closed", "", ""},
 		"the person takes the QR":      {func(e *phoneERP, id string) { e.say(func() { e.p.where("page") }) }, "phone_window", "", "other_way"},
 		"no answer to the characters": {func(e *phoneERP, id string) {
-			e.lost = 99
+			e.lost = 1 << 20 // for as long as a sign-in may take: a shorter silence ends none (TestPhoneBusyAfterTheTyping)
 			e.say(func() { e.p.typed(id, "K7", phoneF) })
-			e.passes(4 * time.Second)
+			e.passes(typedFor + time.Second)
 			e.lost = 0
 			e.passes(4 * time.Second)
 		}, "phone_refused", "failed", "failed"},
@@ -549,9 +549,10 @@ func TestPhoneFloodOfNumbers(t *testing.T) {
 	phoneTest(t, func(e *phoneERP) {
 		for b := byte(20); b < 220; b++ {
 			e.hears(b, -60, 0)
+			e.passes(passEvery / passMost)
 		}
-		e.passes(3 * time.Second)
-		if n := e.count("heard"); n != asksMost {
+		if n := e.count("heard"); n < asksMost || n > asksMost+5 { // ten seconds: three or four more
+
 			t.Error("asked", n, "times")
 		}
 		e.inside(func() {
@@ -692,12 +693,36 @@ func TestPhoneThousandNumbers(t *testing.T) {
 			e.passes(20 * time.Millisecond)
 		}
 		e.inside(func() {
-			if len(e.p.heard) > numbersMost || len(e.p.asks) > asksMost || e.p.flying > atOnce {
-				t.Error("keeps", len(e.p.heard), len(e.p.asks), e.p.flying)
+			if len(e.p.heard) > numbersMost || e.p.flying > atOnce {
+				t.Error("keeps", len(e.p.heard), e.p.flying)
 			}
 		})
 		e.lost = 0
-		e.passes(time.Minute)
+		e.hears(1, -60, 7*time.Second) // room comes back steadily
+		e.opens()
+	})
+}
+
+// One cap on everything heard: each number once in half a second, ten numbers in all, and weak ones take no place.
+func TestPhoneGate(t *testing.T) {
+	now, in := time.Now(), 0
+	var g gate
+	for i := range 1000 { // in one second
+		at := now.Add(time.Duration(i) * time.Millisecond)
+		if g.passes(nearby.Number{9, byte(i >> 8), byte(i)}, at) {
+			in++
+		}
+		if g.passes(number(1), at) != (i == 0 || i == 500) {
+			t.Error("the known one at", i)
+		}
+	}
+	if in != 2*(passMost-1) {
+		t.Error(in, "got in")
+	}
+	phoneTest(t, func(e *phoneERP) {
+		for i := range 50 {
+			e.air(nearby.Number{8, byte(i)}, -90)
+		}
 		e.hears(1, -60, 0)
 		e.opens()
 	})

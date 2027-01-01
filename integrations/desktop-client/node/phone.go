@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"example.com/erp/wc-node/nearby"
@@ -30,11 +31,14 @@ const (
 	wayAgain      = 30 * time.Second // after no answer
 	stillHeard    = 3 * time.Second  // a phone heard longer ago is not near any more
 	numberKept    = 15 * time.Minute // so long a number can't be used again, so it is asked about once
-	numbersMost   = 64               // heard just now and not asked about; those asked about are 20 a minute at most, for 15 minutes
+	numbersMost   = 64               // heard just now and not asked about; those asked about are 320 at most in their 15 minutes
 	atOnce        = 4                // questions about numbers under way
 	startsMost    = 8                // for one field
-	asksMost      = 20               // about numbers, in a minute: whoever sends many of them fills no line to the ERP
-	unusedMost    = 3                // windows in which nobody typed, within quietAfter; then this PC opens none by itself for quietFor
+	asksMost      = 20               // about new numbers, at once; then room for one more comes back every asksEvery: whoever sends many fills no line to the ERP
+	asksEvery     = 3 * time.Second
+	passEvery     = 500 * time.Millisecond // what is heard in the air gets in once in this time for each number ...
+	passMost      = 10                     // ... and for so many numbers in all
+	unusedMost    = 3                      // windows in which nobody typed, within quietAfter; then this PC opens none by itself for quietFor
 	quietAfter    = 5 * time.Minute
 	quietFor      = 5 * time.Minute
 	typedFor      = 30 * time.Second // from the typing to the end
@@ -102,14 +106,15 @@ type phoneSignin struct {
 	hush       context.CancelFunc // ends the listening
 	listenNext time.Time
 	heard      map[nearby.Number]*phoneHeard
-	asks       []time.Time
+	room       time.Time // the room for questions is full again at this time
 	unused     []time.Time
 	quiet      time.Time
 	window     *phoneWindow
 	stateNext  time.Time
 	tried      time.Time // the last typing
 	saidQuiet  bool
-	flying     int // questions about numbers under way
+	flying     int          // questions about numbers under way
+	floor      atomic.Int64 // minimum, for the listener's thread
 }
 
 func newPhoneSignin(ctx context.Context, calls viewCalls, get getter, send func(any), lit, nobody func() bool) *phoneSignin {
@@ -330,8 +335,7 @@ func (p *phoneSignin) may(now time.Time) bool {
 
 // crowded: no other number is asked about now.
 func (p *phoneSignin) crowded(now time.Time) bool {
-	p.asks = slices.DeleteFunc(p.asks, func(t time.Time) bool { return now.Sub(t) >= time.Minute })
-	return len(p.asks) >= asksMost || p.flying >= atOnce
+	return p.room.Sub(now) > (asksMost-1)*asksEvery || p.flying >= atOnce
 }
 
 func (p *phoneSignin) askWay() {
@@ -358,6 +362,7 @@ func (p *phoneSignin) askWay() {
 				return
 			}
 			p.known, p.on, p.minimum = true, *m.SignIn, min(-50, max(-90, *m.Signal))
+			p.floor.Store(int64(p.minimum))
 			p.wayAt, p.wayNext = now, now.Add(wayEvery)
 			p.sayWay()
 		})
@@ -368,6 +373,7 @@ func (p *phoneSignin) askWay() {
 func (p *phoneSignin) hear() {
 	ctx, hush := context.WithCancel(p.ctx)
 	p.hush = hush
+	p.floor.Store(int64(p.minimum))
 	over := false
 	time.AfterFunc(300*time.Millisecond, func() { // without a radio Windows ends it at once
 		p.hand(func() {
@@ -377,7 +383,11 @@ func (p *phoneSignin) hear() {
 		})
 	})
 	go func() {
+		var air gate
 		why := p.listens(ctx, func(n nearby.Number, dBm int) {
+			if dBm < int(p.floor.Load()) || !air.passes(n, time.Now()) {
+				return
+			}
 			select { // on a thread of Windows': it never waits
 			case p.do <- func() { p.near(n, dBm) }:
 			default:
@@ -393,6 +403,23 @@ func (p *phoneSignin) hear() {
 			}
 		})
 	}()
+}
+
+// gate stands before everything else that hears: one cap on all numbers, known or new, so that nobody's flood fills run's line.
+type gate struct {
+	since time.Time
+	in    map[nearby.Number]bool
+}
+
+func (g *gate) passes(n nearby.Number, now time.Time) bool {
+	if g.in == nil || now.Sub(g.since) >= passEvery {
+		g.since, g.in = now, map[nearby.Number]bool{}
+	}
+	if g.in[n] || len(g.in) >= passMost {
+		return false
+	}
+	g.in[n] = true
+	return true
 }
 
 // listens: whatever goes wrong there ends the listening only, and the app hears of it.
@@ -431,7 +458,10 @@ func (p *phoneSignin) near(n nearby.Number, dBm int) {
 
 func (p *phoneSignin) ask(n nearby.Number) {
 	at := time.Now()
-	p.asks = append(p.asks, at)
+	if p.room.Before(at) {
+		p.room = at
+	}
+	p.room = p.room.Add(asksEvery)
 	p.flying++
 	s := &phoneStart{n: n}
 	p.later(func() (json.RawMessage, error) {
