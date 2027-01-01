@@ -221,7 +221,8 @@ discussion that led to a decision is not repeated here.
 - **Not repaired:** files already saved with a wrong rule; nothing in them says which cell was meant.
 - **Cells cut onto or with a rule (1 January 2027):** as Excel LTSC 2021. A rule keeps the cells that others are cut onto, unless they come from another sheet that has a rule; a rule cut to another sheet looks along with its
   cells. What stays different from Excel is in the register, OFFICE-28.
-- **R1C1 (1 January 2027):** what moves is kept in the A1 style whatever the page shows, for rules, cells and names alike. **Alternative, not taken:** put only the rule's text right; the same call writes all three.
+- **R1C1 (1 January 2027):** ONLYOFFICE's faults with the R1C1 style stay for now; ours only isn't worse there than the untouched editor. **Alternative, tried and taken out again:** keep every text in the A1 style, in a dozen places. Two reviews each found
+  more places, and hardly anybody uses this setting; it would have held up the other repairs. Whether it becomes a patch of its own is open.
 - **On a site:** with the rest of the script: no file open, every tab loaded anew. **Way back:** the script of before.
 - **Where:** `integrations/onlyoffice/source/45-rules-follow.patch`, `undo_trial.py rule`; guide `docs/guides/office-editor.md`; register OFFICE-28.
 

@@ -32,9 +32,12 @@ const lines = (w, isRow, o) => {
 	});
 	w.items = w.items.filter(x => x.boxes.length || isRef(x));             // a formula or a name stays, as #REF!
 };
-// what a formula or a name still looks at when cells are pasted over a whole side of its area, or over all of it (Excel LTSC 2021 and ONLYOFFICE alike, 1 January 2027)
+// what a formula or a name still looks at when cells are pasted over a whole side of its area, or over all of it (Excel LTSC 2021 and ONLYOFFICE alike, 1 January 2027).
+// The side goes only when the cells reach beyond it; where they end with it the editor leaves the area whole (parserFormula.shiftCells, untouched). Excel was not asked about that
 const left = (b, t) => [0, 1].reduce((b, i) => !b || t[1 - i] > b[1 - i] || t[3 - i] < b[3 - i] || t[i] > b[i + 2] || t[i + 2] < b[i] ? b : t[i] <= b[i] && t[i + 2] >= b[i + 2] ? null :
-	t[i] <= b[i] ? b.map((x, k) => k === i ? t[i + 2] + 1 : x) : t[i + 2] >= b[i + 2] ? b.map((x, k) => k === i + 2 ? t[i] - 1 : x) : b, b);
+	t[i] < b[i] ? b.map((x, k) => k === i ? t[i + 2] + 1 : x) : t[i + 2] > b[i + 2] ? b.map((x, k) => k === i + 2 ? t[i] - 1 : x) : b, b);
+const without = (b, t) => t[0] > b[2] || t[2] < b[0] || t[1] > b[3] || t[3] < b[1] ? [b] : [[b[0], b[1], t[0] - 1, b[3]], [t[2] + 1, b[1], b[2], b[3]],
+	[Math.max(b[0], t[0]), b[1], Math.min(b[2], t[2]), t[1] - 1], [Math.max(b[0], t[0]), t[3] + 1, Math.min(b[2], t[2]), b[3]]].filter(x => x[0] <= x[2] && x[1] <= x[3]);
 // false: there is no right answer for it by names (a row that it needs is not there)
 const apply = (all, o, isAfter) => {
 	const w = all[o.sheet], names = o.isRow ? w.rows : w.cols;
@@ -71,6 +74,10 @@ const apply = (all, o, isAfter) => {
 	const goes = b => b[0] >= box[0] && b[2] <= box[2] && b[1] >= box[1] && b[3] <= box[3], leaves = [];
 	const end = [box[0] + dr, box[1] + dc, box[2] + dr, box[3] + dc], stays = there.items.filter(x => isRef(x) && !(there === w && x.boxes.some(goes)));      // what looks at the place loses what is pasted over, also on the other sheet
 	stays.forEach(x => { x.boxes = x.boxes.map(b => left(b, end)).filter(Boolean); });
+	// patch 45: cells cut on the same sheet take nothing out of a rule; cells from another sheet that has rules do, as in Excel. What is left of it is kept in up to four parts
+	if (there !== w && w.items.some(x => x.kind === 'rule')) there.items.filter(x => x.kind === 'rule').forEach(x => { x.boxes = x.boxes.flatMap(b => there === w && goes(b) ? [b] : without(b, end)); });
+	// a note and merged cells there are gone, and a link that lies under it altogether; one that sticks out stays whole. Merged cells that stick out the window refuses
+	there.items = there.items.filter(x => x.kind === 'rule' ? x.boxes.length : isRef(x) || there === w && x.boxes.some(goes) || !hits(end, x) || x.kind === 'link' && without(x.boxes[0], end).length > 0);
 	for (const x of w.items) {
 		if (!x.boxes.some(goes)) continue;
 		if (there !== w && x.kind === 'rule') {      // the editor leaves a rule where it is and puts one like it on the other sheet
@@ -158,7 +165,9 @@ const all2 = p => [0, 1].map(n => {
 	Object.values(s.aConditionalFormattingRules || {}).forEach(v => items.push((p.rules.includes(v.id) ? v.id : 'copy') + ' ' + cellsOf(v.ranges.map(box))));
 	s.mergeManager.get(every).all.forEach(e => items.push('merged ' + name(box(e.bbox))));
 	s.hyperlinkManager.get(every).all.forEach(e => items.push('link ' + name(box(e.bbox)) + ' ' + e.data.Hyperlink.split('/').pop()));
-	s.aComments.forEach(v => items.push('note ' + v.sText + ' ' + L(v.nCol) + (v.nRow + 1)));
+	// a note that lost the place of its window is still shown. WriteComments (cell/model/Serialize.js) leaves out a note without one; in the editor itself the note was in the
+	// server's saved file in all six cases of `undo_trial.py noteplace`, with the untouched script too (run 53094051388). Only here, in the model, is it counted apart
+	s.aComments.forEach(v => items.push('note ' + v.sText + ' ' + L(v.nCol) + (v.nRow + 1) + (v.coords && v.coords.isValid() ? '' : ' without its place')));
 	const plain = (t, own) => /#REF!/.test(t) ? '#REF!' : (/!/.test(t) ? '' : 'Sheet' + (own + 1) + '!') + t.replace(/[$']/g, '').replace(/^(.*!)?([A-Z]+\d+):\2$/, '$1$2');
 	p.names.filter(x => x.sheet === n).forEach(x => items.push('name ' + x.id + ' ' + plain(p.S.wb.dependencyFormulas.getDefNameByName(x.id, null).ref, n)));
 	// a sum stands with the sheet that it looks at; which one it is, its own number in the list of sums says
@@ -180,6 +189,7 @@ const run = (p, o) => {
 		if (!isIn) notes();                    // in this order in the window
 		T.line(p, {row: o.isRow, add: isIn, at: o.at, n: o.names.length}, o.sheet);
 		if (isIn) notes();
+		p.views[o.sheet].cellCommentator.updateAreaComments();      // so does changeWorksheet of the window: every note's place is recorded anew
 		return;
 	}
 	if (o.kind === 'type') return s.getRange3(b[0], b[1], b[0], b[1]).setValue(o.text);
@@ -213,9 +223,19 @@ const asBefore = (o, cut) => {
 	return a || b ? null : o;
 };
 
-const count = {right: 0, refused: 0, WRONG: 0, threw: 0, 'no right answer': 0, 'left out: issue 4065': 0, 'left out: a step that the window refuses': 0}, why = {};
+// what one state has that the other lacks, sheet by sheet: first what stands on it, then its values
+const unlike = (x, y) => x.split('\n').flatMap((line, i) => {
+	const [has, wants] = [line, y.split('\n')[i] || ''].map(t => t.replace(/^sheet \d /, '').split(i % 2 ? ',' : '; ')), where = 'sheet ' + (i >> 1) + ' ';
+	return has.filter(v => !wants.includes(v)).map(v => where + 'has ' + v).concat(wants.filter(v => !has.includes(v)).map(v => where + 'lacks ' + v));
+}).slice(0, 12).join(', ') || 'right';
+const count = {right: 0, refused: 0, WRONG: 0, threw: 0, 'no right answer': 0, 'left out: issue 4065': 0, 'left out: a note without its place': 0, 'left out: a step that the window refuses': 0}, why = {};
 let shown = 0, alone = [0, 0];
 // plan: steps in their order, {mine, ops: [...] or a function of the sheet now}; then `undos` undos, and the last step once more
+// A row or column step that is taken back leaves the places of the notes' windows where the step had put them; when a note then goes and comes back, the other person's has none.
+// The untouched editor does that too, with one person's undo and the next, so such a round ends here under its own name: only when nothing else differs
+const PLACE = {};
+const placed = t => t.replace(/ without its place/g, '');
+const isPlaceOnly = (got, right) => got.some(t => t !== placed(t)) && got.every(t => placed(t) === right);
 const round = (title, items, plan, undos, isAgain) => {
 	const does = [];
 	let now = world(items);
@@ -244,7 +264,8 @@ const round = (title, items, plan, undos, isAgain) => {
 			// a part of a rule whose rows are all deleted keeps its cells: ONLYOFFICE's own (DocumentServer issue 4065), before any undo
 			const bare = t => t.replace(/i\d+ [A-Z]\d[^;\n]*(; )?/g, '').replace(/; \n/g, '\n');
 			if (seen(B) !== said(now) && seen(B) === seen(A) && bare(seen(B)) === bare(said(now)) && ops.some(o => o.kind === 'out')) throw null;
-			if (seen(B) !== said(now) || seen(A) !== said(now)) throw new Error('the steps themselves differ: ' + seen(B).split('\n')[0] + ' | ' + said(now).split('\n')[0]);
+			if (isPlaceOnly([seen(B), seen(A)], said(now))) throw PLACE;
+			if (seen(B) !== said(now) || seen(A) !== said(now)) throw new Error('the steps themselves differ. I: ' + unlike(seen(B), said(now)) + '. The colleague: ' + unlike(seen(A), said(now)) + '. At first: ' + JSON.stringify(items));
 		};
 		const worlds = () => {                 // without the steps taken back; a row put in just where one of mine came back can stand on either side
 			const ins = log.flatMap(x => x.isUndone ? [] : x.ops.filter(o => o.kind === 'in')), res = [];
@@ -269,6 +290,7 @@ const round = (title, items, plan, undos, isAgain) => {
 			if (u.length) step.isUndone = true;
 			else { const r = (me.log.slice(-1)[0] || '?').replace('undoOwnStep refused: ', '').slice(0, 70); why[r] = (why[r] || 0) + 1; }
 			const all = u.length ? worlds() : [], right = u.length ? all.map(said) : [before], got = [seen(B), seen(A)];
+			if (right.some(t => isPlaceOnly(got, t))) throw PLACE;
 			const res = !right.length ? (got[0] === got[1] ? 'no right answer' : 'WRONG') : right.includes(got[0]) && got[0] === got[1] ? (u.length ? 'right' : 'refused') : 'WRONG';
 			count[res]++;
 			now = all[right.indexOf(got[0])] || now;
@@ -277,7 +299,7 @@ const round = (title, items, plan, undos, isAgain) => {
 				console.log(res.padEnd(7), title, does.join(' / '));
 				if (res === 'WRONG' || res === 'no right answer') {
 					const [g, w] = [got[0], right[0] || '-'].map(t => t.split('\n').map((x, i) => i % 2 ? '' : x).filter(Boolean).join(' '));
-					console.log('   is    ' + g + '\n   right ' + w + (got[0] === got[1] ? '' : '\n   the colleague has something else') + (g === w ? '\n   the values differ' : ''));
+					console.log('   is    ' + g + '\n   right ' + w + (got[0] === got[1] ? '' : '\n   the colleague has something else') + (g === w ? '\n   differs: ' + unlike(got[0], right[0] || '-') + ' | the colleague: ' + unlike(got[1], right[0] || '-') : ''));
 				}
 			}
 			return res;
@@ -298,11 +320,13 @@ const round = (title, items, plan, undos, isAgain) => {
 			}
 		}
 		late.get(sent);
+		if (isPlaceOnly([seen(late)], seen(B))) throw PLACE;
 		if (seen(late) !== seen(B)) { count.WRONG++; console.log('WRONG   for one who comes late:', title, does.join(' / ')); }
 	} catch (e) {
 		if (e === null) return void count['left out: issue 4065']++;
+		if (e === PLACE) return void count['left out: a note without its place']++;
 		count.threw++;
-		if (shown++ < +show) console.log('threw', title, does.join(' / '), String(e.stack).slice(0, 700));
+		if (shown++ < +show) console.log('threw', title, does.join(' / '), String(e.stack).slice(0, 4000));
 	}
 };
 const rows = (at, n = 1, add) => ({sheet: 0, isRow: true, kind: add ? 'in' : 'out', at: at - 1, n}), cols = (at, n = 1, add) => ({...rows(at, n, add), isRow: false});
@@ -339,10 +363,17 @@ for (const [title, items, plan, undos] of [
 	['its last row deleted, a colleague deletes the one before and takes that back', [merged(2, 10), link(2, 10), rule(2, 10)], [I(rows(10)), you(rows(9)), {isBack: true}], 1],
 	['its column deleted, a colleague deletes a row of it and takes that back', [merged(2, 10), link(2, 10), rule(2, 10)], [I(cols(3), cols(5, 2), cols(6)), you(rows(5)), {isBack: true}], 1],
 	['cut, a colleague deletes a row where it is now and takes that back', [merged(2, 5), rule(2, 5)], [I(cut(merged(2, 5), 0)), you(rows(30)), {isBack: true}], 1],
+	['cut, and pasted over a part of a rule', [rule(2, 5), {id: 'y', kind: 'rule', boxes: [[28, 1, 33, 3]]}], [I(cut(rule(2, 5), 0))], 1],
+	['cut, and pasted over a whole rule', [rule(2, 5), {id: 'y', kind: 'rule', boxes: [[29, 2, 30, 2]]}], [I(cut(rule(2, 5), 0))], 1],
+	['cut, and pasted over a note, a link and merged cells', [rule(2, 5), {id: 'y', kind: 'note', boxes: [[29, 2, 29, 2]]}, {id: 'z', kind: 'link', boxes: [[28, 2, 29, 2]]}, {id: 'q', kind: 'merged', boxes: [[30, 2, 31, 2]]}], [I(cut(rule(2, 5), 0))], 1],
+	['cut, and pasted over a part of a link', [rule(2, 5), {id: 'z', kind: 'link', boxes: [[28, 1, 29, 2]]}], [I(cut(rule(2, 5), 0))], 1],
+	['cut, and pasted over one side of what a sum and a name look at, and beyond it', [rule(2, 5), {id: 'Side', kind: 'name', boxes: [[29, 1, 30, 2]]}, {id: 's9', kind: 'sum', host: 0, cell: ['r38', 'c20'], boxes: [[30, 1, 33, 2]]}], [I({...cut(rule(2, 5), 0), box: [1, 2, 4, 3]})], 1],
+	['the same, and not beyond it', [rule(2, 5), {id: 'Side', kind: 'name', boxes: [[29, 1, 30, 2]]}, {id: 's9', kind: 'sum', host: 0, cell: ['r38', 'c20'], boxes: [[28, 1, 31, 2]]}], [I(cut(rule(2, 5), 0))], 1],
+	['a colleague puts a row in above a note, deletes its row and takes that back', [link(2, 10)], [you(rows(2, 1, true)), you(rows(5)), {isBack: true}, I(rows(7))], 1],
 	['a colleague puts a row in inside, then both of mine back', [merged(2, 10), link(2, 10), rule(2, 10)], [I(rows(10)), you(rows(5, 1, true)), I(rows(9))], 2],
 ]) for (const more of [[], [{id: 'n1', kind: 'note', boxes: [[4, 2, 4, 2]]}, {id: 'n2', kind: 'note', boxes: [[9, 2, 9, 2]]}, {id: 'n3', kind: 'note', boxes: [[11, 2, 11, 2]]},
 	{id: 'Mine', kind: 'name', boxes: [[1, 2, 9, 2]]}, {id: 's1', kind: 'sum', host: 0, cell: ['r38', 'c20'], boxes: [[1, 2, 9, 2]]}, {id: 's2', kind: 'sum', host: 1, cell: ['r38', 'c20'], boxes: [[2, 2, 3, 2]]}]])
-	round(title + (more.length ? ', with notes, sums and a name' : ''), [[...items, ...more.filter(x => x.id !== 's2' || !title.startsWith('the cells of a rule'))], []], plan, undos, true);      // s2 stands where they are cut to
+	round(title + (more.length ? ', with notes, sums and a name' : ''), [[...items, ...more.filter(x => (x.id !== 's2' || !title.startsWith('the cells of a rule')) && !items.some(y => x.cell && y.cell && x.host === y.host))], []], plan, undos, true);      // s2 stands where they are cut to
 
 for (const one of String(seed).split(',')) for (let k = 0; k < +rounds; k++) {
 	if (!k) q = +one * 104729 + 1;
@@ -396,13 +427,13 @@ for (const one of String(seed).split(',')) for (let k = 0; k < +rounds; k++) {
 		}
 		const x = pick(w.items.filter(isArea)), b = x && x.boxes[0], isWhole = y => y.boxes.every(o => b[0] <= o[0] && o[2] <= b[2] && b[1] <= o[1] && o[3] <= b[3]);
 		if (!b || x.boxes.length > 1 || w.items.some(y => y !== x && hits(b, y) && (isArea(y) || !isWhole(y)))) return null;
-		// to cells below everything else, here or on the other sheet; no area and no note stands there. Not to the sheet of a sum that looks at these cells from there:
+		// to cells below everything else, here or on the other sheet; on the other sheet nothing stands there. Not to the sheet of a sum that looks at these cells from there:
 		// the editor leaves the old sheet's name in it (its own fault, before any undo)
 		const toSheet = rnd(2) || w.items.some(y => y.kind === 'sum' && y.host === 1 - sheet && y.boxes.some(o => hits(b, {boxes: [o]}))) ? sheet : 1 - sheet, by = [28 - b[0], rnd(3)], end = [b[0] + by[0], b[1] + by[1], b[2] + by[0], b[3] + by[1]], there = now[toSheet];
 		if (toSheet === sheet && !by[0] && !by[1]) return null;      // onto its own place: the editor does nothing, so there is no step to take back
 		if (toSheet !== sheet) for (let r = end[0]; r <= end[2]; r++) for (let c = end[1]; c <= end[3]; c++) if (there.vals[there.rows[r] + ' ' + there.cols[c]] !== undefined) return null;
-		// an area or a note that is pasted over goes away; what only looks there loses a part of its area, see left()
-		return there.items.some(y => y !== x && hits(end, y) && (toSheet !== sheet || !isRef(y))) ? null : [{sheet, toSheet, kind: 'cut', box: b, by}];
+		// what is pasted over on the same sheet: see apply()
+		return toSheet !== sheet && there.items.some(y => hits(end, y)) ? null : [{sheet, toSheet, kind: 'cut', box: b, by}];
 	};
 	const plan = [], mine = 1 + rnd(3);
 	for (let i = 0; i < mine; i++) {

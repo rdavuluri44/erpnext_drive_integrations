@@ -3577,7 +3577,9 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-check, enforced:** run `tools/onlyoffice_filter_check.py` on the test host and record the result in `integrations/onlyoffice/filter-view-check.json`; the
   tests fail on a new image until then. When it reports fixed on the version we run, bring the owner the result to retire the practice of the
   [upload SOP](sop/spreadsheet-upload.md).
-- **Tests:** `tests/test_onlyoffice_filter_check.py`; the check itself needs a Docker host.
+- **Tests:** `tests/test_onlyoffice_filter_check.py`; the check itself needs a Docker host. `model_trial/dates.js` and `filter_trial.py` (part `clean`): a table filtered by an
+  hour, a minute and a second, a view made from it; the same rows for two people and for one who joins, and after the file was saved and opened again; the words of the filter
+  in the saved file are compared too. Without the time of day in the change record all three are wrong.
 - **Upstream:** reported on ONLYOFFICE/DocumentServer#3954 (comment, 3 December 2026).
 
 ### OFFICE-9 Our plugin "Visible cells": Alt+; and paste into visible rows (P253, re-check every upgrade)
@@ -3762,7 +3764,9 @@ on the pinned image 26 November 2026).
   done keep their new height.
 - **Upgrade:** **re-apply** with the other patches (OFFICE-25), or drop this part if theirs is mended. By hand: text over B to G, merged and wrapped, long and short; the menu
   and a double click on the row's edge; one Ctrl+Z; save and open again.
-- **Tests:** `rules_trial.py`. The same change in its first form was tried in the real editor on 29 December 2026 (made-up file, with and without the
+- **Tests:** `rules_trial.py`: merged texts, a hidden row, a row with a fixed height, no wrapping, several rows merged and the tallest row, also after the file was saved and
+  opened again. A hidden row gets the height of its own text and stays hidden, as with ONLYOFFICE's own command. Two lines are not proven by it, as nothing changes without them: the
+  measuring that is never shown, and the limit of 409.5. The same change in its first form was tried in the real editor on 29 December 2026 (made-up file, with and without the
   correction): long and short text, line breaks, two fonts, an indent, a hidden row, a filter, a merge wider than the screen, a protected sheet, two people at
   once, view only, zoom 50 to 200 %, screen scale 125 and 150 %, save and open again, the converter's PDF, LibreOffice. Not tried: Excel; a row that another
   person's private view hides.
@@ -3841,7 +3845,8 @@ on the pinned image 26 November 2026).
 - **Upgrade:** **re-apply** with the other patches (OFFICE-25).
 - **Seen on the untouched script (1 January 2027, GitHub run 53076780472):** a person filters in the own view, and the file is saved and opened again: the own view was open again with its rows hidden, 3 of 3; with ours 0 of 3.
   The random trial calls that "rows are hidden at the opening". It names only the views of the sheet in front, so a view on another sheet is not in its message.
-- **Tests:** `filter_trial.py` (part `clean`).
+- **Tests:** `filter_trial.py` (part `clean`), also with a tab that was open since before the change: its private filter reaches nobody else, nor Default in the saved file.
+  The older script finds the view of a change by its name, so in that one tab the filter of the same person's newer tab counts too, until the tab is loaded again.
 - **Workaround to retire:** no; it is our own rule.
 
 ### OFFICE-17 The words of a filter are written as text into the change record (30 December 2026; re-apply)
@@ -4038,6 +4043,8 @@ on the pinned image 26 November 2026).
   he puts a row in and takes it back, and when you have deleted a row of a table and he puts a row in above it. (`model_trial/table-end.js`)
 - **A formula stands in a row that a colleague deletes and takes back,** and your step had changed what it adds: refused. It came back a row short without a word. (`model_trial/table-end.js`)
 - **Comments** are followed like cells: a comment that comes back stands on its own cell. An own comment that a colleague has answered or changed since stays, and the notice says so.
+  In the untouched image a comment can go from one page only: B puts rows in above it, deletes its column and takes both back; B's page no longer shows it, A's page and the saved file do (run 53094051388). With `40-undo-own-step` and `42-lists-follow`
+  it is on both pages and in the file, in all six cases of `undo_trial.py noteplace`.
 - **Time:** looking for the places of one step stops after 3 seconds and refuses with "Can't undo this."; the clock is looked at inside the formulas and lists that have to be written anew too. A step in which cells
   moving rewrote more than 20,000 formulas (each counted once for each block that rewrote it) is refused before any work. 50 blocks beside 100 formulas (about 1,200) and 100 blocks
   beside 200 (about 5,000) are taken back, the latter in about 0.1 seconds in node (0.9 before single cells were searched instead of followed step by step, and all formulas were brought back in one replay); 100 blocks beside 5,000 formulas and 1,000 blocks beside 2,000 are refused at once (seen in node; the trial's part `speed` has the three sizes as cases of its own). Putting the changes in place comes after that. Measured by the trial's
@@ -4116,6 +4123,9 @@ on the pinned image 26 November 2026).
     away, and both taken back one after the other (the second is refused).
   - On the copy: merged cells, links and coloured rules, each with its place; tables only as places that merged cells may not touch.
   - Not on the copy, each with its own check where its change is made: drop-down lists (the state noted before the step, OFFICE-30), notes, names, formulas, filters, tables, and pictures, shapes and charts.
+  - **ONLYOFFICE's own, left as it is:** a row or column step that is taken back leaves the places of the notes' windows where the step had put them. When such a note is then
+    deleted with its row and comes back by an undo, the other person's note has no place; it is shown, and ONLYOFFICE leaves a note without one out when it writes the file
+    (`Serialize.js`, `WriteComments`). Seen in the model only, on the untouched source too; what the saving server makes of it is not tried. The rounds count it under its own name.
   - **Tests:** `model_trial/several.js` does several undos in a row with a colleague in between, on two sheets, also of cells cut within a sheet and to the other one. What a
     colleague typed into cells that had been cut there goes back with those cells. After each undo it compares, on both people's pages and for one who opens the file later: values, merged cells,
     links, coloured rules, notes, sums (also those that look at the other sheet) and names. The notes move with the editor's own code there. In `several.js` and `between.js` undo is also pressed once while no lock is given, before the colleague's step arrives: nothing changes, and the next press works as if the first had not been. Not compared in it: lists (`lists.js`), filters, tables and drawings (the trials in
@@ -4263,13 +4273,22 @@ on the pinned image 26 November 2026).
   with what Excel LTSC 2021 saves, nine formulas. Where a formula names its own old sheet (`Sheet1!E9>1`), Excel looks at the new sheet afterwards; ours keeps the old name.
   **Left as ONLYOFFICE has it:** a rule whose cells have all gone stays on the old sheet as well; Excel takes it away there. Deleting it at the cut was tried: where the rule looks at the cells that are cut, the undo brought it
   back with `#REF!`.
-- **While the page shows R1C1** (1 January 2027): `parserFormula.notify` moves formulas in the A1 style now. ONLYOFFICE writes what moved in the style that is shown, so the page then kept `R6C3>0` as a rule's text; in the
-  untouched editor the same happens to a cell's formula and a name's address, and after an undo such a text also reaches the others (`SUM(R3C3:R6C3)`). Seen in node; `undo_trial.py otherstyle` asks it in the browser.
-- **A rule or a list that names a table** (`SUM(Data[No])>1`, `Data[Town]`): Excel LTSC 2021 refuses the whole workbook; through a name, or with `INDIRECT`, it takes it. By its code the editor lets a person type one.
-  Not repaired here. `undo_trial.py typed` shows what it does.
+- **Cut again after a refused undo** (1 January 2027): with two people the undo of cutting the cell that a rule looks at is refused, with the notice. Who then cuts the old, now empty place onto the new one gets `#REF!` in the rule, as in every formula that looks
+  there; Excel LTSC 2021 does the same, and so does the untouched image, where that undo does nothing either.
+- **While the page shows R1C1: left as ONLYOFFICE has it, and wrong there** (1 January 2027). ONLYOFFICE keeps and reads formulas in the style that is shown. Seen in the browser on the untouched image
+  (run 53093831701, two people): one shows R1C1 and deletes the rows above `=C5*2`; after the style is turned off, that page has `=R[1]C[2]*2` instead of `=C3*2`. The other page and the saved file are right.
+  Filling down and copying a cell came out right there. Seen only without a browser (`model_trial/r1c1.js`), in the untouched source and with this patch: after filling down, the other page gets `R[6]C[2]*2` and can't read it; names, cells and a table's total row keep R1C1 texts on the page that moved them; a rule on `C5` that is copied there can be read as "column 5".
+  **Ours does five things there,** so that nothing gets worse than without us: what this patch moves itself, a rule's formula, is kept in the A1 style (`onFormulaEvent`, `CFormulaCF.setOffset`, a cut to another sheet); a rule's kept text is read in the A1
+  style (`CFormulaCF.init`; the value of a scale that was typed in R1C1 is read as it was typed), because a rule notes here what its formula becomes; so is a noted rule, from a colleague or brought back by an undo (`UndoRedo.js`); the undo, and two people's changes that cross, count their formulas in the A1 style (`_forwardTransformationFormula`); and an undo that would send a text in the R1C1 style is refused
+  with the usual notice (`CUndoTrace.HasShownStyle`). `executeInR1C1Mode` gives the style back also after an error: the one pass (OFFICE-23, `CShiftRun.Start`) catches an error from in there, and the page would have stayed in A1.
+  `model_trial/r1c1.js TREE UNTOUCHED` does every step in both styles, with our patches and without, and compares each text on both pages. The full repair, one rule "a kept text is always A1", is begun but not in this set.
+  **Known small corner:** a colour scale with a value typed in R1C1 may lose its colour on that person's page after the undo of its deletion (read in the code, not seen). **Not tried:** the clipboard; the links of `IMPORTRANGE`.
+- **A rule or a list that names a table** (`SUM(Data[No])>1`, `Data[Town]`): Excel LTSC 2021 refuses the whole workbook; through a name, or with `INDIRECT`, it takes it. The editor lets a person type such a list and saves it as typed;
+  Excel refused that very file (1 January 2027, untouched image). Excel doesn't let a person type either. For the rule the browser has not shown it yet.
+  Not repaired here; reported, https://github.com/ONLYOFFICE/DocumentServer/issues/4075. `undo_trial.py typed` shows what it does.
 - **A difference from Excel that stays:** a cell put in below a coloured one is coloured in Excel. In ONLYOFFICE it isn't, before and after this patch.
 - **Also put right on the way:** a copied sheet shared its rules with the first one, so a row put in on one moved the rules of both. Each has its own now.
-- **The change record keeps its bytes;** each person's editor shifts the formula by itself. Only a page that shows R1C1 sends other bytes than before: an undone formula in the A1 style, as every other page does. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
+- **The change record keeps its bytes;** each person's editor shifts the formula by itself. Only a page that shows R1C1 sends other bytes than before: the formulas of its undo are in the A1 style. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
 - **Undo (OFFICE-24):** a deleted rule, or a rule's old formula, is no longer brought back when cells have moved since: it would point to the wrong cell. The undo is refused.
   With a colleague in the file, a step that reaches a rule with a formula is taken back only when nobody has put in, deleted, cut or moved cells since on a sheet of that rule: its own and those it looks at (`CUndoTrace.AreRulesSure`, asked
   before anything is worked out; a name, a table or `#REF!` in the formula counts as every sheet). Why so strict: the text depends on which cells the rule has at that moment. Counting it back exactly was tried and went wrong
@@ -4290,7 +4309,7 @@ on the pinned image 26 November 2026).
 - **Tests:** `undo_trial.py rule`, and `undo_trial.py onto` for cells cut onto a rule, in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image. `source/rule_oracle.js` (in the build, without a
   browser): 20,000 random rules and moves; ONLYOFFICE's own function moves the formula of each cell by itself, and the rule must say what more than half of them say, else what the untouched editor says.
 - **Tests without a browser:** `model_trial/rule-cells.js`: single cells put in or deleted, against what Excel has. `model_trial/rules.js`, as `lists.js` for OFFICE-30: what every cell of every rule looks at before a step and after its undo, on both pages and for one who opens the file late.
-- **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** a text is ready, not posted yet. **To retire:** yes, when a release passes that part by itself.
+- **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** the cuts are reported, https://github.com/ONLYOFFICE/DocumentServer/issues/4074 (1 January 2027); R1C1 isn't yet. **To retire:** yes, when a release passes that part by itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 

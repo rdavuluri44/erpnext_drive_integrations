@@ -1,5 +1,5 @@
 diff --git a/cell/model/CollaborativeEditing.js b/cell/model/CollaborativeEditing.js
-index ce7a22b..20d8343 100644
+index ce7a22b..ab48940 100644
 --- a/cell/model/CollaborativeEditing.js
 +++ b/cell/model/CollaborativeEditing.js
 @@ -1296,6 +1296,9 @@
@@ -12,8 +12,18 @@ index ce7a22b..20d8343 100644
  			let isPlain = step.every(function(change) {
  				return !change || AscCommonExcel.g_oUndoRedoCell === change.oClass || AscCommonExcel.g_oUndoRedoAutoFilters === change.oClass
  					|| (AscCommonExcel.g_oUndoRedoWorksheet === change.oClass && AscCH.historyitem_Worksheet_RemoveCell === change.nActionType);
+@@ -1363,6 +1366,9 @@
+ 			if (!trace.CheckCopy(result))
+ 				return null;
+ 			let isUpdated = this.private_IsUpdated(trace.UpdateFormulas(this.Changes, param && param.snapshot, position, count), trace);
++			// Changed by Unformat, 2027-01-01: nobody else could read a formula in the R1C1 style
++			if (isUpdated && trace.HasShownStyle(result))
++				return null;
+ 			return isUpdated && !trace.CheckTime() ? result : null;
+ 		};
+ 
 diff --git a/cell/model/ConditionalFormatting.js b/cell/model/ConditionalFormatting.js
-index 31ffb4e..9c899a9 100644
+index 31ffb4e..4de38e1 100644
 --- a/cell/model/ConditionalFormatting.js
 +++ b/cell/model/ConditionalFormatting.js
 @@ -31,6 +31,8 @@
@@ -37,13 +47,20 @@ index 31ffb4e..9c899a9 100644
  	function CConditionalFormattingFormulaParent(ws, rule, isDefName) {
  		this.ws = ws;
  		this.rule = rule;
-@@ -85,6 +92,18 @@
+@@ -85,6 +92,25 @@
  			return {bbox: this.rule.getBBox(), ranges: this.rule.ranges};
  		} else if (AscCommon.c_oNotifyParentType.Change === type) {
  			this.ws.setDirtyConditionalFormatting(new AscCommonExcel.MultiplyRange(this.rule.ranges));
 +		} else if (AscCommon.c_oNotifyParentType.ProcessNotify === type && this.ws.workbook.isPlainRedo && isCellsMove(eventData.notifyData.type)) {
 +			// Changed by Unformat, 2026-12-31: a redo puts the noted formula back, see historyitem_CFRule_ChangeFormulaUndo
 +			return true;
++		} else if (AscCommon.c_oNotifyParentType.ProcessNotify === type && AscCommonExcel.g_R1C1Mode && isCellsMove(eventData.notifyData.type)) {
++			// Changed by Unformat, 2027-01-01: the text that goes along is kept in the A1 style, also while the page shows R1C1
++			let t = this, isDone = false;
++			AscCommonExcel.executeInR1C1Mode(false, function () {
++				isDone = t.onFormulaEvent(type, eventData) || eventData.formula.processNotify(eventData.notifyData);
++			});
++			return isDone;
 +		} else if (AscCommon.c_oNotifyParentType.ProcessNotify === type && this.isDefName) {
 +			// Changed by Unformat, 2026-12-31: a formula that goes along from cell to cell of the rule
 +			return this.rule.shiftRelativeFormula(eventData.formula, eventData.notifyData, this.ws);
@@ -56,7 +73,7 @@ index 31ffb4e..9c899a9 100644
  		}
  	};
  	CConditionalFormattingFormulaParent.prototype.clone = function () {
-@@ -118,6 +137,11 @@
+@@ -118,6 +144,11 @@
  
  		this.isLock = null;
  
@@ -68,7 +85,7 @@ index 31ffb4e..9c899a9 100644
  		return this;
  	}
  
-@@ -508,12 +532,17 @@
+@@ -508,12 +539,17 @@
  
  
  		if (!compareElements(this.aRuleElements, val.aRuleElements)) {
@@ -87,7 +104,7 @@ index 31ffb4e..9c899a9 100644
  		}
  
  		if ((this.dxf && val.dxf && !this.dxf.isEqual(val.dxf)) || (this.dxf && !val.dxf) || (!this.dxf && val.dxf)) {
-@@ -544,7 +573,7 @@
+@@ -544,7 +580,7 @@
  			History.Add(AscCommonExcel.g_oUndoRedoCF, AscCH.historyitem_CFRule_SetRanges,
  				ws.getId(), this.getUnionRange(location), new AscCommonExcel.UndoRedoData_CF(this.id, getUndoRedoRange(this.ranges), getUndoRedoRange(location)));
  		}
@@ -96,7 +113,7 @@ index 31ffb4e..9c899a9 100644
  		if (ws) {
  			ws.cleanConditionalFormattingRangeIterator();
  		}
-@@ -561,7 +590,8 @@
+@@ -561,7 +597,8 @@
  		return propOld;
  	};
  
@@ -106,7 +123,7 @@ index 31ffb4e..9c899a9 100644
  		var newRanges = [];
  		var isChange = false;
  
-@@ -582,7 +612,13 @@
+@@ -582,7 +619,13 @@
  						_newRanges.push(intersection);
  						_offset = new AscCommon.CellBase(offset.row > 0 ? diff : -diff, 0);
  						otherPart = _newRanges[0].difference(_range);
@@ -121,7 +138,7 @@ index 31ffb4e..9c899a9 100644
  						//exclude shifted part from the range
  						_newRanges = _newRanges.concat(otherPart);
  
-@@ -598,7 +634,13 @@
+@@ -598,7 +641,13 @@
  						_newRanges.push(intersection);
  						_offset = new AscCommon.CellBase(0, offset.col > 0 ? diff : -diff, 0);
  						otherPart = _newRanges[0].difference(_range);
@@ -136,7 +153,7 @@ index 31ffb4e..9c899a9 100644
  						//exclude shifted part from the range
  						_newRanges = _newRanges.concat(otherPart);
  					}
-@@ -610,6 +652,13 @@
+@@ -610,6 +659,13 @@
  
  		for (var i = 0; i < this.ranges.length; i++) {
  			var newRange = this.ranges[i].clone();
@@ -150,7 +167,7 @@ index 31ffb4e..9c899a9 100644
  			if (range.isIntersectForShift(newRange, offset)) {
  				if (newRange.forShift(range, offset)) {
  					if (ws.autoFilters.isAddTotalRow && newRange.containsRange(this.ranges[i])) {
-@@ -617,6 +666,10 @@
+@@ -617,6 +673,10 @@
  					} else {
  						isChange = true;
  					}
@@ -161,7 +178,7 @@ index 31ffb4e..9c899a9 100644
  				}
  				newRanges.push(newRange);
  			} else {
-@@ -633,7 +686,11 @@
+@@ -633,7 +693,11 @@
  				}
  			}
  		}
@@ -174,7 +191,7 @@ index 31ffb4e..9c899a9 100644
  			this.setLocation(newRanges, ws, addToHistory);
  			if (ws) {
  				ws.setDirtyConditionalFormatting(new AscCommonExcel.MultiplyRange(newRanges))
-@@ -646,7 +703,7 @@
+@@ -646,7 +710,7 @@
  			for (let i = 0; i < this.aRuleElements.length; i++) {
  				let _formula = this.aRuleElements[i] && this.aRuleElements[i]._f && this.aRuleElements[i].getFormula && this.aRuleElements[i].getFormula(ws);
  				if (_formula && _formula.Formula && this.aRuleElements[i] && this.aRuleElements[i].Text && this.aRuleElements[i].Text !== _formula.Formula) {
@@ -183,7 +200,7 @@ index 31ffb4e..9c899a9 100644
  				}
  			}
  		}
-@@ -670,6 +727,7 @@
+@@ -670,6 +734,7 @@
  					var cfvo = elem.aCFVOs[j];
  					if (cfvo && cfvo.formula) {
  						cfvo.formula.setOffset(offset, ws);
@@ -191,7 +208,7 @@ index 31ffb4e..9c899a9 100644
  					}
  				}
  			}
-@@ -975,6 +1033,417 @@
+@@ -975,6 +1040,417 @@
  			}
  		}
  	};
@@ -609,7 +626,21 @@ index 31ffb4e..9c899a9 100644
  	CConditionalFormattingRule.prototype.getBBox = function () {
  		var bbox = null;
  		if (this.ranges && this.ranges.length > 0) {
-@@ -2214,8 +2683,9 @@
+@@ -2204,7 +2680,12 @@
+ 			this._f = new AscCommonExcel.parserFormula(this.Text, opt_parent, ws);
+ 			var parseResult = new AscCommonExcel.ParseResult([]);
+ 			parseResult.needCorrect = true;
+-			this._f.parse(null, null, parseResult);
++			// Changed by Unformat, 2027-01-01: a rule listens, and notes what its formula becomes, from the moment it belongs to a sheet. So its kept text is read in the
++			// A1 style, also while the page shows R1C1, or C5 would be noted as the fifth column. Only the value of a scale is kept as it was typed, such as R5C3
++			let f = this._f, isTyped = /(^|[^\w.$])R(\d+|\[-?\d+])?C(\d+|\[-?\d+])?(?![\w.(])/i.test(this.Text);
++			AscCommonExcel.executeInR1C1Mode(AscCommonExcel.g_R1C1Mode && isTyped, function () {
++				f.parse(null, null, parseResult);
++			});
+ 			if (parseResult.needAssemble) {
+ 				this.Text = this._f.assemble(true);
+ 			}
+@@ -2214,8 +2695,9 @@
  			}
  		} else {
  			if (opt_parent && !this._f.parent) {
@@ -620,7 +651,7 @@ index 31ffb4e..9c899a9 100644
  			}
  		}
  	};
-@@ -2260,7 +2730,11 @@
+@@ -2260,7 +2742,11 @@
  		}
  		var f = this.getFormula(ws);
  		if (f) {
@@ -633,27 +664,6 @@ index 31ffb4e..9c899a9 100644
  			//drop the parsed formula so it is re-parsed (against the rule bbox anchor) on the next init
  			this._f = null;
  		}
-diff --git a/cell/model/FormulaObjects/parserFormula.js b/cell/model/FormulaObjects/parserFormula.js
-index 7ce79e3..ae6e897 100644
---- a/cell/model/FormulaObjects/parserFormula.js
-+++ b/cell/model/FormulaObjects/parserFormula.js
-@@ -7629,9 +7629,13 @@ function parserFormula( formula, parent, _ws ) {
- 		} else {
- 			this.removeDependencies();
- 			var needAssemble = true;
--			if (this.parent && this.parent.onFormulaEvent && !this.parent.onFormulaEvent(AscCommon.c_oNotifyParentType.ProcessNotify, eventData)) {
--				needAssemble = this.processNotify(data);
--			}
-+			// Changed by Unformat, 2027-01-01: the text is kept in the A1 style, also while the page shows R1C1
-+			let t = this;
-+			AscCommonExcel.executeInR1C1Mode(false, function () {
-+				if (t.parent && t.parent.onFormulaEvent && !t.parent.onFormulaEvent(AscCommon.c_oNotifyParentType.ProcessNotify, eventData)) {
-+					needAssemble = t.processNotify(data);
-+				}
-+			});
- 			if (needAssemble) {
- 				eventData.assemble = this.assemble(true);
- 			} else {
 diff --git a/cell/model/History.js b/cell/model/History.js
 index d576fd7..601d74f 100644
 --- a/cell/model/History.js
@@ -689,7 +699,7 @@ index d576fd7..601d74f 100644
  	this.UndoRedoPrepare(oRedoObjectParam, true);
  
 diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
-index d3ca06b..91c08a7 100644
+index d3ca06b..138af01 100644
 --- a/cell/model/UndoRedo.js
 +++ b/cell/model/UndoRedo.js
 @@ -2768,6 +2768,9 @@ function (window, undefined) {
@@ -702,7 +712,27 @@ index d3ca06b..91c08a7 100644
  	}
  	UndoRedoData_CF.prototype.CreateReverseChangeSpreadsheet = function () {
  		return new UndoRedoData_CF(this.id, this.to, this.from);
-@@ -6108,14 +6111,29 @@ function (window, undefined) {
+@@ -4337,11 +4340,17 @@ function (window, undefined) {
+ 				ws.deleteCFRule(Data.id);
+ 			} else {
+ 				Data.to.id = Data.id;
+-				ws.addCFRule(Data.to);
++				// Changed by Unformat, 2027-01-01: a noted rule has its text in the A1 style, also while the page shows R1C1
++				AscCommonExcel.executeInR1C1Mode(false, function () {
++					ws.addCFRule(Data.to);
++				});
+ 			}
+ 		} else if (AscCH.historyitem_Worksheet_CFRuleDelete === Type) {
+ 			if (bUndo) {
+-				ws.addCFRule(Data.from);
++				// Changed by Unformat, 2027-01-01: as above
++				AscCommonExcel.executeInR1C1Mode(false, function () {
++					ws.addCFRule(Data.from);
++				});
+ 			} else {
+ 				ws.deleteCFRule(Data.id);
+ 			}
+@@ -6108,14 +6117,29 @@ function (window, undefined) {
  						return ascRanges;
  					};
  
@@ -735,7 +765,7 @@ index d3ca06b..91c08a7 100644
  				}
  			}
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
-index 3ce06e7..709276e 100644
+index 3ce06e7..73ab519 100644
 --- a/cell/model/UndoTrace.js
 +++ b/cell/model/UndoTrace.js
 @@ -1605,6 +1605,13 @@
@@ -778,10 +808,31 @@ index 3ce06e7..709276e 100644
  				this.Expected.push({kind: "rule", s: s, id: data.id, ranges: ranges});
  				res.push(new AscCommonExcel.UndoRedoItemSerializable(item.Class, CH.historyitem_Worksheet_CFRuleAdd, s, null, new AscCommonExcel.UndoRedoData_CF(data.id, null, rule), false));
  				continue;
-@@ -2238,6 +2251,67 @@
+@@ -2238,6 +2251,88 @@
  			});
  		}, this);
  	};
++	/**
++	 * Changed by Unformat, 2027-01-01: a page that shows R1C1 notes some formulas in that style, as the untouched editor does: a table's total that has moved, a rule.
++	 * Such a text is not sent; `R7C3` and `R[1]C` are nothing in the A1 style, neither a cell nor a name
++	 * @param {[]} result - what the undo would send
++	 * @returns {boolean}
++	 */
++	CUndoTrace.prototype.HasShownStyle = function (result) {
++		let t = this, isFound = result.some(function (item) {
++			let data = item.oData || {}, texts = [data.oNewVal && data.oNewVal.formula, data.to && data.to.ref];
++			[data.from, data.to].forEach(function (rule) {
++				if (rule && rule.aRuleElements)
++					texts = texts.concat(t.GetRuleTexts(rule.aRuleElements));
++			});
++			return texts.some(function (text) {
++				return typeof text === "string" && /(^|[^\w.$])(R(\d+|\[-?\d+])C(\d+|\[-?\d+])?|RC\[-?\d+])(?![\w(])/i.test(text.replace(/"[^"]*"|'[^']*'/g, ""));
++			});
++		});
++		if (isFound)
++			this.Reason = "a formula in the R1C1 style";
++		return isFound;
++	};
 +	/**
 +	 * Changed by Unformat, 2026-12-31: the text of a rule says what most of its cells look at, so it depends on which cells it has at that moment. A step that
 +	 * reaches a rule with such a formula is taken back only when nobody has moved cells since on a sheet of that rule: its own and those it looks at. Nothing is
@@ -846,7 +897,7 @@ index 3ce06e7..709276e 100644
  	/**
  	 * The last check, before anything is sent: all changes of the undo are done on a copy of the areas that stand on cells (merged cells, links,
  	 * coloured rules), with the code that moves the real ones. Everything the undo puts back has to stand exactly where it is expected, a change
-@@ -2849,6 +2923,21 @@
+@@ -2849,6 +2944,21 @@
  		}
  		// one formula can be rewritten several times in a step: what it was at first, and at last
  		let chains = [], places = {}, t = this;
@@ -868,7 +919,7 @@ index 3ce06e7..709276e 100644
  		let paths = new CCellPaths(this, WRITE.Value);
  		// cells that the step itself has written: their opposite changes bring back what stood there, and the notes after that are of the step's own text
  		let written = new Map(), others = 0, isPutBack = false;
-@@ -2928,6 +3017,17 @@
+@@ -2928,6 +3038,17 @@
  			// cells that were taken out get their first text in any case
  			return chain.isRemoved || chain.isWritten ? null : getProbe(chain, chain.after);
  		});
@@ -886,7 +937,7 @@ index 3ce06e7..709276e 100644
  		let isOtherSheet = false;
  		let numbers = [];
  		let opposite = step.map(function (item) {
-@@ -3019,6 +3119,36 @@
+@@ -3019,6 +3140,36 @@
  			this.Formulas.push({change: change, seq: start - 1});
  			res.push(change);
  		}
@@ -923,7 +974,7 @@ index 3ce06e7..709276e 100644
  		return res;
  	};
  	/**
-@@ -3228,15 +3358,6 @@
+@@ -3228,15 +3379,6 @@
  		return isWorksheet(change) && (CH.historyitem_Worksheet_DataValidationChange === change.nActionType || CH.historyitem_Worksheet_DataValidationDelete === change.nActionType ||
  			CH.historyitem_Worksheet_DataValidationAdd === change.nActionType);
  	}
@@ -940,7 +991,7 @@ index 3ce06e7..709276e 100644
  	 * How many of the deleted rows or columns a validation has: with its cells, and with each area that its formulas look at
  	 * @param {?{}} line - null: as if none of them were its own
 diff --git a/cell/model/Workbook.js b/cell/model/Workbook.js
-index 1109cb4..9a7c725 100644
+index 1109cb4..280fc8a 100644
 --- a/cell/model/Workbook.js
 +++ b/cell/model/Workbook.js
 @@ -646,6 +646,7 @@
@@ -1088,7 +1139,21 @@ index 1109cb4..9a7c725 100644
  		}
  		if (AscCommonExcel.g_oUndoRedoWorksheet !== item.Class) {
  			return false;
-@@ -7674,7 +7720,12 @@
+@@ -4946,6 +4992,13 @@
+ 		}
+ 	};
+ 	Workbook.prototype._forwardTransformationFormula = function(wbSnapshot, formulas, changes, res, opt_until) {
++		if (AscCommonExcel.g_R1C1Mode) {
++			// Changed by Unformat, 2027-01-01: what an undo sends, and what is counted anew when two people's changes cross, is in the A1 style, also on a page that shows R1C1: the others could not read it
++			let t = this;
++			return AscCommonExcel.executeInR1C1Mode(false, function () {
++				t._forwardTransformationFormula(wbSnapshot, formulas, changes, res, opt_until);
++			});
++		}
+ 		if (formulas.length > 0) {
+ 			var i, elem, ftFormula, ws;
+ 			//parse formulas
+@@ -7674,7 +7727,12 @@
  		if (wsFrom.isConditionalFormattingRules()) {
  			let t = this;
  			wsFrom.forEachConditionalFormattingRules(function (val) {
@@ -1102,7 +1167,7 @@ index 1109cb4..9a7c725 100644
  			})
  		}
  		if (wsFrom.sheetPr)
-@@ -10566,11 +10617,13 @@
+@@ -10566,11 +10624,13 @@
  		var prepared = this._moveMergedAndHyperlinksPrepare(oBBoxFrom, oBBoxTo, copyRange, wsTo, offset);
  		this._movePivots(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this._moveCleanRanges(oBBoxFrom, oBBoxTo, copyRange, wsTo);
@@ -1117,7 +1182,7 @@ index 1109cb4..9a7c725 100644
  		this.moveSparklineGroup(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this.moveProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
  		this._moveUserProtectedRange(oBBoxFrom, oBBoxTo, copyRange, offset, wsTo);
-@@ -14405,10 +14458,14 @@
+@@ -14405,10 +14465,14 @@
  		}
  		this.aConditionalFormattingRules[rule.id] = rule;
  	};
@@ -1134,7 +1199,7 @@ index 1109cb4..9a7c725 100644
  		});
  	};
  
-@@ -14451,6 +14508,7 @@
+@@ -14451,6 +14515,7 @@
  
  		val.recalcInterfaceFormula(this);
  		this.addConditionalFormattingRule(val);
@@ -1142,7 +1207,7 @@ index 1109cb4..9a7c725 100644
  		this.cleanConditionalFormattingRangeIterator();
  		if (addToHistory) {
  			AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleAdd, this.getId(), val.getUnionRange(), new AscCommonExcel.UndoRedoData_CF(val.id, null, val.clone ? val.clone() : val));
-@@ -14504,6 +14562,8 @@
+@@ -14504,6 +14569,8 @@
  		let oRule = this.getCFRuleById(id);
  		if (oRule) {
  			delete this.aConditionalFormattingRules[id];
@@ -1151,7 +1216,7 @@ index 1109cb4..9a7c725 100644
  			this.cleanConditionalFormattingRangeIterator();
  			if (addToHistory) {
  				AscCommon.History.Add(AscCommonExcel.g_oUndoRedoWorksheet, AscCH.historyitem_Worksheet_CFRuleDelete, this.getId(), oRule.getUnionRange(),
-@@ -14539,24 +14599,46 @@
+@@ -14539,24 +14606,46 @@
  	Worksheet.prototype.setConditionalFormattingOffset = function (range, offset) {
  		let t = this;
  		this.forEachConditionalFormattingRules(function (oRule) {
@@ -1202,17 +1267,52 @@ index 1109cb4..9a7c725 100644
  
  			if (!wsFrom) {
  				wsFrom = this;
-@@ -14601,6 +14683,13 @@
+@@ -14601,7 +14690,19 @@
  							if (_moveRanges.length) {
  								_newRule = _rule.clone();
  								_newRule.ranges = _moveRanges;
+-								wsTo.addCFRule(_newRule, true);
 +								let before = rulesBefore && rulesBefore.get(_rule.id);
 +								if (before) {
 +									let first = _newRule.getBBox();
 +									_newRule.aRuleElements = before.elements;
-+									_newRule.startListening(wsTo);
-+									_newRule.changeFormulaOffset(new AscCommon.CellBase(first.r1 - before.r1, first.c1 - before.c1), wsTo);
++									// 2027-01-01: the kept text is in the A1 style, also while the page shows R1C1
++									AscCommonExcel.executeInR1C1Mode(false, function () {
++										_newRule.startListening(wsTo);
++										_newRule.changeFormulaOffset(new AscCommon.CellBase(first.r1 - before.r1, first.c1 - before.c1), wsTo);
++										wsTo.addCFRule(_newRule, true);
++									});
++								} else {
++									wsTo.addCFRule(_newRule, true);
 +								}
- 								wsTo.addCFRule(_newRule, true);
  							}
  							if (_constantRanges.length) {
+ 								_rule.setLocation(_constantRanges, t, true);
+diff --git a/cell/utils/utils.js b/cell/utils/utils.js
+index a6cb72a..c131a07 100644
+--- a/cell/utils/utils.js
++++ b/cell/utils/utils.js
+@@ -33,6 +33,7 @@
+  * SPDX-License-Identifier: AGPL-3.0-only
+  *
+  * Modified by Unformat on 2026-12-31: the $ of an area stays with its own corner. Same licence.
++ * Modified by Unformat on 2027-01-01: the reference style comes back also after an error. Same licence.
+  */
+ 
+ "use strict";
+@@ -2376,8 +2377,13 @@
+ 		function executeInR1C1Mode(mode, runFunction) {
+ 			var oldMode = AscCommonExcel.g_R1C1Mode;
+ 			AscCommonExcel.g_R1C1Mode = mode;
+-			runFunction();
+-			AscCommonExcel.g_R1C1Mode = oldMode;
++			// Changed by Unformat, 2027-01-01: the style comes back also after an error. CShiftRun.Start catches one from in here (60-one-pass.patch), and the page
++			// would have stayed in the A1 style
++			try {
++				runFunction();
++			} finally {
++				AscCommonExcel.g_R1C1Mode = oldMode;
++			}
+ 		}
+ 
+ 		function lockCustomFunctionRecalculate(mode, runFunction) {
