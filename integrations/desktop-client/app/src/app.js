@@ -51,7 +51,7 @@ class App {
     this.faults.boxed = () => this.boxes.open;
     this.faults.mode = () => (this.holds && !this.due ? 'work' : 'none');
     this.reports = new Reports({ folder: path.join(this.data, 'reports'), now: Date.now, grey: greyRule(), version: this.version, name: (os.hostname().replace(/[^A-Za-z0-9-]/g, '').replace(/^-+/, '') || 'windows').slice(0, 63),
-      who: () => this.reporter(), post: (call, body) => this.postReport(call, body), tell: event => this.tellDesk('report', event), log: t => this.log(t) });
+      who: () => this.reporter(), post: (call, body, who) => this.postReport(call, body, who), tell: event => this.tellDesk('report', event), log: t => this.log(t) });
     this.proxy = new core.ProxyRule(this.config.hostNames);
     this.hold = new core.KeyHold();
     this.switching = new core.Switching();
@@ -888,12 +888,14 @@ class App {
   async reporter() {
     const plain = v => { try { return decodeURIComponent(v); } catch { return ''; } };
     const user = plain((await this.person()).user), [full] = await this.session.cookies.get({ url: this.config.deskOrigin, name: 'full_name' }).catch(() => []);
-    return user && user !== 'Guest' && this.deskRuns() ? { user, names: [full ? plain(full.value) : ''].filter(Boolean) } : null;
+    if (!user || user === 'Guest' || !this.deskRuns()) return null;
+    const token = await this.desk.webContents.mainFrame.executeJavaScript("(() => { try { return String(JSON.parse(document.getElementById('ph-tc-data').textContent).csrf || ''); } catch { return ''; } })()").catch(() => '');
+    // The token is the session's own: once somebody else is in, the ERP takes nothing with it, so no report goes under the next person's name.
+    return { user, names: [full ? plain(full.value) : ''].filter(Boolean), token: typeof token === 'string' && /^[A-Za-z0-9]{16,128}$/.test(token) ? token : '' };
   }
   // In the person's session, with the token that the Desk's page was given; the page itself sends nothing.
-  async postReport(call, body) {
-    const token = await this.desk.webContents.mainFrame.executeJavaScript("(() => { try { return String(JSON.parse(document.getElementById('ph-tc-data').textContent).csrf || ''); } catch { return ''; } })()");
-    if (typeof token !== 'string' || !/^[A-Za-z0-9]{16,128}$/.test(token)) return null;
+  async postReport(call, body, { token }) {
+    if (!token) return null;
     const r = await this.session.fetch(`${this.config.deskOrigin}/api/method/erpnext_drive_integrations.error_reports.api.${call}`, { method: 'POST', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(60000),
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Frappe-CSRF-Token': token }, body: JSON.stringify(body) });
     return (await r.json()).message;
@@ -904,6 +906,8 @@ class App {
     if (!person) return 'not_now';
     let picture = null;
     try { picture = await Promise.race([this.reportPicture(call, this.reports.sentence(call, person)), new Promise(done => setTimeout(done, 1900, null))]); } catch { /* the report goes without one */ }
+    const after = await this.reporter();
+    if (!after || after.user !== person.user) return 'not_now';      // the picture could be the next person's
     if (!picture) this.log('report: without a picture');
     this.reports.take(call, person, picture, win.lastOf(this.logger.file, 256 * 1024));
     return '';

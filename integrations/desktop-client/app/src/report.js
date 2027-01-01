@@ -89,7 +89,7 @@ function newest(text, most) {
 
 class Reports {
   #waiting = []; #timer = null; #busy = false; #tries = 0; #until = 0; #ended = false; #key = null; #more = false;
-  // {folder, now, grey, version, name, who() -> Promise of {user, names} of the person signed in, or null; post(call, body) -> Promise of the ERP's answer, or null; tell({id, state, case}); log(text)}
+  // {folder, now, grey, version, name, who() -> Promise of {user, names, ...} of the person signed in, or null; post(call, body, who) -> Promise of the ERP's answer, or null; tell({id, state, case}); log(text)}
   constructor(start) {
     Object.assign(this, start);
     let names = [];
@@ -169,22 +169,27 @@ class Reports {
     for (const r of this.#waiting.filter(x => Math.abs(this.now() - x.at) > WEEK)) { this.log('report: too old'); this.#drop(r); }
     const who = await this.who();
     if (!who) return false;
-    for (const r of this.#mine(who.user)) if (!(await this.#one(r))) return false;
+    // Every case first, then the pictures and logs: one that is stuck holds up no newer one.
+    let good = true;
+    for (const r of this.#mine(who.user)) if (!r.case) good = (await this.#opens(r, who)) && good;
+    for (const r of this.#mine(who.user)) if (r.case) good = (await this.#parts(r, who)) && good;
+    return good;
+  }
+  async #opens(r, who) {
+    const { id } = r.report;
+    const ago_s = Math.max(0, Math.min(604800, Math.round((this.now() - r.at) / 1000))), said = await this.#ask('open', { report: JSON.stringify({ ...r.report, ago_s }) }, who);
+    if (said.ok !== true && NEVER.has(said.code)) { this.log('report: refused, ' + said.code); this.#drop(r); this.tell({ id, state: 'failed', case: '' }); return true; }
+    if (said.ok !== true || typeof said.case !== 'string' || !said.case || said.case.length > 32) { this.tell({ id, state: 'waiting', case: '' }); return false; }
+    r.case = said.case;
+    this.#keep(r);
+    this.log('report: sent');
+    this.tell({ id, state: 'sent', case: r.case });
     return true;
   }
-  async #one(r) {
+  async #parts(r, who) {
     const { id } = r.report;
-    if (!r.case) {
-      const ago_s = Math.max(0, Math.min(604800, Math.round((this.now() - r.at) / 1000))), said = await this.#ask('open', { report: JSON.stringify({ ...r.report, ago_s }) });
-      if (said.ok !== true && NEVER.has(said.code)) { this.log('report: refused, ' + said.code); this.#drop(r); this.tell({ id, state: 'failed', case: '' }); return true; }
-      if (said.ok !== true || typeof said.case !== 'string' || !said.case || said.case.length > 32) { this.tell({ id, state: 'waiting', case: '' }); return false; }
-      r.case = said.case;
-      this.#keep(r);
-      this.log('report: sent');
-      this.tell({ id, state: 'sent', case: r.case });
-    }
     for (const part of Object.keys(r.parts)) {
-      const sha256 = crypto.createHash('sha256').update(Buffer.from(r.parts[part], 'base64')).digest('hex'), said = await this.#ask('attach', { id, part, sha256, data: r.parts[part] });
+      const sha256 = crypto.createHash('sha256').update(Buffer.from(r.parts[part], 'base64')).digest('hex'), said = await this.#ask('attach', { id, part, sha256, data: r.parts[part] }, who);
       if (said.ok !== true && !NEVER.has(said.code) && this.now() - r.at < 2 * DAY) return false;      // the ERP takes a part until a day after the case
       if (said.ok !== true) this.log(`report: without its ${part}`);
       delete r.parts[part];
@@ -193,9 +198,10 @@ class Reports {
     this.#drop(r);
     return true;
   }
-  async #ask(call, body) {
+  async #ask(call, body, who) {
+    if (this.now() < this.#until) return {};      // the ERP named a time to wait
     let said = null;
-    try { said = await this.post(call, body); } catch { /* no answer */ }
+    try { said = await this.post(call, body, who); } catch { /* no answer */ }
     if (!said || typeof said !== 'object') return {};
     if (said.code === 'too_many' && Number.isInteger(said.wait_s) && said.wait_s > 0) this.#until = this.now() + Math.min(said.wait_s, 86400) * 1000;
     return said;

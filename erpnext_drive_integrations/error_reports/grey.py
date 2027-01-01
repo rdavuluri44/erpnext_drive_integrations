@@ -90,9 +90,13 @@ class Grey:
     def _known(self, text, names):
         # Of a mail address only what stands before the @: its other words are the site's.
         words = {w for name in list(names)[:NAMES_MOST] if isinstance(name, str) for w in (name.strip(), *re.split(r'[ .,_-]+', name.split('@')[0])) if len(w) >= 3}
+        if not words:
+            return text
+        # One search for all of them, the longest first, by their first letter: a long log with many names takes no time.
+        starts = {}
         for word in sorted(words, key=lambda w: (-len(w), w)):
-            text = re.sub(f'{BEFORE}{re.escape(word)}{AFTER}', self.grey, text, flags=re.I)
-        return text
+            starts.setdefault(word[0].lower(), []).append(re.escape(word[1:]))
+        return re.sub(f"{BEFORE}(?:{'|'.join(f'{re.escape(first)}(?:{chr(124).join(rest)})' for first, rest in starts.items())}){AFTER}", self.grey, text, flags=re.I)
 
     def _words(self, line):
         """(the line, whether a quotation in it has no end: then the next line is still part of it)"""

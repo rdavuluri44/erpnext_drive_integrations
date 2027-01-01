@@ -104,6 +104,22 @@ class Examples(unittest.TestCase):
         self.assertEqual(grey.log('it is ok', ['it', None, 7, '']), 'it is ok')
         self.assertIn('First', grey.log('First called'))           # nobody quoted it and nobody named it: it can't be told (the guide says so)
 
+    def test_many_names_in_a_long_log_take_no_time(self):
+        # As a client may send it: 200 names, 3000 lines. Searched one name after another it took minutes.
+        names = [f'Given{n} Family{n}' for n in range(200)]
+        line = '2027-01-01 09:10:11 page: the answer came late, a word or two more of our own, for given{0} family{0} and nobody else'
+        text = '\n'.join(line.format(n % 200) for n in range(3000))
+        gives = '\n'.join(['2027-01-01 09:10:11 page: the answer came late, a word or two more of our own, for ▇▇▇ and nobody else'] * 3000)
+        given = json.dumps({'text': text, 'names': names})
+        python = [sys.executable, '-X', 'utf8', '-c', 'import json, sys; sys.path.insert(0, sys.argv[1]); import grey; x = json.load(sys.stdin); print(grey.log(x["text"], x["names"]), end="")', str(PLACE)]
+        script = ("const fs = require('node:fs'), [js, rules] = process.argv.slice(1), g = require(js)(JSON.parse(fs.readFileSync(rules, 'utf8')));"
+                  "const x = JSON.parse(fs.readFileSync(0, 'utf8')); process.stdout.write(g.log(x.text, x.names));")
+        for how in (python, [shutil.which('node'), '-e', script, str(PLACE / 'grey.js'), str(PLACE / 'grey.json')]):
+            with self.subTest(how[0]):
+                ran = subprocess.run(how, input=given, encoding='utf-8', capture_output=True, timeout=10)
+                self.assertEqual((ran.returncode, ran.stderr), (0, ''))
+                self.assertTrue(ran.stdout == gives)
+
     def test_a_long_line_takes_no_time(self):
         for text in ('"' + '\\' * 50000, "'" * 50000, 'a' * 50000, 'a.' * 25000, 'a@' * 25000, '1,' * 25000, '11,' * 20000, 'eyJ' * 16000,
                      'password="' + 'x' * 50000, '://' * 16000, ('-----BEGIN ' + 'PRIVATE KEY-----') * 2000):

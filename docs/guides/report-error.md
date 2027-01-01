@@ -32,6 +32,7 @@ The client's own stop pages have no button: on each of them nobody is signed in,
 | The middle way, the same on all clients: a sentence stays readable, only a name or an amount in it is grey; the content of a private page or of one that can't be identified is grey, its buttons and the error sentence stay; the log keeps every line, without what is quoted from the server; passwords and keys never go | owner, 30 December 2026 |
 | On the phone one mask covers every page: only the app's own words show | owner, 30 December 2026 |
 | Somebody who is not signed in reports with an SMS from their own phone. It proves a number, not a person, and changes nothing by itself | owner, 29 December 2026 |
+| Administrators don't see people's data, so a page that shows a person's name, attendance or doings is private, also their own pages | owner, 27 December 2026 |
 | Every page of ours is named as open or private in one file. Without a name it counts as private, so a forgotten page shows nothing | design, 1 January 2027 |
 | On a grey page buttons and sentence are drawn again as text from a fixed list, never cut out of the picture | design, 1 January 2027 |
 
@@ -44,7 +45,7 @@ The client's own stop pages have no button: on each of them nobody is signed in,
 - `integrations/desktop-client/app/src/report.js`: the Windows client's part (picture, cover, keeping, sending); its tests are `app/tests/unit/report.test.js` and `report_error` in `app/tests/e2e/check.py`.
 - Tests: `tests/test_error_reports.py` (the calls with a store in memory). `tests/test_grey_rule.py` with `tests/grey_examples.js`. They run every example in both languages, take each rule out once, and fail when a page of ours is not named.
 
-**A new page** is named in `grey.json` in the same change: under `open` when it shows no pay, bank details, amounts, mail, chat, task notes, codes, keys or documents, else under `private` with the reason.
+**A new page** is named in `grey.json` in the same change: under `open` when it shows no person's data (also not on a page for administrators), no pay, bank details, amounts, mail, chat, task notes, codes, keys or documents, else under `private` with the reason.
 **A new button** whose word should stay readable on a grey page goes under `labels`.
 
 # What a client and the server say to each other
@@ -140,13 +141,15 @@ After `open` said `ok`. One call for each part: `{"id", "part": "picture" | "log
 - **Whose report it is.** A kept report belongs to the person who pressed and is sent only in a session of the same person, never in another's.
   - Beside it stands `HMAC-SHA256(key, sign-in name in lower case)`, never the name and never a plain hash, because a plain hash of a name can be guessed.
   - `key`: 32 random bytes that the client makes itself on that PC, in a file of its own that only the client's own service reads. It never leaves the PC and is in no report and no log.
+  - Who is signed in is asked **once, at the press**, and stays with the report. Asked later, it could be the next person. If somebody else is in by the time the picture is taken, nothing is kept.
+  - Every case is opened first, then the pictures and logs go: a report that is stuck holds up no newer one.
   - After `not_known`, and at each sign-in, the client compares and sends only what belongs to the person signed in. If the key is lost, the kept reports are deleted: nobody can tell whose they are.
 - Before a sign-out with something unsent the person reads "1 report not sent yet."
 
 ## 4. The same report twice, and limits
 
 **Twice is once.** The `id` is made at the press and is the same at every try.
-- `open` again with the same `id` and the same sender answers with the same `case`, whatever else changed, and counts against no limit. The server holds a lock on the `id`, so two tries at the same moment make one case too.
+- `open` again with the same `id` and the same sender answers with the same `case`, whatever else changed, and counts against no limit. The server takes one person's reports one after another (a lock on the person), so two tries at the same moment make one case too.
 - `attach` again with the same `sha256`: `ok`, nothing is stored twice. Another `sha256` for a part that is there: `bad_request`.
 - A second press by the person while the first is being sent sends nothing new.
 

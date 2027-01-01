@@ -108,6 +108,7 @@ test('no answer, a refusal for now and one for good', async t => {
     it.answer = () => said;
     await it.reports.send();
     assert.equal(it.reports.unsent(FIRST.user), 1, JSON.stringify(said));
+    it.at += 61000;
   }
   it.answer = () => { throw new Error('no connection'); };
   await it.reports.send();
@@ -127,6 +128,32 @@ test('a part that is refused does not undo the case, one without an answer comes
   it.answer = () => ({ ok: true });
   await it.reports.send();
   assert.deepEqual([it.sent.map(([c, b]) => c + ' ' + b.part), files(it)], [['attach log'], ['key']]);
+});
+
+test('one that is stuck holds up no newer one: every case first, then the parts', async t => {
+  const it = make(t), TWO = '2'.repeat(32);
+  it.reports.take(CALL, FIRST, Buffer.from('p'), LOG);
+  it.reports.take({ ...CALL, id: TWO }, FIRST, Buffer.from('p'), LOG);
+  it.answer = (call, b) => (call === 'open' ? (b.report.includes(ONE) ? null : { ok: true, case: 'W-2' }) : { ok: true });
+  await it.reports.send();
+  assert.deepEqual([it.sent.map(([c, b]) => c + ' ' + (b.part || '')), it.reports.unsent(FIRST.user), files(it)], [['open ', 'open ', 'attach picture', 'attach log'], 1, [ONE + '.json', 'key']]);
+  it.reports.take({ ...CALL, id: TWO }, FIRST, Buffer.from('p'), LOG);
+  it.sent.length = 0;
+  it.answer = (call, b) => (call === 'open' ? { ok: true, case: 'W-3' } : b.id === ONE ? null : { ok: true });
+  await it.reports.send();
+  assert.deepEqual(it.sent.map(([c, b]) => c + ' ' + (b.id || '').slice(0, 1)), ['open ', 'open ', 'attach 1', 'attach 2', 'attach 2']);
+});
+
+test('a time to wait that the ERP named is kept', async t => {
+  const it = make(t);
+  it.reports.take(CALL, FIRST, null, LOG);
+  it.answer = () => ({ ok: false, code: 'too_many', wait_s: 60 });
+  await it.reports.send();
+  await it.reports.send();
+  assert.equal(it.sent.length, 1);
+  it.at += 61000;
+  await it.reports.send();
+  assert.equal(it.sent.length, 2);
 });
 
 test('five wait at most, for seven days, and one press is one report', async t => {

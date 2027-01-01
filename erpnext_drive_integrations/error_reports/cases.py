@@ -17,6 +17,7 @@ class Cases:
         """The person's open case for the same page and code, opened after `since`, or None."""
         raise NotImplementedError
 
+    # The lock of service.py is on the person, so the store itself must refuse an id that is there already (a unique field): two people could send the same one.
     def open(self, report, person, now):
         """A new case with its number, which begins with `report['letter']`. `report['at']`: when the person pressed."""
         raise NotImplementedError

@@ -37,9 +37,15 @@
     // Of a mail address only what stands before the @: its other words are the site's. names: each goes, and each of its words of three letters or more.
     function known(text, names) {
       const words = new Set(names.slice(0, 200).filter(n => typeof n === 'string').flatMap(n => [n.trim(), ...n.split('@')[0].split(/[ .,_-]+/)]).filter(w => w.length >= 3));
-      for (const word of [...words].sort((a, b) => b.length - a.length || (a < b ? -1 : 1)))
-        text = text.replace(new RegExp('(?<![0-9A-Za-z])' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![0-9A-Za-z])', 'gi'), grey);
-      return text;
+      if (!words.size) return text;
+      // One search for all of them, the longest first, by their first letter: a long log with many names takes no time.
+      const plain = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), starts = new Map();
+      for (const word of [...words].sort((a, b) => b.length - a.length || (a < b ? -1 : 1))) {
+        const first = word[0].toLowerCase();
+        starts.set(first, [...(starts.get(first) || []), plain(word.slice(1))]);
+      }
+      const all = [...starts].map(([first, rest]) => `${plain(first)}(?:${rest.join('|')})`).join('|');
+      return text.replace(new RegExp(`(?<![0-9A-Za-z])(?:${all})(?![0-9A-Za-z])`, 'gi'), grey);
     }
 
     // Every line stays, with its time and place; secrets, quoted texts, and the whole text of a fault from reading data go. names: those the client knows at
