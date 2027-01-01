@@ -1151,6 +1151,11 @@ class Down:
         raise tcweb.CtlError('not-running', 'down', 503)
 
 
+class Hang:
+    def call(self, *a, **k):
+        raise tcweb.Unanswered('not-running', 'the Browser did not answer', 503)
+
+
 class Helper(CtlCase):
     def setUp(self):
         super().setUp()
@@ -1233,6 +1238,14 @@ class Helper(CtlCase):
     def test_an_older_image_says_not_available(self):
         self.handler.profile = Down()
         self.assertEqual(json.loads(self.ask('GET', '/session/status')[1]), {'available': False})
+
+    def test_a_profile_service_that_does_not_answer_in_time_is_asked_again(self):
+        # second reading, 1 January 2027: no answer in time is not "nothing to record": 503, the Desk asks again
+        self.handler.profile = Hang()
+        self.assertEqual(self.ask('GET', '/session/status')[0], 503)
+        self.handler.profile = Down()                      # not running: as before, nothing to record
+        status, body, _ = self.ask('GET', '/session/status')
+        self.assertEqual((status, json.loads(body)), (200, {'available': False}))
 
     def test_the_desks_status_call_counts_as_signed_in(self):
         # P251: only a signed-in person gets the Desk page, and it asks for the status at every load

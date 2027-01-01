@@ -1367,6 +1367,20 @@ class StuckKiosk(Base):
         self.assertEqual(events['kiosk_not_ended'],
                          ['The screen program did not end, even when stopped by force; the PC was restarted', False])
 
+    def test_a_kiosk_not_started_again_has_its_own_code(self):
+        self.assertEqual(tcfaults.from_kiosk({'what': 'stuck', 'why': 'not_started'}, 0),
+                         {'what': 'stuck', 'why': 'not_started'})
+        self.assertEqual(tcfaults.from_kiosk({'what': 'stuck', 'why': 'other'}, 0), {'what': 'stuck'})
+        self.assertIsNone(tcfaults.from_kiosk({'what': 'stuck', 'why': 'not_started'}, 1000))
+        self.assertIn('kiosk_not_started', tcfaults.EVENTS)
+        events = json.loads(EVENTS_COPY.read_text(encoding='utf-8'))['events']
+        self.assertEqual(events['kiosk_not_started'],
+                         ['The screen program did not start again after a session ended; the PC was restarted', False])
+        f = self.faults()
+        self.assertTrue(f.stuck('not_started'))
+        self.assertEqual(f.queue[-1]['log'][-1], {'s': 0, 'e': 'kiosk_not_started'})
+        self.assertEqual((f.queue[-1]['kind'], f.queue[-1]['part']), ('screen_frozen', 'screen'))
+
     def test_one_report_with_what_came_before_and_the_code_written_and_synced(self):
         synced = []
         f = self.faults(write_synced=lambda path, text: synced.append(json.loads(text)))
@@ -1442,6 +1456,9 @@ class StuckKioskService(unittest.TestCase):
         svc.faults.stuck.assert_called_once_with()
         self.assertFalse(self.service(on_disk=False).kiosk({'what': 'stuck'}, 9, uid=0))
         self.assertFalse(self.service(kept=False).kiosk({'what': 'stuck'}, 9, uid=0))
+        svc = self.service()
+        self.assertTrue(svc.kiosk({'what': 'stuck', 'why': 'not_started'}, 9, uid=0))
+        svc.faults.stuck.assert_called_once_with('not_started')
 
     def test_the_socket_answers_0_when_not_kept(self):
         text = (RFS / 'usr/local/sbin/thinclient-faults').read_text(encoding='utf-8')

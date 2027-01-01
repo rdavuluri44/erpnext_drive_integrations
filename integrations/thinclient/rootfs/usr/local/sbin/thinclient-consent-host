@@ -168,6 +168,7 @@ CAN = CAN + (OFFLINE_CAPABILITY,)
 # nothing to minimise to).
 KEYS_1229 = 'keys-1229'
 CAN = CAN + (KEYS_1229,)
+UPDATE_NOT_ANSWERED = 'No answer yet. The PC may still restart.'   # 1 January 2027, on the text review list
 SWITCH_OFF_ERRORS = ('not-signed-in', 'other-desk-signed-in', 'busy', 'kept-on', 'failed')   # = tcpower's
 SWITCH_OFF_ANSWER_SECONDS = 15    # = tcpower's: a later yes is no yes (the Desk gives up at 20 s)
 FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', '/run/thinclient/faults.sock')   # P198: thinclient-faults
@@ -181,6 +182,10 @@ def update_answer(msg, call=None):
     args = {'signout': msg.get('signout') is True} if kind == 'update-restart' else {}
     try:
         answer = call(UPDATE_VERBS[kind], args)
+    except tcweb.Unanswered:
+        if kind == 'update-restart':    # asked, but no answer in time: it may still restart, so no "did not work"
+            return {'type': 'update-restart', 'ok': False, 'error': 'not-answered', 'message': UPDATE_NOT_ANSWERED}
+        return {'type': 'update', 'ready': False, 'show': False}
     except tcweb.CtlError as exc:
         if kind == 'update-restart':
             return {'type': 'update-restart', 'ok': False, 'error': exc.code, 'message': exc.message}

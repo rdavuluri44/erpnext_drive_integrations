@@ -449,16 +449,16 @@ class Service:
         elif what == 'refused' and uid == 0:     # thinclient-stick good (root): a refused start before this one
             return self.refused(msg['code'], msg.get('at'))
         elif what == 'stuck' and uid == 0:       # thinclient-lock (root): the kiosk did not end; the PC restarts
-            return self.stuck()
+            return self.stuck(msg.get('why'))
         return False
 
-    def stuck(self):
-        """The report of a kiosk that did not end even when killed. True once it is in the queue on TC_DATA, written
-        and synced; False when the queue is in memory only or could not be written (it is sent all the same, if it
-        can be before the restart)."""
-        kept = self.faults.stuck()
-        log('the kiosk did not end even when killed: reported' + ('' if kept and self.on_disk else
-                                                                  ' (in memory only)'))
+    def stuck(self, why=None):
+        """The report of a kiosk that did not end even when killed (why 'not_started': that was not started again).
+        True once it is in the queue on TC_DATA, written and synced; False when the queue is in memory only or could
+        not be written (it is sent all the same, if it can be before the restart)."""
+        kept = self.faults.stuck() if why is None else self.faults.stuck(why)
+        what = 'was not started again' if why == 'not_started' else 'did not end even when killed'
+        log(f'the kiosk {what}: reported' + ('' if kept and self.on_disk else ' (in memory only)'))
         return kept and self.on_disk
 
     def refused(self, code, at=None):

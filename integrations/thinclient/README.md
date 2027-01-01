@@ -1164,7 +1164,12 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   rounds (and so an unlock or the menu's Lock) wait on them; the session's end keeps tcweb's 60 s. `tcweb.Client.call`
   turns a timeout or a broken connection once connected into `tcweb.Unanswered`, a `CtlError` that is also an
   `OSError`, so every caller that catches either keeps its behaviour. A kiosk start that systemd refuses is logged and
-  asked once more after `KIOSK_START_AGAIN_SECONDS` (2). Each step of the end (the picture, the lock browser, the
+  asked once more after `KIOSK_START_AGAIN_SECONDS` (2); refused twice, `end_session` says no (`end_failure`
+  `not_started`): the report (`stuck` with `why` `not_started`, code `kiosk_not_started`), the last look (which starts
+  it once more) and the restart. No answer in time (`tcweb.Unanswered`) is "not known", never "nobody": the Desk's
+  `/session/status` answers 503 (asked again), LocalSend's round fails and keeps what it had, the update notice's
+  restart says "No answer yet. The PC may still restart." (`not-answered`). Each step of the end (the picture, the
+  lock browser, the
   settings, its thread) and of the restart (the report, the restart itself) is caught on its own and logged: a failure
   in one never leaves the PC covered without its end or its restart; with no thread for the end, the PC is reported
   and restarted at once. The kiosk unit keeps systemd's

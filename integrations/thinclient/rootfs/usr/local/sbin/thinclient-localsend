@@ -100,6 +100,8 @@ def signed_in_user(client):
     """The person signed in to the Desk in a Work session ('' for nobody or a Personal session)."""
     try:
         answer, _ = client.call('status')
+    except tcweb.Unanswered:
+        raise                   # no answer in time: not known, never "nobody" (the round fails, nothing changes)
     except tcweb.CtlError:
         return ''
     current = answer.get('current') or {}
@@ -110,6 +112,8 @@ def work_ticket(client):
     """P311: the open Work session's {session_id, ticket, user, device} from thinclient-profile-ctl, or {}."""
     try:
         answer, _ = client.call('work-ticket')
+    except tcweb.Unanswered:
+        raise                   # not known: the round fails, the reports keep what they had
     except tcweb.CtlError:
         return {}
     return answer if isinstance(answer, dict) and answer.get('ticket') else {}

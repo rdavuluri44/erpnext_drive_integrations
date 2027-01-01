@@ -309,7 +309,7 @@ class System:
     def end_session(self, reason, before_restart=None, stuck_seconds=None):
         # Nothing of an earlier end is kept: a failure before the new values are read must not leave the last look
         # (late_end) at a process long gone. When this end began, so a sway started after it is told apart.
-        self.stuck_pid, self.old_start, self.old_scope = 0, None, None
+        self.stuck_pid, self.old_start, self.old_scope, self.end_failure = 0, None, None, None
         self.end_began = self.boot_ticks()
         try:
             (getattr(self, 'profile_end', None) or self.profile).call('end', {'reason': reason})
@@ -350,7 +350,10 @@ class System:
         self.clear_scope()
         if before_restart:
             before_restart()
-        self.start_kiosk()
+        if not self.start_kiosk():
+            # the old session is gone, the screen would stay empty: reported (why) and the PC restarts
+            self.end_failure = 'not_started'
+            return False
         return True
 
     def start_kiosk(self):
@@ -571,8 +574,7 @@ class System:
         self.clear_scope()
         if before_restart:
             before_restart()
-        self.start_kiosk()
-        return True
+        return self.start_kiosk()
 
     def _kill_kiosk(self, old_pid):
         """The kiosk's processes killed through systemd; when that fails, its old main process directly."""
@@ -588,7 +590,7 @@ class System:
             except OSError:
                 pass
 
-    def report_stuck(self, path=None, seconds=STUCK_REPORT_SECONDS):
+    def report_stuck(self, why=None, path=None, seconds=STUCK_REPORT_SECONDS):
         """The fault report of a kiosk that did not end (thinclient-faults, root only, the word "stuck" on its socket):
         True once it answers that the report is in its queue on TC_DATA, written and synced; False when it did not
         (no TC_DATA: kept in memory only; not running; no answer within `seconds`). Best effort: the PC restarts
@@ -597,7 +599,7 @@ class System:
         conn.settimeout(seconds)
         try:
             conn.connect(path or FAULTS_SOCK)
-            conn.sendall(json.dumps({'what': 'stuck'}).encode() + b'\n')
+            conn.sendall(json.dumps(dict({'what': 'stuck'}, **({'why': why} if why else {}))).encode() + b'\n')
             return conn.recv(1) == b'1'
         except OSError:
             return False
@@ -1077,8 +1079,12 @@ class Locker:
         """The kiosk did not end even when killed, and not in lock.stuck_restart_seconds after: the fault report first
         (written and synced on TC_DATA, best effort), then the PC restarts. The cover stays on until then; nothing of
         the session is shown."""
-        tclock.log('lock: the PC restarts: the kiosk did not end even when killed')
-        self._report_stuck()
+        why = getattr(self.system, 'end_failure', None)
+        if why == 'not_started':
+            tclock.log('lock: the PC restarts: the kiosk was not started again')
+        else:
+            tclock.log('lock: the PC restarts: the kiosk did not end even when killed')
+        self._report_stuck(why)
         try:
             late = self.system.late_end(self._cover_stop)   # one more look just before the restart
         except Exception as exc:            # noqa: BLE001 - the restart goes on
@@ -1092,9 +1098,9 @@ class Locker:
             return
         self._restart_pc()
 
-    def _report_stuck(self):
+    def _report_stuck(self, why=None):
         try:
-            kept = self.system.report_stuck()
+            kept = self.system.report_stuck(why) if why else self.system.report_stuck()
         except Exception as exc:            # noqa: BLE001 - the restart goes on
             tclock.log(f'lock: the fault report failed ({type(exc).__name__})')
             kept = False

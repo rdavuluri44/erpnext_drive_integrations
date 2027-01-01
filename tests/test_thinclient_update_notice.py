@@ -431,6 +431,15 @@ class Helper(unittest.TestCase):
         self.assertEqual(host_mod.update_answer({'type': 'update-status'}, refuse),
                          {'type': 'update', 'ready': False, 'show': False})
 
+    def test_a_restart_asked_but_not_answered_in_time_promises_nothing_wrong(self):
+        def hang(verb, args):
+            raise tcweb.Unanswered('not-running', 'the Browser did not answer', 503)
+        self.assertEqual(host_mod.update_answer({'type': 'update-restart', 'signout': False}, hang),
+                         {'type': 'update-restart', 'ok': False, 'error': 'not-answered',
+                          'message': 'No answer yet. The PC may still restart.'})
+        self.assertEqual(host_mod.update_answer({'type': 'update-status'}, hang),
+                         {'type': 'update', 'ready': False, 'show': False})
+
 
 # ---------- the extension, with node ----------
 

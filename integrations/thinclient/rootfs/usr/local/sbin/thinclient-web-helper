@@ -211,7 +211,8 @@ class Handler(BaseHTTPRequestHandler):
                     # desk: the Desk asks (only a signed-in person gets its page); P251 counts it as signed in
                     answer, _ = self.profile.call('status', {'desk': True})
                 except CtlError as exc:
-                    if exc.code != 'not-running':
+                    # not running: nothing to record. No answer in time is not known: 503, the Desk asks again.
+                    if exc.code != 'not-running' or isinstance(exc, tcweb.Unanswered):
                         raise
                     return self._json(200, {'available': False})
                 return self._json(200, {k: answer.get(k) for k in ('available', 'device', 'was', 'tz', 'chosen',

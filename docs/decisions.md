@@ -16554,6 +16554,11 @@ check themselves in keep their existing workflows.
   for a timeout or broken connection, so callers of either kind keep their behaviour (all callers checked: the one
   that catches both separately, Switch off in the menu, answers "failed" either way); a refused kiosk start is logged
   and asked once more.
+- **Sixth reading, 1 January 2027:** no answer in time is "not known", never "nobody": `/session/status` answers 503
+  for `Unanswered` (the Desk asks again; before, "nothing to record" stopped its asking), LocalSend lets it go up (its
+  round fails, transfers go on), the update notice's restart answers `not-answered`, "No answer yet. The PC may still
+  restart." (our own words). A kiosk refused a new start twice is reported with the new code `kiosk_not_started`
+  (the ERP's `events.json` gets it too) and the PC restarts: the old session is gone, the screen would stay empty.
 - **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
   what the person would have to do. A report not yet sent goes after the restart from the queue, once.
 - **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",

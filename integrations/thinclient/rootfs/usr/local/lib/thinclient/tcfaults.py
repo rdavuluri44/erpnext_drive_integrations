@@ -83,7 +83,7 @@ EVENTS = frozenset((
     'other', 'program_started', 'program_ended', 'signed_in', 'signed_out', 'sign_in_failed', 'page_answers',
     'page_crashed', 'network_lost', 'network_back', 'node_ended', 'helper_crashed', 'graphics_crashed',
     'graphics_hang', 'memory_low', 'memory_killed', 'disk_error', 'usb_plugged', 'usb_unplugged', 'display_changed',
-    'slept', 'woke', 'update_failed', 'refused_start_line', 'refused_check', 'kiosk_not_ended',
+    'slept', 'woke', 'update_failed', 'refused_start_line', 'refused_check', 'kiosk_not_ended', 'kiosk_not_started',
 ))
 # A refused start (owner, 31 December 2026): the start-up image's note begins with one of these words; thinclient-stick's
 # good mark, at the next good start, asks for one report with it (start_failed, part start, the code in `log` at s 0).
@@ -98,6 +98,9 @@ ROOT_ONLY = ('refused', 'stuck')
 # and report why"): thinclient-lock (root) says "stuck" just before it restarts the PC; one report, screen_frozen, part
 # screen, with this code at s 0 in its log.
 STUCK_CODE = 'kiosk_not_ended'
+# Or the kiosk ended but systemd refused to start it again, twice (second reading, 1 January 2027): "stuck" with
+# why "not_started"; the same report with this code.
+STUCK_CODES = {'not_ended': STUCK_CODE, 'not_started': 'kiosk_not_started'}
 MOMENT_MOST = 1e11           # a time in seconds: anything larger (or smaller than its minus) is no time of ours
 KIOSK_PARTS = ('desk', 'editor', 'sign_in', 'start')
 
@@ -167,6 +170,8 @@ def from_kiosk(msg, uid=None):
         at = a_moment(msg.get('at'))
         if at is not None:
             out['at'] = at
+    if what == 'stuck' and msg.get('why') == 'not_started':    # else the kiosk did not end
+        out['why'] = 'not_started'
     return out
 
 
@@ -727,8 +732,9 @@ class Faults:
         self.soon()
         return True
 
-    def stuck(self):
-        """The report of a kiosk that did not end even when killed (thinclient-lock, just before it restarts the PC):
+    def stuck(self, why='not_ended'):
+        """The report of a kiosk that did not end even when killed, or (why 'not_started') was not started again
+        (thinclient-lock, just before it restarts the PC):
         always a report of its own (never an `again` of an earlier screen_frozen), kind screen_frozen, part screen, its
         log what happened in the ten minutes before and STUCK_CODE at s 0, the technical lines and the memory as any
         other report. While Personal runs (or it is not known yet): what Personal may send (part browser, nothing
@@ -745,7 +751,7 @@ class Faults:
                 report['part'], report['up_s'] = 'browser', 0
             else:
                 log = [_event(now_mono, e) for e in self.events if 0 <= now_mono - e[0] <= BEFORE]
-                report['log'] = (log + [{'s': 0, 'e': STUCK_CODE}])[-EVENTS_MOST:]
+                report['log'] = (log + [{'s': 0, 'e': STUCK_CODES.get(why, STUCK_CODE)}])[-EVENTS_MOST:]
                 report['tech'] = [{'s': whole(now_mono - m, BEFORE), 'f': f, 't': t} for m, f, t in self.lines
                                   if 0 <= now_mono - m <= BEFORE][-LINES_MOST:]
                 memory = _memory(self.memory())

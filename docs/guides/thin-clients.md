@@ -2254,6 +2254,8 @@ updates?", then "go, include it into this delta".
 
 Refusals of `update-restart` (HTTP 409 on the service's socket, shown on the notice): `no-update` (no update is
 waiting), `busy` (something is being written), `signed-in` (someone is signed in and the page has no Desk sign-out).
+Asked, but no answer in time (`tcweb.Unanswered`): `not-answered`, "No answer yet. The PC may still restart." (it
+may: the service can still take it; 1 January 2027, our own words, on the text review list).
 Log lines of `thinclient-profile-ctl`: "restart asked for on the update notice: now | after-sign-out", "restarting
 for the update (Restart now on the notice)". Tests: `tests/test_thinclient_update_notice.py`.
 `THINCLIENT_UPDATE_REMIND_SECONDS` (in the service's environment) replaces the hours by seconds for a virtual PC's
@@ -5861,7 +5863,9 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   session left (a browser that hangs, say) is ended too, within 5 seconds; what still remains is written to the log,
   and the end goes on. A session service that does not answer never keeps the kiosk from being stopped, and the lock
   waits at most 10 seconds for it when it asks who is signed in. A kiosk start that is refused is logged and asked once
-  more. A failure in any step of the end or the restart is logged and the rest goes on. A kiosk
+  more; refused twice (and again at the last look), the old session is gone and the screen would stay empty, so it is
+  reported (`kiosk_not_started`) and the PC restarts. A failure in any step of the end or the restart is logged and the
+  rest goes on. A kiosk
   that has not stopped after two minutes is killed;
   if it still does not end in 30 seconds, the screens stay covered and its end is still looked for, every 0.2 seconds,
   for `lock.stuck_restart_seconds` (5 minutes): one that ends meanwhile ends the session as usual (the cover off, the
@@ -7256,6 +7260,7 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 | `graphics_crashed` | Chromium's GPU process exited or hung (its own line), the kernel's GPU hang or reset lines, sway's renderer lost | `graphics` |
 | `helper_crashed` | Chromium's network service crashed or a child process did not start; one of our services that run all the time failed, unasked (`tcfaults.HELPERS`) | `program`; `node` for the private network's |
 | `out_of_memory` | the kernel's out-of-memory killer took a process of the Desk's or the Web app's unit (its line names the unit) | `desk`; `browser`; `program` for another unit |
+| `screen_frozen`, `kiosk_not_started` | at a session's end the kiosk ended, but systemd refused to start it again, twice, and once more just before the restart: `thinclient-lock` says `stuck` with `why` `not_started` (root only), the same report with this code at s 0, then the PC restarts (second reading, 1 January 2027) | `screen` |
 | `screen_frozen`, `kiosk_not_ended` | at a session's end the kiosk did not end even when killed, nor `lock.stuck_restart_seconds` (5 minutes) later: `thinclient-lock` says `stuck` (root only) on the service's socket just before it restarts the PC (owner, 1 January 2027); always a report of its own, its log what came before and `kiosk_not_ended` at s 0; the answer `1` once it is written and synced on TC_DATA, `0` when not (the PC restarts either way; a report still waiting goes after the restart, once) | `screen` |
 | `start_failed` | "did not start": the start before never showed the kiosk (no beat; not a PC that only hosts desks) within 3 minutes; or a start before this one was refused by the image check (31 December 2026; see "A refused start"): one report at this start's good mark, its log only the code `refused_start_line` or `refused_check` | `start` |
 | `sign_in_failed` | a sign-in came back to the sign-in gateway's empty 400 more than three times in a minute in one tab, so the restart of P252 gave up | `sign_in` |

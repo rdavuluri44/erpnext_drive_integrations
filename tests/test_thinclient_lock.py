@@ -1624,6 +1624,35 @@ class LockerTest(unittest.TestCase):
             self.assertEqual(logged, said_want)
             self.assertEqual(slept.count(lockd.KIOSK_START_AGAIN_SECONDS), want - 1)
 
+    def test_a_kiosk_refused_twice_is_reported_and_the_pc_restarts(self):
+        system, calls, _run = self.ended_system()
+
+        def run(command, **kw):
+            calls.append(tuple(command))
+            return mock.Mock(returncode=1 if command[:2] == ['systemctl', 'start'] else 0)
+        with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'), \
+                mock.patch.object(lockd.tclock, 'log'):
+            self.assertFalse(system.end_session('idle', before_restart=lambda: calls.append('cover off')))
+            self.assertEqual(system.end_failure, 'not_started')
+            self.assertEqual(calls.count(self.START), 2)
+            # the last look: the kiosk has ended, so it is started once more; refused again: no, the PC restarts
+            self.assertFalse(system.late_end(lambda: calls.append('cover off')))
+            self.assertEqual(calls.count(self.START), 4)
+
+    def test_a_kiosk_not_started_again_is_reported_with_its_reason(self):
+        def not_started(reason, before_restart=None, stuck_seconds=None):
+            self.system.end_failure = 'not_started'
+            return False
+        self.system.end_session = not_started
+        self.system.order, whys = (), []
+        self.system.report_stuck = lambda why=None: whys.append(why) or True
+        self.system.idle = 60 * 60 + 60
+        with mock.patch.object(lockd.tclock, 'log') as said:
+            self.locker.tick()
+        self.assertEqual(whys, ['not_started'])
+        self.assertEqual(self.system.order, ('look', 'restart'))
+        self.assertIn(mock.call('lock: the PC restarts: the kiosk was not started again'), said.call_args_list)
+
     def test_the_session_end_is_asked_with_tcwebs_own_limit_presence_and_status_with_a_short_one(self):
         with mock.patch.object(lockd.pwd, 'getpwnam', return_value=mock.Mock(pw_uid=1001, pw_gid=1001)), \
                 mock.patch.object(lockd.tcwindow, 'Sway'), mock.patch.object(lockd.tcwindow, 'user_uid'):
@@ -1856,12 +1885,23 @@ class LockerTest(unittest.TestCase):
                         conn.sendall(answer)
             worker = threading.Thread(target=serve, args=([b'1', b'0'],), daemon=True)
             worker.start()
-            self.assertTrue(system.report_stuck(path, seconds=5))
-            self.assertFalse(system.report_stuck(path, seconds=5))
+            self.assertTrue(system.report_stuck(path=path, seconds=5))
+            self.assertFalse(system.report_stuck(path=path, seconds=5))
             worker.join(5)
             server.close()
             self.assertEqual(heard, [b'{"what": "stuck"}\n'] * 2)
-            self.assertFalse(system.report_stuck(path, seconds=1), 'nobody there: no, and no wait')
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            os.unlink(path)
+            server.bind(path)
+            server.listen(1)
+            heard.clear()
+            worker = threading.Thread(target=serve, args=([b'1'],), daemon=True)
+            worker.start()
+            self.assertTrue(system.report_stuck('not_started', path=path, seconds=5))
+            worker.join(5)
+            server.close()
+            self.assertEqual(heard, [b'{"what": "stuck", "why": "not_started"}\n'])
+            self.assertFalse(system.report_stuck(path=path, seconds=1), 'nobody there: no, and no wait')
 
     def test_no_answer_from_systemd_reads_as_unknown(self):
         system = object.__new__(lockd.System)
