@@ -119,7 +119,7 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | Sign-in failed | "The sign-in could not be finished and was ended. Sign in again." | "Sign in again" |
 | The sign-in page, the phone's way on | "Initiate login on your phone" (only while this PC can hear a phone), "Show QR" | start on the phone, or use the QR |
 | A phone near this PC has started | a field for two characters and a bar for the 15 seconds; after typing the bar alone | type them; the second one sends |
-| The characters were wrong; anything else went wrong | "Wrong code. Start again on your phone."; "Not signed in. Start again on your phone." | start again, or "Show QR" |
+| The characters were wrong; they came too late, or anything else went wrong | "Wrong code. Start again on your phone."; "Not signed in. Start again on your phone." | start again, or "Show QR" |
 | Bluetooth is off | "Bluetooth is off. Turn it on to sign in with your phone." | "Open Bluetooth settings" |
 | No Bluetooth | "Phone sign-in is not available on this PC right now. Ask your administrator." | ask |
 | No connection | "No connection. Trying again by itself." With a last copy: "No connection. This is the last copy. Deciding needs a connection." or "… Changing a task needs a connection." | read, wait |
