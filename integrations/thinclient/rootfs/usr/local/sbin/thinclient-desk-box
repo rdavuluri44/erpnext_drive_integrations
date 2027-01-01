@@ -1,0 +1,489 @@
+#!/usr/bin/python3
+"""The thin client's own box for a Desk that does not answer (owner, 1 January 2027; tcfrozen.py says when it comes).
+
+    The Desk isn't answering.
+        [ Wait ]  [ Load again ]
+    What isn't saved will be lost.
+
+Started by thinclient-web-ctl as the kiosk user, on sway's main Wayland socket. It reads one JSON object per line on
+its standard input:
+
+    {"show": true, "scale": the display scale (0.5 to 3; 1 when absent)}
+    {"show": false}
+
+and writes one word on its standard output when the person answers, hiding itself at the same moment:
+
+    wait        "Wait", Esc, or Enter or Space while "Wait" is marked
+    reload      "Load again", or Enter or Space while it is marked
+
+- **Where:** one wlr-layer-shell surface on sway's "top" layer, in the middle of the screen: above the Desk and the
+  Browser, below the lock window (full screen). It is drawn and answered while the Desk's page stands still.
+- **The keyboard:** while shown it has the keyboard (exclusive); "Wait" is marked first. Tab, Shift+Tab and the left
+  and right arrows move the mark; Enter or Space presses the marked button; Esc is "Wait". Only a key pressed while the
+  box is shown counts: a key already held when it appears does nothing. Keys are read by their place (evdev codes), so
+  the keyboard layout does not matter. A click or a touch on a button presses it.
+- **Never while locked:** it takes its surface away itself while the screen is locked (tclock, looked at every
+  LOCK_LOOK_SECONDS) and does not come back by itself; thinclient-lock also ends this program at the lock.
+- Nothing of a page, an address or a title: the words here are all it shows. The end of the input ends the program.
+
+A small Wayland client on the wire protocol with the standard library only, as tcpersonal-end: wl_compositor, wl_shm,
+wl_output (the screen's scale), wl_seat (keyboard, pointer, touch) and zwlr_layer_shell_v1; wp_cursor_shape_manager_v1
+where sway has it. Written with AI assistance (Claude).
+"""
+import json
+import mmap
+import os
+import select
+import socket
+import struct
+import sys
+import time
+
+sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
+sys.dont_write_bytecode = True
+import tcmark  # noqa: E402
+from tcwayland import _string, message, parse_string  # noqa: E402
+
+# The words the person sees (owner, 1 January 2027, exactly): here only.
+TITLE = "The Desk isn't answering."
+WAIT = 'Wait'
+RELOAD = 'Load again'
+NOTE = "What isn't saved will be lost."
+BUTTONS = (('wait', WAIT), ('reload', RELOAD))
+
+# The box at display scale 1, in sway's pixels
+WIDTH, HEIGHT = 440, 176
+TITLE_PX, BUTTON_PX, NOTE_PX = 19, 16, 14
+TITLE_Y, NOTE_Y = 50, 150           # baselines
+BUTTON_Y, BUTTON_H, BUTTON_W, BUTTON_GAP = 74, 42, 160, 16
+BORDER = 2
+CARD = (0xff, 0xff, 0xff)
+EDGE = (0xb0, 0xb4, 0xba)
+INK = (0x20, 0x21, 0x24)
+SOFT = (0x5f, 0x63, 0x68)
+MARKED = (0x1a, 0x73, 0xe8)         # the marked button: blue, white words
+PLAIN = (0xe8, 0xea, 0xed)          # the other one: light grey, dark words
+WHITE = (0xff, 0xff, 0xff)
+
+NAMESPACE = 'thinclient-desk-box'
+TOP_LAYER = 2                       # zwlr_layer_shell_v1.layer: background 0, bottom 1, top 2, overlay 3
+KEYBOARD_EXCLUSIVE = 1
+ARGB8888 = 0
+LEFT_BUTTON = 0x110                 # BTN_LEFT
+POINTER_SHAPE = 4                   # wp_cursor_shape_device_v1.shape: pointer (a hand)
+SEAT_POINTER, SEAT_KEYBOARD, SEAT_TOUCH = 1, 2, 4
+KEY_ESC, KEY_TAB, KEY_ENTER, KEY_SPACE, KEY_KPENTER, KEY_LEFT, KEY_RIGHT = 1, 15, 28, 57, 96, 105, 106
+SHIFT_MASK = 1
+SCALE_RANGE = (0.5, 3.0)
+INPUT_MAX = 4096
+LOCK_LOOK_SECONDS = 0.1
+
+
+def log(text):
+    print(f'thinclient-desk-box: {text}', file=sys.stderr, flush=True)
+
+
+# ---------- what is shown (pure) ----------
+
+def clean_scale(value):
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and SCALE_RANGE[0] <= value <= SCALE_RANGE[1]:
+        return float(value)
+    return 1.0
+
+
+def read_line(line):
+    """One line of the input as (show, scale), or None for a line that is not one of ours."""
+    if len(line) > INPUT_MAX:
+        return None
+    try:
+        msg = json.loads(line)
+    except ValueError:
+        return None
+    if not isinstance(msg, dict) or not isinstance(msg.get('show'), bool):
+        return None
+    return msg['show'], clean_scale(msg.get('scale', 1))
+
+
+def size(scale):
+    return round(WIDTH * scale), round(HEIGHT * scale)
+
+
+def button_boxes(scale):
+    """{'wait': (x, y, width, height), 'reload': ...} in sway's pixels of the surface."""
+    width = size(scale)[0]
+    w, h, gap = round(BUTTON_W * scale), round(BUTTON_H * scale), round(BUTTON_GAP * scale)
+    left = (width - 2 * w - gap) // 2
+    y = round(BUTTON_Y * scale)
+    return {'wait': (left, y, w, h), 'reload': (left + w + gap, y, w, h)}
+
+
+def hit(x, y, scale):
+    """The button at (x, y), surface pixels, or None."""
+    for name, (bx, by, bw, bh) in button_boxes(scale).items():
+        if bx <= x < bx + bw and by <= y < by + bh:
+            return name
+    return None
+
+
+def key_action(code, shift, marked):
+    """What a key press does: ('answer', word), ('mark', button) or None. Only keys pressed while shown come here."""
+    if code == KEY_ESC:
+        return ('answer', 'wait')
+    if code in (KEY_ENTER, KEY_KPENTER, KEY_SPACE):
+        return ('answer', marked)
+    if code in (KEY_TAB, KEY_LEFT, KEY_RIGHT):
+        names = [n for n, _ in BUTTONS]
+        step = -1 if (code == KEY_LEFT or (code == KEY_TAB and shift)) else 1
+        return ('mark', names[(names.index(marked) + step) % len(names)])
+    return None
+
+
+def picture(font, marked, width, height):
+    """The box: rows of premultiplied ARGB8888 (B, G, R, A), fully opaque, `width` by `height` buffer pixels (the
+    box's size at its display scale, times the screen's own scale)."""
+    k = width / WIDTH                   # buffer pixels per pixel of the box at display scale 1
+    px = [[CARD] * width for _ in range(height)]
+
+    def fill(x, y, w, h, colour):
+        for row in range(max(0, y), min(height, y + h)):
+            line = px[row]
+            for col in range(max(0, x), min(width, x + w)):
+                line[col] = colour
+
+    edge = max(1, round(BORDER * k))
+    fill(0, 0, width, edge, EDGE)
+    fill(0, height - edge, width, edge, EDGE)
+    fill(0, 0, edge, height, EDGE)
+    fill(width - edge, 0, edge, height, EDGE)
+
+    def text(words, size_px, cx, baseline, colour):
+        cover = tcmark.rasterize(tcmark.text_edges(font, words, size_px * k, cx, baseline * k, angle=0), width, height)
+        for row, crow in enumerate(cover):
+            line = px[row]
+            for col, c in enumerate(crow):
+                if c > 0:
+                    r0, g0, b0 = line[col]
+                    line[col] = tuple(int(round(a * (1 - c) + b * c)) for a, b in zip((r0, g0, b0), colour))
+
+    text(TITLE, TITLE_PX, width / 2, TITLE_Y, INK)
+    for name, words in BUTTONS:
+        bx, by, bw, bh = button_boxes(1.0)[name]
+        fill(round(bx * k), round(by * k), round(bw * k), round(bh * k), MARKED if name == marked else PLAIN)
+        text(words, BUTTON_PX, (bx + bw / 2) * k, by + bh / 2 + BUTTON_PX * 0.36, WHITE if name == marked else INK)
+    text(NOTE, NOTE_PX, width / 2, NOTE_Y, SOFT)
+    return [b''.join(bytes((b, g, r, 255)) for r, g, b in line) for line in px]
+
+
+# ---------- the Wayland side ----------
+
+class WireError(RuntimeError):
+    """The compositor refused a request or closed the connection."""
+
+
+class Surface:
+    """One layer surface with the seat's keyboard, pointer and touch. Requests go out at once; events come back through
+    `event()`."""
+
+    def __init__(self, sock):
+        self.sock, self.buffer, self.next_id = sock, b'', 2
+        self.registry = self.compositor = self.shm = self.shell = self.seat = None
+        self.pointer = self.keyboard = self.touch = self.shape_manager = self.shape_device = None
+        self.globals, self.outputs = {}, {}
+        self.surface = self.layer = self.buffer_id = None
+        self.scale = 1.0
+        self.configured = None
+        self.pending_sync, self.synced = None, False
+        self.marked = 'wait'
+        self.shift = False
+        self.at = (0.0, 0.0)            # the pointer on the surface (sway's pixels)
+
+    def new_id(self):
+        oid = self.next_id
+        self.next_id += 1
+        return oid
+
+    def send(self, data, fds=()):
+        if fds:
+            socket.send_fds(self.sock, [data], list(fds))
+        else:
+            self.sock.sendall(data)
+
+    def read(self):
+        chunk = self.sock.recv(65536)
+        if not chunk:
+            raise WireError('the compositor closed the connection')
+        self.buffer += chunk
+        out = []
+        while len(self.buffer) >= 8:
+            obj, word = struct.unpack_from('=II', self.buffer)
+            n = word >> 16
+            if n < 8:
+                raise WireError('a message this program cannot read')
+            if len(self.buffer) < n:
+                break
+            out.append((obj, word & 0xffff, self.buffer[8:n]))
+            self.buffer = self.buffer[n:]
+        return out
+
+    def start(self):
+        self.registry = self.new_id()
+        self.send(message(1, 1, struct.pack('=I', self.registry)))
+        self.sync()
+
+    def sync(self):
+        self.pending_sync, self.synced = self.new_id(), False
+        self.send(message(1, 0, struct.pack('=I', self.pending_sync)))
+
+    def bind(self, interface, version):
+        name, offered = self.globals[interface]
+        oid = self.new_id()
+        self.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                          struct.pack('=II', min(version, offered), oid)))
+        return oid
+
+    def ready(self):
+        for need in ('wl_compositor', 'wl_shm', 'zwlr_layer_shell_v1', 'wl_seat'):
+            if need not in self.globals:
+                log(f'the compositor has no {need}: the box cannot be shown')
+                return False
+        self.compositor = self.bind('wl_compositor', 3)
+        self.shm = self.bind('wl_shm', 1)
+        self.shell = self.bind('zwlr_layer_shell_v1', 3)
+        self.seat = self.bind('wl_seat', 1)
+        if 'wp_cursor_shape_manager_v1' in self.globals:
+            self.shape_manager = self.bind('wp_cursor_shape_manager_v1', 1)
+        return True
+
+    def output_scale(self):
+        return max([s for s in self.outputs.values() if isinstance(s, int) and s > 0] or [1])
+
+    def shown(self):
+        return self.layer is not None
+
+    def show(self, scale):
+        if self.layer is not None and scale == self.scale:
+            return
+        self.hide()
+        self.scale, self.configured, self.marked = scale, None, 'wait'
+        width, height = size(scale)
+        self.surface = self.new_id()
+        self.send(message(self.compositor, 0, struct.pack('=I', self.surface)))
+        self.layer = self.new_id()
+        self.send(message(self.shell, 0, struct.pack('=III', self.layer, self.surface, 0) +
+                          struct.pack('=I', TOP_LAYER) + _string(NAMESPACE)))
+        self.send(message(self.layer, 0, struct.pack('=II', width, height)))          # set_size
+        self.send(message(self.layer, 1, struct.pack('=I', 0)))                       # anchor: none (the middle)
+        self.send(message(self.layer, 2, struct.pack('=i', 0)))                       # exclusive zone: none
+        self.send(message(self.layer, 4, struct.pack('=I', KEYBOARD_EXCLUSIVE)))      # the keyboard: this box
+        self.send(message(self.surface, 6))                                           # commit
+
+    def hide(self):
+        if self.layer is not None:
+            self.send(message(self.layer, 7))
+            self.send(message(self.surface, 0))
+        if self.buffer_id is not None:
+            self.send(message(self.buffer_id, 0))
+        self.layer = self.surface = self.buffer_id = self.configured = None
+
+    def draw(self, font):
+        if self.layer is None or self.configured is None:
+            return False
+        k = self.output_scale()
+        width, height = self.configured[0] * k, self.configured[1] * k
+        if width <= 0 or height <= 0:
+            return False
+        rows = picture(font, self.marked, width, height)
+        stride = width * 4
+        total = stride * height
+        fd = os.memfd_create(NAMESPACE, getattr(os, 'MFD_CLOEXEC', 1))
+        try:
+            os.ftruncate(fd, total)
+            with mmap.mmap(fd, total) as mem:
+                mem[:total] = b''.join(rows)
+            pool = self.new_id()
+            self.send(message(self.shm, 0, struct.pack('=I', pool) + struct.pack('=i', total)), fds=(fd,))
+            buffer_id = self.new_id()
+            self.send(message(pool, 0, struct.pack('=IiiiiI', buffer_id, 0, width, height, stride, ARGB8888)))
+            self.send(message(pool, 1))
+        finally:
+            os.close(fd)
+        self.send(message(self.surface, 8, struct.pack('=i', k)))                       # set_buffer_scale
+        self.send(message(self.surface, 1, struct.pack('=Iii', buffer_id, 0, 0)))       # attach
+        self.send(message(self.surface, 2, struct.pack('=iiii', 0, 0, 0x7fffffff, 0x7fffffff)))   # damage
+        self.send(message(self.surface, 6))                                             # commit
+        if self.buffer_id is not None:
+            self.send(message(self.buffer_id, 0))
+        self.buffer_id = buffer_id
+        return True
+
+    def _ours(self, surface_id):
+        return self.surface is not None and surface_id == self.surface
+
+    def event(self, obj, opcode, payload):
+        """One event. Returns 'configure', 'redraw', ('answer', word), 'synced', 'closed' or None."""
+        if obj == 1 and opcode == 0:
+            _o, code = struct.unpack_from('=II', payload)
+            text, _ = parse_string(payload, 8)
+            raise WireError(f'the compositor refused a request (error {code}: {text[:120]})')
+        if obj == self.registry and opcode == 0:
+            (name,) = struct.unpack_from('=I', payload)
+            interface, offset = parse_string(payload, 4)
+            (version,) = struct.unpack_from('=I', payload, offset)
+            if interface == 'wl_output':
+                oid = self.new_id()
+                self.send(message(self.registry, 0, struct.pack('=I', name) + _string(interface) +
+                                  struct.pack('=II', min(version, 2), oid)))
+                self.outputs[oid] = 1
+            else:
+                self.globals.setdefault(interface, (name, version))
+            return None
+        if obj == self.pending_sync and opcode == 0:
+            self.pending_sync, self.synced = None, True
+            return 'synced'
+        if obj in self.outputs and opcode == 3:
+            (k,) = struct.unpack_from('=i', payload)
+            self.outputs[obj] = k
+            return 'configure' if self.configured else None
+        if self.seat is not None and obj == self.seat and opcode == 0:                 # capabilities
+            (caps,) = struct.unpack_from('=I', payload)
+            if caps & SEAT_POINTER and self.pointer is None:
+                self.pointer = self.new_id()
+                self.send(message(self.seat, 0, struct.pack('=I', self.pointer)))
+                if self.shape_manager is not None:
+                    self.shape_device = self.new_id()
+                    self.send(message(self.shape_manager, 1, struct.pack('=II', self.shape_device, self.pointer)))
+            if caps & SEAT_KEYBOARD and self.keyboard is None:
+                self.keyboard = self.new_id()
+                self.send(message(self.seat, 1, struct.pack('=I', self.keyboard)))
+            if caps & SEAT_TOUCH and self.touch is None:
+                self.touch = self.new_id()
+                self.send(message(self.seat, 2, struct.pack('=I', self.touch)))
+            return None
+        if self.keyboard is not None and obj == self.keyboard:
+            if opcode == 4:                                                             # modifiers
+                _serial, depressed = struct.unpack_from('=II', payload)
+                self.shift = bool(depressed & SHIFT_MASK)
+            elif opcode == 3 and self.layer is not None:                                # key
+                _serial, _time, code, state = struct.unpack_from('=IIII', payload)
+                if state == 1:
+                    action = key_action(code, self.shift, self.marked)
+                    if action and action[0] == 'mark':
+                        self.marked = action[1]
+                        return 'redraw'
+                    if action:
+                        return action
+            return None                                                                 # keymap, enter, leave
+        if self.pointer is not None and obj == self.pointer:
+            if opcode == 0:                                                             # enter
+                serial, surface_id, x, y = struct.unpack_from('=IIii', payload)
+                self.at = (x / 256, y / 256)
+                if self.shape_device is not None:
+                    self.send(message(self.shape_device, 1, struct.pack('=II', serial, POINTER_SHAPE)))
+            elif opcode == 2:                                                           # motion
+                _time, x, y = struct.unpack_from('=Iii', payload)
+                self.at = (x / 256, y / 256)
+            elif opcode == 3 and self.layer is not None:                                # button
+                _serial, _time, button, state = struct.unpack_from('=IIII', payload)
+                if button == LEFT_BUTTON and state == 1:
+                    name = hit(self.at[0], self.at[1], self.scale)
+                    if name:
+                        return ('answer', name)
+            return None
+        if self.touch is not None and obj == self.touch:
+            if opcode == 0 and self.layer is not None:                                  # down
+                _serial, _time, surface_id, _tid, x, y = struct.unpack_from('=IIIiii', payload)
+                if self._ours(surface_id):
+                    name = hit(x / 256, y / 256, self.scale)
+                    if name:
+                        return ('answer', name)
+            return None
+        if self.layer is not None and obj == self.layer:
+            if opcode == 0:
+                serial, width, height = struct.unpack_from('=III', payload)
+                self.send(message(self.layer, 6, struct.pack('=I', serial)))          # ack_configure
+                self.configured = (width, height)
+                return 'configure'
+            if opcode == 1:
+                self.hide()
+                return 'closed'
+        return None
+
+
+def screen_locked():
+    return tcmark.screen_locked()
+
+
+def say(word):
+    try:
+        sys.stdout.write(word + '\n')
+        sys.stdout.flush()
+    except (OSError, ValueError):
+        pass
+
+
+def main():
+    display = os.environ.get('WAYLAND_DISPLAY', '')
+    runtime = os.environ.get('XDG_RUNTIME_DIR', '')
+    path = display if display.startswith('/') else os.path.join(runtime, display or 'wayland-1')
+    try:
+        font = tcmark.Font.load()
+    except tcmark.FontError as exc:
+        log(f'no font ({exc})')
+        return 2
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        sock.connect(path)
+    except OSError as exc:
+        log(f'sway does not answer ({type(exc).__name__})')
+        return 2
+    s = Surface(sock)
+    wanted, scale = False, 1.0
+    stdin = sys.stdin.buffer
+    pending = b''
+    try:
+        s.start()
+        while not s.synced:
+            for ev in s.read():
+                s.event(*ev)
+        if not s.ready():
+            return 2
+        s.sync()
+        while True:
+            if wanted and screen_locked():
+                wanted = False              # never over the lock, and not again by itself afterwards
+                log('the screen locked: the box is gone')
+            if wanted and not s.shown():
+                s.show(scale)
+            elif not wanted and s.shown():
+                s.hide()
+            readable, _, _ = select.select([sock, stdin], [], [], LOCK_LOOK_SECONDS)
+            if stdin in readable:
+                chunk = os.read(stdin.fileno(), INPUT_MAX)
+                if not chunk:
+                    return 0                # thinclient-web-ctl let go of it
+                pending += chunk
+                while b'\n' in pending:
+                    line, pending = pending.split(b'\n', 1)
+                    got = read_line(line.decode('utf-8', 'replace'))
+                    if got:
+                        wanted, scale = got[0] and not screen_locked(), got[1]
+                pending = pending[-INPUT_MAX:]
+            if sock in readable:
+                for ev in s.read():
+                    what = s.event(*ev)
+                    if what in ('configure', 'redraw'):
+                        s.draw(font)
+                    elif isinstance(what, tuple) and what[0] == 'answer' and wanted:
+                        wanted = False
+                        s.hide()
+                        say(what[1])
+                        log(f'answered: {what[1]}')
+                    elif what == 'closed':
+                        wanted = False
+    except (WireError, OSError) as exc:
+        log(f'stopped: {exc if isinstance(exc, WireError) else type(exc).__name__}')
+        return 3
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

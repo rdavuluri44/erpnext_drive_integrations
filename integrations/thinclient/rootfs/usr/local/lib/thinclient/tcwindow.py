@@ -62,6 +62,7 @@ import threading
 import time
 
 import tcbox
+import tcfrozen
 import tclock
 import tcwayland
 
@@ -233,6 +234,8 @@ class Compositor:
     on_word = None      # 28 December 2026: Alt+Space or Alt+Home in a Web window, as its word (told to the Desk)
     on_typed = None     # 28 December 2026: the letters typed after Alt+Space there (to the Desk's command box)
     on_web_back = None  # 29 December 2026: Ctrl+` while a Desk that does not answer is in front (tcbox.DEAF_MODE)
+    on_app_key = None   # 1 January 2027 (tcfrozen.py): Ctrl+` (back False) or Ctrl+Shift+` (True) taken by sway
+    on_focus = None     # 1 January 2027: another window has the keyboard (thinclient-web-ctl puts sway's mode right)
 
     def activate(self, site):
         return False
@@ -284,6 +287,10 @@ class Compositor:
 
     def deaf(self, on):
         """29 December 2026 (tcbox.py): sway's way back to the Browser while the Desk does not answer. Nothing here."""
+        return False
+
+    def keys(self, on):
+        """1 January 2027 (tcfrozen.py): sway takes Ctrl+` for the Desk that answers key-taken. Nothing here."""
         return False
 
 
@@ -454,6 +461,12 @@ class Sway(Compositor):
         self.box_then = 'default'       # 29 December 2026: the mode after it (tcbox.DEAF_MODE while the Desk is deaf)
         self.box_mode_now = 'default'   # the mode sway last accepted from here (None: not known)
         self.on_web_back = None         # Ctrl+` in that mode (thinclient-web-ctl shows the Web window)
+        # 1 January 2027 (tcfrozen.py): sway's mode when no box holds the keys: tcfrozen.KEYS_MODE while the Desk takes
+        # Ctrl+` (sway hands it to on_app_key), else 'default'; deaf_on: tcbox.DEAF_MODE asked (it wins)
+        self.rest_mode = 'default'
+        self.deaf_on = False
+        self.on_app_key = None
+        self.on_focus = None            # another window has the keyboard
         # P257: the tab strip and the site each Web window belongs to. Until a strip window is there, every Web window
         # is placed as one (P231's behaviour).
         self.lock = threading.RLock()
@@ -996,6 +1009,7 @@ class Sway(Compositor):
             self.box_serial = self.box_serial + 1     # a timer still waiting changes nothing more
             self.box_keys_off = False
             self.box_then = 'default'
+            self.rest_mode, self.deaf_on = 'default', False     # web-ctl's next round sets them again
             try:
                 self._box_mode('default')
             except (IpcError, OSError):
@@ -1022,25 +1036,38 @@ class Sway(Compositor):
         tried again. While the keys are off for a box, the mode is only noted (the timer sets it, under the same lock);
         while locked nothing is sent (the lock owns sway's mode) and the mode is not known afterwards; otherwise sway's
         own mode is compared, so a lock that came and went between two rounds, or an "off" sway refused, is put right.
-        Only a change is sent."""
-        mode = tcbox.DEAF_MODE if on else 'default'
+        Only a change is sent. 1 January 2027: "off" is the resting mode (keys(), tcfrozen.KEYS_MODE or 'default')."""
         with self.lock:
-            self.box_then = mode
-            if self.box_keys_off:
-                return True
-            if self.locked() is not None:
-                self.box_mode_now = None
-                return False
-            if self._sway_mode() == mode:
-                self.box_mode_now = mode
-                return False
-            try:
-                self._box_mode(mode)
-            except (IpcError, OSError):
-                self.box_mode_now = None
-                return False
-            self.box_mode_now = mode
+            self.deaf_on = bool(on)
+            return self._settle(tcbox.DEAF_MODE if on else self.rest_mode)
+
+    def keys(self, on):
+        """1 January 2027 (tcfrozen.py): sway takes Ctrl+` and Ctrl+Shift+` (tcfrozen.KEYS_MODE; the watch hears them and
+        calls on_app_key) while the Desk's page answers key-taken and its window has the keyboard; else sway's default
+        mode, and the key is the page's as before. The deaf mode, when asked, wins. As deaf(): only noted while a box's
+        keys are off (the timer sets it), nothing sent while locked, only a change sent."""
+        with self.lock:
+            self.rest_mode = tcfrozen.KEYS_MODE if on else 'default'
+            return self._settle(tcbox.DEAF_MODE if self.deaf_on else self.rest_mode)
+
+    def _settle(self, mode):
+        """sway's mode to `mode` when no box holds the keys and the screen is not locked (self.lock held)."""
+        self.box_then = mode
+        if self.box_keys_off:
             return True
+        if self.locked() is not None:
+            self.box_mode_now = None
+            return False
+        if self._sway_mode() == mode:
+            self.box_mode_now = mode
+            return False
+        try:
+            self._box_mode(mode)
+        except (IpcError, OSError):
+            self.box_mode_now = None
+            return False
+        self.box_mode_now = mode
+        return True
 
     def set_top(self, top):
         """The Desk's report of its top row's height without a show (POST /web/top, 29 December 2026: once when the row
@@ -1665,6 +1692,12 @@ class Sway(Compositor):
                                 self.on_web_back()      # 29 December 2026: Ctrl+` over a Desk that does not answer
                             except Exception:           # noqa: BLE001 - the watch must go on
                                 self.log('switch: the Web window could not be shown for Ctrl+`')
+                        elif bound.get('command') in (tcfrozen.BIND_NEXT, tcfrozen.BIND_PREVIOUS) and self.on_app_key:
+                            try:
+                                # 1 January 2027 (tcfrozen.py): each press and each repeat, in sway's order
+                                self.on_app_key(bound.get('command') == tcfrozen.BIND_PREVIOUS)
+                            except Exception:           # noqa: BLE001 - the watch must go on
+                                self.log('keys: Ctrl+` could not be handed to the Desk')
                         continue
                     con = event.get('container') or {}
                     change = event.get('change')
@@ -1685,6 +1718,11 @@ class Sway(Compositor):
                             self.forget_dialog(con.get('id'))
                         elif change == 'focus':
                             self.front_dialog(con)      # 28 December 2026: an open dialog stays in front
+                            if self.on_focus:
+                                try:
+                                    self.on_focus()     # 1 January 2027: sway's mode for the window with the keyboard
+                                except Exception:       # noqa: BLE001 - the watch must go on
+                                    self.log('keys: the mode for the window with the keyboard was not set')
                         site = self.on_event(change, con)
                         if site and self.on_open:
                             try:

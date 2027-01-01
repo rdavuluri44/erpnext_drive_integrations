@@ -60,6 +60,14 @@ handover folder and the internet. This service owns everything around it:
   {"type": "typed", "text": ...}, 0 to TYPED_MAX printable characters (one for each Alt+Space, "" when none), for the
   Desk's command box; nothing is hidden or shown for it, and the text is never written to the journal (only how many
   characters); nothing is told without a Web browser (a sign-out wipes it first);
+- a Desk that does not answer Ctrl+` (owner, 1 January 2027; tcfrozen.py): while the Desk's page answers key-taken
+  (the request "desk-keys" {taken, support} from the consent helper), sway takes Ctrl+` and Ctrl+Shift+` in the Desk's
+  window (tcwindow.keys) and this service hands them to the Desk as "app-next" / "app-previous" with an id and front
+  "desk" ({"type": "key", "key", "id", "front"} on "keys"); Ctrl+` in a Web window goes with an id and front "browser".
+  The request "key-taken" {id} is the Desk's answer. No answer to the first "app-next" within desk_answer_seconds
+  (web.json, default 6): the Browser comes forward, when it is open, and thinclient-desk-box (as the kiosk user) shows
+  the thin client's own box above it; an answer takes it away. "Wait" ends the wait; "Load again" goes to the consent
+  helper as {"type": "desk-reload"} on "keys" (it ends the Desk's page processes and the extension loads the Desk);
 - the end: the Desk's sign-out, idle (no input in the Web window for web.idle_minutes), the Web browser ending by
   itself (its last window closed), and every kiosk start. There is no Close button (owner, 12 December 2026).
 
@@ -95,6 +103,7 @@ import tcabove  # noqa: E402  the Desk's popups over the Web window
 import tcbox  # noqa: E402  a message box of the Desk never left behind the Web window
 import tcask  # noqa: E402
 import tcblocked  # noqa: E402  P374
+import tcfrozen  # noqa: E402  1 January 2027: a Desk that does not answer Ctrl+`
 import tclook  # noqa: E402  P198: the person's colour for the Web window
 import tcmark  # noqa: E402  the name and the time over the Web window
 import tcsettings  # noqa: E402
@@ -114,6 +123,9 @@ PROFILE_SOCK = os.environ.get('THINCLIENT_PROFILE_SOCK', '/run/thinclient/profil
 KIOSK_FLAGS = os.environ.get('THINCLIENT_KIOSK_FLAGS', '/etc/thinclient/browser-flags')
 MARK_BIN = os.environ.get('THINCLIENT_WEB_MARK', '/usr/local/sbin/thinclient-web-mark')   # the name over the Web window
 OVER_BIN = os.environ.get('THINCLIENT_WEB_OVER', '/usr/local/sbin/thinclient-web-over')   # the layer under a Desk popup
+FROZEN_BIN = os.environ.get('THINCLIENT_DESK_BOX', tcfrozen.PROGRAM)   # 1 January 2027: the box for a Desk not answering
+DUE_SLACK_SECONDS = 0.02   # a timer a hair early counts as on time (the timer itself waits 0.05 s more)
+FROZEN_LOOK_SECONDS = 0.5   # how often a shown box is looked at (the lock, Guest), with the name's drawing
 MARK_DATA_SECONDS = 5       # how often the Work session is looked at (the ERP itself is asked about once a minute)
 MARK_SCREEN_SECONDS = 0.5   # how often the drawing is matched to the screen (the Web window shown, the lock)
 ASK_END_SECONDS = 5         # how long the sign-out waits for the ERP's answer to each ask still waiting
@@ -122,7 +134,7 @@ ASK_END_TOTAL = 15          # the sign-out's last round of asks in all (tcweb.Cl
 SEAT_SECONDS_MAX = 600      # the idle hook says how long the seat had been idle already (swayidle's timeout)
 KEYS_PING_SECONDS = 20      # 28 December 2026: a line to every "keys" listener at least this often
 KEYS_LISTENERS_MAX = 4      # more listeners than this: the oldest is let go (one consent helper per kiosk browser)
-CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home')     # what the Web windows tell the Desk (CONTRACT section 9)
+CTRL_WORDS = ('app-next', 'ctrl-up', 'commands', 'home', 'app-previous')   # what is told to the Desk (CONTRACT section 9)
 TYPED_MAX = 100             # the most letters typed after Alt+Space handed to the Desk's box (tcwindow.TYPED_MAX)
 ROOT_ONLY = {'kiosk-start', 'wipe'}
 O_NOFOLLOW = getattr(os, 'O_NOFOLLOW', 0)
@@ -138,6 +150,7 @@ def log(text):
 def web_settings(path=SETTINGS):
     """The Web app's settings as thinclient-settings wrote them; the defaults (no sites: off) when there are none."""
     out = {k: v for k, v in tcsettings.DEFAULTS['web'].items() if k != 'pdf_download'}
+    out['desk_answer_seconds'] = tcsettings.DEFAULTS['desk_answer_seconds']    # 1 January 2027 (tcfrozen.py)
     try:
         with open(path, encoding='utf-8') as handle:
             data = json.load(handle)
@@ -271,6 +284,21 @@ class System:
                                 cwd=self.kiosk.pw_dir)
 
 
+    def spawn_frozen(self):
+        """1 January 2027 (tcfrozen.py): thinclient-desk-box as the kiosk user, on sway's main Wayland socket, told on its
+        standard input and read on its standard output (tcfrozen.Box). None when sway is not there."""
+        runtime = f'/run/user/{self.kiosk.pw_uid}'
+        display = tcwindow.wayland_display(runtime)
+        if not display:
+            log('frozen: no box (no Wayland display)')
+            return None
+        env = {'HOME': self.kiosk.pw_dir, 'XDG_RUNTIME_DIR': runtime, 'WAYLAND_DISPLAY': os.path.basename(display),
+               'PATH': '/usr/bin:/bin', 'THINCLIENT_LIB': os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient')}
+        return subprocess.Popen([FROZEN_BIN], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env, text=True,
+                                bufsize=1, user=self.kiosk.pw_uid, group=self.kiosk.pw_gid, extra_groups=[],
+                                cwd=self.kiosk.pw_dir)
+
+
 class DeskKeys:
     """28 December 2026: the Desk's keys from the Web windows, to every listener of the request "keys"."""
 
@@ -280,12 +308,23 @@ class DeskKeys:
         self.lock = threading.Lock()
         self.listeners = []
 
-    def tell(self, key):
+    def tell(self, key, kid=None, front=None):
+        """A word for the Desk; with an id and where it was pressed (1 January 2027, tcfrozen.py) when both are good."""
         if key not in CTRL_WORDS:
             return
+        item = key
+        if key in tcfrozen.KEY_WORDS and tcfrozen.id_ok(kid) and front in tcfrozen.FRONTS:
+            item = ('key', key, kid, front)
         with self.lock:
             for q in self.listeners:
-                q.put(key)
+                q.put(item)
+
+    def tell_reload(self):
+        """1 January 2027 (tcfrozen.py): "Load again": the consent helper ends the Desk's page processes, the extension
+        loads the Desk."""
+        with self.lock:
+            for q in self.listeners:
+                q.put(('reload',))
 
     def tell_typed(self, text):
         """28 December 2026: the letters typed after Alt+Space in a Web window, for the Desk's command box."""
@@ -312,7 +351,11 @@ class DeskKeys:
                     continue
                 if key is None:
                     return
-                if isinstance(key, tuple):
+                if isinstance(key, tuple) and key[0] == 'key':
+                    tcweb.send_header(sock, {'type': 'key', 'key': key[1], 'id': key[2], 'front': key[3]})
+                elif isinstance(key, tuple) and key[0] == 'reload':
+                    tcweb.send_header(sock, {'type': 'desk-reload'})
+                elif isinstance(key, tuple):
                     tcweb.send_header(sock, {'type': 'typed', 'text': key[1]})
                 else:
                     tcweb.send_header(sock, {'type': 'key', 'key': key})
@@ -463,6 +506,12 @@ class Folder:
                 self._close(fd)
 
 
+def _later(seconds, call):
+    timer = threading.Timer(seconds, call)
+    timer.daemon = True
+    timer.start()
+
+
 class Ctl:
     def __init__(self, system, window, session=SESSION, settings_path=SETTINGS, web_uid=None, web_gid=None,
                  clock=time.time):
@@ -532,6 +581,18 @@ class Ctl:
         self.box_open = None
         self.box_raised = False
         self.box_raises = tcbox.Raises(self.clock)
+        # 1 January 2027 (tcfrozen.py): whether the Desk's page answers key-taken (the extension's "desk-keys"), whether
+        # a support question or view is on there, the ids, the wait for the answer (on a steady clock that stands still
+        # while the PC sleeps), the box program, and how a later look is set (the tests run it at once)
+        self.desk_taken = False
+        self.desk_support = False
+        self.ids = tcfrozen.Ids()
+        self.monotonic = time.monotonic
+        self.wait = tcfrozen.Wait(clock=lambda: self.monotonic())
+        self.frozen_box = tcfrozen.Box(getattr(system, 'spawn_frozen', None), on_answer=self.frozen_answer, log=log)
+        self.later = lambda seconds, call: _later(seconds, call)
+        self.window.on_app_key = self.app_key
+        self.window.on_focus = self.keys_sync
 
     def _reset(self):
         self.ledger = {}            # id -> {'name', 'ino', 'mtime_ns', 'kind' ('in' or 'download'), 'size', 'time',
@@ -803,7 +864,10 @@ class Ctl:
                     'unsaved': self.unsaved() if self.has_session() else [],
                     'ending': self.ending['reason'] if self.ending else None, 'switched': self.switched,
                     # 28 December 2026 (tcbox.py): the kind of a message box open in the Desk, for the hang recorder
-                    'box': dict(self.box_open) if self.box_open else None}
+                    'box': dict(self.box_open) if self.box_open else None,
+                    # 1 January 2027 (tcfrozen.py): the wait for the Desk's answer to Ctrl+`, and its box
+                    'frozen': {'taken': self.desk_taken, 'waiting': self.wait.waiting(),
+                               'shown': self.frozen_box.shown}}
 
     def site_url(self, site):
         match = [s for s in self.settings()['sites'] if s['id'] == site]
@@ -889,19 +953,184 @@ class Ctl:
         with self.lock:
             if not self.browser:
                 return False
-            if self.desk_over and not self.box_open:
+            kid, started = self._press('app-next')      # 1 January 2027 (tcfrozen.py): an id while the Desk answers
+            stays = self.desk_over and not self.box_open
+            if stays:
                 # 28 December 2026 (tcabove.py): the Desk shows its popup over the Web window, or hides it itself;
                 # never while a box is open in the Desk (its page stands still until the box is answered: tcbox.py)
-                self.keys.tell('app-next')
+                self._tell_key('app-next', kid, 'browser')
                 log('switch: Ctrl+` in the Web window: told to the Desk, the Web window stays')
-                return True
-            self.window.show_desk()
-            self.switched += 1
-            self.box_raised = False             # the person went to the Desk: the Web window stays hidden after a box
-            self._deaf_sync()
-        self.keys.tell('app-next')          # 28 December 2026: the Desk hears the press at once (after the hiding)
-        log('switch: Ctrl+` in the Web window: the Desk is in front')
+            else:
+                self.window.show_desk()
+                self.switched += 1
+                self.box_raised = False         # the person went to the Desk: the Web window stays hidden after a box
+                self._deaf_sync()
+                self.keys_sync()
+        if not stays:
+            self._tell_key('app-next', kid, 'browser')  # 28 December 2026: the Desk hears the press at once (after the hiding)
+            log('switch: Ctrl+` in the Web window: the Desk is in front')
+        if started:
+            self._wait_arm()
         return True
+
+    # ---------- 1 January 2027: a Desk that does not answer Ctrl+` (tcfrozen.py) ----------
+
+    def _tell_key(self, key, kid, front):
+        """A key for the Desk: with its id and front while the Desk answers key-taken, else the word alone (as before)."""
+        if kid is None:
+            self.keys.tell(key)
+        else:
+            self.keys.tell(key, kid, front)
+
+    def _press(self, key):
+        """An id for a key handed to the Desk, and whether it starts the wait; (None, False) while the Desk does not
+        answer key-taken, or while locked (self.lock held)."""
+        if not self.desk_taken or self.mark_locked():
+            return None, False
+        self.wait.seconds = tcfrozen.answer_seconds(self.settings().get('desk_answer_seconds'))
+        kid = self.ids.new()
+        return kid, self.wait.press(kid, key)
+
+    def app_key(self, back):
+        """Ctrl+` (back False) or Ctrl+Shift+` taken by sway in its mode tcfrozen.KEYS_MODE: handed to the Desk as
+        "app-next" / "app-previous" with an id and where it was pressed; each press and each repeat. The mode is set
+        only while the Desk's window has the keyboard: a press that comes just after the Browser took it counts as the
+        Browser's. Under Guest or the lock nothing is told (the mode is put right)."""
+        key = 'app-previous' if back else 'app-next'
+        with self.lock:
+            if not self.desk_taken or self.mark_locked() or not self.window.desk_in_front():
+                self.keys_sync()
+                return False
+            browser = self.web_on_screen() and self.window.web_focused()
+        if browser and not back:
+            return self.switch_to_desk()
+        with self.lock:
+            kid, started = self._press(key)
+            if kid is None:
+                return False
+            self._tell_key(key, kid, 'browser' if browser else 'desk')
+        if started:
+            self._wait_arm()
+        return True
+
+    def _wait_arm(self):
+        due = self.wait.due()
+        if due is not None:
+            self.later(due + 0.05, self.wait_check)
+
+    def _frozen_refusal(self):
+        """Why no box may come now, or None (self.lock held)."""
+        if self.mark_locked():
+            return 'the screen is locked'
+        if not self.desk_taken:
+            return 'the page has gone'
+        if self.desk_support:
+            return 'a support question or view is on'
+        if not self.window.desk_in_front():
+            return 'the Desk and the Browser are not in front'
+        return None
+
+    def wait_check(self):
+        """The wait's time is up (a timer): the box, unless the Desk answered meanwhile or something stands in the way.
+        True when the box was shown."""
+        again = False
+        with self.lock:
+            due = self.wait.due()
+            if due is None or self.frozen_box.shown:
+                return False
+            if due > DUE_SLACK_SECONDS:
+                again = True            # not yet, or held by a box of the Desk meanwhile: the rest of the time
+            else:
+                why = self._frozen_refusal()
+                if why:
+                    self.wait.drop()
+                    log(f'frozen: the Desk did not answer Ctrl+`: no box ({why})')
+                    return False
+                if self.browser and not self.web_on_screen():
+                    try:                # on the thin client only: the Browser comes forward, the box on top
+                        self.window.show_web()
+                        self.box_raised = False
+                        self.mark_sync()
+                        self._deaf_sync()
+                        self.keys_sync()
+                    except tcwindow.NotAvailable:
+                        pass
+                shown = self.frozen_box.show(tcwindow.browser_scale(log=log))
+                log('frozen: the Desk did not answer Ctrl+` in time: ' +
+                    ('the box is shown' if shown else 'the box could not be shown'))
+                return shown
+        if again:
+            self._wait_arm()
+        return False
+
+    def key_taken(self, kid):
+        """The Desk's answer to one id (the consent helper, from the Desk's own page only). {'known': bool}."""
+        if not tcfrozen.id_ok(kid):
+            raise CtlError('bad-request', 'id must be 1 to 64 letters, digits or -', 400)
+        with self.lock:
+            known = self.wait.known(kid)
+            ended = self.wait.answered(kid)
+            gone = ended and self.frozen_box.hide()
+        if gone:
+            log('frozen: the Desk answered: the box is gone')
+        return {'known': known}
+
+    def desk_keys(self, taken, support):
+        """The extension's "desk-keys": whether the Desk's page answers key-taken (false at each new document, at the
+        sign-in and when its tab goes) and whether a support question or view is on. The page gone, or a support
+        question: the wait ends, and the box goes."""
+        with self.lock:
+            was = self.desk_taken
+            self.desk_taken, self.desk_support = taken is True, support is True
+            end = (was and not self.desk_taken) or self.desk_support
+            if end:
+                self.wait.drop(forget=not self.desk_taken)
+                gone = self.frozen_box.hide()
+            else:
+                gone = False
+            self.keys_sync()
+        if gone:
+            log('frozen: the box is gone (' + ('a support question' if self.desk_support else 'the page has gone') + ')')
+        return {}
+
+    def frozen_answer(self, word):
+        """The box program's "wait" or "reload" (it hid itself already)."""
+        with self.lock:
+            self.wait.drop()
+        if word == 'reload':
+            self.keys.tell_reload()
+            log('frozen: Load again: the Desk loads again')
+        else:
+            log('frozen: Wait')
+
+    def frozen_round(self):
+        """Every FROZEN_LOOK_SECONDS: a shown box goes at once at the lock (the program too: nothing of ours stays over
+        the lock), and when neither the Desk nor the Browser is in front; the wait goes with it."""
+        with self.lock:
+            if not self.frozen_box.shown and not self.wait.waiting():
+                return
+            why = 'the screen is locked' if self.mark_locked() else None
+            if why is None and self.frozen_box.shown and not self.window.desk_in_front():
+                why = 'the Desk and the Browser are not in front'
+            if why is None:
+                return
+            self.wait.drop()
+            shown = self.frozen_box.shown
+            if why == 'the screen is locked':
+                self.frozen_box.stop()
+            else:
+                self.frozen_box.hide()
+        if shown:
+            log(f'frozen: the box is gone ({why})')
+
+    def keys_sync(self):
+        """sway's mode for the key: tcfrozen.KEYS_MODE while the Desk's page answers key-taken and its window has the
+        keyboard (not the Browser, Guest or the lock), else the default mode (tcwindow.keys)."""
+        with self.lock:
+            on = bool(self.desk_taken and not self.mark_locked() and self.window.desk_in_front()
+                      and not (self.web_on_screen() and self.window.web_focused()))
+            self.window.keys(on)
+            return on
 
     def ctrl_up(self):
         """28 December 2026: Ctrl let go in a Web window after Ctrl+` (keys.js, through the strip's title): the Desk
@@ -970,6 +1199,7 @@ class Ctl:
             self.mark_top = self.web_area_top()
             self.mark_sync()            # the name over the Web window, as it comes to the front
             self._deaf_sync()           # the Web window in front: sway's default mode (tcbox.py)
+            self.keys_sync()            # 1 January 2027: the Browser keeps its own Ctrl+` (keys.js)
             self.over_layer.start()     # ready ahead, so a Desk popup over the Web window does not wait for it
             return {'open': True}
 
@@ -1036,6 +1266,7 @@ class Ctl:
 
     def tick(self):
         """Every few seconds: the idle time, a browser that ended by itself, and an end waiting for the Desk to save."""
+        self.keys_sync()                # 1 January 2027: also without a Web session (tcfrozen.py)
         with self.lock:
             if not self.has_session():
                 return
@@ -1121,11 +1352,17 @@ class Ctl:
                     self.box_raised = False     # the Web window is in front again: an earlier raise is over
                 raised = self._box_raise()
                 self._deaf_sync()
+                self.wait.hold(kind != 'other')     # 1 January 2027 (tcfrozen.py): a box holds the page
             return {'raised': raised}
         if open_ is False:
             with self.lock:
                 raised, self.box_open, self.box_raised = self.box_raised, None, False
                 self._deaf_sync()
+                held = self.wait.held
+                self.wait.hold(False)
+            if held:
+                self._wait_arm()                # 1 January 2027: the rest of the wait's time
+            with self.lock:
                 back = raised and self.browser and not self.web_on_screen() and not self.mark_locked() and \
                     self.window.desk_in_front()
             if back:
@@ -1281,6 +1518,10 @@ class Ctl:
             return self.over(args.get('on'), args.get('box')), None
         if verb == 'box':           # 28 December 2026 (tcbox.py): a message box in the Desk (the consent extension)
             return self.box(args.get('open'), args.get('kind'), args.get('support') is True, args.get('place')), None
+        if verb == 'desk-keys':     # 1 January 2027 (tcfrozen.py): the Desk answers key-taken; a support question
+            return self.desk_keys(args.get('taken'), args.get('support')), None
+        if verb == 'key-taken':     # 1 January 2027: the Desk's answer to one id
+            return self.key_taken(args.get('id')), None
         if verb == 'desk-over':     # 28 December 2026: the Desk's hello named "over-1228" (or not)
             self.desk_over = args.get('on') is True
             keys = args.get('keys') is True     # and "keys-1228": Alt+Space and Alt+Home in the Web window
@@ -1298,6 +1539,10 @@ class Ctl:
                 self.mark.forget()
                 self.desk_over = False      # a new Desk page says it again
                 self.box_open, self.box_raised = None, False
+                with self.lock:             # 1 January 2027: a new Desk page says key-taken again
+                    self.desk_taken = self.desk_support = False
+                    self.wait.drop(forget=True)
+                    self.frozen_box.stop()
                 self.desk_words = False
             self.wipe()
             if verb == 'kiosk-start':
@@ -1432,6 +1677,10 @@ def serve(ctl, system):
                 ctl.mark_sync()
             except Exception as exc:   # noqa: BLE001
                 log(f'name on the screen: not matched ({type(exc).__name__})')
+            try:
+                ctl.frozen_round()      # 1 January 2027 (tcfrozen.py): FROZEN_LOOK_SECONDS, the same half second
+            except Exception as exc:   # noqa: BLE001
+                log(f'frozen: not looked at ({type(exc).__name__})')
 
     threading.Thread(target=mark_data, daemon=True).start()
     threading.Thread(target=mark_screen, daemon=True).start()

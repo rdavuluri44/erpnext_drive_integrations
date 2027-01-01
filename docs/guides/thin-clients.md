@@ -1820,6 +1820,87 @@ and the Web window comes back at once (counted as a raise).
 
 **Setup checklist.** Nothing to set.
 
+### A Desk that does not answer Ctrl+\` (1 January 2027)
+
+**Why.** On a Desk page that stands still or has crashed, Ctrl+\`, Alt+Home and Alt+Space reached nobody: the keys are
+the Desk page's own, and a page that does not run cannot take them. The person saw a screen that did nothing. Owner,
+1 January 2027: "yes, show the frozen-Desk box after 6 seconds", then "build numbers 16 to 20 into the current build".
+**Changes** the key list of 25 December 2026 (section 18.12.6), where Ctrl+\` was the Desk page's only, for this one
+case. The Desk's side is CONTRACT section 9, "A Desk that does not answer".
+
+**Workflow.** The person presses Ctrl+\` as always. The Desk answers each press; a Desk that works changes nothing for
+the person.
+
+| Situation | What the person sees | What they can do next |
+|:--|:--|:--|
+| The Desk answers within 6 seconds | Nothing new: the Desk switches apps as before | Go on |
+| No answer to Ctrl+\` for 6 seconds | The Browser comes to the front (when it is open), and over it the thin client's own box: "The Desk isn't answering." with **Wait** and **Load again**, under them "What isn't saved will be lost." | Wait, or Load again |
+| The Desk answers while the box is shown | The box goes by itself | Go on |
+| Wait (also Esc, or Enter or Space while Wait is marked; Wait has the keyboard first) | The box goes; the person goes on in the Browser | A later Ctrl+\` starts a new 6 seconds |
+| Load again | The box goes; the Desk's page is ended and loads again. The Browser, its sites and the thin client stay open | Sign in again if the Desk asks |
+| More Ctrl+\` presses during the 6 seconds or while the box is shown | No second box and no new count | — |
+| The screen is locked, Guest is in front, the Desk's sign-in, a Get help question or view, or the page has gone | No box (a shown box goes at the lock, and does not come back by itself) | — |
+
+Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk page's keys).
+
+**Logic.**
+- The thin client takes Ctrl+\` itself only while the Desk's page says it answers (`key-taken` in its hello's `can`),
+  and only while the Desk's window has the keyboard: then sway's mode `thinclient-keys` binds Ctrl+\` and
+  Ctrl+Shift+\` (`nop thinclient-app-next`, `nop thinclient-app-previous`), so the key is taken before any page sees
+  it, also on a page that stands still. The Desk gets it as `app-next` / `app-previous` with an `id` (a new one for
+  each press and each repeat of a held key) and `front` `desk`. In the Browser, Ctrl+\` goes as before (the Web
+  extension's `keys.js`), now with an `id` and `front` `browser`. A Desk without `key-taken` gets the key as before:
+  no `id`, no box.
+- The box comes 6 seconds (`desk_answer_seconds`) after the first `app-next` that has no answer, also after a single
+  press. Its answer ends the wait or takes the box away. Time in which the PC slept, or in which a message box of the
+  Desk held the page, does not count (a steady clock; the wait is held while a box is open).
+- The box is the thin client's own (`thinclient-desk-box`, on sway's "top" layer): the Desk's page cannot draw it, and
+  it never covers the lock, whose window is full screen above that layer. It is not shown while locked, and
+  thinclient-lock ends the program at the lock, as it ends Personal's End.
+- On the thin client only (not the Windows client): the Browser comes forward with the box on top, so the person can go
+  on there after Wait.
+- "Load again" ends the Desk's page processes without asking the page (a page that stands still cannot answer), then
+  loads the Desk in its tab. The Browser is another browser of another user and stays open. A crashed Desk page gives
+  no answer either, so the box comes for it the same way.
+- `ctrl-up` follows once when Ctrl is let go, always after its press: the Desk's tab tells the extension when Ctrl
+  goes down and up, so a release that came before the press had come round still gives `ctrl-up` once, after it.
+- The lock's keys are unchanged: the lock puts sway in its own mode, which has no Ctrl+\` binding, so Ctrl+\` reaches
+  only the lock page. thinclient-web-ctl sends no mode while locked.
+
+**Code.**
+- `rootfs/usr/local/lib/thinclient/tcfrozen.py`: the rules (`Wait`: the first press, the answer, the hold, `due`;
+  `Ids`; `Box`: web-ctl's side of the program) and the numbers (`ANSWER_SECONDS` 6, `ANSWER_RANGE` 3 to 30,
+  `SENT_MAX` 64 ids waited for, `RESPAWN_SECONDS` 10).
+- `rootfs/usr/local/sbin/thinclient-desk-box`: the box (the three texts, Wait and Load again; keys by their place: Esc,
+  Tab, Shift+Tab, the left and right arrows, Enter, Space; a click or a touch), as the kiosk user.
+- `sway/config`: the mode `thinclient-keys` (Ctrl+\`, Ctrl+Shift+\`, plus Alt+F4 and Ctrl+N as everywhere).
+  `tcwindow.Sway.keys(on)` sets it or the default mode (the deaf mode, when asked, wins), sends only a change and
+  nothing while locked; the watch calls `on_app_key` for the two bindings and `on_focus` when the keyboard moves.
+- `thinclient-web-ctl`: `app_key`, `switch_to_desk` (the ids), `wait_check` (the time is up), `key_taken` (request
+  `key-taken` {id}), `desk_keys` (request `desk-keys` {taken, support}), `frozen_answer`, `frozen_round` (every half
+  second, with the name's drawing: the lock, Guest), `keys_sync` (at each focus change, each `tick`, `show` and
+  `desk-keys`). The keys stream carries `{"type": "key", "key", "id", "front"}` and `{"type": "desk-reload"}`. `status`
+  has `frozen` {taken, waiting, shown}.
+- `thinclient-consent-host`: passes `id` and `front` on (checked again), sends `key-taken` and `desk-keys` to
+  thinclient-web-ctl at once, in their own queue; for `desk-reload` it ends the renderer processes of its own browser
+  (its parent's, never the extension's process) and then tells the extension.
+- Consent extension: `desk-link.js` (the Desk's own page: `key-taken` in the hello, the ids sent, the answers for those
+  ids only, from this window and the Desk's origin), `background.js` (`deskTaken`, `deskKeysGone` at each new document
+  and when the tab closes, `deskKeysTell`, `deskReload`, the Ctrl edges), `ctrl-words.js` (Ctrl down and up while
+  `taken`).
+- `thinclient-lock`: `FROZEN_PROGRAM`, ended with End at the lock.
+- Setting: `desk_answer_seconds` (README, settings table): default 6, 3 to 30, in the signed settings file, read by
+  thinclient-web-ctl from `web.json`; left out of the file at its default.
+- Tests: `tests/test_thinclient_frozen_desk.py`; `tests/test_thinclient_box.py` and `tests/test_thinclient_sway.py`
+  (the config).
+
+**Not tested yet** (for the virtual PC): that sway runs the binding again for each repeat of a held key; the
+`--to-code` Shift form; that the box gets the keyboard on the top layer; that no box shows over the lock on a second
+monitor; that ending the renderer processes and the reload bring the Desk back. Ctrl+Shift+\` in the Browser is not
+taken there (it stays the Browser's, as before).
+
+**Setup checklist.** Nothing to set; `desk_answer_seconds` only when 6 seconds is not right.
+
 ## 8. The Universal Client: one image for every company (P235)
 
 The owner, 13 December 2026: one thin-client image for every company, enrolled at its first start, built "along with"
@@ -4396,6 +4477,7 @@ previous / next sheet). The decision of 20 December 2026 below is kept for the r
   | Ctrl+PageUp / Ctrl+PageDown | Not taken by us: left to the pages (the editor's previous / next sheet) |
   | Alt+PageUp / Alt+PageDown | No job from us; the editor's own stays |
   | Alt+F4, Ctrl+N | Nothing: sway takes them and does nothing |
+  | Ctrl+\` on a Desk that does not answer (1 January 2027) | After 6 seconds the thin client's own box "The Desk isn't answering." with Wait and Load again (section 7, "A Desk that does not answer Ctrl+\`") |
   | Alt+Tab, Win+L | Nothing: not set by us (no sway binding, and Chromium gives them no job). The screen is locked with **Lock** in the person's menu, or by itself after the idle time (section 25) |
   | F5, Ctrl+R | Reload the page in the Web window (other sites). In the Desk window they do nothing (the consent extension, another part of this update) |
 
@@ -4416,7 +4498,10 @@ previous / next sheet). The decision of 20 December 2026 below is kept for the r
   2026: "yes, use that text"); a Web-window tab that already showed a page goes back. No key is needed to leave it.
 - **Logic:**
   - Ctrl+\` by the key's place, not its character: the page reads `KeyboardEvent.code` "Backquote", the key above Tab
-    whatever the keyboard layout types there (on some layouts another character). sway never binds it.
+    whatever the keyboard layout types there (on some layouts another character). sway never binds it in its default
+    mode. **Changed** on 1 January 2027 (owner: "yes, show the frozen-Desk box after 6 seconds"): while the Desk's
+    page answers `key-taken` and its window has the keyboard, sway takes it in the mode `thinclient-keys` and hands it
+    to the Desk (section 7, "A Desk that does not answer Ctrl+\`").
   - Alt+F4 and Ctrl+N in sway: Chromium's own Alt+F4 closes the window in front and a page cannot cancel it; Ctrl+N
     would open a window that the extensions then close (P194). sway takes both in its default mode (`nop`) before any
     window sees them. The lock's own mode is unchanged (Win+L and the closing keys there do nothing, section 25).

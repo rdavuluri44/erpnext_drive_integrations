@@ -85,6 +85,11 @@ DEFAULTS = {
     # Inbox decisions and tasks may be read without a connection, counted since it was read, sleep included; 0 = none.
     # In memory only (the consent extension's offline.js); gone with the browser at a restart and at the sign-out.
     'offline_hours': 12,
+    # A Desk that does not answer (owner, 1 January 2027: "yes, show the frozen-Desk box after 6 seconds"; tcfrozen.py):
+    # how long the Desk's page has to answer Ctrl+` before the thin client shows its own box. 6, not 2: a big sheet keeps
+    # the Desk busy about 6 seconds (the Windows client's trials). Read by thinclient-web-ctl (web.json). Left out of
+    # the signed file at its default, so images built before it still take the file.
+    'desk_answer_seconds': 6,
     # The first screen at every start (owner, 7 December 2026): the logo comes together from small square tiles, then
     # the Desk opens. The logo is not in the image: it is published next to this file (logo.svg or logo.png) and this
     # file carries its SHA-256, so it is changed like any other setting. '' = the logo built into the image (ours).
@@ -370,6 +375,7 @@ LIMITS = {
     'web.ports': (1, 10), 'web.port': (1, 65535), 'web.media_sites': (0, 100),
     'web.upload_sites': (0, 100), 'web.download_sites': (0, 100), 'settings_safety_minutes': (5, 240),
     'offline_hours': (0, 12),
+    'desk_answer_seconds': (3, 30),
     'personal.memory_max_mb': (400, 4000), 'personal.session_mb': (256, 4096), 'personal.ports': (1, 10),
     'personal.extension_sources': (0, 10), 'personal.offer_wait_seconds': (0, 60),
     'power.screen_off_minutes': (0, 120), 'power.poweroff_minutes': (0, 1440),
@@ -707,6 +713,7 @@ def check(raw, ignored=None):
     _int(errors, 'settings_interval_minutes', s['settings_interval_minutes'])
     _int(errors, 'settings_safety_minutes', s['settings_safety_minutes'])     # P374
     _int(errors, 'offline_hours', s['offline_hours'])     # P198, the last copy (29 December 2026)
+    _int(errors, 'desk_answer_seconds', s['desk_answer_seconds'])     # 1 January 2027 (tcfrozen.py)
     ss = s['start_screen']
     if ss['logo'] not in ('',) + LOGO_NAMES:
         errors.append('start_screen.logo: "", "logo.svg" or "logo.png"')
@@ -1415,11 +1422,13 @@ def web_policy(s):
 
 
 def web_settings(s):
-    """What the Web app's root service reads (thinclient-web-ctl): the sites, the idle time, the sizes and ports."""
+    """What the Web app's root service reads (thinclient-web-ctl): the sites, the idle time, the sizes and ports; and
+    (1 January 2027, tcfrozen.py) how long the Desk has to answer Ctrl+`, which that service times."""
     w = s['web']
     keys = ('id', 'name', 'url', 'hosts', 'icon', 'upload', 'download')
     return {'sites': [{k: site[k] for k in keys} for site in web_open_sites(s)],
-            **{k: w[k] for k in ('idle_minutes', 'save_seconds', 'handover_mb', 'memory_max_mb', 'ports')}}
+            **{k: w[k] for k in ('idle_minutes', 'save_seconds', 'handover_mb', 'memory_max_mb', 'ports')},
+            'desk_answer_seconds': s['desk_answer_seconds']}
 
 
 def lock_settings(s):
