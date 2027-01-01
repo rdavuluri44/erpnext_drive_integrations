@@ -187,7 +187,10 @@ class TheRule(unittest.TestCase):
             for place in rule_table.PLACES:
                 with self.assertRaises(PermissionError):
                     rule_table.check(place, io.BytesIO(crowded_seven()), 'a.7z')
-                refuse.assert_called_with('The file could not be checked. Try again later.', 'not_scanned')
+                refuse.assert_called_with("This file can't be checked. Send it another way.", 'not_scanned')
+            with mock.patch.object(file_rule, 'look', side_effect=file_rule.Unchecked('memory')), self.assertRaises(PermissionError):
+                rule_table.check('mail', io.BytesIO(b'x'), 'a.7z')
+            refuse.assert_called_with('The file could not be checked. Try again later.', 'not_scanned')
 
     def test_every_kind_of_open_file_is_read(self):
         for content in (locked_zip('a.pdf'), office('EncryptedPackage'), LOCKED_PDF, LOCKED_7Z):

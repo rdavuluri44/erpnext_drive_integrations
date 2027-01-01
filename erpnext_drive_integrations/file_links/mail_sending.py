@@ -234,13 +234,17 @@ def finish(file=None, sha256=None):
             try:
                 with open(path, 'rb') as stream:
                     no = rule_table.look('mail', stream, doc.file_name, sending=True)
-            except file_rule.Unchecked:
-                _refuse('not_ready')
+            except file_rule.Unchecked as error:
+                if str(error) == 'memory':
+                    _refuse('not_ready')
+                no = error              # the same at every try
             if no:
                 kept_files.remove(path)
                 doc.state = mails.GONE
                 write(doc)
                 frappe.db.commit()      # the refusal below would undo it
+                if isinstance(no, file_rule.Unchecked):
+                    _refuse('file_uncheckable')
                 rule_table.refuse(no)
             # What the scanner could not read whole (a very large archive) is no virus; our own person sends it.
             doc.scan, doc.sha256 = '' if said == incoming.CLEAN else 'not read whole', found[0]

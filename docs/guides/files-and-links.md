@@ -757,7 +757,7 @@ larger one smaller), so the app can say no without signal.
 
 Refusals carry a `code` as everywhere: `not_available`, `not_signed_in`, `not_allowed`, `rate_limited`, `name_invalid`,
 `type_refused`, `file_locked`, `file_macros`, `file_empty`, `file_too_large`, `part_invalid` (with `received`), `file_changed` (the SHA-256 differs),
-`virus`, `not_ready`, `file_not_found`, `no_access`, `mailbox_unknown`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
+`virus`, `file_uncheckable` (the same at every try), `not_ready`, `file_not_found`, `no_access`, `mailbox_unknown`, `path_invalid`, `drive_unavailable`, `recipients_needed`,
 `too_many_recipients`, `too_many_files`, `email_invalid`, `message_id_invalid`, `send_later_invalid` (too far ahead), `in_progress`, `not_found`, `already_sent`,
 `reference_ended`, `in_archive` (with `files`: a file that came by mail and now lies only in the archive), `request_id_needed`.
 

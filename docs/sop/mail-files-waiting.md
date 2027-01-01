@@ -19,10 +19,9 @@ server. They are not lost, but nobody here sees them. Left alone for days, they 
 The alert inbox shows "Mails with files are waiting" or "New mails are waiting". "The mail filter for files does not answer"
 alone means that every switch is off and no mail waits; repair it before a switch goes on.
 
-"Some mails were not checked" is another matter: no mail waits. Some could not be read, were too slow to read, or came while the filter was too busy or had a
-fault, and went on as they were. Or one of our limits was reached: a mail too large, a zip with too much in it. The operator
-looks at `left_unread`, `left_slow`, `left_busy`, `left_error`, `left_large` and `left_partly` in `mail_files.py status` and at the log of the container `mail-filter`. A few in a week need
-nothing. Many in a day: the server is too busy, or somebody is trying; tell the owner. `left_error` is a fault of the filter: report it with the line in the log. The alert closes by itself after a day without another one.
+"Some mails were not checked" is another matter: no mail waits. The operator reads the counts that begin with `left_` in `mail_files.py status` and the log of
+the container `mail-filter`. A few in a week need nothing. Many in a day: tell the owner. `left_error` is a fault of the filter: report it with the line in
+the log. The alert closes by itself after a day without another one.
 
 ## How long there is
 

@@ -219,7 +219,7 @@ its calls come from). Without it nothing here works and every call is refused.
 | `not-available` | the mail asks for links or a full copy, and `mail_put_links` is off |
 | `reference-unknown` | the mail's reference to its links is not readable |
 | `block-missing` | the place for the links is not in the mail |
-| `cannot-change` | a signed, encrypted or badly formed mail asks for links, or a mail that must be looked at could not be read |
+| `cannot-change` | a signed, encrypted or badly formed mail asks for links, or a mail that must be looked at could not be read; when it has files, the sentence "This file can't be checked. Send it another way." follows |
 | `links-missing` | a mail that asks for links reached the end without them (the filter was passed over) |
 | `refused` | the ERP refused without a reason the filter knows |
 
