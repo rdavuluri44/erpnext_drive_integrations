@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Two rules of our own, tried in the real editor (P61, register OFFICE-11 and 14). Made-up workbook, on GitHub only (`editor-source-trial.yml`).
 
-    rules_trial.py rules    a typed date shows as 22-Dec-26 in India's region; "Auto fit row height" counts every line of a merged, wrapped text
+    rules_trial.py rules    a typed date shows as 22-Dec-26 in India's region; "Auto fit row height" counts every line of a merged, wrapped text, and
+                          leaves hidden rows, turned text and cells merged over several rows alone
 """
 import io
 import sys
@@ -69,11 +70,94 @@ def heights(browser, name):
     return said
 
 
+TALL = '\n'.join(['line'] * 14)
+# Row: what stands in it. `height`: set by hand before, in points. `wants`: the whole text, one line, the tall cell, the format's limit, or as it was.
+ROWS = {
+    4: {'wants': 'whole'},
+    6: {'height': 40, 'wants': 'whole'},                                         # a fixed height that is too small, and one that is too large
+    8: {'height': 300, 'wants': 'whole'},
+    10: {'hidden': True, 'wants': 'hidden'},
+    12: {'hidden': True, 'height': 33, 'wants': 'hidden'},
+    14: {'to': 15, 'wants': 'one'},                                              # merged over two rows
+    17: {'turn': 45, 'wants': 'one'},
+    19: {'turn': 255, 'wants': 'one'},                                           # letters under each other
+    21: {'wrap': False, 'wants': 'one'},
+    23: {'text': 'short', 'wants': 'one'},
+    25: {'beside': TALL, 'wants': 'tall'},                                       # a taller cell in the same row
+    27: {'text': '', 'beside': TALL, 'wants': 'tall'},
+    29: {'text': '', 'height': 300, 'beside': 'short', 'wants': 'one'},          # a fixed height without such a text: as ONLYOFFICE does it
+    31: {'text': LONG * 12, 'wants': 'limit'},
+    300: {'wants': 'whole'},                                                     # never on the screen
+    302: {'beside': TALL, 'wants': 'tall'}}
+
+
+def many_rows():
+    b = openpyxl.Workbook()
+    b.active.title = 'Main'
+    s = b.create_sheet('Sheet1')
+    s['A1'] = 'head'
+    for row, how in ROWS.items():
+        if text := how.get('text', LONG):
+            s.merge_cells(f'B{row}:G{how.get("to", row)}')
+            s[f'B{row}'], s[f'B{row}'].alignment = text, Alignment(wrap_text=how.get('wrap', True), vertical='top', text_rotation=how.get('turn', 0))
+        if 'beside' in how:
+            s[f'I{row}'], s[f'I{row}'].alignment = how['beside'], Alignment(wrap_text=True, vertical='top')
+        s.row_dimensions[row].hidden = how.get('hidden', False)
+        s.row_dimensions[row].height = how.get('height')
+    b.active = 1
+    raw = io.BytesIO()
+    b.save(raw)
+    return raw.getvalue()
+
+
+def held(data):
+    """Each row's height in the saved file, in points, and whether it is hidden. No height: one line."""
+    s = openpyxl.load_workbook(io.BytesIO(data))['Sheet1']
+    return {str(r): [s.row_dimensions[r].height, bool(s.row_dimensions[r].hidden)] for r in ROWS}
+
+
+def special_rows(browser, name):
+    """The command over all of them at once, read from the file the server saved; the same after one Ctrl+Z."""
+    seen = {'before': held(many_rows())}
+    for what in ('fitted', 'undone'):
+        v = t.Visit(browser, many_rows())
+        v.go('A4:A302')
+        v.js('()=>{Asc.editor.asc_autoFitRowHeight()}', wait=4)
+        if what == 'undone':
+            v.js('()=>{Asc.editor.asc_Undo()}', wait=4)
+        else:
+            v.picture(name)
+        v.write('A1', 'changed')
+        seen[what] = held(file(v))
+        seen['errors'] = seen.get('errors', []) + v.errors[:2]
+    return {'wrong': judged(seen), **seen}
+
+
+def judged(s):
+    """The rows that are not as they should be."""
+    fitted, before, undone = s['fitted'], s['before'], s['undone']
+    whole, tall = fitted['4'][0] or 0, fitted['27'][0] or 0
+    near = lambda x, y: x is not None and abs(x - y) <= 1.5
+    low = lambda x: x is None or x <= 25
+    wrong = []
+    for row, how in ROWS.items():
+        (height, hidden), want = fitted[str(row)], how['wants']
+        ok = {'whole': lambda: near(height, whole), 'tall': lambda: near(height, tall), 'one': lambda: low(height), 'limit': lambda: height is not None and 400 <= height <= 409.5,
+              'hidden': lambda: hidden and ('height' not in how or near(height, how['height']))}[want]()
+        if not ok or hidden != (want == 'hidden'):
+            wrong.append(f'{row} ({want}): {height}{", hidden" if hidden else ""}')
+        back, was = undone[str(row)], before[str(row)]
+        if back[1] != was[1] or (not near(back[0], was[0]) if 'height' in how else row in (4, 31, 300) and not low(back[0])):
+            wrong.append(f'{row}, undone: {back}')
+    return wrong + ([] if 50 < whole < tall - 30 else [f'the whole text {whole}, the tall cell {tall}: this workbook does not tell them apart'])
+
+
 CASES = {'rules': {
     'a typed date': (dates, lambda s: [s[x] for x in list(s)[:5]] == ['22-Dec-26'] * 3 + ['05-Jan-27', '22-Dec-26'] and s['a date'] == 'TRUE'
                      and s['saved as'] == '2027-01-05'),
     'row height of a merged, wrapped text': (heights, lambda s: s['fitted'][1] > 2.5 * s['fitted'][0] and s['fitted'][2] <= s['fitted'][0] + 1 and not s['errors']
-                                             and s['done again'] == s['fitted'] == s['opened again'] and s['undone'][1] <= s['undone'][0] + 1)}}
+                                             and s['done again'] == s['fitted'] == s['opened again'] and s['undone'][1] <= s['undone'][0] + 1),
+    'row height beside hidden rows, fixed heights and turned or tall cells': (special_rows, lambda s: not s['wrong'] and not s['errors'])}}
 
 if __name__ == '__main__':
     sys.exit(t.main(sys.argv[1], CASES[sys.argv[1]]))

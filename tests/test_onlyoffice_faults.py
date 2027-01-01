@@ -52,7 +52,7 @@ class VerdictTests(unittest.TestCase):
     def test_a_case_that_broke_or_was_not_tried_proves_nothing(self):
         self.assertEqual(self.say({**OTHERS, WORDS: 'broke'}, end='wrong: ' + WORDS)[0], 'not known')
         self.assertEqual(self.say({})[0], 'not known')
-        self.assertEqual(self.say({**OTHERS, 'start clean': 'ok'}, 'OFFICE-16')[0], 'not known')          # one of its two cases is missing
+        self.assertEqual(self.say({**OTHERS, 'start clean': 'ok'}, 'OFFICE-16')[0], 'not known')          # two of its three cases are missing
         self.assertEqual(faults.verdict([], 'image', 'OFFICE-20')[0], 'not known')
 
     def all_right(self):
