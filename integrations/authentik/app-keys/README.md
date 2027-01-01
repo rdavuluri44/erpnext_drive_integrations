@@ -100,7 +100,7 @@ What it applies (`apply`):
    Authorization header (`intercept_header_auth` off); and, unless the profile sets
    `end_existing_sign_ins` to false, every sign-in made before the rule ends (sessions, people's OAuth tokens, flow
    tokens). App passwords and API tokens stay at every apply, everybody's; `check` counts them. Their rule is
-   `../app-passwords/` (P360).
+   `../app-passwords/` (P360). Only a suspension (CONTRACT.md 8.2) ends the suspended person's own.
 4. **The app's enrollment flow** (`erp-mobile-enrollment`): invitation (10), invitation gate (15), the key (20), the
    attestation step (30, two text fields the app fills), enrolled gate (40). No sign-in at the end: the app signs in
    with the new key right after. The previous phone key of the person is removed when the new one is recorded (one

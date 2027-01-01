@@ -10,7 +10,7 @@ discussion that led to a decision is not repeated here.
   site first. Production is a decision of its own, later. They come with the kill switch's half (P183) and the change of 18 December 2026 (no user handle is accepted).
 - **Only the ERP's service account may call** (`app-keys-commands`): with its API token, in the callers' group, and no administrator. The same rule as for the browser block. An administrator, or a member of a
   protected group, is never suspended by a call; an administrator does that in the sign-in service itself.
-- **App passwords and API tokens stay** at every apply. Their rule is P360's (21 December 2026). **Replaces** "deleted" (2 December 2026).
+- **App passwords and API tokens stay** at every apply. Their rule is P360's (21 December 2026). A suspension still ends the suspended person's own, as decided on 2 December 2026. **Replaces** "deleted" (2 December 2026).
 - **Outside readers keep their own laptop's key** (P414, P415): the tool knows their two flows by name, looks for their own guard, and leaves their passkey steps as they are.
 - **Unlocking a computer ends nothing.** A second device takes the person's one place when it opens its first application, not when it logs in. A computer's lock only hears who it is and opens none, so the
   sign-in behind it stays. Whoever uses that login to open an application ends the other computer like any new sign-in, so nobody has two. **Replaces** "at once, after the login" (2 December 2026).

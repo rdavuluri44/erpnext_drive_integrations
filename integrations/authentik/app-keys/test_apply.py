@@ -208,9 +208,10 @@ def everything_here():
         for field, value in was.items():
             setattr(guard, field, value)
         guard.save()
-    FlowStageBinding.objects.filter(pk=guard.target_id).update(order=150)
+    place = FlowStageBinding.objects.filter(policybindingmodel_ptr_id=guard.target_id)
+    check(place.update(order=150) == 1, "the guard is moved behind the login")
     refuses("the guard stands after the login")
-    FlowStageBinding.objects.filter(pk=guard.target_id).update(order=50)
+    place.update(order=50)
     own = PolicyBinding.objects.filter(policy__name="outside-reader-key")
     check(own.count() == 1, "the outside readers' guard stands once")
     own.update(enabled=False)
@@ -278,14 +279,18 @@ def everything_here():
     check(who(admin) == boss.username, f"an administrator's browser is signed in {told(said)}")
     way_in.delete()
 
+    # Somebody of their own: a suspension ends the person's own app passwords and API tokens too (CONTRACT.md 8.2).
+    away = person("away@staff.example", staff)
+    Token.objects.create(identifier="trial-away", user=away, intent=TokenIntents.INTENT_APP_PASSWORD, expiring=False)
+
     def command(client, header=None, action="suspend", target=None):
         answer = client.get("/api/v3/core/applications/app-keys-commands/check_access/",
-                            {"person": str((target or plain).pk), "action": action, "reason": "trial"},
+                            {"person": str((target or away).pk), "action": action, "reason": "trial"},
                             **({} if header is None else {"HTTP_AUTHORIZATION": header}))
         return answer.status_code == 200 and answer.json().get("passing") is True
 
     def suspended():
-        return bool(space["is_suspended"](User.objects.get(pk=plain.pk).attributes))
+        return bool(space["is_suspended"](User.objects.get(pk=away.pk).attributes))
 
     space = {}
     exec(compile(GATE_SOURCE, "app_keys.py", "exec"), space)
@@ -299,6 +304,7 @@ def everything_here():
         check(not command(client, header) and not suspended(), f"only the ERP's service account may call, not {name}")
     erp_header = "Bearer " + keys[erp.username, api]
     check(command(Client(), erp_header) and suspended(), "the ERP's service account suspends one of the staff")
+    check(not Token.objects.filter(user=away).exists() and kept(), "which ends that person's own tokens and nobody else's")
     check(command(Client(), erp_header, "lift_suspension") and not suspended(), "and lifts it")
     check(not command(Client(), erp_header, target=boss), "but never an administrator")
     line = "caller_ok=_caller_ok(http, caller, settings)"
