@@ -1884,7 +1884,10 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
   it does not work (no Desk tab, our page refused or not there within 10 seconds, the Desk's address refused), the
   extension says so: thinclient-web-ctl writes "Load again did not work" to its journal and shows the box again. While
   the consent helper is starting again (up to 5 seconds), the ask is kept for it for 10 seconds. A crashed Desk page
-  gives no answer either, so the box comes for it the same way. The offline copy is not touched by our page.
+  gives no answer either, so the box comes for it the same way. The offline copy is not touched by our page. Our
+  page never stays: whenever it comes in a tab (late, after "Leave site?" answered after 10 seconds; by going back in
+  the tab's history; after the extension's worker started anew), the Desk's start address loads there, and a new
+  worker does the same for a tab already on it. No web page can open it (the extension lists no page for the web).
 - What the Desk's page answers (`desk-keys`) is told to thinclient-web-ctl again whenever the consent helper connects
   (also "not taken", so a word of an earlier extension worker does not stay on) and whenever the helper's `keys`
   connection to thinclient-web-ctl comes back (thinclient-web-ctl started again). A hello from the Desk's page counts

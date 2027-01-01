@@ -939,6 +939,10 @@ function deskKeyFromWeb(key, id, front) {
 // page process, which then stays as it was. When it does not work (no Desk tab, our page refused or not there within
 // DESK_RELOAD_MAX_MS, the Desk's address refused), the helper is told ({type: 'desk-reload-failed'}), and the thin
 // client writes it to its journal and shows its box again.
+// Our page never stays: whenever it comes in a tab's top frame, the Desk's start address loads there, whether a press
+// is remembered or not (it came late, after "Leave site?" answered after the time; the person went back to it in the
+// tab's history; this worker started anew meanwhile), and when this worker starts, in every tab already on it. No page
+// can open it (no web_accessible_resources): only this extension sends a tab there (review of 17334ea84).
 function deskKeysTell(always) {
   // only while the Desk answers key-taken, or when that ends: nothing new for a Desk that does not name it; `always`
   // (the helper connected): what is known now, also "not taken", so nothing of an earlier worker stays on
@@ -1010,14 +1014,20 @@ function deskReload() {
   }));
 }
 function deskReloadCommitted(e) {
+  if (e.frameId !== 0 || !(e.url || '').startsWith(chrome.runtime.getURL('loading.html'))) return;
   const entry = deskReloads.get(e.tabId);
-  if (!entry || e.frameId !== 0 || !(e.url || '').startsWith(chrome.runtime.getURL('loading.html'))) return;
-  clearTimeout(entry.timer);
-  deskReloads.delete(e.tabId);
-  chrome.tabs.update(e.tabId, {url: desk || deskOrigin + '/'}, () => {
-    if (chrome.runtime.lastError) deskReloadFailed();
-  });
+  if (entry) { clearTimeout(entry.timer); deskReloads.delete(e.tabId); }
+  deskReloadDesk(e.tabId);
 }
+function deskReloadDesk(tabId) {
+  deskReady.then(() => chrome.tabs.update(tabId, {url: desk || deskOrigin + '/'}, () => {
+    if (chrome.runtime.lastError) deskReloadFailed();
+  }));
+}
+// this worker starts: a tab left on our page (the worker ended before it arrived) goes on to the Desk
+deskReady.then(() => chrome.tabs.query({}, (tabs) => (tabs || []).forEach((t) => {
+  if ((t.url || '').startsWith(chrome.runtime.getURL('loading.html'))) deskReloadDesk(t.id);
+})));
 function deskReloadAsked(tabId) {
   const entry = deskReloads.get(tabId);
   if (entry) entry.asked = true;

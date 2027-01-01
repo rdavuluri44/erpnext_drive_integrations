@@ -845,7 +845,8 @@ class Lock(unittest.TestCase):
 
 BG_HARNESS = r"""
 const fs = require('fs'), vm = require('vm');
-const [script, stepsJson] = process.argv.slice(1);
+const [script, stepsJson, startAt] = process.argv.slice(1);
+const connects = [];
 const DESK = 'https://desk.example.com/app/home';
 const toTabs = [], native = [], reloads = [], timers = [], created = [], removed = [], updated = [];
 let allWin = false, winType = 'normal', updateFails = false;
@@ -854,10 +855,10 @@ class FakeDate extends Date { static now() { return clock.now; } }
 let fromNative = null, onMsg = null;
 const ev = () => ({addListener: () => {}});
 const commits = [], closes = [];
-let deskUrl = DESK;
+let deskUrl = startAt || DESK;
 const tabs = () => [{id: 1, windowId: 10, url: deskUrl}];
 const chrome = {
-  runtime: {onConnect: {addListener: () => {}},
+  runtime: {onConnect: {addListener: (f) => connects.push(f)},
             connectNative: () => ({onMessage: {addListener: (f) => { fromNative = f; }}, onDisconnect: ev(),
                                    postMessage: (m) => native.push(m)}),
             onMessage: {addListener: (f) => { onMsg = f; }}, getURL: (x) => x, id: 'x', lastError: undefined},
@@ -883,6 +884,13 @@ const commit = (tabId) => commits.forEach((f) => f({tabId, frameId: 0, url: DESK
 const commitAt = (tabId, url) => commits.forEach((f) => f({tabId, frameId: 0, url}));
 const appWindow = () => { winType = 'app'; };
 const failUpdates = () => { updateFails = true; };
+const leaveBox = () => {   // box-main.js's mark of "Leave site?" in the Desk's tab (box.js's line)
+  const heard = [];
+  const line = {name: 'thinclient-box', sender: {id: 'x', tab: {id: 1, url: deskUrl}, url: deskUrl, frameId: 0},
+                onMessage: {addListener: (f) => heard.push(f)}, onDisconnect: {addListener: () => {}}};
+  connects.forEach((f) => f(line));
+  heard.forEach((f) => f({open: true, kind: 'leave'}));
+};
 const signIn = () => { deskUrl = 'https://desk.example.com/login'; };
 const runTimers = () => timers.splice(0).forEach((f) => { try { f(); } catch (e) { /* not this test's */ } });
 const allWindows = () => { allWin = true; };
@@ -894,7 +902,7 @@ const later = (ms) => { clock.now += ms; };
   native.splice(0);
   for (const s of JSON.parse(stepsJson)) {
     vm.runInNewContext(s, {page, gate, commit, commitAt, signIn, runTimers, allWindows, gone, later, appWindow,
-                           failUpdates});
+                           failUpdates, leaveBox});
     for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r));
   }
   const desk = toTabs.filter(([, m]) => m.type === 'desk-key').map(([id, m]) => [id, m.key, m.id || null, m.front || null]);
@@ -1015,8 +1023,8 @@ class BrowserKeys(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('node'), 'Node is not installed')
 class Extension(unittest.TestCase):
-    def bg(self, *steps):
-        return base.node(BG_HARNESS, str(EXTENSION / 'background.js'), json.dumps(list(steps)))
+    def bg(self, *steps, start=''):
+        return base.node(BG_HARNESS, str(EXTENSION / 'background.js'), json.dumps(list(steps)), start)
 
     def link(self, *steps):
         return base.node(LINK_HARNESS, str(EXTENSION / 'desk-link.js'), json.dumps(list(steps)))
@@ -1103,6 +1111,21 @@ class Extension(unittest.TestCase):
         self.assertEqual(out['updated'], [[1, 'loading.html']], 'once')
         out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", "commitAt(1, 'https://other.example.com/')")
         self.assertEqual(out['updated'], [[1, 'loading.html']], 'only after our own page came')
+
+    def test_our_page_always_goes_on_to_the_desk(self):
+        desk = "page({type: 'desk-taken', taken: true})"
+        there = [1, 'https://desk.example.com/app/home']
+        for asked in ([], ['leaveBox()']):                  # late: after the time, with and without "Leave site?"
+            out = self.bg(desk, 'allWindows()', "gate({type: 'desk-reload'})", *asked, 'runTimers()',
+                          "commitAt(1, 'loading.html')")
+            self.assertEqual(out['updated'], [[1, 'loading.html'], there], asked)
+            self.assertEqual(out['native'].count({'type': 'desk-reload-failed'}), 0 if asked else 1, asked)
+        out = self.bg("commitAt(1, 'loading.html')")       # no press remembered (back in the history)
+        self.assertEqual(out['updated'], [there])
+        out = self.bg(start='loading.html')                 # a new worker finds a tab there
+        self.assertEqual(out['updated'], [there])
+        out = self.bg()
+        self.assertEqual(out['updated'], [], 'a tab on the Desk is left alone')
 
     def test_load_again_that_does_not_work_says_so(self):
         desk = "page({type: 'desk-taken', taken: true})"
