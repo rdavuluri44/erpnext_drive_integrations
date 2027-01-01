@@ -37,7 +37,7 @@ index e4d7695..ff7fcf9 100644
  		if(val > gc_nMaxRow0 || val < 0) {
  			return;
 diff --git a/cell/model/autofilters.js b/cell/model/autofilters.js
-index 4ca25f6..2f721cd 100644
+index 4ca25f6..8bee6ce 100644
 --- a/cell/model/autofilters.js
 +++ b/cell/model/autofilters.js
 @@ -6573,6 +6573,17 @@
@@ -50,16 +50,16 @@ index 4ca25f6..2f721cd 100644
 +				if (!this.bIsExcludeHiddenRows(range, activeCell)) {
 +					return false;
 +				}
-+				let worksheet = this.worksheet, filter = worksheet.AutoFilter, table = this._getTableIntersectionWithActiveCell(activeCell);
-+				return !!((filter && (worksheet.getActiveNamedSheetViewId() || filter.isApplyAutoFilter()) && !range.containsFirstLineRange(filter.Ref)) ||
-+					(table && !range.containsRange(table.Ref)));
++				let filter = this.worksheet.AutoFilter, table = this._getTableIntersectionWithActiveCell(activeCell), isView = this.worksheet.getActiveNamedSheetViewId();
++				return !!((filter && (isView || filter.isApplyAutoFilter()) && !range.containsFirstLineRange(filter.Ref)) ||
++					(table && (isView || table.isApplyAutoFilter()) && !range.containsRange(table.Ref)));
 +			},
 +
  			_getTableIntersectionWithActiveCell: function (activeCell, checkApplyFiltering, excludeHeader) {
  				var result = false;
  
 diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
-index cb7cd3d..e0cedc4 100644
+index cb7cd3d..d9320e6 100644
 --- a/cell/view/WorksheetView.js
 +++ b/cell/view/WorksheetView.js
 @@ -16209,7 +16209,9 @@ function isAllowPasteLink(pastedWb) {
@@ -98,10 +98,10 @@ index cb7cd3d..e0cedc4 100644
 -							if (!t.model.checkShiftArrayFormulas(lockRange, new AscCommon.CellBase(-count, 0))) {
 +							// Changed by Unformat, 2027-01-01: also for the rows that stay and would keep their part of an array: those that a filter
 +							// hides, and the first row of a table when all its rows are chosen
-+							var goneRange = t.model.autoFilters.checkDeleteAllRowsFormatTable(lockRange.clone());
++							var goneRange = new asc_Range(0, t.model.autoFilters.checkDeleteAllRowsFormatTable(updateRange.clone()).r1, gc_nMaxCol0, updateRange.r2);
 +							if (!t.model.checkShiftArrayFormulas(lockRange, new AscCommon.CellBase(-count, 0)) ||
 +								(goneRange.r1 !== lockRange.r1 && goneRange.r1 <= goneRange.r2 && !t.model.checkShiftArrayFormulas(goneRange, new AscCommon.CellBase(goneRange.r1 - goneRange.r2 - 1, 0))) ||
-+								(t.model.autoFilters.isHiddenRowsStay(lockRange, t.model.selectionRange.activeCell) && t.model.isArrayFormulaPartlyHidden(goneRange))) {
++								(t.model.autoFilters.isHiddenRowsStay(updateRange, t.model.selectionRange.activeCell) && t.model.isArrayFormulaPartlyHidden(goneRange))) {
  								t.model.workbook.handlers.trigger("asc_onError", c_oAscError.ID.CannotChangeFormulaArray, c_oAscError.Level.NoCritical);
  								isError = true;
  								return;

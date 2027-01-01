@@ -1018,6 +1018,29 @@
           "result": "posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-array-under-a-filter",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4072",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "An array formula with rows that a filter hides is cut when the visible rows are deleted, cleared, merged or filled, and two people then see different numbers (our correction OFFICE-42)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-42"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T01:18:23Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169 with one and two people; Excel 2021 refuses it"
+        }
+      ]
     }
   ]
 }

@@ -30,7 +30,7 @@ STEPS = {
     'filled down over the array': (0, 'F3:F9', FILLED, None),
     'a table row deleted above a wider array': (1, 'C5:D5', "Asc.editor.asc_deleteCellsInTable('Below',Asc.c_oAscDeleteOptions.DeleteRows)", None),
     'a table row put in above a wider array': (1, 'C5:D5', "Asc.editor.asc_insertCellsInTable('Below',Asc.c_oAscInsertOptions.InsertTableRowAbove)", None),
-    'all rows of a table deleted, an array beside it': (2, 'A5:A8', ROWS, None),
+    'all rows of a table deleted, an array beside it': (2, 'A5:T8', ROWS, None),
 }
 
 

@@ -4270,6 +4270,8 @@ on the pinned image 26 November 2026).
 - **Tests without a browser:** `integrations/onlyoffice/model_trial/` loads ONLYOFFICE's own model from the patched source into node. `locks.js` holds what an undo asks for against the lock of a colleague, `drawings.js` does the same for charts made by the editor's own code, shapes and pictures, `sides.js` and `twice.js` look at the cells of a coloured rule after cells came or went beside it or in it, `cutback.js` at the undo of a cut to another sheet, `cutsheet.js` at everything that looks at the cut cells (OFFICE-40). `blocks.js` takes several blocks of rows, and any other mix of steps, out and back at random, and compares values, rules, merged cells, links and lists with a count of its own. `lists-since.js` takes a step back after a colleague's whole rows or columns, some of them taken back by the colleague, and compares every cell of every list with a result counted without the editor's code. `lists.js` compares the source of every cell before a step and after its undo (both pages, one who
   opens the file late, and the list as the editor writes it), with fixed cases and random rounds; `between.js` tries what a colleague does in between; `throws.js` a step that throws on the copy. They run in the build of `editor-source-trial.yml`
   and are the first thing to run on a new version of ONLYOFFICE. They don't show the page, the server or a saved xlsx.
+  `notices.js` keeps the notices inside the editor as they are there, made by the editor's own function for opening. Until 1 January 2027 checks with a table replaced them with a function that does nothing; a formula with
+  a table's name then kept the old area, and looked like a fault of the editor. Now a check that puts its own handlers in stops, and a notice that nobody hears, or a question to the window that the page cannot answer, makes the check fail unless `notices.js` names it with the reason. `table-sum.js` is the case itself.
 - **Tests:** `lock_trial.py sources` (`editor-source-trial.yml`): rows and columns, put in and deleted, another sheet, a name, `#REF!`, undo by one and by two people, two undos in a row, most of the source cells lost while the text stays, saved and opened again, on the untouched image and with ours.
 - **Upgrade:** **re-apply**; first run `sources` on the untouched new version. **To retire:** probably soon: on 31 December 2026 ONLYOFFICE's test images 10.0.5.68 and 10.1.0.7 offered the right cells to one
   person after rows and after a column were deleted, on the screen and in the saved file, also for a fixed cell inside a condition and for sheets called like a cell; 10.0.0 did not (`report_lists.py`, branch
@@ -4478,7 +4480,8 @@ Only the last one is reported to ONLYOFFICE.
 
 - **What and why:** F5:F8 holds the array formula `=A14:A17*2`, and a filter hides row 6. Rows 5 to 8 are chosen and deleted. Only the visible rows go; F6 stays, and still says that the array is F5:F8.
   The person who deleted sees 30, a colleague 34. The saved file holds the array with its old area, so when it is opened again it writes over three cells that stand below it now. Nothing says so.
-  Seen without a page, in ONLYOFFICE's own source 10.0.0.169 with the functions of its window (`model_trial/array-rows.js`).
+  Seen on the untouched image 10.0.0.169 (run 53064076336, 1 January 2027): deleted, cleared, merged or filled under a filter, and a row of a table put in or deleted above a wider array; with one and with two people, on both
+  pages, in the saved file and when it is opened again. The same run with the repair: all 72 answers right. The other places below were seen without a page, in ONLYOFFICE's own source (`model_trial/array-rows.js`).
 - **What is right:** Excel LTSC 2021 refuses it: "You can't change part of an array" (1 January 2027, `array_trial.py files`, all eight steps). The editor has the same message and uses it when a part is chosen.
 - **Cause (ONLYOFFICE's own):** the window asks about the chosen rows, and the step then leaves out the rows that a filter hides.
 - **Every place looked at:**
@@ -4486,7 +4489,7 @@ Only the last one is reported to ONLYOFFICE.
   | Place | The editor as it is | With the repair |
   |---|---|---|
   | Rows deleted, a filter hides a part of the array | cut | refused |
-  | Rows deleted, all rows of a table and an array beside it: the table keeps its first row | cut, without any hidden row | refused |
+  | Rows deleted, whole rows chosen, all rows of a table and an array beside it: the table keeps its first row | cut, without any hidden row | refused |
   | Cleared (Delete, clear all, cut), merged or filled over, a filter hides a part of the array | cut | refused |
   | Cleared, two areas chosen with Ctrl, a part of an array in the first | cut, without any hidden row | refused |
   | A row or column of a table deleted or put in, an array below or beside the table that is wider or taller than it | cut, without any hidden row | refused |
@@ -4496,8 +4499,8 @@ Only the last one is reported to ONLYOFFICE.
 - **How:** `integrations/onlyoffice/source/51-arrays-stay-whole.patch`: `Worksheet.isArrayFormulaPartlyHidden` looks once over what is chosen; an array of which some rows show and some don't is refused with the editor's message. Rows and columns of a table ask `checkShiftArrayFormulas`, as all others do.
   Once over, and not once for each visible block: 50,000 rows in 10,000 blocks take about 50 ms.
 - **Left as it is:** macros don't come through the window and are not asked (by the code, not tried); a file that was damaged before is not repaired; the "Series" window does not ask about arrays at all (by the code, not tried); dynamic arrays follow the editor's own rules when they are cleared or filled.
-- **Tests:** `array_trial.py arrays` in the editor (`editor-source-trial.yml`): eight steps, one and two people, both pages, the message, the saved file, and that file opened again. `array-rows.js` in the build: 38 cases, 20 of them right without the patch.
-- **Upgrade:** **re-apply**; first run `arrays` on the untouched new version. **To retire:** when `arrays` is right untouched. **Upstream:** none found on 1 January 2027; a text is being prepared, not posted yet.
+- **Tests:** `array_trial.py arrays` in the editor (`editor-source-trial.yml`): eight steps, one and two people, both pages, the message, the saved file, and that file opened again. `array-rows.js` in the build: 41 cases, 22 of them right without the patch.
+- **Upgrade:** **re-apply**; first run `arrays` on the untouched new version. **To retire:** when `arrays` is right untouched. **Upstream:** reported by us on 1 January 2027, [DocumentServer #4072](https://github.com/ONLYOFFICE/DocumentServer/issues/4072); no earlier report found.
 
 ## Stalwart mail
 

@@ -32,10 +32,9 @@ const view = p => {
 		getApi: () => own.workbook.Api, traceDependentsManager: null,
 		_isLockedCells: (r, t, f) => { f(true); }, _isLockedAll: f => f(true), _isLockedDefNames: f => f(true), _getFreezePaneOffset: () => null, _isLargeRange: () => false, cache: soft, arrRecalcRanges: [], arrChangedRanges: [],
 	};
-	wb.handlers = {trigger: (k, id) => { if (/error/i.test(k)) log.push(id); }};
-	s.handlers = s.autoFilters.handlers = wb.handlers;
+	wb.handlers.add('asc_onError', id => { log.push(id); });
 	A.editor.canEdit = () => true;
-	return new Proxy(own, {get: (t, k) => k in t ? t[k] : real.has(k) ? X.WorksheetView.prototype[k] : nothing});
+	return new Proxy(own, {get: (t, k) => k in t ? t[k] : real.has(k) ? X.WorksheetView.prototype[k] : (require('./notices.js').asked('view.' + String(k)), nothing)});
 };
 const page = (o) => {
 	const p = T.make(), {A, X} = p.S, v = A.editor.wb, m = new Proxy(p.S.wb, {get: (t, k) => k === 'addingWorksheet' ? null : t[k]}), s = p.S.sheets[0];
@@ -43,18 +42,17 @@ const page = (o) => {
 	for (let i = 1; i <= 30; i++) s.getRange2('A' + i).setValue(String(i));
 	(o.arrays || []).forEach(([box, f]) => s.getRange2(box).setValue(f, null, null, p.S.at(box)));
 	if (o.table) {
-		s.handlers = s.autoFilters.handlers = p.S.wb.handlers = {trigger: () => {}};
 		s.autoFilters.addAutoFilter('TableStyleLight9', p.S.at(o.table));
 	}
 	(o.cells || []).forEach(([c, v]) => s.getRange2(c).setValue(v));
 	// a filter as the editor keeps it, of the sheet or of the table; the rows it leaves out are hidden below
 	if (o.hidden) {
-		const f = o.table ? s.TableParts[0].AutoFilter : s.AutoFilter = new X.AutoFilter(), c = new X.FilterColumn();
-		if (!o.table) f.Ref = p.S.at(o.filter || 'A1:C30');
+		const isOfTable = o.table && !o.filter, f = isOfTable ? s.TableParts[0].AutoFilter : s.AutoFilter = new X.AutoFilter(), c = new X.FilterColumn();
+		if (!isOfTable) f.Ref = p.S.at(o.filter || 'A1:C30');
 		c.ColId = 0;
 		c.Filters = new X.Filters();
 		(f.FilterColumns = f.FilterColumns || []).push(c);
-		if (!(o.table ? s.TableParts[0] : f).isApplyAutoFilter()) throw Error('no filter in force');
+		if (!(isOfTable ? s.TableParts[0] : f).isApplyAutoFilter()) throw Error('no filter in force');
 	}
 	p.S.start();
 	(o.hidden || []).forEach(r => p.S.step(() => s.setRowHidden(true, r - 1, r - 1)));
@@ -73,6 +71,7 @@ const run = (title, o, chosen, act, must, what) => {
 		sel.ranges = chosen.split(' ').map(B.S.at);
 		sel.activeCellId = sel.ranges.length - 1;
 		sel.activeCell = new B.S.C.CellBase(sel.getLast().r1, sel.getLast().c1);
+		if (o.active) sel.activeCell = new B.S.C.CellBase(B.S.at(o.active).r1, B.S.at(o.active).c1);
 		const S = B.S;
 		const sent = B.act(() => act(B.view, S.A, S.X, S));
 		A.get(sent);
@@ -109,6 +108,11 @@ run('Delete rows: two blocks chosen, a hidden row in the array of one', {arrays:
 run('Delete rows: with the heading row of the filter, so that all goes', {arrays: F, filter: 'A2:C12', hidden: [6]}, 'A2:T12', rows, 'done', {F5: ''});
 run('Delete rows: all rows of a table, an array beside it', {arrays: F, cells: at, table: 'C4:D8'}, 'A5:T8', rows, 'refused');
 run('Delete rows: all rows of a table, an array beside it from the second on', {arrays: [['F6:F8', '=A14:A16*2']], cells: at, table: 'C4:D8'}, 'A5:T8', rows, 'done', {C5: '', F6: ''});
+// only cells of column A chosen, none of the table: then all four rows go, and the whole array with them
+run('Delete rows: beside all rows of a table, which are not chosen themselves', {arrays: F, cells: at, table: 'C4:D8'}, 'A5:A8', rows, 'done', {F5: ''});
+// the filter goes only when its whole heading row is chosen
+run('Delete rows: a part of the heading row of the filter chosen', {arrays: F, filter: 'A2:C12', hidden: [6]}, 'A2:A12', rows, 'refused');
+run('Delete rows: the filter goes, the active cell in a table that is not filtered', {arrays: F, filter: 'A2:C12', hidden: [6], table: 'L1:M30', active: 'L3'}, 'A2:T12', rows, 'done', {F5: ''});
 run('Shift cells up: a hidden row in the array', {arrays: F, hidden: [6]}, 'F5:F8', up, 'done', {F5: ''});
 run('Insert rows: in the array', {arrays: F, hidden: [6]}, 'A7:T8', addRows, 'refused');
 run('Insert rows: above the array', {arrays: F, hidden: [6]}, 'A4:T5', addRows, 'done', {F7: 28, F10: 34});
