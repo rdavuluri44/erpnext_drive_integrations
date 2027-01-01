@@ -101,6 +101,7 @@ These run on the servers or in the office and have only their guide:
 | `headscale`, `private-network-devices` | [the private network](../guides/private-network.md) |
 | `thinclient`, `thinclient-sessions` | [thin clients](../guides/thin-clients.md) |
 | `desktop-client` | [the Windows client](../guides/desktop-client.md) |
+| `error-reports` | ["Report error": a stopped person tells the administrators](../guides/report-error.md) |
 | `fault-logs` | [fault reports from our PCs](../guides/fault-logs.md) |
 | `form-copy` | [the Desk](../guides/desk-portal.md) |
 | `day-closing` | [the day closing of papers](../guides/day-closing.md) |

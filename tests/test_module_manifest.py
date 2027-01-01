@@ -120,6 +120,7 @@ CROSSED = {
     ('erp-addon-shell', 'custom-hr'): (f'{SHELL}; {FILL}', 'bootstrap.py hooks.py settings_fill.py'),
     ('erp-addon-shell', 'admin-record'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'desktop-updates'): (SHELL, 'hooks.py'),
+    ('erp-addon-shell', 'error-reports'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'fault-logs'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'form-copy'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'file-archive'): (FILL, 'settings_fill.py'),

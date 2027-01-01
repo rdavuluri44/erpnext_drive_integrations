@@ -1221,6 +1221,36 @@
       ]
     },
     {
+      "id": "error-reports",
+      "title": "Report error",
+      "summary": "A person who is stopped tells the administrators with one button (P107, in the making). So far the grey rule (what of a picture, a sentence and a log may leave a device) and the calls that take a report; the cases and the button follow.",
+      "readme": "erpnext_drive_integrations/error_reports/README.md",
+      "paths": [
+        "erpnext_drive_integrations/error_reports/**",
+        "tests/test_desk_report.py",
+        "tests/test_error_reports.py",
+        "tests/test_grey_rule.py",
+        "tests/grey_examples.js"
+      ],
+      "depends_on": [
+        "erp-addon-shell",
+        "custom-hr",
+        "fault-logs"
+      ],
+      "tests": [
+        "tests/test_desk_report.py",
+        "tests/test_error_reports.py",
+        "tests/test_grey_rule.py"
+      ],
+      "upstream": [
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
+        }
+      ]
+    },
+    {
       "id": "fault-logs",
       "title": "Fault reports of our PCs",
       "summary": "A thin client or Windows client reports by itself when something hangs, crashes or does not start: fixed codes and cleaned technical lines, no words of a person. The ERP groups the same fault into one numbered problem for the administrators (P198).",

@@ -70,7 +70,7 @@
 .ph-ftab-ask{flex:none;display:flex;align-items:center;gap:8px;margin-left:auto;padding:0 8px 3px;white-space:nowrap}.ph-ftab-ask button{padding:2px 10px;border:1px solid var(--ph-accent);border-radius:6px;background:transparent;color:var(--ph-accent)}.ph-ftab-ask button:first-of-type{background:var(--ph-button);border-color:var(--ph-button);color:var(--ph-on)}
 #ph-pick-room{width:min(420px,calc(100vw - 32px))}#ph-pick-room-list{max-height:min(60dvh,480px);overflow:auto}#ph-pick-room-list .ph-row{position:relative;display:block;width:100%;padding:8px 34px 8px 10px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;overflow-wrap:anywhere}#ph-pick-room-list .ph-row:hover{background:var(--ph-hover)}#ph-pick-room-list .ph-row small{display:block;color:var(--ph-muted)}#ph-pick-room-list .ph-row:disabled{opacity:.5}
 #ph-pick-room-list .ph-row[aria-pressed=true]::after{content:"";position:absolute;right:14px;top:50%;width:6px;height:11px;margin-top:-8px;border:solid var(--ph-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
-.ph-tab-fail{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;background:var(--ph-card);color:var(--ph-fg);text-align:center}.ph-tab-fail[hidden]{display:none}.ph-tab-fail p{margin:0}.ph-tab-fail button{padding:8px 16px;border:1px solid var(--ph-accent);border-radius:8px;background:var(--ph-accent);color:#fff}
+.ph-tab-fail{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;background:var(--ph-card);color:var(--ph-fg);text-align:center}.ph-tab-fail[hidden]{display:none}.ph-tab-fail.ph-tab-low{inset:auto 0 0 0;grid-auto-flow:column;align-items:center;gap:12px;padding:10px 16px;border-top:1px solid var(--ph-line)}.ph-tab-fail p{margin:0}.ph-tab-fail button.ph-quiet{background:var(--ph-card);color:var(--ph-fg)}.ph-tab-fail button[disabled]{opacity:.5}.ph-report-say{font-size:13px}.ph-tab-fail button{padding:8px 16px;border:1px solid var(--ph-accent);border-radius:8px;background:var(--ph-accent);color:#fff}
 .ph-frame{display:block;border:0;width:100%;height:100%}.ph-active #ph-frames{display:block} /* 31 December 2026: Chat keeps its size while it is hidden, unseen and out of reach. In a frame without one Element holds the browser for too old and does not start, so nobody was told of a message or a call before Chat was opened once. */ body:not(.ph-active) #ph-frames:has(>[name=place-holder-chat]){display:block;visibility:hidden}#ph-frames>.ph-frame[name=place-holder-chat][hidden]{display:block!important;visibility:hidden;interactivity:inert;position:absolute;inset:0} /* P154 (owner, 1 December 2026): while an app signs in, one plain cover with a turning ring, no logo, the same for every app. */ .ph-loading{position:absolute;inset:0;display:grid;place-items:center;background:#fff}.ph-loading[hidden]{display:none}.ph-loading::after{content:"";width:34px;height:34px;border-radius:50%;border:3px solid rgba(128,128,128,.22);border-top-color:var(--ph-accent);animation:ph-spin .8s linear infinite}html[data-theme=dark] .ph-loading{background:var(--ph-bg)}@media (prefers-reduced-motion:reduce){.ph-loading::after{animation-duration:2.4s}}@keyframes ph-spin{to{transform:rotate(360deg)}}
 #ph-homeview{position:fixed;inset:var(--ph-bar) 0 0 0;display:grid;place-items:center;padding:24px;color:var(--ph-accent);font-size:18px;text-align:center}.ph-active #ph-homeview{display:none}
 .ph-test-refresh{position:fixed!important;top:calc(var(--ph-bar) + 4px)!important;left:auto!important;right:8px;z-index:75!important;max-width:min(420px,calc(100vw - 16px))!important;padding:12px;border:1px solid var(--ph-line);border-radius:10px;background:var(--ph-card);box-shadow:0 12px 36px #10264030}
@@ -421,6 +421,8 @@ const problemText=a=>a&&typeof a.problem==='string'&&/^[A-Z]{2,10}-\d{1,9}$/.tes
 /* While a helper sees this window (the block P347, below, fills it): on(), changed() before the page is painted, and covered(), a
    promise that the picture is covered, for what is not painted by this page: the Web window. */
 const helpCover={on:()=>false,changed(){},covered:()=>Promise.resolve()};
+/* "Report error" (the block P107, below, fills it): panel, where a page did not open, and shown(view), called each time it shows. */
+const deskReport={panel:null,shown(){}};
 /* DESK-FOCUS-BEGIN */
 /* Only the person moves the keyboard (P198, 25 December 2026). Three rules, for every application's page:
    1. A page gets the keyboard from the Desk (giveFocus) once it can hand the Desk's keys over: after its "ready", when it has
@@ -931,24 +933,25 @@ const deskKeys={press(){},up(){},listen(w){if(!keyClient||w.__cloudSessionGuard|
  w.addEventListener('keydown',e=>{const k=deskKey(e);if(!k)return;e.preventDefault();e.stopImmediatePropagation();deskKeys.press(k,'page');},true);w.addEventListener('keyup',e=>{if(e.key==='Control')deskKeys.up();},true);}};
 {const app=manifest.get('admin'),list=(app&&Array.isArray(app.tabs)?app.tabs:[]).filter(t=>t&&typeof t.id==='string'&&typeof t.name==='string'&&typeof t.url==='string'&&/^\/(?!\/)[^\s\\]*$/.test(t.url));
 if(!ownWindow&&app&&list.length&&deskTabs){
-const FAIL='This page did not open. Nothing was changed.',AGAIN='Try again',made=new Map(),failed=new Set(),timers=new Map(),badges={alerts:null,waiting:null};let view=list[0].id;
+const FAIL='This page did not open. Nothing was changed.',AGAIN='Try again',made=new Map(),failed=new Set(),why=new Map(),timers=new Map(),badges={alerts:null,waiting:null};let view=list[0].id;
 const stray=frames.get('admin'),asked=stray?String(stray.src):'';if(stray){stray.remove();frames.delete('admin');uncover('admin');}
 const panel=document.createElement('div'),again=document.createElement('button'),say=document.createElement('p');panel.className='ph-tab-fail';panel.hidden=true;panel.setAttribute('role','status');say.textContent=FAIL;again.type='button';again.textContent=AGAIN;panel.append(say,again);container.append(panel);
+deskReport.panel={panel,sentence:say,again,what:()=>({view,page:reportPage(tabOf(view).url),code:why.get(view)||'NO_ANSWER',message:FAIL})};
 again.addEventListener('click',()=>{const f=made.get(view);if(f){tabFrames.delete(f);f.remove();made.delete(view);}failed.delete(view);deskTabs.paint(true);});
 const tabOf=id=>list.find(t=>t.id===id);
 /* Keys in our own page (same address as the Desk, so read here). */
 const keys=w=>deskKeys.listen(w);
-function loaded(id,frame){clearTimeout(timers.get(id));let ok=true;try{const d=frame.contentDocument,nav=frame.contentWindow.performance.getEntriesByType('navigation')[0],code=nav&&nav.responseStatus;if(!d||d.URL==='about:blank'||code===404||code>=500)ok=false;else keys(frame.contentWindow);}catch(_){ok=false;}
+function loaded(id,frame){clearTimeout(timers.get(id));let ok=true;try{const d=frame.contentDocument,nav=frame.contentWindow.performance.getEntriesByType('navigation')[0],code=nav&&nav.responseStatus;why.set(id,code===404?'NOT_THERE':code>=500?'SERVER_ERROR':'NO_ANSWER');if(!d||d.URL==='about:blank'||code===404||code>=500)ok=false;else keys(frame.contentWindow);}catch(_){ok=false;}
  if(ok)failed.delete(id);else failed.add(id);sendLook(frame);links(id,frame);if(id==='alerts')void counts();if(deskTabs.front()==='admin')deskTabs.paint(false);}
 /* A link in one of these pages to another of them (an alert's "Open the list") opens that tab. */
 function links(id,frame){try{frame.contentDocument.addEventListener('click',e=>{const a=e.target.closest?.('a[href]');if(!a||a.target||e.defaultPrevented||!plain(e))return;const u=new URL(a.href),t=list.find(x=>x.url===u.pathname);
  if(u.origin===location.origin&&t&&t.id!==id){e.preventDefault();openIn('admin',u.pathname+u.hash);}});}catch(_){}}
 function make(t,hash){const frame=document.createElement('iframe');frame.className='ph-frame';frame.title=t.name;frame.name='place-holder-admin-'+t.id;frame.hidden=true;frame.src=t.url+(hash||'');frame.setAttribute('allow','fullscreen; clipboard-read; clipboard-write');frame.setAttribute('sandbox',SANDBOX_ADMIN);
- frame.addEventListener('load',()=>loaded(t.id,frame));timers.set(t.id,setTimeout(()=>{failed.add(t.id);if(deskTabs.front()==='admin')deskTabs.paint(false);},20000));container.append(frame);made.set(t.id,frame);tabFrames.add(frame);return frame;}
+ frame.addEventListener('load',()=>loaded(t.id,frame));timers.set(t.id,setTimeout(()=>{failed.add(t.id);why.set(t.id,'NO_ANSWER');if(deskTabs.front()==='admin')deskTabs.paint(false);},20000));container.append(frame);made.set(t.id,frame);tabFrames.add(frame);return frame;}
 const choose=id=>{view=id;deskTabs.paint(true);};
 const owner={label:app.name,holds:()=>true,frames:()=>[...made.values()],note:()=>'',
  tabs:()=>list.map(t=>({key:t.id,label:t.name,current:t.id===view,closable:false,badge:t.id==='alerts'?badges.alerts:t.id==='thin-clients'?badges.waiting:null,select:()=>choose(t.id)})),
- present(focus){if(!made.has(view))make(tabOf(view));for(const[id,f]of made)f.hidden=id!==view||failed.has(id);panel.hidden=!failed.has(view);if(focus){if(failed.has(view))again.focus();else giveFocus(made.get(view));}},
+ present(focus){if(!made.has(view))make(tabOf(view));for(const[id,f]of made)f.hidden=id!==view||failed.has(id);panel.hidden=!failed.has(view);if(failed.has(view))deskReport.shown(view);if(focus){if(failed.has(view))again.focus();else giveFocus(made.get(view));}},
  away(){for(const f of made.values())f.hidden=true;panel.hidden=true;},
  /* A link to one of these pages opens its tab, at the place it names. */
  openIn(path){let u;try{u=new URL(path,location.href);}catch(_){return false;}const t=list.find(x=>x.url===u.pathname);if(!t)return false;view=t.id;
@@ -2027,6 +2030,82 @@ const helpName=v=>String(v==null?'':v).replace(/[\u0000-\u001f\u007f\p{Cf}]/gu,'
    relay's own one beside or below it (cloud_support_relay.host). Nothing else. */
 function helpRelay(url,origin){try{const at=new URL(origin),u=new URL(url,origin.replace(/^http/,'ws'));if(u.protocol==='https:')u.protocol='wss:';return u.protocol==='wss:'&&(u.host===at.host||!u.port&&!at.port&&(u.host.endsWith('.'+at.host)||at.host.split('.').length>2&&u.host.endsWith(at.host.slice(at.host.indexOf('.')))))&&/^\/support-relay\/[0-9a-f]{32}\/[0-9]{1,9}-[0-9a-f]{64}-[0-9a-f]{64}$/.test(u.pathname)&&!u.search&&!u.hash&&!u.username?u.href:'';}catch(_){return'';}}
 /* P347-MODEL-END */
+/* "Report error" (P107; CONTRACT.md 24 and docs/guides/report-error.md): only where a person is stopped, a page of ours that did not open. A thin client or a
+   Windows client that can do it takes the picture, covers it, adds its log and sends; without one this page sends the case itself, with neither. */
+/* P107-MODEL-BEGIN */
+/* io: host() {take(call) a promise of true once the picture is taken} or null; open(report) the ERP's answer or null; id(); now(); later(fn, ms); waiting(n) how many
+   are not sent yet. A report has one id for all its tries, so the ERP makes one case of them, whoever sends. */
+function deskReporting(io){const kept=new Map(),TRIES=[1,5,15,60],NEVER=['bad_request','too_big','id_taken'];
+ const TEXT={waiting:()=>'Will be sent.',failed:()=>'Not sent. Tell your administrator.',sent:c=>'Sent. Case '+c+'.'};
+ function state(id,now,number){const r=kept.get(id);if(!r||r.state==='sent'||r.state==='failed'||!Object.hasOwn(TEXT,now))return;if(now==='sent'&&!(typeof number==='string'&&number&&number.length<=32))return;r.state=now;r.text=TEXT[now](number);r.said(r.text);io.waiting([...kept.values()].filter(x=>x.state==='waiting').length);}
+ async function own(r,n){if(r.state==='sent'||r.state==='failed')return;const a=await io.open(Object.assign({v:1,client:'desk',version:'1',ago_s:Math.max(0,Math.min(604800,Math.round((io.now()-r.at)/1000)))},r.call));
+  if(a&&a.ok===true&&typeof a.case==='string'&&a.case){state(r.call.id,'sent',a.case);return;}if(a&&NEVER.includes(a.code)){state(r.call.id,'failed');return;}
+  state(r.call.id,'waiting');const wait=a&&a.code==='too_many'&&Number.isInteger(a.wait_s)&&a.wait_s>0?a.wait_s*1000:TRIES[Math.min(n,TRIES.length-1)]*60000;io.later(()=>void own(r,n+1),wait);}
+ return{state,async press(what,place,said){const call={id:io.id(),kind:what.kind||'page_not_open',page:what.page,code:what.code,message:what.message},r={call,at:io.now(),state:'',text:'',said};kept.set(call.id,r);
+   const host=io.host();let taken=false;if(host)try{taken=await host.take(Object.assign({},call,place))===true;}catch(_){}
+   if(!taken){await own(r,0);return;}io.later(()=>{if(!r.state)state(call.id,'waiting');},5000);}};}
+/* The code of a page of ours by its address: /thin-clients is www.thin_clients. */
+const reportPage=path=>{const m=/^\/([a-z0-9][a-z0-9_-]{0,50})(?=[?#]|$)/.exec(String(path));return m?'www.'+m[1].replace(/-/g,'_'):'unknown';};
+/* Which page inside the Desk did not open. Certain: our own page's answer, or a client's word. Not certain: a page that says "here" when it is there (Mail,
+   Chat, Drive, Documents), has finished loading (a page that still loads over a slow line has not) and then said nothing for SILENT ms, while the sign-in was
+   confirmed and the ERP answered quickly; if the ERP is slow too, it is the line, and the page gets the same time again. Any word of a page takes its entry away.
+   io: later(fn, ms); sure() is the sign-in confirmed; quick() a promise: did the ERP answer quickly just now; changed(). */
+function deskStopped(io){const SILENT=20000,all=new Map(),set=(w,code,certain)=>{if(w.code===code&&w.certain===certain)return;w.code=code;w.certain=certain;io.changed();};
+ function wait(f,w){const n=++w.n,still=()=>all.get(f)===w&&w.n===n&&!w.heard&&!w.code&&io.sure();io.later(async()=>{if(!still())return;const quick=await io.quick();if(!still())return;if(quick)set(w,'NO_ANSWER',false);else wait(f,w);},SILENT);}
+ return{watch(f,{origin,talks}){all.set(f,{origin,talks,heard:false,code:'',certain:false,n:0});io.changed();},
+  gone(f){if(all.delete(f))io.changed();},
+  heard(f){const w=all.get(f);if(!w)return;w.heard=true;set(w,'',false);},
+  /* the frame has loaded something; of our own page the status is known */
+  loaded(f,status){const w=all.get(f);if(!w)return;if(status!==undefined)set(w,status>=500?'SERVER_ERROR':'',status>=500);else if(w.talks&&!w.heard)wait(f,w);},
+  /* A client knows only the address's origin: an origin the Desk put into no frame counts for nothing, and a second failure of a page is the same one. Several pages there: those that said nothing yet. */
+  failed(d){if(!d||typeof d.origin!=='string'||!['SERVER_ERROR','NO_ANSWER'].includes(d.code))return;const at=[...all.values()].filter(w=>w.origin===d.origin);for(const w of at.length===1?at:at.filter(w=>!w.heard))if(!w.certain)set(w,d.code,true);},
+  state(f){const w=all.get(f);return w&&w.code?{code:w.code,certain:w.certain}:null;}};}
+/* The code of a page of ERPNext by Frappe's route: what kind of page, never which record. */
+const erpPage=route=>{const[a,b]=(Array.isArray(route)?route:[]).map(String),slug=v=>v.toLowerCase().replace(/[^a-z0-9]+/g,'_').slice(0,50);if(['Form','List','Tree','print'].includes(a)&&b)return'erp.'+slug(b);if(a==='query-report'&&b)return'report.'+slug(b);return a&&/^[a-z][a-z0-9_-]*$/.test(a)?'page.'+slug(a):'desk.erpnext';};
+/* P107-MODEL-END */
+if(!ownWindow){const wc=window.desktopClient,NAMES=()=>{let me='';try{me=String(JSON.parse($('ph-tc-data').textContent).user||'');}catch(_){}return[me,$('ph-user').title].filter(Boolean);};
+ const taken=new Map(),able=()=>hostCan('report')&&(thinClient||!!wc&&typeof wc.report==='function');
+ /* What the ERP offers, asked anew after a minute: {on}, or null when it does not answer. Then there is no connection, and nothing is said here. */
+ let offer=null,asked=0,asking=null;const ask=()=>asking||(asking=deskErp('error_reports.api.offer').then(a=>{asking=null;asked=Date.now();return offer=a&&a.ok===true?{on:a.on===true}:null;})),offered=()=>offer&&Date.now()-asked<60000?Promise.resolve(offer):ask();
+ const reporting=deskReporting({host:()=>able()?{take:call=>wc?Promise.race([Promise.resolve(wc.report(call)).then(a=>!!a&&a.ok===true),new Promise(r=>setTimeout(()=>r(false),4000))])
+   :new Promise(r=>{taken.set(call.id,r);setTimeout(()=>{if(taken.delete(call.id))r(false);},2500);window.postMessage(Object.assign({source:'desk',type:'report'},call),location.origin);})}:null,
+  open:report=>deskErp('error_reports.api.open',{report:JSON.stringify(report)}),id:()=>crypto.randomUUID().replace(/-/g,''),now:()=>Date.now(),later:(f,ms)=>setTimeout(f,ms),
+  waiting:n=>n?notices.put({key:'report',plain:true,stay:'act',text:n===1?'1 report not sent yet.':n+' reports not sent yet.',actions:[]}):notices.drop('report')});
+ const QUICK=2000,stopped=deskStopped({later:(f,ms)=>setTimeout(f,ms),sure:()=>!!signIn&&Date.now()-signIn.sure<signIn.PAUSE,quick:async()=>{const t=performance.now();return!!await ask()&&performance.now()-t<QUICK;},changed:()=>void paint()});
+ if(thinClient)addEventListener('message',e=>{const d=e.data;if(e.source!==window||e.origin!==location.origin||d?.source!=='thinclient')return;if(d.type==='report-taken'){const f=taken.get(d.id);taken.delete(d.id);if(f)f(true);}else if(d.type==='report-state')reporting.state(d.id,d.state,d.case);else if(d.type==='frame-failed')stopped.failed(d);});
+ else if(wc)for(const[name,f]of[['report',d=>{if(d)reporting.state(d.id,d.state,d.case);}],['frame',d=>stopped.failed(d)]])try{wc.on(name,f);}catch(_){}
+ const WORD='Report error',AGAIN='Try again',SAYS=()=>able()?'Sends a picture with private parts covered, and a log.':"Sends this message and the page's name.";
+ /* One press. `words` are the buttons in sight, `box` gives an element's place in this window; everything is covered, and the words are drawn again. */
+ const press=(what,sentence,words,box,said)=>{const at=thinClient?{x:Math.max(0,window.screenX||0),y:Math.max(0,window.screenY||0)}:{x:0,y:0},place=x=>helpBox(box(x),window.devicePixelRatio||1,at,innerWidth,innerHeight);
+  void reporting.press(what,{all:true,boxes:[],message_box:place(sentence),labels:words.map(([text,x])=>({text,box:place(x)})).filter(l=>l.box),names:NAMES()},said);};
+ /* The button and its line in a panel of this page. `shown(key)` whenever the panel stands there; another key is another fault. */
+ const reportIn=({panel,sentence,again,what})=>{const button=document.createElement('button'),under=document.createElement('span');button.type='button';button.className='ph-quiet';button.textContent=WORD;under.className='ph-report-say';under.setAttribute('role','status');button.hidden=under.hidden=true;panel.append(button,under);let now='';
+  button.addEventListener('click',()=>{const mine=now;button.disabled=true;press(what(),sentence,[[AGAIN,again],[WORD,button]],x=>x.getBoundingClientRect(),text=>{if(now===mine)under.textContent=text;});});
+  return async key=>{if(key!==now){now=key;button.disabled=false;}if(!button.disabled)under.textContent=SAYS();const can=()=>{button.hidden=under.hidden=!(offer&&offer.on);};can();await offered();can();};};
+ if(deskReport.panel){const shown=reportIn(deskReport.panel),what=deskReport.panel.what;deskReport.shown=view=>void shown(view+' '+what().code);if(!deskReport.panel.panel.hidden)deskReport.shown(what().view);}
+ /* ---- an application, a tab of ERPNext or a file's tab that did not open */
+ const appOf=f=>{for(const[id,x]of frames)if(x===f)return id;return tabApps.get(f)||(/^place-holder-drive-file-/.test(f.name)?'drive':'');};
+ const fail=document.createElement('div'),say=document.createElement('p'),again=document.createElement('button');fail.className='ph-tab-fail';fail.hidden=true;fail.setAttribute('role','status');again.type='button';again.textContent=AGAIN;fail.append(say,again);container.append(fail);
+ let front=null,turn=0,round=0;const shown=reportIn({panel:fail,sentence:say,again,what:()=>({page:'desk.'+(front?front.id:'unknown'),code:front?front.state.code:'NO_ANSWER',message:say.textContent})});
+ /* Only for the page in front: with another one in front, or Home, the sentence is away. */
+ async function paint(){const mine=++turn,f=[...container.querySelectorAll(':scope>iframe')].find(x=>!x.hidden),state=f&&stopped.state(f);if(!state||front&&front.f!==f)fail.hidden=true;if(!state){front=null;return;}
+  const can=await offered();if(mine!==turn)return;if(!can){front=null;fail.hidden=true;setTimeout(()=>{if(mine===turn)void paint();},15000);return;}
+  /* a silent page may be there after all: a bar below it, which takes nothing away, and only to report */
+  const id=appOf(f);if(!front||front.f!==f||front.state.code!==state.code)round++;front={f,id,state};fail.classList.toggle('ph-tab-low',!state.certain);say.textContent=(manifest.get(id)?.name||'The page')+" didn't open.";if(state.certain)uncover(id);fail.hidden=!state.certain&&!can.on;void shown(String(round));}
+ /* Out of the page and in again: a frame loads anew from its own address. */
+ again.addEventListener('click',()=>{const f=front&&front.f;if(!f||!f.isConnected)return;const next=f.nextSibling;f.remove();container.insertBefore(f,next);});
+ const begin=f=>{const id=appOf(f);if(!f.isConnected||!id||id==='admin')return;const origin=originOf(f);stopped.watch(f,{origin,talks:!!signIn&&signIn.FOR.includes(id)&&origin!==location.origin});};
+ new MutationObserver(list=>{let moved=false;for(const m of list){if(m.type==='attributes'){moved=moved||m.target.tagName==='IFRAME';continue;}for(const f of m.removedNodes)if(f.tagName==='IFRAME')stopped.gone(f);for(const f of m.addedNodes)if(f.tagName==='IFRAME')begin(f);}if(moved)void paint();}).observe(container,{childList:true,subtree:true,attributes:true,attributeFilter:['hidden']});
+ for(const f of container.querySelectorAll(':scope>iframe'))begin(f);
+ addEventListener('message',e=>{if(!/^cloud-/.test(String(e.data?.source)))return;for(const f of container.querySelectorAll(':scope>iframe'))if(f.contentWindow===e.source&&e.origin===originOf(f))stopped.heard(f);});
+ /* ---- a server error inside ERPNext. Frappe's own box stays the one box: with reporting on it says what the person needs, and its one button reports; without it the box
+    is Frappe's own, with its copy button. A rule's refusal comes in another box and is never touched. */
+ const erpFault=async(f,w,n)=>{const can=await offered(),d=w.frappe.error_dialog;if(!can||!can.on||!d||w.frappe.request.report_error.n!==n)return;const title=d.$wrapper[0].querySelector('.modal-title'),button=d.get_primary_btn()[0],under=w.document.createElement('p');if(!title||!button)return;
+  under.textContent=SAYS();under.setAttribute('role','status');d.deskSays=true;d.set_title("Didn't work.");d.$body[0].replaceChildren(under);const page=erpPage(w.frappe.get_route?.());
+  d.set_primary_action(WORD,()=>{if(button.disabled)return;button.disabled=true;press({kind:'other',page,code:'SERVER_ERROR',message:"Didn't work."},title,[[WORD,button]],x=>{const r=x.getBoundingClientRect(),o=f.getBoundingClientRect();return{left:r.left+o.left,top:r.top+o.top,right:r.right+o.left,bottom:r.bottom+o.top};},text=>{under.textContent=text;});});};
+ container.addEventListener('load',e=>{const f=e.target;if(f.tagName!=='IFRAME')return;if(originOf(f)!==location.origin){stopped.loaded(f);return;}try{const w=f.contentWindow,nav=w.performance.getEntriesByType('navigation')[0];stopped.loaded(f,nav&&nav.responseStatus||0);
+  const r=w.frappe&&w.frappe.request;if(!r||typeof r.report_error!=='function'||r.report_error.n!==undefined)return;const was=r.report_error,ours=function(xhr,...rest){let fault=false;try{fault=!!JSON.parse(xhr.responseText).exc;}catch(_){}
+   const d=w.frappe.error_dialog;if(d&&d.deskSays){d.deskSays=false;d.set_title(w.__('Server Error'));d.get_primary_btn()[0].disabled=false;}ours.n++;const out=was.call(this,xhr,...rest);if(fault)void erpFault(f,w,ours.n).catch(()=>{});return out;};ours.n=0;r.report_error=ours;}catch(_){/* another site's page stands in it */}},true);}
 if(!ownWindow){const helpErp=(name,data)=>deskErp('support_help.api.'+name,data),wc=window.desktopClient;
 /* The two clients' road to the device. A client that cannot do it (an older thin client) offers no "Get help". */
 const tcWait=new Map();let tcHeard=null;
