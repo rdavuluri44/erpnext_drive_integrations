@@ -155,8 +155,8 @@ def undone(what, spoilt):
         a.p.wait_for_timeout(5000)
         refused = a.f.evaluate('()=>NOTICE')
         ask('NOTE the notice', refused, None)
-        # the last row or a column of a table: cells that come back would stand beside it, not in it (OFFICE-24)
-        ask('the Undo is refused', bool(refused), spoilt or what != 'row')
+        # a column of a table: cells that come back would stand beside it, not in it. The last row comes back into it (OFFICE-24)
+        ask('the Undo is refused', bool(refused), spoilt or what == 'column')
         look(ask, a, b, LEFT[what] if refused else WHOLE)
     return steps
 
@@ -222,7 +222,7 @@ t.PARTS.update({
                'a table column deleted while the other types, the deletion first': at_once('column', 'A'),
                'a table column deleted while the other types, the typing first': at_once('column', 'B')},
     'copies-undo': {'a table row deleted, undo': undone('row', False), 'a table row deleted, undo refused': undone('row', True), 'a table column deleted, undo refused': undone('column', False),
-                    'the last table row deleted, undo refused': undone('last', False), 'a table made without a heading row, undo': headed(False),
+                    'the last table row deleted, undo': undone('last', False), 'a table made without a heading row, undo': headed(False),
                     'the same, with something in the row below, undo': headed(True)},
     'typed': {f'a table {what} deleted while the other types formulas that look at it, {words} first': at_once(what, first, CROSSED)
               for what in ('row', 'column') for first, words in (('A', 'the deletion'), ('B', 'the typing'))},
