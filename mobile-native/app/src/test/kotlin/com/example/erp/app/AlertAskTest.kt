@@ -71,6 +71,7 @@ class AlertAskTest {
     private var batteryFree = true
     private var alerts by mutableStateOf(AlertsView())
     private var goTo by mutableStateOf<Place?>(null)
+    private var line by mutableStateOf<String?>(null)
     private var backs: OnBackPressedDispatcher? = null
 
     @Before
@@ -108,6 +109,7 @@ class AlertAskTest {
                         askBattery = { battery.ask { false } }, batteryCard = { battery.card(true) }, askAlerts = { allow -> ask.page(allow) { questions++ } },
                     ),
                     {}, {}, {}, goTo = goTo, goTool = if (goTo != null) Tool.ATTENDANCE else null, onWent = { goTo = null },
+                    line = line, onLine = { line = null },
                 )
             }
         }
@@ -133,6 +135,35 @@ class AlertAskTest {
         assertEquals(1, questions)
         // Every later opening, also of another person on this phone: kept per install.
         assertFalse(AlertAsk(app).pageDue(alerts))
+    }
+
+    /** An approval arrives while the page is open: its line waits for the page to close, then stays its full 15 seconds, and goes. */
+    @Test
+    fun anArrivingAlertsLineWaitsForThePageAndThenGoes() {
+        show()
+        compose.mainClock.autoAdvance = false
+        compose.runOnUiThread { line = ARRIVED }
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(60_000)
+        compose.waitForIdle()
+        assertEquals("the page is still open", 1, count(TITLE))
+        assertEquals("not drawn over it", 0, count(ARRIVED))
+        compose.mainClock.autoAdvance = true
+        tap("Not now")
+        compose.waitForIdle()
+        compose.mainClock.autoAdvance = false
+        compose.mainClock.advanceTimeBy(500)
+        compose.waitForIdle()
+        assertEquals(0, count(TITLE))
+        assertEquals("shown once the page is closed", 1, count(ARRIVED))
+        compose.mainClock.advanceTimeBy(13_000)
+        compose.waitForIdle()
+        assertEquals("its full time", 1, count(ARRIVED))
+        compose.mainClock.advanceTimeBy(3_000)
+        compose.waitForIdle()
+        assertEquals("it does not stay for ever", 0, count(ARRIVED))
+        assertNull(line)
+        compose.mainClock.autoAdvance = true
     }
 
     @Test
@@ -392,6 +423,7 @@ class AlertAskTest {
         const val OFF = "Alerts are off on this phone. Nothing shows and nothing rings, not even an approval."
         const val OFF_PAGE = "$OFF In the page that opens, switch on alerts for this app."
         const val SILENT = "Approvals cannot ring on this phone: \"Approvals: ringing\" is set to silent. Let it make a sound in the page that opens."
+        const val ARRIVED = "An approval's line" // the frame draws what it is given: no sentence of the app
         const val BATTERY_LINE = "Allow the app to run in the background, so approval alerts and check-ins arrive."
     }
 }

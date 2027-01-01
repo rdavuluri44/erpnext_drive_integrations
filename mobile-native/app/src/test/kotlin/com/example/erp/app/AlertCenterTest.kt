@@ -75,7 +75,7 @@ class AlertCenterTest {
         assertEquals("Stop", ring.actions[0].title)
         AlertReceiver().onReceive(app, shadowOf(ring.actions[0].actionIntent).savedIntent)
         assertFalse(AlertCenter.TEST_RING_ID in shown())
-        assertEquals("the real one still rings", real, shown() - AlertCenter.TEST_ENTRY_ID)
+        assertEquals("the test left the list, the real one still rings", real, shown())
         // And the real one's own page was not overwritten by the test's.
         val rings = shadowOf(app.getSystemService(NotificationManager::class.java)).activeNotifications.single { it.id == 100 + Slot.DECIDE.id }.notification
         assertFalse(shadowOf(rings.fullScreenIntent).savedIntent.getBooleanExtra(AlertCenter.TEST, false))
@@ -139,9 +139,16 @@ class AlertCenterTest {
             if (then != null) ring.newIntent(page(then))
             ring.get().onBackPressedDispatcher.onBackPressed()
         }
+        val real = setOf(Slot.DECIDE.id, 100 + Slot.DECIDE.id)
         back(test = true)
-        assertFalse(AlertCenter.TEST_RING_ID in shown())
-        assertTrue("the real approval still rings", 100 + Slot.DECIDE.id in shown())
+        assertEquals("only the real approval, in the list and ringing", real, shown().keys)
+        // "Open" on the test's page does the same.
+        AlertCenter.clear(app)
+        AlertCenter.receive(app, mapOf("kind" to "test"))
+        AlertCenter.receive(app, payment)
+        val opened = org.robolectric.Robolectric.buildActivity(RingActivity::class.java, page(test = true)).setup().get()
+        RingActivity::class.java.getDeclaredMethod("open", InboxJump.Start::class.java).apply { isAccessible = true }.invoke(opened, InboxJump.Start.ITEM)
+        assertEquals("only the real approval after Open", real, shown().keys)
         back(test = false)
         assertFalse(100 + Slot.DECIDE.id in shown())
         // A test never takes a real approval's page over; a real approval takes the test's.

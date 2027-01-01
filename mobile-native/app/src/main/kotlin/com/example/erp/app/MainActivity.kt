@@ -850,6 +850,7 @@ class MainActivity : FragmentActivity() {
         }
         // The place of the alert's slot, only with this app's own word; the frame opens it, or says why it cannot.
         AlertCenter.placeAsked(this, intent)?.let { lead ->
+            if (intent.getBooleanExtra(AlertCenter.TEST, false)) AlertCenter.stopTest(this) // P382: the phone's own test is over
             val (place, tool) = alertPlace(lead)
             wishOf = account.user
             goTo = place

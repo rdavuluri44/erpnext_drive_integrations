@@ -483,8 +483,9 @@ object AlertCenter {
      * own number, because the phone tells such requests apart by number, not by what they carry.
      */
     private fun open(context: Context, alert: AlertAction.Show, start: InboxJump.Start = InboxJump.Start.ITEM): PendingIntent {
-        val number = alert.slot.id + if (alert.item == null) 0 else 200 + 100 * start.ordinal
-        return PendingIntent.getActivity(context, number, openApp(context, alert.slot, alert.item, start, alert.about), FLAGS)
+        // P382: the phone's own test says so, under its own number, so the app takes its two entries away ([stopTest]).
+        val number = if (alert.test) TEST_ENTRY_ID else alert.slot.id + if (alert.item == null) 0 else 200 + 100 * start.ordinal
+        return PendingIntent.getActivity(context, number, openApp(context, alert.slot, alert.item, start, alert.about).apply { if (alert.test) putExtra(TEST, true) }, FLAGS)
     }
 
     /** The full page of a ringing alert: its fixed words and what it may lead to. */
@@ -646,8 +647,8 @@ object AlertCenter {
     private fun rings(context: Context, slot: Slot) =
         context.getSystemService(NotificationManager::class.java).activeNotifications.any { it.id == ringId(slot) }
 
-    /** P382: "Stop" on the phone's own test: only the test's ring. */
-    fun stopTest(context: Context) = NotificationManagerCompat.from(context).cancel(TEST_RING_ID)
+    /** P382: "Stop" or "Open" on the phone's own test: its ring and its entry in the list, never a real approval's. */
+    fun stopTest(context: Context) = NotificationManagerCompat.from(context).run { cancel(TEST_RING_ID); cancel(TEST_ENTRY_ID) }
 
     private fun reminder(context: Context) =
         PendingIntent.getBroadcast(context, 400, Intent(context, AlertReceiver::class.java).setAction(ACTION_REMIND_DUE), FLAGS)

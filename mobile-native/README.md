@@ -1507,7 +1507,8 @@ tap leads to a finished screen. This folder currently holds the foundation every
   and "Allow alerts" opens the phone's question. `alertLine` is Cockpit's line while approvals cannot ring (alerts off, the
   kind "Approvals: ringing" off or silent), for everybody; its button opens the phone's question once more, then the
   phone's settings. It wins the place of the battery card. The phone's own test has its own two entries and its own "Stop",
-  so it never replaces or silences a real approval's; while one rings, a test shows only its entry.
+  so it never replaces or silences a real approval's; while one rings, a test shows only its entry. "Stop" and "Open" on
+  its ring take both its entries away. An arriving alert's line waits while the app's own page is open.
 - **The app's own sign-in key (P82, the owner's contract d6097fb):** `core` `WebAuthn` writes the WebAuthn bytes (client
   data, authenticator data with user present and verified and never backed up, counter 0, the COSE P-256 key, the
   `android-key` attestation object, strict canonical CBOR); `AppKey` makes one key per account in the phone's chip

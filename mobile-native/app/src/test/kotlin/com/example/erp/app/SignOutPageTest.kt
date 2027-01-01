@@ -174,6 +174,32 @@ class SignOutPageTest {
         assertEquals(listOf(null, null, null), kept())
     }
 
+    /** P382: "Open" on the banner of the phone's own test opens the app and takes the test's two entries away, never a real approval's. */
+    @Test
+    fun p382_openOnTheTestsBannerClearsOnlyTheTest() {
+        Session.lock()
+        open()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS)
+        AlertCenter.prepare(app)
+        app.getSharedPreferences("lock", Context.MODE_PRIVATE).edit().putString("wrapped", "x").commit()
+        AlertCenter.clear(app)
+        try {
+            AlertCenter.receive(app, mapOf("kind" to "test"))
+            AlertCenter.receive(app, mapOf("v" to "2", "kind" to "approval", "needs" to "decide", "mark" to STAND_IN_PAYMENT, "about" to "payment"))
+            val list = org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java))
+            fun shown() = list.activeNotifications.map { it.id }.toSet()
+            val real = setOf(com.example.erp.core.Slot.DECIDE.id, 100 + com.example.erp.core.Slot.DECIDE.id)
+            assertEquals(real + setOf(AlertCenter.TEST_ENTRY_ID, AlertCenter.TEST_RING_ID), shown())
+            fun openOn(id: Int) = list.activeNotifications.single { it.id == id }.notification.actions.single { it.title == "Open" }.actionIntent
+            screen!!.newIntent(org.robolectric.Shadows.shadowOf(openOn(AlertCenter.TEST_RING_ID)).savedIntent)
+            assertEquals("the real one stays, in the list and ringing", real, shown())
+            assertEquals("it still leads to Inbox", Place.INBOX, MainActivity::class.java.getDeclaredMethod("getGoTo").apply { isAccessible = true }.invoke(screen!!.get()))
+        } finally {
+            AlertCenter.clear(app)
+            app.getSharedPreferences("lock", Context.MODE_PRIVATE).edit().clear().commit()
+        }
+    }
+
     /** P73: two taps before the unlock: the second alone counts, its missing item too. */
     @Test
     fun aSecondTappedAlertTakesNothingFromTheFirst() {

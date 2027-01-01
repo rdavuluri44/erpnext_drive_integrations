@@ -806,12 +806,6 @@ fun AppFrame(
             missing = null
         }
     }
-    LaunchedEffect(line) {
-        if (line != null) {
-            delay(LINE_MS)
-            onLine(false)
-        }
-    }
     LaunchedEffect(goTo, goTool, goItem) {
         if (goTo != null) {
             // b128: an alert about a face waiting opens Faces to check itself, never a row of Inbox.
@@ -842,7 +836,15 @@ fun AppFrame(
     // elsewhere; where Inbox is the first page (no Cockpit, no Tasks), not over what an alert opened in it either.
     val onFirstPage = place == places.first() && tool == null && cardList == null && goTo == null && (place == Place.COCKPIT || !led)
     // P382: alerts first; the battery question comes once this page, and the phone's question behind it, are closed.
-    if (state.askAlerts && onFirstPage) return AlertAskPage(alertActions.askAlerts)
+    val alertPage = state.askAlerts && onFirstPage
+    // The line is not drawn while that page is open: its time starts once the page is closed.
+    LaunchedEffect(line, alertPage) {
+        if (line != null && !alertPage) {
+            delay(LINE_MS)
+            onLine(false)
+        }
+    }
+    if (alertPage) return AlertAskPage(alertActions.askAlerts)
     if (state.battery == BatteryStep.ASK && onFirstPage) BatteryQuestion(alertActions)
     // Back from Inbox or Chat opened from a Cockpit card goes back to Cockpit; their own inner views come first.
     BackHandler(enabled = fromCockpit && place != Place.COCKPIT) { fromCockpit = false; go(Place.COCKPIT) }
