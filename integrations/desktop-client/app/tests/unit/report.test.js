@@ -9,8 +9,8 @@ const { Reports, parse, cover, paint, newest } = require('../../src/report.js');
 const { parseDeskCall } = require('../../src/core.js');
 
 const RULE = path.join(__dirname, '../../../../../erpnext_drive_integrations/error_reports');
-const grey = require(path.join(RULE, 'grey.js'))(JSON.parse(fs.readFileSync(path.join(RULE, 'grey.json'), 'utf8')));
-const G = grey.grey, ONE = '1'.repeat(32), FIRST = { user: 'first@example.com', names: ['First Person'] }, SECOND = { user: 'second@example.com', names: [] };
+const WORDS = JSON.parse(fs.readFileSync(path.join(RULE, 'grey.json'), 'utf8')), grey = require(path.join(RULE, 'grey.js'))(WORDS);
+const G = WORDS.grey, ONE = '1'.repeat(32), FIRST = { user: 'first@example.com', names: ['First Person'] }, SECOND = { user: 'second@example.com', names: [] };
 const CALL = { id: ONE, kind: 'page_not_open', page: 'desk.not_opened', code: 'NO_ANSWER', message: 'The page did not open.', all: false, boxes: [], message_box: [0, 0, 50, 20], labels: [], names: [] };
 const LOG = '2027-01-01 10:00:00 start: 1.0.0\r\n';
 

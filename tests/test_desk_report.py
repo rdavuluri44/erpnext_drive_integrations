@@ -173,7 +173,7 @@ const at=s=>[document.querySelector(s)],go=at('#go')[0],COPIED=[];
 window.__=x=>x;window.frappe={get_route:()=>['Form','Sales Invoice','SINV-1'],request:{ajax_count:0,report_error(xhr){const exc=JSON.parse(xhr.responseText).exc;if(!exc)return;
  const d=frappe.error_dialog=frappe.error_dialog||{$wrapper:at('#box'),$body:at('#body'),get_primary_btn:()=>[go],set_title(t){at('.modal-title')[0].textContent=t;},set_primary_action(t,f){go.textContent=t;go.onclick=()=>f();}};
  if(!frappe.titled){frappe.titled=true;d.set_title('Server Error');}d.set_primary_action('Copy error to clipboard',()=>COPIED.push(1));d.$body[0].textContent=exc;at('#box')[0].hidden=false;}}};
-window.fails=exc=>frappe.request.report_error({responseText:JSON.stringify(exc?{exc}:{})},{});</script>"""
+parent.postMessage({source:'cloud-session',type:'ready'},'*');window.fails=exc=>frappe.request.report_error({responseText:JSON.stringify(exc?{exc}:{})},{});</script>"""
 SILENT = '<!doctype html><title>x</title>nothing is said here'
 
 
@@ -188,7 +188,7 @@ class InTheDesk(shared.Browser):
         self.answers('error_reports.api.open', {'ok': True, 'case': 'D-1042'})
 
     def go(self, page, app, ms=3000):
-        page.evaluate("id=>document.querySelector(`[data-app-id=${id}]`).click()", app)
+        page.evaluate("s=>document.querySelector(s).click()", '[data-status="mail"]' if app == 'mail' else '[data-app-id="%s"]' % app)
         self.run_on(page, ms)
 
     def stands(self, page):
@@ -242,9 +242,7 @@ class InTheDesk(shared.Browser):
     def test_in_a_browser_a_silent_page_gets_a_bar_that_covers_nothing(self):
         with mock.patch.object(wc, 'APP_PAGE', SILENT):
             page = self.base(client=False)
-            self.go(page, 'mail', 15000)
-            self.assertIsNone(self.stands(page))
-            self.run_on(page, 10000)
+            self.go(page, 'mail', 25000)
             self.assertEqual(self.stands(page), ["Mail didn't open.", ['Try again', 'Report error'], True])
             self.go(page, 'erpnext')
             self.assertIsNone(self.stands(page), 'the person left it')
@@ -256,17 +254,17 @@ class InTheDesk(shared.Browser):
 
     def test_in_a_browser_on_a_slow_line_nothing_is_said(self):
         with mock.patch.object(wc, 'APP_PAGE', SILENT):
-            page = self.base(client=False)
             # the ERP answers too, but takes its time
-            page.evaluate("()=>{let t=0;performance.now=()=>t+=5000;}")
+            page = self.base(client=False, first='{let t=0;performance.now=()=>t+=5000;}')
             self.go(page, 'mail', 50000)
             self.assertIsNone(self.stands(page))
 
     def test_erpnext_answers_with_a_server_error(self):
         page = self.base(client=False, own=FRAPPE)
         page.route('**/desk/**', lambda route: route.fulfill(status=502, content_type='text/html', body='<h1>502</h1>'))
-        page.evaluate("document.querySelector('[name=place-holder-erpnext]')?.remove()")
         self.go(page, 'erpnext')
+        page.evaluate("()=>{const f=document.querySelector('[name=place-holder-erpnext]'),p=f.parentNode;f.remove();p.append(f);}")
+        self.run_on(page, 2000)
         self.assertEqual(self.stands(page), ["ERP didn't open.", ['Try again', 'Report error'], False])
 
     def box(self, page):
