@@ -37,6 +37,7 @@ import filter_trial as t  # noqa: E402
 OCIS = ('9.0.0-rc.3', '439fb06befcea7c8af2114ab556c0a245fbef510a5904e5fea7a902504b62d6b')
 DESK, DRIVE, OFFICE = ('https://%s.example.com' % n for n in ('erp', 'drive', 'office'))
 SCRIPT_AT = '/assets/apps/cloud-workspace/workspace-20261231-erp.js'
+HERE_IS = '127.0.0.1'        # the names lead here, and only here do we listen: GitHub's computer can have a program of its own on another 127 address
 OUT, WORK = Path('out'), Path(tempfile.mkdtemp(prefix='versions-'))
 MANAGER, EDITOR, READER = '312c0871-5ef7-4b3a-85b6-0e4074c64049', '58c63c02-1d89-4572-916a-870abc5a1b7d', 'a8d5fe5e-96e3-418d-825b-534dbdf22b99'
 PEOPLE = {n: (n, secrets.token_urlsafe(18) + 'aA1!') for n in ('asha', 'priya', 'arun')}
@@ -51,9 +52,9 @@ http {
  ssl_certificate %(w)s/cert.pem; ssl_certificate_key %(w)s/key.pem;
  proxy_http_version 1.1; proxy_set_header Host $host; proxy_set_header Upgrade $http_upgrade; proxy_set_header Connection $up;
  proxy_set_header X-Forwarded-Proto https; proxy_set_header X-Forwarded-Host $host;
- server { listen 443 ssl; server_name erp.example.com; root %(w)s/desk; }
- server { listen 443 ssl; server_name drive.example.com; proxy_hide_header X-Frame-Options; location = %(at)s { alias %(w)s/workspace.js; } location / { proxy_pass http://127.0.0.1:9200; } }
- server { listen 443 ssl; server_name office.example.com; location / { %(office)s; } }
+ server { listen %(here)s:443 ssl; server_name erp.example.com; root %(w)s/desk; }
+ server { listen %(here)s:443 ssl; server_name drive.example.com; proxy_hide_header X-Frame-Options; location = %(at)s { alias %(w)s/workspace.js; } location / { proxy_pass http://127.0.0.1:9200; } }
+ server { listen %(here)s:443 ssl; server_name office.example.com; location / { %(office)s; } }
 }
 """
 
@@ -114,7 +115,7 @@ class Site:
             raise SystemExit('the Drive release is not the one we pin')
         self.ocis.write_bytes(data)
         self.ocis.chmod(0o755)
-        run('sudo', 'tee', '-a', '/etc/hosts', input='127.0.0.1 erp.example.com drive.example.com office.example.com\n')
+        run('sudo', 'tee', '-a', '/etc/hosts', input=HERE_IS + ' erp.example.com drive.example.com office.example.com\n')
         run('openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '2', '-subj', '/CN=example.com', '-addext',
             'subjectAltName=DNS:erp.example.com,DNS:drive.example.com,DNS:office.example.com', '-keyout', str(WORK / 'key.pem'), '-out', str(WORK / 'cert.pem'))
         (WORK / 'workspace.js').write_bytes((ROOT / 'integrations/drive/workspace.js').read_bytes())
@@ -172,7 +173,7 @@ class Site:
 
     def proxy(self, office=True, first=True):
         """The names on this computer; `office`: the editor can be reached. Every connection of before is cut."""
-        (WORK / 'nginx.conf').write_text(NGINX % {'w': WORK, 'at': SCRIPT_AT, 'office': 'proxy_pass http://127.0.0.1:8080' if office else 'return 502'})
+        (WORK / 'nginx.conf').write_text(NGINX % {'here': HERE_IS, 'w': WORK, 'at': SCRIPT_AT, 'office': 'proxy_pass http://127.0.0.1:8080' if office else 'return 502'})
         if not first:
             run('sudo', 'nginx', '-c', str(WORK / 'nginx.conf'), '-s', 'stop')
             time.sleep(2)
@@ -181,7 +182,8 @@ class Site:
             if os.environ.get('GITHUB_ACTIONS'):       # it does not come back by itself; on a computer of somebody's own that is not ours to set
                 subprocess.run(['sudo', 'systemctl', 'mask', '--runtime', 'nginx'], stderr=subprocess.DEVNULL)
             for left in range(30, -1, -1):       # and yet the address was taken in two jobs of one run, not known by whom: wait, and then name it
-                holds = subprocess.run(['sudo', 'ss', '-Hltnp', 'sport = :443'], capture_output=True, text=True).stdout.strip()
+                holds = subprocess.run(['sudo', 'ss', '-Hltnp', 'sport = :443'], capture_output=True, text=True).stdout.splitlines()
+                holds = '; '.join(line for line in holds if line.split()[3].rsplit(':', 1)[0] in (HERE_IS, '0.0.0.0', '*', '[::]'))
                 if not holds:
                     break
                 if left in (30, 0):
