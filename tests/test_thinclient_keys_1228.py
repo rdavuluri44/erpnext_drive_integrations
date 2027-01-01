@@ -400,8 +400,9 @@ class TabsPopup(unittest.TestCase):
     def test_the_background_counts_alt_keys_only_while_the_desk_takes_them(self):
         background = (WEBEXT / 'background.js').read_text(encoding='utf-8')
         self.assertIn("if (a && a.type === 'look') deskWords = a.keys === true;", background)
-        self.assertIn("else if (msg.cmd === 'desk-word' && deskWords && (msg.word === 'commands' || msg.word === 'home'))",
-                      background)
+        # Alt+Space and Alt+Home count only while the Desk takes them; Ctrl+Shift+` has its own answer (1 January 2027)
+        self.assertIn("else if (msg.cmd === 'desk-word' && (msg.word === 'app-previous' ? deskTaken :", background)
+        self.assertIn("deskWords && (msg.word === 'commands' || msg.word === 'home'))) {", background)
         self.assertIn("if (msg.cmd === 'desk-words') {", background)
         self.assertIn("reply({on: deskWords});", background)
 
