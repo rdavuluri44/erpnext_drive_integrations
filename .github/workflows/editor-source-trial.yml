@@ -4,7 +4,7 @@ name: Editor source trial
 on:
   workflow_dispatch:
   push:
-    branches: ['p61/editor-patch-a', 'p61/editor-patch-joined', 'p198/**', main]
+    branches: ['p61/editor-patch-c-rules5-run', 'p61/editor-patch-a', 'p61/editor-patch-joined', 'p198/**', main]
     paths: &paths ['.github/workflows/editor-source-trial.yml', 'integrations/onlyoffice/source/**', 'integrations/onlyoffice/editor/**', 'integrations/onlyoffice/*.py', 'integrations/onlyoffice/model_trial/**', 'integrations/onlyoffice/failed_lists_trial.json', 'integrations/onlyoffice/editor-wopi.ejs', 'integrations/onlyoffice/filter-view-check.json', 'deployment/stacks/editor-onlyoffice.compose.json', 'deployment/config/onlyoffice-local-production-linux.json']
   pull_request:
     paths: *paths
@@ -32,7 +32,7 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet joining arrays undo-rule undo-onto undo-sign undo-noteplace rule-speed'
+          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet joining arrays undo-rule undo-onto undo-sign undo-noteplace rule-speed undo-typed'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault versions start'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           counted = [(way, part) for part in ('loads1', 'loads2', 'loads3', 'late1', 'late2', 'join', 'broken1', 'broken2', 'broken3') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
@@ -192,6 +192,7 @@ jobs:
             lists) $FAULTS start "$WAY"; $PY $IN/stress_trial.py play "$(cat $IN/failed_lists_trial.json)" ;;      # each once made the editor go wrong
             near|follow-speed) $FAULTS start "$WAY-bare"; $PY $IN/follow_trial.py "${PART#follow-}" "$WAY" ;;             # they tell, and are read by a person
             undo-speed) $FAULTS start "$WAY-bare"; if [ "$WAY" = image ]; then $PY $IN/undo_trial.py speed || echo 'KNOWN in the untouched image: OFFICE-24'; else $PY $IN/undo_trial.py speed; fi ;;
+            undo-typed) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py typed ;;      # it tells, and is read by a person
             rule-speed) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py rulespeed ;;      # it tells, and is read by a person
             undo[0-9]) $FAULTS start "$WAY-bare"; $PY $IN/undo_trial.py random "${PART#undo}" 15 ;;
             lock-count) $FAULTS start "$WAY-bare"; $PY $IN/lock_trial.py count ;;             # it tells, and is read by a person
