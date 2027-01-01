@@ -13,7 +13,7 @@ discussion that led to a decision is not repeated here.
 - **App passwords and API tokens stay** at every apply. Their rule is P360's (21 December 2026). A suspension still ends the suspended person's own, as decided on 2 December 2026. **Replaces** "deleted" (2 December 2026).
 - **Outside readers keep their own laptop's key** (P414, P415): the tool knows their two flows by name, looks for their own guard, and leaves their passkey steps as they are.
 - **Unlocking a computer ends nothing.** A second device takes the person's one place when it opens its first application, not when it logs in. A computer's lock only hears who it is and opens none, so the
-  sign-in behind it stays. Whoever uses that login to open an application ends the other computer like any new sign-in, so nobody has two. **Replaces** "at once, after the login" (2 December 2026).
+  sign-in behind it stays. Whoever uses that login to open an application ends the other computer like any new sign-in, so nobody has two. Both marks in the session name the login they belong to, so a new login in a browser that is still signed in gets its own 4 hours. **Replaces** "at once, after the login" (2 December 2026).
   Alternative: naming the lock's login; it uses today's ordinary sign-in, so there is nothing to tell it by that a browser could not say as well.
 - **An invitation made in an approved window of full rights counts,** also after that window has ended, so an administrator can get a new phone when nobody holds full rights in daily work.
 - **The phone's code on a computer (P422)** is known to the tool: `computer-signin` and `computer-unlock` by their own guard, `computer-proof` like every flow with a passkey.

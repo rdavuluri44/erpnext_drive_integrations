@@ -656,13 +656,18 @@ class Devices(unittest.TestCase):
     def test_the_login_takes_no_place_and_the_first_application_does(self):
         ended, session = [], _Session()
         http = SimpleNamespace(session=session)
-        with mock.patch.object(ak, "_end_sessions", lambda user, classes, keep=None: ended.append((classes, keep)) or 2):
+        signals = SimpleNamespace(SESSION_LOGIN_EVENT="login")
+        session["login"] = SimpleNamespace(pk="one")
+        with mock.patch.dict("sys.modules", {"authentik": SimpleNamespace(), "authentik.events": SimpleNamespace(),
+                                             "authentik.events.signals": signals}), mock.patch.object(ak, "_end_sessions", lambda user, classes, keep=None: ended.append((classes, keep)) or 2):
             self.assertEqual(ak._take_slot(http, "p", "phone"), 0)
             self.assertEqual(ak._take_slot(http, "p", "apple"), 0)
-            self.assertEqual((ended, dict(session)), ([], {}), "the phone ends nobody")
+            self.assertEqual((ended, list(session)), ([], ["login"]), "the phone ends nobody")
             self.assertEqual(ak._take_slot(http, "p", "qr"), 2)
             self.assertEqual(ak._take_slot(http, "p", "qr"), 0, "once for a sign-in")
-        self.assertEqual(ended, [(ak.SECOND_DEVICES, "this-session")])
+            session["login"] = SimpleNamespace(pk="two")
+            self.assertEqual(ak._take_slot(http, "p", "qr"), 2, "a new login in the same browser is a new sign-in")
+        self.assertEqual(ended, [(ak.SECOND_DEVICES, "this-session")] * 2)
         code = (MODULE / "app_keys.py").read_text(encoding="utf-8")
         login = code[code.index("def _limit_session("):code.index("def _take_slot(")]
         gate = code[code.index("def session_gate("):code.index("def authorize_gate(")]

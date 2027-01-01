@@ -117,7 +117,8 @@ What it applies (`apply`):
 
 **Flows of our other tools** are known by name (`OWN_RULES` in `configure_app_keys.py`). Their own check must stand
 before the login, or the flow counts as an uncovered way in and a full apply changes nothing. `exempt_flows` does not
-skip that look. None of our gates is put into them.
+skip that look. None of our gates is put into them. The guard is found by its name, and must be the only rule on its step;
+what it says is the other tool's own check.
 
 | Flow | Tool | Its own check | Our gates it copies in |
 |---|---|---|---|
@@ -147,10 +148,12 @@ container. The policies use authentik's bundled `cryptography` and `py_webauthn`
    rule. A flow reported as an ungated sign-in path must be gated or listed in `exempt_flows`.
 3. On the test service first: `configure_app_keys.sh <container> <profile> native-test` (rolled back) and
    `smoke.sh <container> <profile> <sign-in flow>`.
-4. `configure_app_keys.sh <container> <profile> apply <backup dir>`: saves a full dump and the before-state,
+4. **Every full apply signs everybody out, also a repeated one,** unless the profile says `end_existing_sign_ins` false:
+   choose a quiet moment. `configure_app_keys.sh <container> <profile> apply <backup dir>`: saves a full dump and the before-state,
    root-only, then applies. `rollback <before file>` restores the before-state. Sign-ins that an apply ended
    (`end_existing_sign_ins`) do not come back with it: people sign in again.
-   Then run the other tools again, in the order of `../signin-page/README.md`, and make the fingerprint of `../full-rights/` new.
+   After an apply and also after a rollback, which takes our gates out of `computer-signin` and `computer-unlock`,
+   run the other tools again, in the order of `../signin-page/README.md`, and make the fingerprint of `../full-rights/` new.
 5. Add people who use an Apple device to the Apple group; give the ERP's sign-up service an account in the issuer
    group (see `CONTRACT.md`).
 

@@ -135,8 +135,14 @@ def everything_here():
             redirect_uris=[RedirectURI(RedirectURIMatchingMode.STRICT, "https://x.example.com/back")])
         PolicyBinding.objects.create(target=Application.objects.create(slug=slug, name=slug, provider=provider),
                                      group=staff, order=0)
-    ProxyProvider.objects.create(name="trial-proxy", authorization_flow=to_app, mode="forward_single",
-                                 external_host="https://proxy.example.com", intercept_header_auth=True)
+    gateway = ProxyProvider.objects.create(name="trial-proxy", authorization_flow=to_app, mode="forward_single",
+                                           external_host="https://proxy.example.com", intercept_header_auth=True)
+    gateway.set_oauth_defaults()
+    gateway.save()
+    Application.objects.create(slug="trial-proxy", name="trial-proxy", provider=gateway)
+    program = OAuth2Provider.objects.create(name="trial-program", client_id="trial-program", authorization_flow=to_app,
+                                            grant_types=["authorization_code", "client_credentials", "password"])
+    Application.objects.create(slug="trial-program", name="trial-program", provider=program)
 
     # ---------- an outside reader, by their own tool ----------
     signer = Ed25519PrivateKey.generate()
@@ -208,6 +214,10 @@ def everything_here():
         for field, value in was.items():
             setattr(guard, field, value)
         guard.save()
+    extra = PolicyBinding.objects.create(target_id=guard.target_id, policy=ExpressionPolicy.objects.create(
+        name="trial-second-rule", expression="return False"), order=1, enabled=True, timeout=30)
+    refuses("a second rule stands beside the guard")
+    extra.policy.delete()
     place = FlowStageBinding.objects.filter(policybindingmodel_ptr_id=guard.target_id)
     check(place.update(order=150) == 1, "the guard is moved behind the login")
     refuses("the guard stands after the login")
@@ -317,6 +327,41 @@ def everything_here():
           "with that check taken out the same calls get through, so the lines above test it")
     lines, _ = tool("check")
     check(any("app-keys-command DIFFERS" in text for text in lines), "check sees a changed rule")
+
+    # ---------- an app password and an API token made before the rule: where do they still open something? ----------
+    def basic(name, word):
+        return "Basic " + base64.b64encode(f"{name}:{word}".encode()).decode()
+
+    word, token = keys[plain.username, str(TokenIntents.INTENT_APP_PASSWORD)], keys[plain.username, api]
+    me = "/api/v3/core/users/me/"
+    found = {}
+    for name, header in (("API token as Bearer", "Bearer " + token), ("app password as Bearer", "Bearer " + word),
+                         ("app password as Basic", basic(plain.username, word)),
+                         ("API token as Basic", basic(plain.username, token))):
+        found["the sign-in service's own API: " + name] = Client().get(me, HTTP_AUTHORIZATION=header).status_code == 200
+        tab = Client()
+        answer = tab.get("/application/o/authorize/?" + urlencode({
+            "client_id": "erp", "response_type": "code", "scope": "openid", "state": "s",
+            "redirect_uri": "https://x.example.com/back"}), HTTP_AUTHORIZATION=header)
+        to = answer.headers.get("Location", "")
+        found["an application's sign-in page: " + name] = to.startswith(("/if/flow/to-app/", "https://x.example.com/back?code="))
+    for slug in ("erp", "mail", "trial-proxy", "trial-program"):
+        provider = OAuth2Provider.objects.get(name=slug)
+        for grant in ("client_credentials", "password"):
+            answer = Client().post("/application/o/token/", {
+                "grant_type": grant, "client_id": provider.client_id, "client_secret": provider.client_secret,
+                "username": plain.username, "password": word, "scope": "openid profile"})
+            given = answer.json().get("access_token") if answer.status_code == 200 else None
+            place = f"{slug} {sorted(provider.grant_types)}: a token for name and app password, {grant}"
+            found[place] = bool(given)
+            if given:
+                info = Client().get("/application/o/userinfo/", HTTP_AUTHORIZATION="Bearer " + given)
+                body = info.json() if info.status_code == 200 else {}
+                print("FACT  that token: userinfo", info.status_code, "| names the person", plain.username in json.dumps(body),
+                      "| says which device", "unformat_device" in body, "| opens the sign-in service's API",
+                      Client().get(me, HTTP_AUTHORIZATION="Bearer " + given).status_code == 200)
+    for name, opened in found.items():
+        print("FACT", "OPENS " if opened else "closed", name)
 
     # ---------- the way back ----------
     kept_file = Path(tempfile.mkdtemp()) / "before.json"

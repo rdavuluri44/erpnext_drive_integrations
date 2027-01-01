@@ -132,7 +132,7 @@ def make_session(user, device_class, limited=True, pks=()):
     args = {LIB["DEVICE_CLAIM"]: device_class, LIB["DEVICE_PKS"]: list(pks)} if device_class else {}
     store[SESSION_LOGIN_EVENT] = Event.new("login", auth_method_args=args)
     if limited:
-        store[LIB["SECOND_DEVICE_MARK"]] = True
+        store[LIB["SECOND_DEVICE_MARK"]] = LIB["login_id"](store[SESSION_LOGIN_EVENT])
     store.save()
     return AuthenticatedSession.objects.create(session=Session.objects.get(session_key=store.session_key), user=user)
 
@@ -434,7 +434,7 @@ try:
         # The desk behind the lock goes on: it has its place and may open another application.
         desk = SessionStore(session_key=qr_old.session_id)
         desk.load()
-        desk[LIB["SLOT_MARK"]] = True
+        desk[LIB["SLOT_MARK"]] = LIB["login_id"](desk[SESSION_LOGIN_EVENT])
         desk.save()
         desk_http = RequestFactory().get("/", secure=True, HTTP_HOST=TV["RP_ID"])
         desk_http.session, desk_http.user = desk, person
@@ -449,6 +449,16 @@ try:
               ok and qr_old.session_id not in left and tablet_old.session_id not in left)
         check("authorize: the phone's sign-in and a sign-in outside the rule stay",
               phone_session.session_id in left and outside.session_id in left and current.session_id in left)
+        # The same person signs in again in this browser, which was still signed in: the session keeps its contents and
+        # gets the new login's own end. The marks are of the login before.
+        store[SESSION_LOGIN_EVENT] = Event.new("login", auth_method_args={LIB["DEVICE_CLAIM"]: "qr"})
+        store.set_expiry(timedelta(days=14))
+        store.save()
+        beside = make_session(person, "qr")
+        ok, _ = authorize(person, http)
+        check("authorize: a new login in a browser still signed in gets its own 4 hours and takes the place again",
+              ok and store.get_expiry_date() <= now() + timedelta(hours=LIB["SECOND_DEVICE_HOURS"])
+              and not AuthenticatedSession.objects.filter(pk=beside.pk).exists())
         again = make_session(person, "qr")
         ok, _ = authorize(person, http)
         check("authorize: it takes the place once: the next application of the same sign-in ends nobody",
@@ -482,7 +492,7 @@ try:
         ok, _ = authorize(person, http2)
         store2 = SessionStore(session_key=unlimited.session_id)
         check("authorize: at an app's sign-in an unlimited second device is limited (4 hours, marked)",
-              ok and store2.get(LIB["SECOND_DEVICE_MARK"]) is True
+              ok and store2.get(LIB["SECOND_DEVICE_MARK"]) == LIB["login_id"](store2[SESSION_LOGIN_EVENT])
               and store2.get_expiry_date() <= now() + timedelta(hours=LIB["SECOND_DEVICE_HOURS"], minutes=1)
               and not AuthenticatedSession.objects.filter(pk=current.pk).exists())
         check("claim: once limited it carries its class", CLAIM.evaluate(user=person, request=None, token=token)

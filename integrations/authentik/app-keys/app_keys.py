@@ -881,6 +881,12 @@ def class_of_login(context):
     return value if value in DEVICE_CLASSES else None
 
 
+def login_id(login):
+    """What the two marks in a sign-in session hold: the login they were set for. The same person may sign in again in
+    a browser that is still signed in; the session then keeps what is in it, but it is a new login with a new end."""
+    return str(getattr(login, "pk", None) or "") or "unknown"
+
+
 def claim_value(context, limited=True, suspended=False):
     """The ID-token claim of a sign-in session: {"unformat_device": <class>}, or nothing (the ERP refuses): nothing for
     a suspended person, and nothing for a second device whose sign-in was never limited (4 hours, one at a time)."""
@@ -1224,11 +1230,11 @@ def _limit_session(http, user, method_args):
         raise Refused("suspended")
     login = session.get(SESSION_LOGIN_EVENT)
     device = class_of_login({"auth_method_args": method_args}) or class_of_login(getattr(login, "context", None))
-    if device not in SECOND_DEVICES or session.get(SECOND_DEVICE_MARK):
+    if device not in SECOND_DEVICES or session.get(SECOND_DEVICE_MARK) == login_id(login):
         return device
     made = getattr(login, "created", None) or now()
     session.set_expiry(capped_expiry(session.get_expiry_date(), min(made, now())))
-    session[SECOND_DEVICE_MARK] = True
+    session[SECOND_DEVICE_MARK] = login_id(login)
     session.save()
     if session.get_expiry_date() <= now():
         raise Refused("past-4-hours")
@@ -1240,10 +1246,12 @@ def _take_slot(http, user, device):
     second-device sign-ins, once. Not at the login itself: a computer's lock signs the person in only to hear who it
     is and opens nothing, and ending the others there would end the very session behind that lock. The phone's sign-in
     is never ended by a second device. Returns how many ended."""
+    from authentik.events.signals import SESSION_LOGIN_EVENT
     session = http.session
-    if device not in SECOND_DEVICES or session.get(SLOT_MARK):
+    login = login_id(session.get(SESSION_LOGIN_EVENT))
+    if device not in SECOND_DEVICES or session.get(SLOT_MARK) == login:
         return 0
-    session[SLOT_MARK] = True
+    session[SLOT_MARK] = login
     session.save()
     return _end_sessions(user, SECOND_DEVICES, keep=session.session_key)
 
@@ -1461,13 +1469,14 @@ def handle_gate(policy_request):
 def claim_mapping(token):
     """The scope mapping of the ERP's provider: {"unformat_device": <class>} from the login event authentik keeps in
     the token's sign-in session, which only the sign-in gate writes. Nothing a client sends reaches it."""
+    from authentik.events.signals import SESSION_LOGIN_EVENT
     session = getattr(token, "session", None)
     if session is None:
         return {}
     data = _session_data(session)
     person = _person(getattr(token, "user_id", None) or getattr(getattr(token, "user", None), "pk", None),
                      active_only=False)
-    return claim_value(_event_context(data), limited=bool(data.get(SECOND_DEVICE_MARK)),
+    return claim_value(_event_context(data), limited=data.get(SECOND_DEVICE_MARK) == login_id(data.get(SESSION_LOGIN_EVENT)),
                        suspended=person is None or is_suspended(person.attributes))
 
 

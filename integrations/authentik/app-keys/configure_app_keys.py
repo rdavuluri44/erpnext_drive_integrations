@@ -163,8 +163,9 @@ def login_problem(flow, stages, setups, validates, logins):
 
 
 def refuses_without(binding, policy):
-    """A deny step that stays unless `policy` says yes; an error refuses."""
-    return (DenyStage.objects.filter(pk=binding.stage_id).exists() and binding.re_evaluate_policies
+    """A deny step that stays unless `policy` says yes; an error refuses. Nothing else may be bound to it: the step
+    stands only while all its rules say so, and a second one that says no would take it away."""
+    return PolicyBinding.objects.filter(target=binding).count() == 1 and (DenyStage.objects.filter(pk=binding.stage_id).exists() and binding.re_evaluate_policies
             and binding.policy_engine_mode == "all" and PolicyBinding.objects.filter(
                 target=binding, policy__name=policy, enabled=True, negate=True, failure_result=True).exists())
 
@@ -235,11 +236,11 @@ def gated_stage_pks(plan):
     return out_pks
 
 
-def stages_left_alone(plan):
-    """The passkey steps that only flows with their own rule use: the other tool sets their providers."""
-    own = [slug for slug, (state, _) in plan.items() if state == "own"]
-    theirs = set(FlowStageBinding.objects.filter(target__slug__in=own).values_list("stage_id", flat=True))
-    return theirs - set(FlowStageBinding.objects.exclude(target__slug__in=own).values_list("stage_id", flat=True))
+def stages_left_alone():
+    """The passkey steps that only flows with their own rule use: the other tool sets their providers. Neither apply
+    nor rollback writes to them."""
+    theirs = set(FlowStageBinding.objects.filter(target__slug__in=OWN_RULES).values_list("stage_id", flat=True))
+    return theirs - set(FlowStageBinding.objects.exclude(target__slug__in=OWN_RULES).values_list("stage_id", flat=True))
 
 
 def authorize_gates_ok(flow):
@@ -673,7 +674,7 @@ def apply():
             if group.is_superuser:
                 fail(f"group {name!r} must not be an administrator group")
         if PHASE == "full":
-            restrict_stages(with_apple, apple_only, gated_stage_pks(plan), stages_left_alone(plan))
+            restrict_stages(with_apple, apple_only, gated_stage_pks(plan), stages_left_alone())
             close_static_credentials(before)
             for slug, (state, detail) in plan.items():
                 if state == "authorize":
@@ -703,6 +704,7 @@ def apply():
 
 def rollback():
     before = json.load(open(os.environ["APP_KEYS_BEFORE"]))
+    alone = stages_left_alone()
     with transaction.atomic():
         owned = ours()
         PolicyBinding.objects.filter(policy__name__startswith=NS + "-").delete()
@@ -728,14 +730,14 @@ def rollback():
             role.groups.set(Group.objects.filter(pk__in=before.get("caller_groups", [])))
         for name, state in before["setup"].items():
             stage = AuthenticatorWebAuthnStage.objects.filter(name=name).first()
-            if stage is None:
+            if stage is None or stage.pk in alone:
                 continue
             stage.device_type_restrictions.set(WebAuthnDeviceType.objects.filter(aaguid__in=state["types"]))
             stage.user_verification, stage.resident_key_requirement = state["uv"], state["rk"]
             stage.save(update_fields=["user_verification", "resident_key_requirement"])
         for name, state in before["sign_in"].items():
             stage = AuthenticatorValidateStage.objects.filter(name=name).first()
-            if stage is None:
+            if stage is None or stage.pk in alone:
                 continue
             stage.webauthn_allowed_device_types.set(WebAuthnDeviceType.objects.filter(aaguid__in=state["types"]))
             stage.webauthn_user_verification, stage.last_auth_threshold = state["uv"], state["threshold"]
