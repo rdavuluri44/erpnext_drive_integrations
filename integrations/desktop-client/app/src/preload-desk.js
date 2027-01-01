@@ -287,6 +287,32 @@ put((says) => {
     };
   }
 }, (open) => ipcRenderer.send('wc-passkey', open));
+// On the sign-in service's own page only, and only while the app says so: its question for a passkey, which starts by itself, waits until the person
+// presses "Show QR" in our part (src/phone.js). Everything else there, and every other page, is as it was.
+const holds = function(asked) {
+'use strict';
+  const all = navigator.credentials;
+  if (!all) return null;
+  const {apply} = Reflect, P = Promise, get = all.get, mine = Object.getOwnPropertyDescriptor(all, 'get');
+  let waiting = [], passes = false;
+  all.get = (o) => {
+    if (passes || !o || !o.publicKey || o.mediation === 'conditional') return apply(get, all, [o]);
+    return new P((done, no) => {
+      const one = () => apply(get, all, [o]).then(done, no), stop = o.signal;
+      if (stop) {
+        if (stop.aborted) return no(stop.reason);
+        stop.addEventListener('abort', () => { waiting = waiting.filter((w) => w !== one); no(stop.reason); }, {once: true});
+      }
+      waiting.push(one);
+      asked();
+    });
+  };
+  return () => { passes = true; if (mine) Object.defineProperty(all, 'get', mine); else delete all.get; for (const one of waiting.splice(0)) one(); };
+};
+if (process.isMainFrame && START.signin && self.origin === START.signin && ipcRenderer.sendSync('wc-phone-holds') === true) {
+  const pass = put(holds, () => ipcRenderer.send('wc-phone-asked'));
+  if (pass) ipcRenderer.on('wc-phone', () => pass());
+}
 // What pages keep for this window alone ends with the sign-in it was made in: a page that starts after a sign-out finds nothing of before.
 try {
   const turn = String(ipcRenderer.sendSync('wc-turn')), before = sessionStorage.getItem('wc-turn');

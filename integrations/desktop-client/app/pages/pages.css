@@ -66,3 +66,15 @@ button:disabled{opacity:.55;cursor:default}
 [data-theme=dark] .logo{background:#f3f4f6;border-radius:18px;padding:18px}
 @media (prefers-reduced-motion:reduce){.dots::after{content:'...';animation:none}}
 @media (forced-colors:active){button{border-color:ButtonText}}
+/* On the sign-in page, in the place of its passkey question */
+.phone{border:1px solid var(--line);background:var(--card)}
+.phone main{gap:14px;width:100%}
+.phone .line{background:none;color:var(--text);font-size:20px;margin:0;padding:.3em .6em}
+.phone input{font:600 30px/1.2 Consolas,monospace;letter-spacing:.3em;text-indent:.3em;width:4.2em;text-align:center;text-transform:uppercase;
+  padding:.15em 0;border:2px solid var(--edge);border-radius:10px;background:var(--back);color:var(--text)}
+.phone input:focus{outline:3px solid var(--focus);outline-offset:1px}
+.time{width:220px;height:6px;border-radius:3px;overflow:hidden;background:var(--line)}
+.time div{height:100%;background:var(--main);transform-origin:left}
+.time.busy div{width:40%;animation:busy 1.2s ease-in-out infinite alternate}
+@keyframes busy{from{transform:none}to{transform:translateX(150%)}}
+@media (prefers-reduced-motion:reduce){.time.busy div{width:100%;animation:none}}

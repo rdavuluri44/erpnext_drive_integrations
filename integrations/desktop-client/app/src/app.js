@@ -13,6 +13,7 @@ const { Files, again } = require('./files.js');
 const { Hangs, processes, stands } = require('./faults.js');
 const { Node } = require('./node.js');
 const { Outside } = require('./outside.js');
+const { Phone } = require('./phone.js');
 const { Reports, words, drawGrey, PICTURE, SIDE } = require('./report.js');
 const { Rights } = require('./rights.js');
 const { Silent } = require('./silent.js');
@@ -25,7 +26,7 @@ const LEAVES = 2000, UNLOADS = 800;      // a page's time to give way before a w
 const EMPTY = -379;      // the engine's code for an answer of 400 or more without a page in it
 const REFUSALS = 5;      // answers with an error to a sign-out; after them the server is not asked any more
 const SETTLED = 3000;      // milliseconds a page of a sign-out or a sign-in has been there: nothing of the sign-out is on its way any more
-const BAR = 44, FIND = 340, NOTE_SECONDS = 20, MINUTE = 60000, CLICK = 5000;
+const BAR = 44, FIND = 340, PHONE = [380, 260], NOTE_SECONDS = 20, MINUTE = 60000, CLICK = 5000;
 const UPDATE_ANSWER = 60000; // milliseconds for the updater's yes or no: it may wait 30 seconds for another one, and it reads the whole version
 const OVER_SLOW = 2000;      // milliseconds the Desk's page has to answer while it lies above a website
 const BYE = 3000;      // milliseconds the Desk has to end full rights when the program ends
@@ -86,6 +87,9 @@ class App {
     this.silent = new Silent({ now: up, log: t => this.log(t), there: () => this.deskRuns() && this.deskInFront() && !this.away && !this.state.ending, held: () => this.boxes.open,
       may: () => this.silent.app.there() && !this.passkeys && !this.pcLocked && this.window.isFocused(), load: () => this.loadAgain(),
       box: signal => this.askSilent(signal) });
+    this.phone = new Phone({ config: this.config, now: up, log: t => this.log(t), session: () => this.session, send: m => { if (this.node) this.node.send(m); }, refresh: () => this.refresh(), passkeys: () => this.passkeys,
+      pass: () => { if (lives(this.desk)) this.desk.webContents.send('wc-phone'); }, reload: () => { if (lives(this.desk)) this.desk.webContents.reload(); }, done: () => { this.state.deskLoaded = false; this.loadDesk(); this.refresh(); },
+      near: () => this.state.signIn || this.state.leftDesk || !this.state.deskEver, there: () => this.state.signIn && !this.away && !this.pcLocked && !this.stopped && !this.pageNow()[0] });
     this.asks = null;       // the small window that asks it
     this.again = false;      // the person loads a Desk that hangs again: we end its process ourselves
     this.block = new core.CopyBlock();
@@ -283,6 +287,7 @@ class App {
     put(slots.rights && slots.rights.view, 0, from, width, BAR);
     if (slots.rights) slots.rights.view.setVisible(shown && this.rights.shown);
     if (out) for (const v of rights ? [...out.views, rights] : out.views) { v.setVisible(v === front); if (v === front) put(v, 0, from + BAR, width, bottom - from - BAR); }
+    if (slots.phone) put(slots.phone.view, Math.round(Math.max(0, width - PHONE[0]) / 2), top + Math.round(Math.max(0, bottom - top - PHONE[1]) / 2), Math.min(width, PHONE[0]), Math.min(bottom - top, PHONE[1]));
     if (slots.find) put(slots.find.view, width - FIND - 20, (front ? from + BAR : top) + 4, FIND, BAR);
     this.stack(front, whole);
     if (turned && shown) this.focus();      // only now: a view that is not to be seen yet takes no keyboard
@@ -358,7 +363,7 @@ class App {
 
   // Lowest first. Support's strip is above everything a page can draw.
   stack(front, whole) {
-    const s = this.slots, order = [!this.over && this.desk, s.web && s.web.view, s.rights && s.rights.view, front, this.over && this.desk, s.page && s.page.view, s.find && s.find.view, s.note && s.note.view, s.support && s.support.view].filter(Boolean);
+    const s = this.slots, order = [!this.over && this.desk, s.web && s.web.view, s.rights && s.rights.view, front, this.over && this.desk, s.phone && s.phone.view, s.page && s.page.view, s.find && s.find.view, s.note && s.note.view, s.support && s.support.view].filter(Boolean);
     if (whole) { order.splice(order.indexOf(whole), 1); order.splice(order.length - (s.support ? 1 : 0), 0, whole); }
     const now = this.window.contentView.children.filter(v => order.includes(v));
     if (now.length === order.length && now.every((v, i) => v === order[i])) return;
@@ -370,6 +375,7 @@ class App {
     const s = this.slots;
     if (s.page && s.page.page) return s.page.view;
     if (this.over) return this.desk;
+    if (s.phone && s.phone.page && this.phone.types) return s.phone.view;
     if (this.rights && this.rights.shown && this.deskInFront()) return (!this.webCovered && this.rights.front) || (this.slots.rights && this.slots.rights.view) || this.desk;
     return (this.outside && this.deskInFront() && this.outside.shown && ((!this.webCovered && this.outside.front) || (s.web && s.web.view))) || this.desk;
   }
@@ -407,6 +413,7 @@ class App {
     if (!first || away) this.log(away ? 'window: put away' : 'window: in front');
     this.tellDesk('visible', !away);
     this.sayWindow();
+    if (this.phone.shows) this.refresh();
     s.barSaid = false;      // the node starts anew at each of these
     if (away) { this.silent.clear(); this.question.hidden(); this.cancelPick(); this.escapes.clear(); this.lower(); return; }
     this.forgetAway();
@@ -641,7 +648,11 @@ class App {
       const f = deskFrame(e);
       e.returnValue = !!f && typeof to === 'string' && this.deskRuns() && (!!whole || (!!f.parent && !f.parent.parent)) && core.takenLink(this.config, to, whole ? null : f.url);
     });
-    ipcMain.on('wc-passkey', (e, open) => { if (lives(this.desk) && e.sender === this.desk.webContents) this.passkeys = Math.max(0, this.passkeys + (open ? 1 : -1)); });
+    ipcMain.on('wc-passkey', (e, open) => { if (lives(this.desk) && e.sender === this.desk.webContents) { this.passkeys = Math.max(0, this.passkeys + (open ? 1 : -1)); if (!open && !this.passkeys) this.phone.passkeyEnded(); } });
+    // The sign-in page's own question for a passkey: whether it waits for "Show QR", and that it came.
+    const atPhone = e => { const f = deskFrame(e); return !!f && !f.parent && f.origin === this.config.sign_in_site; };
+    ipcMain.on('wc-phone-holds', e => { e.returnValue = lives(this.desk) && e.sender === this.desk.webContents && this.phone.holds(); });      // it may come before the engine says which page this is
+    ipcMain.on('wc-phone-asked', e => { if (atPhone(e)) this.phone.asked(); });
     ipcMain.on('wc-turn', e => { e.returnValue = this.state.turn; });
     ipcMain.on('wc-calls', e => { const f = deskFrame(e); if (f && f.origin === this.config.chat_site) { this.chats.add(f); this.giveCalls(f); } });
     ipcMain.on('wc-file', (e, name, bytes) => {
@@ -672,8 +683,8 @@ class App {
     powerMonitor.on('suspend', () => this.log('window: the PC goes to sleep'));
     powerMonitor.on('resume', () => { this.log('window: the PC woke'); this.faults.woke(); });
     for (const what of ['display-added', 'display-removed']) screen.on(what, () => this.log('window: the screens changed'));
-    powerMonitor.on('lock-screen', () => { this.log('window: locked'); if (this.locks) this.locks(true); this.pcLocked = true; this.lookAtCall(); });
-    powerMonitor.on('unlock-screen', () => { this.log('window: unlocked'); this.pcLocked = false; this.lookAtCall(); });
+    powerMonitor.on('lock-screen', () => { this.log('window: locked'); if (this.locks) this.locks(true); this.pcLocked = true; this.lookAtCall(); if (this.phone.shows) this.refresh(); });
+    powerMonitor.on('unlock-screen', () => { this.log('window: unlocked'); this.pcLocked = false; this.lookAtCall(); if (this.phone.shows) this.refresh(); });
   }
 
   tellPage(slot) { if (slot.ready && lives(slot.view)) slot.view.webContents.send('wc', 'state', slot.state); }
@@ -1111,6 +1122,9 @@ class App {
       case 'ask': this.outside.ask(id); break;
       case 'ask_cancel': this.outside.askCancel(); break;
       case 'pick': this.picked(id); break;
+      case 'press': this.phone.press(); break;
+      case 'qr': this.phone.qr(); break;
+      case 'typed': this.phone.typed(id); break;
       case 'find': case 'find_next': case 'find_before': this.find(name, id); break;
     }
   }
@@ -1149,6 +1163,8 @@ class App {
     if (page) this.showPage('page', page, state); else this.hidePage('page');
     this.silent.look();
     if (s.on) this.showPage('support', 'support-bar', { name: s.on.name, code: s.on.covered ? 'covered' : '' }); else this.hidePage('support');
+    this.phone.look();
+    if (s.signIn && !page && this.phone.shows) this.showPage('phone', 'phone', this.phone.state); else this.hidePage('phone');
     if (s.noteLeft) this.showPage('note', 'download', { code: s.note }); else this.hidePage('note');
     this.webPage();
     this.layout();
@@ -1204,6 +1220,7 @@ class App {
       if (name === 'page' || name === 'find') this.focus();
     } else if (slot.state !== state) {
       slot.state = state;
+      if (name === 'phone') this.focus();      // the field came or went
       if (page === 'support-ask') this.questionShown(); else this.tellPage(slot);
     }
   }
@@ -1322,7 +1339,7 @@ class App {
   }
 
   makeDesk() {
-    const { config, state: s } = this, given = Buffer.from(JSON.stringify({ desk: config.deskOrigin, chat: config.chat_site, version: 'v' + this.version, rights: this.rights.able })).toString('base64');
+    const { config, state: s } = this, given = Buffer.from(JSON.stringify({ desk: config.deskOrigin, chat: config.chat_site, version: 'v' + this.version, rights: this.rights.able, signin: this.phone.able ? config.sign_in_site : '' })).toString('base64');
     const view = this.desk = new WebContentsView({ webPreferences: { session: this.session, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true, webSecurity: true, focusOnNavigation: false, plugins: true,
       backgroundThrottling: false, spellcheck: false, additionalArguments: ['--wc=' + given], disableBlinkFeatures: 'DocumentPictureInPictureAPI' } });
     const wc = view.webContents;
@@ -1350,7 +1367,7 @@ class App {
     const stays = () => { this.watch.stays(); this.coverAgain(); };
     wc.on('did-stop-loading', () => { this.settle(); if (!wc.isLoadingMainFrame()) stays(); });
     wc.on('input-event', (e, input) => { if (/^(?:rawKeyDown|keyDown|mouseDown|touchStart|pointerDown)$/.test(input.type)) this.touched = true; if (/^(?:mouseDown|mouseWheel|touchStart|pointerDown)$/.test(input.type)) this.escapes.clear(); });
-    wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.yesAt = -Infinity; view.ground = null; s.deskReady = false; this.started(); if (!core.isDeskPage(config, address)) this.dress(null); this.deskGround(); this.moved(address); this.wentOut(address, status); this.committed(status, address); this.pageGone(); this.watch.stays(); this.status = status; });
+    wc.on('did-navigate', (e, address, status) => { this.touched = false; this.passkeys = 0; this.phone.moved(); this.yesAt = -Infinity; view.ground = null; s.deskReady = false; this.started(); if (!core.isDeskPage(config, address)) this.dress(null); this.deskGround(); this.moved(address); this.wentOut(address, status); this.committed(status, address); this.pageGone(); this.watch.stays(); this.status = status; });
     wc.on('did-frame-navigate', (e, address, code, text, main, process, frame) => {
       if (!main) { this.yesAt = -Infinity; this.frameFailed(wc, webFrameMain.fromId(process, frame), address, code, 0); }
       const f = !main && address === 'about:blank' && this.emptying.size ? webFrameMain.fromId(process, frame) : null;
@@ -1754,6 +1771,7 @@ class App {
       ended: seconds => {
         if (s.ending) return;
         s.connected = false;
+        this.phone.lost();
         if (this.question.open || s.on) this.tellDesk('support', { type: 'ended', reason: 'lost' });
         this.question.clear();
         s.on = null;
@@ -1769,6 +1787,7 @@ class App {
 
   nodeSaid(line) {
     const s = this.state;
+    if (line.t.startsWith('phone_')) { this.phone.said(line); return; }
     if (line.t === 'state') {
       this.log(`node: ${line.state}${line.state !== 'needs_approval' && /^[a-z_]{1,40}$/.test(line.code) ? ' ' + line.code : ''}`);
       s.needsApproval = line.state === 'needs_approval';
@@ -1777,6 +1796,7 @@ class App {
       s.connected = line.state === 'connected';
       if (s.connected) { this.faults.soon(); this.reports.soon(); }
       if (s.connected) s.lostAt = s.retryAt = 0; else if (!s.lostAt) s.lostAt = up();
+      if (s.connected) this.phone.look();      // before the page opens: whether this way is on
       if (s.connected && s.open && !s.deskLoaded && !s.deskTrying && !this.stopped) this.loadDesk();
     } else if (line.t === 'support_ask') {
       if (!this.question.open && !s.on) { this.question.ask(line.id, line.name); if (this.away) this.bring(); }

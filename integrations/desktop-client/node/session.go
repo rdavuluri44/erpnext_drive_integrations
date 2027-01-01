@@ -275,7 +275,15 @@ type poster func(url string, body []byte) (status int, answer []byte, err error)
 
 // erpPoster sends to the ERP over the private network only: a name goes to the address the app gave with it.
 func erpPoster(hosts map[string]string, dial dialFunc) poster {
-	client := &http.Client{Timeout: erpWait, CheckRedirect: noRedirect, Transport: &http.Transport{IdleConnTimeout: idleWait,
+	client := erpClient(hosts, dial)
+	return func(url string, body []byte) (int, []byte, error) {
+		return postOnce(client, url, "application/json", body)
+	}
+}
+
+// erpClient has no cookies and follows no redirect.
+func erpClient(hosts map[string]string, dial dialFunc) *http.Client {
+	return &http.Client{Timeout: erpWait, CheckRedirect: noRedirect, Transport: &http.Transport{IdleConnTimeout: idleWait,
 		DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
 			to, ok := hosts[strings.ToLower(address)]
 			if !ok {
@@ -283,17 +291,20 @@ func erpPoster(hosts map[string]string, dial dialFunc) poster {
 			}
 			return dial(ctx, to)
 		}}}
-	return func(url string, body []byte) (int, []byte, error) {
-		return postOnce(client, url, "application/json", body)
-	}
 }
 
 func postOnce(client *http.Client, url, ctype string, body []byte) (int, []byte, error) {
-	r, err := http.NewRequest("POST", url, bytes.NewReader(body))
+	return sendOnce(client, "POST", url, ctype, body)
+}
+
+func sendOnce(client *http.Client, method, url, ctype string, body []byte) (int, []byte, error) {
+	r, err := http.NewRequest(method, url, bytes.NewReader(body))
 	if err != nil {
 		return 0, nil, err
 	}
-	r.Header.Set("Content-Type", ctype)
+	if ctype != "" {
+		r.Header.Set("Content-Type", ctype)
+	}
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("User-Agent", "desktop-client/1")
 	resp, err := client.Do(r)

@@ -414,6 +414,20 @@ function parseNodeLine(line) {
     }
     case 'fault_signed':
       return Number.isSafeInteger(j.seq) ? { t: 'fault_signed', seq: j.seq, machine_key: /^[0-9a-f]{32}$/.test(j.machine_key) ? j.machine_key : '', signature: /^[0-9a-f]{128}$/.test(j.signature) ? j.signature : '' } : null;
+    case 'phone_way':
+      return typeof j.on === 'boolean' && typeof j.known === 'boolean' ? { t: j.t, on: j.on, known: j.known } : null;
+    case 'phone_window':
+      return /^[0-9a-f]{16}$/.test(j.id) && Number.isInteger(j.seconds) && j.seconds >= 1 && j.seconds <= 60 ? { t: j.t, id: j.id, seconds: j.seconds } : null;
+    case 'phone_closed': case 'phone_refused':
+      return /^[0-9a-f]{16}$/.test(j.id) ? { t: j.t, id: j.id, why: text('why', 20) } : null;
+    case 'phone_note':
+      return /^[0-9a-f]{16}$/.test(j.id) && /^[0-9a-f]{16}$/.test(j.number) && typeof j.note === 'string' && j.note && j.note.length <= 1000 ? { t: j.t, id: j.id, note: j.note, number: j.number } : null;
+    case 'phone_quiet':
+      return typeof j.on === 'boolean' ? { t: j.t, on: j.on } : null;
+    case 'phone_hears':
+      return { t: j.t };
+    case 'phone_deaf':
+      return { t: j.t, why: /^[a-z_]{1,20}$/.test(j.why) ? j.why : 'other' };
     case 'support_cover_ok':
       return Number.isSafeInteger(j.seq) && j.seq >= 0 ? { t: 'support_cover_ok', seq: j.seq } : null;
   }
@@ -556,9 +570,9 @@ function parseDeskCall(name, args) {
 
 const PAGE_ACTS = { start: [], approval: [], 'signin-failed': ['sign_in'], 'no-bluetooth': ['bluetooth_settings'], offline: [], 'too-old': ['update_now', 'retry'], 'not-set-up': ['close'], paused: ['close'],
   'support-ask': [], 'support-bar': ['end_support'], unsaved: ['keep_working', 'close_anyway'], silent: ['wait', 'load_again'], download: ['close'],
-  web: ['new_tab', 'ask_cancel'], rights: ['end_rights'], mark: ['drawn'], find: ['close'], pick: ['close'] };
+  web: ['new_tab', 'ask_cancel'], rights: ['end_rights'], mark: ['drawn'], find: ['close'], pick: ['close'], phone: ['press', 'qr'] };
 // These name something beside the word: which question, which site, which text, which screen.
-const PAGE_ACTS_OF = { 'support-ask': ['allow', 'decline'], web: ['open_site', 'show_site', 'close_site', 'back', 'forward', 'reload', 'go', 'ask'], find: ['find', 'find_next', 'find_before'], pick: ['pick'] };
+const PAGE_ACTS_OF = { 'support-ask': ['allow', 'decline'], web: ['open_site', 'show_site', 'close_site', 'back', 'forward', 'reload', 'go', 'ask'], find: ['find', 'find_next', 'find_before'], pick: ['pick'], phone: ['typed'] };
 const isPage = name => Object.hasOwn(PAGE_ACTS, name);
 // Only what the page in front can say.
 function parsePageCall(page, name, args) {

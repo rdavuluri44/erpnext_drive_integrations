@@ -4525,7 +4525,127 @@ def sign_in_again(wc):
         check(f"sign in again, {seconds} s: the person is in the Desk again", main.run(SETTLED) is True, log()[at:])
 
 
-PARTS = {"window": (bridge, report_error, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
+def phone_sign_in(wc):
+    """Two characters from the phone: the node and the sign-in service are stand-ins, the window, the page and the browser's requests are real."""
+    page, window = "if/flow/signin/", "aabbccddeeff0011"
+    note, number = "the.note", "0102030405060708"
+    line, again = "Initiate login on your phone", "Not signed in. Start again on your phone."
+    got = lambda: sites.run(page, "passkey")
+    reached = lambda: got() or main.run("it.passkeys") or None      # the page's question is with the engine, or was
+
+    def goes():
+        load = sites.loads.get(page)
+        main.run(f"(() => {{ it.desk.webContents.loadURL('https://sso.example.com/{page}').catch(() => {{}}) }})()")
+        return until(lambda: page in sites.jobs and sites.loads.get(page) != load, 20)
+
+    def types(two):
+        node.heard.clear()
+        until(lambda: wc.named("Show QR"))
+        node.say(t="phone_window", id=window, seconds=15)
+        time.sleep(1.5)
+        picture("71-phone-type")
+        for c in two:
+            win.press(c)
+        return until(lambda: node.said("phone_typed"), 15)
+
+    main.run("(() => { it.checks.bluetooth = async () => 'on' })()")      # this machine has none, and the page that says so would lie over everything
+    # The software key answers what gets through to the engine.
+    main.run("""(async () => { const d = it.desk.webContents.debugger; if (!d.isAttached()) d.attach('1.3'); await d.sendCommand('WebAuthn.enable');
+      await d.sendCommand('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } }); })()""")
+    node.say(t="phone_way", on=False, known=True)
+    check("the way is off: the sign-in page comes", goes(), log()[-400:])
+    made, key = sites.run(page, KEY_MADE, 30), sites.run(page, "[...new Uint8Array(window.keyId)].join()")
+    check("a passkey is made there (software key)", made == "public-key", made)
+    servers.PAGES[page] = servers.PAGES[page].replace("allowCredentials: []", f"allowCredentials: [{{type: 'public-key', id: new Uint8Array([{key}])}}]")      # without a name Electron wants the app to pick one
+    at = len(log())
+    goes()
+    check("the way is off: today's page asks for its passkey by itself", until(reached, 15), got())
+    check("and the software key answers", until(lambda: got() == "public-key", 20), got())
+    time.sleep(4)
+    check("and nothing of ours is there", "phone" not in log()[at:] and not wc.named("Show QR") and not sites.flows, log()[at:])
+    check("the node is asked about the way, never to listen", {m["at"] for m in node.said("phone")} in ({"page"}, {"page", ""}) and node.said("phone")[-1]["at"] == "page", node.said("phone"))
+
+    node.say(t="phone_way", on=True, known=True)
+    at = len(log())
+    goes()
+    check("the way is on: our part stands on the page", logged("page: phone", at), log()[at:])
+    time.sleep(2)
+    check("and the passkey waits", got() == "" and main.run("it.passkeys") == 0, got())
+    check("the node may listen", until(lambda: node.said("phone")[-1]["at"] == "held", 5), node.said("phone"))
+    node.say(t="phone_deaf", why="no_radio")
+    time.sleep(1)
+    check("no radio: only the QR", wc.named("Show QR") and not wc.named(line), win.names(wc.window))
+    node.say(t="phone_hears")
+    check("the radio is back: the line too", until(lambda: wc.named(line)), win.names(wc.window))
+    picture("70-phone-rest")
+    check("the line is plain text", not [f for f in wc.named(line) if f[0] == "Button"], wc.named(line))
+    node.say(t="phone_quiet", on=True)
+    check("this PC is quiet: a press on the line goes to the node", wc.press_button(line) and until(lambda: node.said("phone_press"), 5))
+    node.say(t="phone_quiet", on=False)
+    check("and it is plain text again", until(lambda: wc.named(line) and not [f for f in wc.named(line) if f[0] == "Button"], 10), wc.named(line))
+    check("Show QR starts the page's own question", wc.press_button("Show QR") and until(reached, 15), got())
+    check("and it is answered as ever", until(lambda: got() == "public-key", 20), got())
+    check("no sign-in came of it: our part is back", until(lambda: wc.named("Show QR"), 15), log()[at:])
+    load = sites.loads.get(page)
+    check("once more: the page is loaded again and asks at once", wc.press_button("Show QR") and until(lambda: sites.loads.get(page) != load and reached(), 20), got())
+
+    goes()
+    for why, text in (("wrong_code", "Wrong code. Start again on your phone."), ("failed", again)):
+        typed = types("9z")
+        check(f"{why}: the two characters go to the node, with this browser's number", typed and typed[0]["characters"] == "9Z" and typed[0]["browser"] in sites.flow.values(), typed)
+        node.say(t="phone_refused", id=window, why=why)
+        check(f"{why}: the page says so", until(lambda: wc.named(text)), win.names(wc.window))
+    picture("72-phone-failed")
+
+    # Whatever the app gives to a page, and whatever a script of the sign-in page can get at.
+    main.run("""(() => { it.told = []; for (const v of [it.desk, it.slots.phone.view]) { const w = v.webContents;
+      for (const name of ['send', 'postMessage', 'executeJavaScript']) { const was = w[name].bind(w); w[name] = (...x) => { it.told.push(JSON.stringify(x)); return was(...x); }; } } })()""")
+    sites.run(page, """(() => { window.spied = []; const note = (x) => { try { spied.push(typeof x === 'string' ? x : JSON.stringify(x)); } catch (e) { spied.push(String(x)); } };
+      addEventListener('message', (e) => note(e.data)); for (const k of ['keydown', 'keyup', 'input', 'beforeinput', 'storage']) addEventListener(k, (e) => note([e.key, e.data, e.newValue]), true);
+      for (const [o, k] of [[window, 'fetch'], [JSON, 'parse'], [JSON, 'stringify'], [XMLHttpRequest.prototype, 'open'], [XMLHttpRequest.prototype, 'send']]) { const was = o[k]; o[k] = function (...x) { spied.push(String(x[0])); return was.apply(this, x); }; }
+      new PerformanceObserver((l) => { for (const e of l.getEntries()) spied.push(e.name); }).observe({type: 'resource', buffered: true}); return 1; })()""")
+    readable = """[...spied, document.documentElement.outerHTML, document.cookie, location.href, ...Object.entries(localStorage).flat(), ...Object.entries(sessionStorage).flat(),
+      ...Object.getOwnPropertyNames(window).map((k) => { try { return typeof window[k] === 'string' ? window[k] : ''; } catch (e) { return ''; } })].join('\\n')"""
+
+    opened = len(sites.opened)
+    for n, no, end in (("another.note", number, "failed"), (note, "0102030405060709", "failed"), ("lost.note", number, "failed"), (note, number, "signed_in")):
+        sites.flows.clear()
+        sites.garbles = n == "lost.note"
+        typed = types("k7")
+        sites.jobs.pop("desk", None)
+        node.say(t="phone_note", id=window, note=n, number=no)
+        ended = until(lambda: node.said("phone_end"), 15)
+        check(f"{n} with {no}: {end}", typed and ended and ended[0]["end"] == end, (typed, ended, log()[-300:]))
+        check("the number and the note only in the body of one request", [f[0] for f in sites.flows] == ["GET", "POST"] and not any(x in str(f[:3]) for f in sites.flows for x in (n, no)), [f[:3] for f in sites.flows])
+        if sites.garbles:
+            left = main.run("it.session.cookies.get({ domain: 'sso.example.com' }).then(all => all.map(c => c.name))")
+            check("its answer was lost and nobody is in: nothing of the sign-in service is left in this window, only our own word which program asks", left == ["unformat_client"], left)
+            sites.garbles = False
+        if end == "failed":
+            read = sites.run(page, readable)
+            browser = typed[0]["browser"] if typed else "-"
+            check("a script on the page can read neither the note, the number, the characters nor the browser's number", "a page of the sign-in service" in str(read)
+                  and not any(x in str(read) for x in (n, no, browser, "K7", '"k"', '"7"')), str(read)[-600:])
+            check("nobody is signed in, and the page goes on", until(lambda: wc.named(again)) and len(sites.opened) == opened, win.names(wc.window))
+    check("signed in: the Desk comes by its ordinary way", until(lambda: "desk" in sites.jobs, 30), log()[-400:])
+    check("our part has gone", until(lambda: not wc.named("Show QR"), 10), win.names(wc.window))
+    check("the node no longer listens", until(lambda: node.said("phone") and node.said("phone")[-1]["at"] == "", 10), node.said("phone"))
+    goes()
+    sites.garbles = True
+    typed = types("k7")
+    sites.jobs.pop("desk", None)
+    node.say(t="phone_note", id=window, note=note, number=number)
+    ended = until(lambda: node.said("phone_end"), 15)
+    check("its answer was lost, but the person is in: signed in, and the Desk comes", typed and ended and ended[0]["end"] == "signed_in" and until(lambda: "desk" in sites.jobs, 30), (typed, ended, log()[-300:]))
+    sites.garbles = False
+    told = main.run("it.told")
+    check("and the app told no page any of them", told and not any(x in t for t in told for x in ("another.note", note, number, "0102030405060709", "K7", *sites.flow.values())), told)
+    secrets = ("K7", "k7", "9Z", number, note, *sites.flow.values())
+    check("neither the characters nor the number, the note or the browser's number in the log", not any(x in log() for x in secrets))
+    check("nor in an address", not any(x in f[1] for f in sites.flows for x in secrets))
+
+
+PARTS = {"phone": (phone_sign_in,), "window": (bridge, report_error, keys, app_keys, held_keys, find_and_zoom, sites_rule, elsewhere, sign_in_failed, print_closes, printing, away_and_back, update_ready, outside_link, quit_it),
          "links": (esc_twice, one_window, ends_in_print), "files": (files, pdf, files_and_sign_out, node_ends, support, support_leaves, lock_windows, leaves_nothing, wipe_unfinished), "web": (outside, typed_address, name_over, popups, colours, real_desk), "shield": (shield,), "boxes": (boxes, keys_after_crash, silent_desk, person_starts, no_connection), "rights": (full_rights, full_rights_end, sign_in_again, passkey_in_a_space), "calls": (calls, sounds, sign_outs, processes), "paused": (), "fix": (), "restart": (), "wait": (), "node": ()}
 parts = sys.argv[5:] or list(PARTS)
 work.mkdir(parents=True, exist_ok=True)

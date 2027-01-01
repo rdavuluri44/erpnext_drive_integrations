@@ -21,24 +21,32 @@ function start(how, config = CONFIG) {
 }
 
 test('the updater says yes or no, or nothing', async () => {
-  const ask = (script, limit = 20000) => new Promise(done => win.askToSwitch(process.execPath, ['-e', script], limit, () => done('yes'), code => done(code)));
+  const ask = (script, limit = 60000) => new Promise(done => win.askToSwitch(process.execPath, ['-e', script], limit, () => done('yes'), code => done(code)));
   const yes = 'process.stdout.write(JSON.stringify({ result: "yes" }) + "\\n");';
   assert.equal(await ask(`if (process.env.WC_UPDATE_ANSWER === '1') ${yes} setTimeout(() => {}, 1500)`), 'yes');
   assert.equal(await ask(`process.stdout.write('{"resu'); setTimeout(() => process.stdout.write('lt":"yes"}\\n'), 300); setTimeout(() => {}, 1500)`), 'yes');
   assert.equal(await ask('process.stdout.write(JSON.stringify({ result: "failed", code: "file_in_use" }) + "\\n"); process.exitCode = 13'), 13);
   assert.equal(await ask('process.stdout.write(JSON.stringify({ result: "yes, but" }) + "\\n"); process.exitCode = 1'), 1);
   assert.equal(await ask('setTimeout(() => {}, 60000)', 1000), -1);
+  // What the other program has done, its files say: no fixed times, for a build machine may stand still for seconds.
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'wc-')), file = name => path.join(folder, name);
+  const until = async what => { for (const end = Date.now() + 60000; !what() && Date.now() < end;) await new Promise(done => setTimeout(done, 50)); return what(); };
   // The PC sleeps, or we stand still, past the limit: the yes that lies there counts.
-  const busy = ms => { for (const end = Date.now() + ms; Date.now() < end;); };
-  assert.equal(await new Promise(done => { win.askToSwitch(process.execPath, ['-e', `${yes} setTimeout(() => {}, 9000)`], 1000, () => done('yes'), done); setTimeout(() => busy(3000), 20); }), 'yes');
-  // Ended by us: it does not go on, and we hear nothing of it.
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'wc-')), 'went-on');
+  assert.equal(await new Promise(done => {
+    win.askToSwitch(process.execPath, ['-e', `const fs = require('fs'); fs.writeSync(1, '{"result":"yes"}\\n'); fs.writeFileSync(process.argv[1], 'x'); setTimeout(() => {}, 3000)`, file('said')], 1000, () => done('yes'), done);
+    for (const from = Date.now(); Date.now() < from + 1500 || (!fs.existsSync(file('said')) && Date.now() < from + 60000);); // nothing of ours runs meanwhile
+  }), 'yes');
+  // Ended by us: it does not go on, and we hear nothing of it. It would go on as soon as it may, which is after our stop.
   let heard = '';
-  const stop = win.askToSwitch(process.execPath, ['-e', `setTimeout(() => { ${yes} require('fs').writeFileSync(process.argv[1], 'x') }, 2000)`, file], 20000, () => { heard = 'yes'; }, code => { heard = code; });
-  await new Promise(done => setTimeout(done, 300));
+  const stop = win.askToSwitch(process.execPath, ['-e', `const fs = require('fs'), [, pid, may, went] = process.argv; fs.writeFileSync(pid, process.pid + '\\n');
+    setInterval(() => { if (fs.existsSync(may)) { fs.writeFileSync(went, 'x'); fs.writeSync(1, '{"result":"yes"}\\n'); process.exit(); } }, 20)`, file('pid'), file('may'), file('went')], 120000, () => { heard = 'yes'; }, code => { heard = code; });
+  const pid = () => { try { return Number(/^(\d+)\n$/.exec(fs.readFileSync(file('pid'), 'utf8'))[1]); } catch { return 0; } };
+  assert.ok(await until(pid), 'it runs');
   stop();
-  await new Promise(done => setTimeout(done, 4000));
-  assert.deepEqual([heard, fs.existsSync(file)], ['', false]);
+  fs.writeFileSync(file('may'), 'x');
+  assert.ok(await until(() => { try { process.kill(pid(), 0); return false; } catch { return true; } }), 'it has ended');
+  await new Promise(done => setTimeout(done, 200));      // room for a word that must not come
+  assert.deepEqual([heard, fs.existsSync(file('went'))], ['', false]);
   assert.equal(await new Promise(done => win.askToSwitch(path.join(__dirname, 'no-such-program'), [], 5000, () => done('yes'), done)), -1);
 });
 

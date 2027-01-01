@@ -6514,6 +6514,17 @@ behaves today.
   longer offers gives the other kind at the next new approval.
 - **Tests:** the node's own; **never on a real chip yet.**
 
+### WINCLIENT-6 Two characters from the phone rely on authentik's own calls and Windows' Bluetooth interface (P422)
+
+- **What and why:** the app goes through the flow `computer-signin` by itself, and the node hears the phone's number (1 January 2027).
+- **How:** `integrations/desktop-client/app/src/phone.js`, `app/src/preload-desk.js`, `node/nearby/listen_windows.go`.
+- **Relies on, authentik (2026.8.7):** `/api/v3/flows/executor/<slug>/` with the step `ak-stage-prompt` (its `fields` with `field_key` and `initial_value`) and `xak-flow-redirect` as the sign of success; `/api/v3/core/users/me/` answering 401 or 403
+  to nobody and `user.username` to somebody; the cookie `authentik_csrf` with the header `x-authentik-csrf`; one flow at a time for each browser, so ours ends the page's own question; the sign-in page asking for a passkey by itself, which we hold.
+- **Relies on, Windows 11:** `BluetoothLEAdvertisementWatcher` without administrator rights, its functions called by their places in its interfaces.
+- **Upgrade:** **re-check** at every authentik version and each yearly Windows version: one sign-in with a real phone, one with a wrong code, and "Show QR" after it. **Loud:** a step of another name reads "Not signed in".
+  **Silent:** a sign-in page that asks for the passkey in another way does not show our line.
+- **Tests:** `app/tests/unit/phone.test.js`, the part "phone" of `app/tests/e2e/check.py`, `node/phone_test.go`, `node/nearby/`; all with stand-ins, **never with the real authentik or a real phone yet.**
+
 ## Headscale (private network control server)
 
 Added 7 December 2026 with P196, against Headscale v0.29.8 (its REST API description, `/swagger/v1/openapiv2.json`,

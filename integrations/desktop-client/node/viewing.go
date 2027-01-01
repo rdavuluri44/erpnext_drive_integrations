@@ -83,6 +83,11 @@ func (v viewCalls) call(ctx context.Context, method string, body map[string]stri
 		return nil, errNoAnswer
 	}
 	body["machine_key"], body["name"], body["signature"] = machine, name, signature
+	return v.plain(ctx, method, body)
+}
+
+// plain posts body as it is: what it holds is the proof.
+func (v viewCalls) plain(ctx context.Context, method string, body map[string]string) (json.RawMessage, error) {
 	sent, err := json.Marshal(body)
 	if err != nil {
 		return nil, errNoAnswer

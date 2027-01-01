@@ -39,6 +39,19 @@ discussion that led to a decision is not repeated here.
 - **The list of passkeys for staff** is now our app and, for the Apple group, Apple Passwords (owner, 2 December 2026). On a sign-in service it holds only after this rule is applied there.
 - **Where:** `integrations/authentik/app-keys/` (README, CONTRACT.md), register AUTHENTIK-29 to AUTHENTIK-31, guide [sign-in](guides/sign-in.md), SOP [the phone's key](sop/phone-key.md). AI-assisted by Claude Code.
 
+### Windows client: signing in with two characters from the phone (P422; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** the person starts on the phone and types the two characters it shows into the sign-in page. "Show QR" stays beside it for everybody. Only signing in: Windows keeps its own lock.
+- **The PC only listens over Bluetooth,** and only while the sign-in page is in front, nobody is signed in and the screen is on. No pairing. The node calls Windows' own interface, without administrator rights.
+- **While the business system has the way off, or does not answer, the page is as before.**
+- **One try for each start.** After 3 starts within 5 minutes in which nobody typed, the PC opens no field for 5 minutes. Only then the line on the page is a button, and a press ends that. Alternative: always listen; then a phone nearby could keep the page busy.
+- **Made-up numbers have limits:** 20 new ones at once, then one more every 3 seconds, and 20 a second of everything heard.
+- **The one-time values go into the body of our own request only,** never into an address, a log, a report or a page's script.
+- **After a lost answer the app asks once who is signed in.** Without a clear yes it deletes the sign-in service's cookies before it says "Not signed in". Alternative: say so at once; then somebody could be signed in behind that sentence.
+- **Who typed too late reads "Not signed in" too;** who typed nothing reads nothing.
+- **State:** tried with stand-ins on GitHub's Windows; not with a real phone, a real radio signal or the real sign-in service.
+- **Where:** `integrations/desktop-client/CONTRACT.md` section 1; `node/phone.go`, `node/nearby/`, `app/src/phone.js`; guide `docs/guides/desktop-client.md`. AI-assisted by Claude Code.
+
 ### People from outside sign in without typing their mail address (P414, P198; owner, 1 January 2027)
 
 - **Decided (owner, 1 January 2027):** guests always use the QR, "but they dont have to enter their email by hand". **It replaces,** for outside readers, the page with the name from 28 December 2026. "Use email instead" stays.

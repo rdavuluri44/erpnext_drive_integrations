@@ -4,7 +4,7 @@ name: Windows client node
 on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
-    branches: ['p198/**', main]
+    branches: ['p198/**', 'p422/**', main]
     # with the thin client's and the ERP's own LocalSend code, which the node is tested against
     paths: &paths ['integrations/desktop-client/node/**', 'mobile-native/pn/tags.txt', 'integrations/thinclient/rootfs/usr/local/lib/thinclient/tclocalsend.py', 'erpnext_drive_integrations/thinclient_sessions/rules.py', 'erpnext_drive_integrations/thinclient_sessions/localsend.py', '.github/workflows/wc-node.yml']
   pull_request:
@@ -42,6 +42,13 @@ jobs:
         env:
           WC_TEST_SOURCES: ${{ github.workspace }}
           WC_SUPPORT_CHROMIUM: 'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+      # What Windows writes into must never lie on a stack, which Go moves
+      - run: |
+          go build -gcflags=-m ./nearby 2> escapes.txt
+          grep -q 'listen_windows.go.*new(\*object) escapes to heap' escapes.txt
+          if grep 'listen_windows.go.*new(.*does not escape' escapes.txt; then exit 1; fi
+      # Its timers and threads in many orders
+      - run: go test -race -count=30 -tags "$TAGS" -run TestPhone .
       # Where a flood of connections begins to keep new ones out, and its memory: numbers for the README, not a check
       - run: go test -count=1 -v -tags "$TAGS" -run TestFloods .
         env:
