@@ -6,14 +6,19 @@
 What the server says about locks while a page loads waits until the file is there. The newcomer B changes nothing, and is asked at once, after half a minute of doing
 nothing, and after typing in a cell nobody else touched.
 """
+import io
 import json
 import re
 import sys
 import threading
 import time
+import zipfile
 from http.server import ThreadingHTTPServer
 
 import follow_trial as F
+import openpyxl
+from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import PatternFill
 
 ERRORS = "()=>{window.SAID=[];Asc.editor.asc_registerCallback('asc_onError',id=>{SAID.push(Object.keys(Asc.c_oAscError.ID).find(k=>Asc.c_oAscError.ID[k]===id)||id)})}"
 
@@ -21,7 +26,7 @@ ERRORS = "()=>{window.SAID=[];Asc.editor.asc_registerCallback('asc_onError',id=>
 class Person(F.Person):
     """`during`: done while this page waits for the file itself."""
     def __init__(self, who, during=None, at_once=None):
-        self.told, person, real = [], self, F.browser
+        self.told, self.off, self.ends, person, real = [], False, [], self, F.browser
 
         class Pages:
             @staticmethod
@@ -46,8 +51,21 @@ class Person(F.Person):
         self.told.append('open')
         self.js(ERRORS, wait=200)
 
+    def cut(self):
+        """The line is lost, and the server sees it; every new try fails until `back`."""
+        self.off = True
+        for end in self.ends:
+            end.close()
+        self.ends, self.held = [], []
+
+    def back(self):
+        self.off = self.slow = False
+
     def line(self, page):
+        if self.off:
+            return page.close()
         server = page.connect_to_server()
+        self.ends += [server, page]
 
         def heard(message):
             if isinstance(message, str):
@@ -90,6 +108,30 @@ def a_cell(b, word):
     b.close_windows()
     b.p.keyboard.press('Escape')
     return b.seen('B', 3, 3) == word, b.js('()=>SAID.slice()', wait=50)
+
+
+RULE = "()=>Asc.editor.asc_getCF(Asc.c_oAscSelectionForCFType.worksheet)[0][0]"
+RANGE = '()=>Asc.editor.asc_getProtectedRanges()[0]'
+
+
+def set_rule(v, word):
+    v.js("(w)=>{const r=(%s)();r.asc_setValue1('=$A2>'+w);Asc.editor.asc_setCF([[r]],[])}" % RULE, str(word), wait=2500)
+    return str(word) in v.js('()=>String((%s)().asc_getValue1())' % RULE, wait=50)
+
+
+def set_range(v, word):
+    v.js("(w)=>{const r=(%s)();r.asc_setName(w);Asc.editor.asc_setProtectedRanges([r],[])}" % RANGE, word, wait=2500)
+    return v.js('()=>(%s)().asc_getName()' % RANGE, wait=50) == word
+
+
+def a_rule(b, word):
+    """Can B change the coloured rule that A changed?"""
+    return set_rule(b, {'first': 51, 'second': 52, 'third': 53}[word]), b.js('()=>String((%s)().asc_getIsLock())' % RULE, wait=50)
+
+
+def a_range(b, word):
+    """Can B change the protected range that A changed?"""
+    return set_range(b, word), b.js('()=>String((%s)().asc_getIsLock())' % RANGE, wait=50)
 
 
 def asked(b, can):
@@ -153,6 +195,46 @@ def gone_unsaved(do, can):
     return steps
 
 
+def gone_while_loading(do, can):
+    """A's page closes with the step not yet saved, while B opens the file: the server releases the lock, and the step never comes."""
+    def steps():
+        a = Person('A')
+
+        def during():
+            a.slow = True
+            do(a)
+            a.p.wait_for_timeout(3000)
+            a.close()
+            time.sleep(12)
+        return asked(Person('B', during), can)
+    return steps
+
+
+def saved_after_release(do, can):
+    """The release comes before the change is saved: A's line breaks with a step not yet saved, B types in that cell, and A comes back with the old step.
+    Right is: everybody sees the same in the end, or A is told. Nobody's word may go without a sign."""
+    def steps():
+        a = Person('A')
+
+        def during():
+            a.slow = True
+            do(a)
+            a.p.wait_for_timeout(3000)
+            a.cut()
+            time.sleep(12)
+        b = Person('B', during)
+        first = can(b, 'first')
+        b.p.wait_for_timeout(8000)
+        a.back()
+        a.p.wait_for_timeout(45000)
+        c = Person('C')
+        seen = {who: v.seen('B', 3, 3) for who, v in (('A', a), ('B', b), ('C', c))}
+        windows = a.js("()=>[...document.querySelectorAll('.asc-window')].filter(w=>w.offsetWidth>0).map(w=>w.innerText.trim().slice(0,160))", wait=50)
+        good = seen['B'] == seen['C'] and (seen['A'] == seen['C'] or bool(windows))
+        return {'at once': [good, ''], 'B could type': first, 'in the end': seen, 'A was told': windows, 'B heard': ' '.join(b.told)}
+    return steps
+
+
 def freed_by_colleague(do, can):
     """What frees B, when B does nothing: the next change of a colleague? It tells, and judges nothing."""
     def steps():
@@ -190,12 +272,33 @@ def still_held(do, can):
 
 def view(a): a.new_view()
 def cell(a): a.type('B3', 'theirs')
+def rule(a): set_rule(a, 77)
+def protected(a): set_range(a, 'theirs')
 
 
-CASES = {f'{what}: {when}': way(do, can) for what, do, can in (('a view', view, a_view), ('the same cell', cell, a_cell)) for when, way in (
+def book():
+    """The trial's workbook with a coloured rule and a protected range in it."""
+    F.book()
+    b = openpyxl.load_workbook(io.BytesIO(F.FILE['data']))
+    b.active.conditional_formatting.add('A2:A9', FormulaRule(formula=['$A2>5'], fill=PatternFill('solid', bgColor='FFFF00')))
+    raw, out = io.BytesIO(), io.BytesIO()
+    b.save(raw)
+    old = zipfile.ZipFile(raw)
+    with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as new:
+        for name in old.namelist():
+            data = old.read(name)
+            if name == 'xl/worksheets/sheet1.xml':
+                assert data.count(b'</sheetData>') == 1
+                data = data.replace(b'</sheetData>', b'</sheetData><protectedRanges><protectedRange sqref="E2:E5" name="Area"/></protectedRanges>')
+            new.writestr(name, data)
+    F.FILE['data'] = out.getvalue()
+
+
+CASES = {f'{what}: {when}': way(do, can) for what, do, can in (('a view', view, a_view), ('the same cell', cell, a_cell), ('a coloured rule', rule, a_rule), ('a protected range', protected, a_range)) for when, way in (
     ('A is done while B opens the file', while_loading), ('A is saved after B is there', held_until_later),
-    ('both were there', both_there), ('A goes without saving', gone_unsaved), ('C is still at it', still_held),
+    ('both were there', both_there), ('A goes without saving', gone_unsaved), ('A goes without saving while B opens the file', gone_while_loading), ('C is still at it', still_held),
     ('what else frees B', freed_by_colleague))}
+CASES['the same cell: A saves after the release'] = saved_after_release(cell, a_cell)
 
 
 def count():
@@ -223,7 +326,7 @@ def main():
     with sync_playwright() as play:
         F.browser = play.chromium.launch()
         for name, steps in CASES.items():
-            F.book()
+            book()
             try:
                 said = steps()
                 good = said['at once'][0]
