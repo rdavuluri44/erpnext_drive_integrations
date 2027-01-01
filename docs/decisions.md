@@ -27,6 +27,15 @@ discussion that led to a decision is not repeated here.
   larger build; Drive's page already shows and restores versions).
 - **Where:** `docs/guides/office-editor.md`, register OFFICE-31. Drive's script is now served as `workspace-20261231-versions.js`, so that no browser keeps the old one.
 
+### Opening a file while a colleague works in it shuts nobody out (1 January 2027, P61)
+
+- **Repair:** who opens a spreadsheet while a colleague is at a cell, a coloured rule, a protected range or the list of views can work there as soon as the colleague is done. Before, that place
+  stayed shut until somebody's next change was saved.
+- **What doesn't change:** nobody gets in before the colleague's change is in their page, and what a third person still holds stays held.
+- **Way not taken:** our page asking the server again after opening. It would repair our page only, and not the cause; this one can be offered to ONLYOFFICE.
+- **State:** built, tried in the real editor on GitHub with made-up files; not in the first packed version, and not on a site.
+- **Where:** `integrations/onlyoffice/source/52-joining-frees-locks.patch`; register OFFICE-44; guide `docs/guides/office-editor.md`.
+
 ### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)
 
 - **Decided (owner, 31 December 2026):** one comprehensive patch for each ONLYOFFICE release, kept up to date until the next one, planned on the latest release, and "always try to find a

@@ -4106,7 +4106,7 @@ on the pinned image 26 November 2026).
 - **Pinned** in `source/lock.json`: the tag and its commit, the compiler with its checksum. `source/build_cell.py` refuses any other. Another compiler gives other short names, and so another
   file. Both are in our own copies (`tools/upstream_copies.py`).
 - **The patches,** in this order: `10-filter-follows` (OFFICE-19, 22), `15-hidden-rows-stay` (OFFICE-23), `17-only-removed-rows` (OFFICE-26), `18-hidden-rows-keep-theirs` (OFFICE-38), `20-filters-kept` (OFFICE-2, 8, 15, 17, 21, 27, 29, 32, 35),
-  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `46-heading-stays` (OFFICE-36), `47-heading-filled` (OFFICE-39), `49-cut-names-the-sheet` (OFFICE-40), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
+  `30-headings-stay` (OFFICE-20), `38-copy-keeps-to-itself` (OFFICE-33), `40-undo-own-step` (OFFICE-24), `42-lists-follow` (OFFICE-30), `46-heading-stays` (OFFICE-36), `47-heading-filled` (OFFICE-39), `49-cut-names-the-sheet` (OFFICE-40), `50-own-rules` (OFFICE-11, 14, 16, 18: ours, not faults of theirs, except 14 and 18). After the first packed version came `52-joining-frees-locks` (OFFICE-44). Changed places carry a comment with the date and the entry; the heading of the built files says that they are changed, when, and where the patches are (AGPL v3).
 - **`40-undo-own-step` and `38-copy-keeps-to-itself` only together.** To work out formulas, the undo repeats a step on a copy of the workbook. Without 38 that also reaches the page itself: the notes on the sheet
   moved twice for the person who took the step back, and moved even when the undo was refused. Found by `model_trial/several.js` on a source without 38. A test holds that both are among the patches.
 - **What a site gets:** the folder `integrations/onlyoffice/editor/`: the two built files, packed, `build.json` (what they are made of, their checksums and those of the image's own) and `use.py`. The
@@ -4486,6 +4486,24 @@ Only the last one is reported to ONLYOFFICE.
 - **Tests:** `cut_trial.py cut-to-sheet` in the editor (`editor-source-trial.yml`): four cuts and a block with its own formulas, one and two people, both pages, undone, the saved file, and that file opened again; and a colleague who types into the pasted cell at that moment.
   1 January 2027: ours right in all 50, the untouched image wrong in 35. When the colleague is typing there already, the cut is refused; when the cut came first, the colleague's typing was not taken. Both pages and the file agree each time. `cutsheet.js` in the build, without a browser.
 - **Upgrade:** **re-apply**; first run `cut-to-sheet` on the untouched new version. ONLYOFFICE said on 17 December 2026 in 3840 that its own part is repaired for a coming version; it was not in the public source at v10.0.0.176. **To retire:** when `cut-to-sheet` is right untouched. **Upstream:** reported on 1 January 2027, [DocumentServer issue 4071](https://github.com/ONLYOFFICE/DocumentServer/issues/4071).
+
+### OFFICE-44 Opening a file while a colleague works in it shuts nobody out (1 January 2027; re-apply)
+
+- **What and why:** A types in a cell and leaves it while B's file is still opening. B then can't type in that cell, although nobody is there any more: the text is not taken, and the editor reports no error. The same with
+  a coloured rule, a protected range and the list of views (a new view is refused, with a message). Nobody has to do anything unusual; it is a question of seconds.
+  With nothing held back, B was refused 3 of 12 times on the untouched image 10.0.0.169, and 0 of 12 with ours (run 53077416361, one run each, so a sign and not a rate).
+- **How long:** until somebody's next change is saved. Half a minute of doing nothing did not free B. A colleague's change elsewhere did. B's own change elsewhere did too, except once: the list of views, after A's page had closed unsaved.
+- **Cause (ONLYOFFICE's own):** what the server says about locks while a page loads waits until the file is there (`_applyPreOpenLocks`). A release is then marked "changes still to come", because for a page that is open they
+  do come next. Here they were applied with the file already, so nothing comes that would take the mark away. The marks on coloured rules, protected ranges and the list of views went only when the page saved
+  something itself. So the list of views also stays shut when both were there and A's page closes with a new view not yet saved; coloured rules and protected ranges then keep their mark, though B can change them.
+- **How:** `integrations/onlyoffice/source/52-joining-frees-locks.patch`, `cell/api.js` only: a release from the time of loading frees at once when no change is waiting, and waits for the change when one is; after any
+  release those three marks are drawn anew, and what somebody else still holds stays marked.
+- **The change record keeps its bytes.** The server's part is unchanged. Each page does this for itself, so an older page beside a newer one only keeps the old fault.
+- **Tests:** `join_trial.py joining` in the editor (`editor-source-trial.yml`), 30 cases: for each of the four, A is done while B loads, or after; both were there; A goes without saving, before or while B loads; a third
+  person is still at it. A's change must be in B's page before B does anything. Run 53077416361: ours right in all, the untouched image wrong in 8. `join_trial.py count` counts.
+- **Seen on the way, the same with and without ours:** A's line breaks with a step not yet saved, the server frees the cell after a while, and B types there. When A's line is back, A is told to load the page again; A's text
+  was never saved and is lost then. When B left the cell alone, A's step is saved.
+- **Upgrade:** **re-apply**; first run `joining` on the untouched new version. **To retire:** when it is right there. **Upstream:** not reported yet; near it: ONLYOFFICE/DocumentServer 3752.
 
 ## Stalwart mail
 

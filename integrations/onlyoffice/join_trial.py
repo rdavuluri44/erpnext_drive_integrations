@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Somebody opens a workbook while a colleague works in it (P61). Made-up workbook, two people, on GitHub only (`editor-source-trial.yml`), without our page.
 
-    join_trial.py [count]     count: also how often it happens when nothing is held back
+    join_trial.py joining     every case, each judged
+    join_trial.py count       how often it happens when nothing is held back; it tells, and is read by a person
 
 What the server says about locks while a page loads waits until the file is there. The newcomer B changes nothing, and is asked at once, after half a minute of doing
 nothing, and after typing in a cell nobody else touched.
@@ -339,6 +340,8 @@ def main():
     wrong = []
     with sync_playwright() as play:
         F.browser = play.chromium.launch()
+        if sys.argv[1:] == ['count']:
+            return count()
         for name, steps in CASES.items():
             book()
             try:
@@ -350,11 +353,11 @@ def main():
             wrong += [] if good else [name]
             for c in F.browser.contexts:
                 c.close()
-        if sys.argv[1:] == ['count']:
-            count()
-    print('RESULT ' + ('wrong: ' + '; '.join(wrong) if wrong else 'all right'), flush=True)
+    print('RESULT joining ' + ('wrong: ' + '; '.join(wrong) if wrong else 'all right'), flush=True)
     return int(bool(wrong))
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] not in (['joining'], ['count']):
+        sys.exit(__doc__)
     sys.exit(main())
