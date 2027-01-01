@@ -169,30 +169,44 @@ def known_names(work, desk_names=()):
     return out
 
 
-def _name_form(name):
-    """A name as it is looked for: any case, and not as a part of a longer word."""
-    return re.compile(r'(?<!\w)' + re.escape(name) + r'(?!\w)', re.I)
+def name_words(names):
+    """What of the names is looked for, as the grey rule's reader does it: each whole name, and each word of three
+    letters or more of it (of a mail address only what stands before the @), the longest first."""
+    words = set()
+    for name in names:
+        if isinstance(name, str) and NAME_LEAST <= len(name.strip()) <= NAME_MOST:
+            words.add(name.strip())
+            words.update(w for w in re.split(r'[ .,_-]+', name.split('@')[0]) if len(w) >= 3)
+    return sorted(words, key=lambda w: (-len(w), w))
 
 
-def names_in(text, names):
-    """The names that stand in `text`, each as it is written there (the grey rule's `sentence` takes only words that
-    are in the sentence: one that is not makes all of it grey)."""
-    found = []
-    for name in sorted(names, key=len, reverse=True):
-        for m in _name_form(name).finditer(text):
-            if m[0] not in found:
-                found.append(m[0])
-    return found
+def names_form(names):
+    """One pattern for all the names (name_words): any case, never inside a longer word; None without a name. One
+    search over a whole text, however many names (200 names and 3000 lines are one pass, not 600 000)."""
+    words = name_words(names)
+    if not words:
+        return None
+    groups = {}                     # by the first letter, so a word start tries only the names that begin so
+    for word in words:              # (name_words: the longest first, kept in each group)
+        groups.setdefault(word[0].casefold(), []).append(word)
+    parts = [re.escape(group[0][0]) + '(?:' + '|'.join(re.escape(w[1:]) for w in group) + ')'
+             for group in groups.values()]
+    return re.compile(r'(?<!\w)(?:' + '|'.join(parts) + r')(?!\w)', re.I)
+
+
+def grey_names(text, names):
+    """Every one of the names still in `text` grey, in one pass."""
+    form = names if isinstance(names, re.Pattern) else names_form(names)
+    return form.sub(GREY_MARK, text) if form is not None else text
 
 
 def grey_message(grey, message, names):
-    """The Desk's error sentence as it may be kept and sent: greyed again here, with the names this thin client knows
-    (known_names), so a name the Desk missed is not enough to let it through; its secrets out first (Grey.sentence),
-    cut at MESSAGE_MOST. '' stays ''."""
+    """The Desk's error sentence as it may be kept and sent: greyed again here with `sentence(message, [], names)`
+    (contract version 6) and the names this thin client knows (known_names), so a name the Desk missed is not enough
+    to let it through; its secrets out first (Grey.sentence), cut at MESSAGE_MOST. '' stays ''."""
     if not message:
         return ''
-    text = scrub(message)
-    return ' '.join(grey.sentence(text, names_in(text, names)).split())[:MESSAGE_MOST]
+    return ' '.join(grey.sentence(message, [], names).split())[:MESSAGE_MOST]
 
 
 # ---------- secrets, and the grey rule ----------
@@ -231,13 +245,14 @@ _QUOTED = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d|\'[^\'\s][^\']*\'')
 class Grey:
     """The server side's grey rule: grey.json at `path` and its reader grey.py beside it (it reads grey.json from its
     own folder), both carried unchanged in grey/ and swapped whole when the server side makes a new one (grey.py:
-    sentence(text, private), log(text) or log(text, names), private_page(page), label(text)). Our own scrub runs first,
+    sentence(text, private[, names]), log(text[, names]), private_page(page), label(text); a reader without `names`
+    is still taken). Our own scrub runs first,
     always; the names are taken out of a log line here as well, whichever reader it is. Without them, or with a file that can't be read, the safe side:
     every page is private, a sentence without a list is all grey, a log line loses what stands in quotation marks, no
     label is drawn."""
 
     def __init__(self, path=GREY_FILE):
-        self.path, self.reader, self.log_names = path, None, False
+        self.path, self.reader, self.log_names, self.sentence_names = path, None, False, False
         try:
             with open(path, encoding='utf-8') as handle:
                 json.load(handle)
@@ -252,34 +267,39 @@ class Grey:
             self.reader = module
             try:
                 self.log_names = len(inspect.signature(module.log).parameters) >= 2
+                self.sentence_names = len(inspect.signature(module.sentence).parameters) >= 3
             except (TypeError, ValueError):
-                self.log_names = False
+                self.log_names = self.sentence_names = False
 
-    def sentence(self, text, private):
-        """`text` with its private words grey: `private` a list (empty: nothing is private), None: all of it grey."""
+    def sentence(self, text, private, names=()):
+        """`text` with its private words grey: `private` a list (empty: nothing is private), None: all of it grey;
+        `names`: those this PC knows, in the sentence or not (contract version 6), grey wherever they stand."""
         text = scrub(text)
+        names = [n for n in names if isinstance(n, str)]
         if self.reader is not None:
-            return self.reader.sentence(text, private)
-        if private is None:
+            if self.sentence_names:
+                text = self.reader.sentence(text, private, list(names))
+            else:
+                text = self.reader.sentence(text, private)
+        elif private is None:
             return GREY_MARK
-        for word in sorted((w for w in private if isinstance(w, str) and w), key=len, reverse=True):
-            text = text.replace(word, GREY_MARK)
-        return text
+        else:
+            for word in sorted((w for w in private if isinstance(w, str) and w), key=len, reverse=True):
+                text = text.replace(word, GREY_MARK)
+        return grey_names(text, names)
 
     def log(self, text, names=()):
-        """One log line as it may leave: its secrets out, then the grey rule's `log` (with the names, when the reader
-        takes them), then every name still in it grey."""
+        """A log, one line or many, as it may leave: its secrets out, then the grey rule's `log` (with the names, when
+        the reader takes them), then every name still in it grey, in one pass over the whole text."""
         text = scrub(text)
-        names = [n for n in names if isinstance(n, str) and NAME_LEAST <= len(n) <= NAME_MOST]
+        names = [n for n in names if isinstance(n, str)]
         if self.reader is None:
             text = _QUOTED.sub(GREY_MARK, text)
         elif self.log_names:
             text = self.reader.log(text, list(names))
         else:
             text = self.reader.log(text)
-        for name in sorted(names, key=len, reverse=True):
-            text = _name_form(name).sub(GREY_MARK, text)
-        return text
+        return grey_names(text, names)
 
     def private_page(self, code):
         if self.reader is not None:
@@ -328,14 +348,15 @@ _CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f]')
 
 def log_text(rows, grey, most=LOG_MOST, names=()):
     """The report's log: each row (wall seconds, place, text) as `YYYY-MM-DD HH:MM:SS place: text` in UTC, one line
-    each, cleaned by Grey.log with `names` (the whole line: the reader keeps its time), the newest last; the oldest
-    lines go first when the whole would be over `most` bytes."""
+    each, cleaned by Grey.log with `names` (the whole log at once: the reader keeps each line's time), the newest last;
+    the oldest lines go first when the whole would be over `most` bytes."""
     lines = []
     for at, place, text in sorted(rows, key=lambda r: r[0]):
-        text = _CONTROL.sub(' ', text.replace('\n', ' '))[:LINE_MOST]
+        text = _CONTROL.sub(' ', text.replace('\r', ' ').replace('\n', ' '))[:LINE_MOST]
         place = _CONTROL.sub(' ', place)[:80]
-        line = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(at)) + f' {place}: {text}'
-        lines.append(' '.join(grey.log(line, names).splitlines()))
+        lines.append(time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(at)) + f' {place}: {text}')
+    # the whole log at once: the grey rule and the names are one pass over it, not one for each line
+    lines = grey.log('\n'.join(lines), names).split('\n') if lines else []
     kept, size = [], 0
     for line in reversed(lines):
         size += len(line.encode('utf-8')) + 1

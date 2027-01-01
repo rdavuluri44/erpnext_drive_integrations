@@ -290,12 +290,17 @@ def bluetooth_answer(msg, sock_path=None):
     return {'type': 'bluetooth', 'state': state if state in BT_STATES else 'none'}
 
 
+KNOWN_NAME = {'name': ''}       # P107: the last full name the Desk showed (tc-name), in memory, for cleaning a report
+
+
 def lock_name(msg, call=None):
     """The session lock: the full name the Desk shows and its user, handed to thinclient-lock for the lock screen's
-    first name. Nothing comes back; a lock service that is not there changes nothing."""
+    first name. Nothing comes back; a lock service that is not there changes nothing. The name is also kept here, in
+    memory only, so a report's log and sentence are cleaned of it (report_word)."""
     name, user = msg.get('name'), msg.get('user')
     if not isinstance(name, str) or not isinstance(user, str) or not name.strip() or len(name) > 140 or len(user) > 254:
         return False
+    KNOWN_NAME['name'] = name.strip()[:tcreport.NAME_MOST]
     call = call or (lambda verb, args: tcweb.Client(LOCK_SOCK).call(verb, args))
     try:
         call('name', {'user': user, 'name': name})
@@ -398,7 +403,13 @@ def report_word(msg):
     its form or a kind not known; tcreport.from_desk checks it all again on the root side)."""
     if tcreport.from_desk(msg) is None:
         return None
-    return {'what': 'report', 'report': {k: msg[k] for k in REPORT_FIELDS if k in msg}}
+    report = {k: msg[k] for k in REPORT_FIELDS if k in msg}
+    names = [n for n in (msg.get('names') if isinstance(msg.get('names'), list) else []) if isinstance(n, str)]
+    if KNOWN_NAME['name'] and KNOWN_NAME['name'] not in names:
+        names.insert(0, KNOWN_NAME['name'])       # the person's full name, as the Desk showed it (contract version 6)
+    if names:
+        report['names'] = names[:tcreport.NAMES_MOST]
+    return {'what': 'report', 'report': report}
 
 
 def _faults_lines(word, seconds, path=None):

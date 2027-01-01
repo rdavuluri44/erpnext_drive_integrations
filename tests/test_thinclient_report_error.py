@@ -18,6 +18,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 import unittest
 import zlib
 from pathlib import Path
@@ -136,10 +137,24 @@ class Names(unittest.TestCase):
         self.assertEqual(tcreport.known_names(None, ['Jane Example']), ['Jane Example'])
         self.assertEqual(tcreport.known_names({'user': 'a'}, []), [], 'too short to look for')
 
-    def test_only_the_names_that_stand_in_it(self):
-        self.assertEqual(tcreport.names_in('Leave for JANE EXAMPLE refused', ['Jane Example', 'Sam Sample']),
-                         ['JANE EXAMPLE'])
-        self.assertEqual(tcreport.names_in('personal data', ['person']), [], 'not inside a longer word')
+    def test_the_names_and_their_words(self):
+        self.assertEqual(tcreport.name_words(['Jane Example', 'first.person@example.com', 'Al']),
+                         ['first.person@example.com', 'Jane Example', 'Example', 'person', 'first', 'Jane', 'Al'])
+        self.assertEqual(tcreport.grey_names('Leave for JANE EXAMPLE refused; personal stays', ['Jane Example']),
+                         'Leave for ' + tcreport.GREY_MARK + ' refused; personal stays')
+        self.assertEqual(tcreport.grey_names('personal data', ['person']), 'personal data', 'not inside a longer word')
+        self.assertEqual(tcreport.grey_names('nothing', []), 'nothing')
+
+    def test_200_names_and_3000_lines_in_one_pass(self):
+        names = ['Given%03d Family%03d' % (i, i) for i in range(200)]
+        rows = [(1_800_000_000.0 + i, 'thinclient-kiosk', 'line %d for Given%03d Family%03d and more words here'
+                 % (i, i % 250, i % 250)) for i in range(3000)]
+        started = time.monotonic()
+        text = tcreport.log_text(rows, safe(), names=names)
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertNotIn('Given001', text)
+        self.assertIn('Given201', text, 'a name not given stays')
+        self.assertEqual(len(text.splitlines()), 3000)
 
     def test_a_name_the_desk_missed_is_greyed_here(self):
         names = tcreport.known_names(WORK, [])
@@ -150,22 +165,32 @@ class Names(unittest.TestCase):
         self.assertEqual(len(tcreport.grey_message(safe(), 'x ' * 400, names)), tcreport.MESSAGE_MOST)
         self.assertEqual(tcreport.grey_message(safe(), '', names), '')
 
-    def test_with_a_reader_only_the_names_in_the_sentence_are_given(self):
+    def reader(self, sentence_args):
         folder = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, folder, True)
         (folder / 'grey.json').write_text('{}', encoding='utf-8')
         (folder / 'grey.py').write_text(
-            'def sentence(text, private):\n'
-            '    if any(w not in text for w in private):\n        return "GREY"\n'
-            '    for w in private:\n        text = text.replace(w, "#")\n    return text\n'
+            f'def sentence({sentence_args}):\n    return "S:" + text\n'
             'def log(text, names):\n    return "L:" + text\n'
             'def private_page(code):\n    return True\n'
             'def label(text):\n    return False\n', encoding='utf-8')
-        grey = tcreport.Grey(str(folder / 'grey.json'))
-        self.assertTrue(grey.log_names)
+        return tcreport.Grey(str(folder / 'grey.json'))
+
+    def test_the_reader_gets_the_message_with_an_empty_list_and_the_names(self):
+        grey = self.reader('text, private, names=()')
+        self.assertTrue(grey.sentence_names and grey.log_names)
         names = ['Sam Sample', 'Jane Example']
-        self.assertEqual(tcreport.grey_message(grey, 'Leave for Jane Example refused', names), 'Leave for # refused')
+        with mock.patch.object(grey.reader, 'sentence', wraps=grey.reader.sentence) as sentence:
+            got = tcreport.grey_message(grey, 'Leave for Jane Example refused', names)
+        sentence.assert_called_once_with('Leave for Jane Example refused', [], names)
+        self.assertEqual(got, 'S:Leave for ' + tcreport.GREY_MARK + ' refused', 'and ours after it, all the same')
         self.assertEqual(grey.log('x Jane Example', names), 'L:x ' + tcreport.GREY_MARK)
+
+    def test_an_older_reader_without_names(self):
+        grey = self.reader('text, private')
+        self.assertFalse(grey.sentence_names)
+        self.assertEqual(tcreport.grey_message(grey, 'Leave for Jane Example refused', ['Jane Example']),
+                         'S:Leave for ' + tcreport.GREY_MARK + ' refused')
 
     def test_names_in_the_log(self):
         text = tcreport.log_text([(1_800_000_000.0, 'desk', 'no leave for Jane Example today')], safe(),
@@ -254,6 +279,13 @@ def reader_log(reader, example):
     return reader.log(example['text'])
 
 
+def reader_sentence(reader, example):
+    """The same for `sentence` (contract version 6: sentence(text, private, names))."""
+    if tcreport.Grey(str(CARRIED / 'grey.json')).sentence_names:
+        return reader.sentence(example['text'], example['private'], example.get('names', []))
+    return reader.sentence(example['text'], example['private'])
+
+
 class CarriedGrey(unittest.TestCase):
     """The server side's grey.json and grey.py, carried unchanged in the image's grey/ folder and swapped whole when
     the server side makes a new one: every example of the file gives its result on the thin client too, so the readers
@@ -276,7 +308,7 @@ class CarriedGrey(unittest.TestCase):
     def test_every_example(self):
         reader, e = self.grey.reader, self.rules['examples']
         for x in e['sentence']:
-            self.assertEqual(reader.sentence(x['text'], x['private']), x['gives'], x)
+            self.assertEqual(reader_sentence(reader, x), x['gives'], x)
         for x in e['log']:
             self.assertEqual(reader_log(reader, x), x['gives'], x)
         for x in e['private_page']:
@@ -285,11 +317,12 @@ class CarriedGrey(unittest.TestCase):
     def test_through_the_seam(self):
         e = self.rules['examples']
         for x in e['sentence']:
-            if tcreport.scrub(x['text']) == x['text']:
-                self.assertEqual(self.grey.sentence(x['text'], x['private']), x['gives'], x)
+            names = x.get('names', [])
+            if tcreport.scrub(x['text']) == x['text'] and tcreport.grey_names(x['gives'], names) == x['gives']:
+                self.assertEqual(self.grey.sentence(x['text'], x['private'], names), x['gives'], x)
         for x in e['log']:
             names = x.get('names', [])
-            if tcreport.scrub(x['text']) == x['text'] and not tcreport.names_in(x['gives'], names):
+            if tcreport.scrub(x['text']) == x['text'] and tcreport.grey_names(x['gives'], names) == x['gives']:
                 self.assertEqual(self.grey.log(x['text'], names), x['gives'], x)
         for x in e['private_page']:
             self.assertEqual(self.grey.private_page(x['page']), x['gives'], x)
@@ -716,6 +749,12 @@ class ConsentHost(unittest.TestCase):
         msg = json.dumps(desk(labels=[{'text': 'x' * 40, 'box': [1000.5] * 4}] * 32, boxes=[[1000.5] * 4] * 32,
                               message='x' * 300, names=['\u0c30' * 80] * 200), ensure_ascii=False).encode('utf-8')
         self.assertGreater(self.host.IN_MOST, len(msg))
+
+    def test_the_full_name_the_desk_showed_goes_with_the_names(self):
+        self.host.lock_name({'name': 'Jane Example', 'user': 'person@example.org'}, call=lambda verb, args: None)
+        word = self.host.report_word(desk(names=['Sam Sample']))
+        self.assertEqual(word['report']['names'], ['Jane Example', 'Sam Sample'])
+        self.assertEqual(self.host.report_word(desk(names=['Jane Example']))['report']['names'], ['Jane Example'])
 
     def test_report_is_in_can(self):
         self.assertIn('report', self.host.CAN)

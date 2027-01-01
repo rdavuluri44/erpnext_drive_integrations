@@ -7378,13 +7378,17 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   web tokens, the private network's keys, runs of 40 or more hex digits, and runs of 40 or more letters and digits that
   mix capitals, small letters and digits. Then the grey rule's `log`, with the names this PC knows (below), and every
   one of those names still in a line is grey.
-- **The names, and the error sentence greyed again** (the server side, 1 January 2027; contract version 4). The names
-  this PC knows are the signed-in person's sign-in name and the part before its `@` (from the Work ticket), and the
-  Desk's `names` (at most 200, of 2 to 80 characters). They are used only for cleaning, in memory, and are never kept
-  or sent. The sentence the Desk sends (`message`) is greyed again here: our scrub first, then the grey rule's
-  `sentence` with those of the names that stand in it (any case, never inside a longer word; the rule makes a whole
-  sentence grey for a listed word it does not find), then cut at 300 characters. So one name the Desk missed is not
-  enough to let it through. The same greyed sentence is kept, sent and drawn on the picture.
+- **The names, and the error sentence greyed again** (the server side, 1 January 2027; contract versions 4, 6 and 7).
+  The names this PC knows are the signed-in person's sign-in name and the part before its `@` (from the Work ticket),
+  the person's full name as the Desk last showed it (the `tc-name` message the lock screen gets too; the consent helper
+  keeps it in memory and adds it to the report's `names`), and the Desk's `names` (at most 200, of 2 to 80
+  characters). They are used only for cleaning, in memory, and are never kept or sent. The sentence the Desk sends
+  (`message`) is greyed again here: our scrub first, then the grey rule's `sentence(message, [], names)`, then cut at
+  300 characters. So one name the Desk missed is not enough to let it through. The same greyed sentence is kept, sent
+  and drawn on the picture. After the grey rule, our own pass greys every name and every word of three letters or
+  more of it that is still there (any case, never inside a longer word), with **one pattern for all the names** and
+  **one search over the whole log** (the grey rule's `log` also gets the whole log in one call): 200 names and 3000
+  lines are one pass, not one for each line and name.
 - **The grey rule** is the server side's `grey.json` with its reader `grey.py`, carried unchanged in
   `integrations/thinclient/rootfs/usr/local/lib/thinclient/grey/` (on the PC `/usr/local/lib/thinclient/grey/`,
   `tcreport.GREY_FILE`) and swapped whole when the server side makes a new one (the server side, 1 January 2027: a
@@ -7409,13 +7413,14 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   it the Desk sends the case itself, without a picture or a log.
 
 **Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcreport.py`: `from_desk` (the Desk's message),
-`scrub` (the secrets), `Grey` (the grey rule), `known_names`, `names_in`, `grey_message` (the names), `journal_rows`, `fault_rows`, `log_text` (the log), `cover`,
+`scrub` (the secrets), `Grey` (the grey rule), `known_names`, `name_words`, `names_form`, `grey_names`, `grey_message`
+(the names), `journal_rows`, `fault_rows`, `log_text` (the log), `cover`,
 `words_in_box`, `png`, `covered_picture` and `capture` (the picture), `call`, `read_offer`, `button_shown`,
 `report_key`, `key_id`, `who`,
 `Reports` (the queue and the ERP's answers). `thinclient-faults`: `work`, `journal_units`, `journal_lines`,
 `Service.report` (a press, on its own thread), `last_fault`, `report_log`, the words `report` and `report_state` on its
 socket (at most `WORD_MOST` bytes, 128 KB, for 200 names), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:
-`REPORT_CAPABILITY`, `report_word`, `report_tell`, `report_state`, `IN_MOST` (one message from the extension, 128 KB). `consent-extension/background.js` (`reportShape`,
+`REPORT_CAPABILITY`, `report_word`, `KNOWN_NAME`, `report_tell`, `report_state`, `IN_MOST` (one message from the extension, 128 KB). `consent-extension/background.js` (`reportShape`,
 `DESK_ONLY`) and `desk-support.js` (`reportShape`, `toDesk`). Limits, as constants in `tcreport` from the server side's
 contract: `KEPT` 5, `KEPT_SECONDS` 7 days, `LOG_MOST` 256 KB, `PICTURE_MOST` 2 MB, `SIDE_MOST` 8192, `BOXES_MOST` and
 `LABELS_MOST` 32, `MESSAGE_MOST` 300, `NAMES_MOST` 200, `NAME_MOST` 80; our own: `NAME_LEAST` 2, `JOURNAL_LINES` 3000, `LINE_MOST` 1000 characters. Tests:

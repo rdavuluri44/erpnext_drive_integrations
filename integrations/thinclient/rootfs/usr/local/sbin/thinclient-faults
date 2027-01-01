@@ -561,8 +561,9 @@ class Service:
                 return
             taken = tcreport.capture()
             conn.sendall(b'{"taken": true}\n')
+            work = self.reports.work()
             # the names this PC knows (the person signed in, the Desk's): for cleaning only, never kept or sent
-            names = tcreport.known_names(self.reports.work(), request['names'])
+            names = tcreport.known_names(work, request['names'])
             if request.get('message'):
                 request['message'] = tcreport.grey_message(self.grey, request['message'], names)
             picture = None
