@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""Switch the PC's Bluetooth radio on at start, so phone sign-in can use it (P205, owner, 10 December 2026).
+"""Switch the PC's Bluetooth radio on at start, and again when it is switched off during use, so phone sign-in can use
+it (P205, owner, 10 December 2026; again during use: owner, 1 January 2027, "yes, turn Bluetooth back on by itself").
 
   thinclient-bluetooth-on [rfkillN]    lift the software block on that Bluetooth radio switch (all of them when no
                                        name is given), then ask BlueZ to power the adapter on
@@ -8,13 +9,19 @@ Why: on the Lenovo laptop the report showed the adapter, its driver and its firm
 switches soft-blocked: the laptop keeps the switch state Windows left (Bluetooth off, or airplane mode), so BlueZ could
 not power it ("Failed to set mode: Blocked through rfkill") and the browser's "Turn on Bluetooth?" could not either. The
 image already lifts the same block for Wi-Fi (thinclient-wifi). A hard block (a key, a switch or the firmware's setup)
-cannot be lifted by software; it is said so in the journal and in the support report.
+cannot be lifted by software; it is said so in the journal (once per block) and in the support report.
 
 Started by udev for each Bluetooth radio switch as it appears (/etc/udev/rules.d/71-thinclient-bluetooth-on.rules ->
 thinclient-bluetooth-on@rfkillN.service), so a switch made late (the adapter's own, after its firmware loads) is
-covered too. Only in images built with Bluetooth on. Lifting the block on a laptop's own switch also switches
-Bluetooth on for the PC's other system (its firmware keeps the state).
+covered too, and again at every change of that switch (a flight-mode key during use). Only in images built with
+Bluetooth on. Lifting the block on a laptop's own switch also switches Bluetooth on for the PC's other system (its
+firmware keeps the state).
+
+No fight (1 January 2027): one lift per change. A switch blocked again within AGAIN_SECONDS of the last lift (by the
+firmware, or a key held down) is left blocked and said so once; the next block after that is lifted again. What was
+done per switch is kept in STATE (in memory, this start only). Wi-Fi is not lifted during use (not decided).
 """
+import json
 import os
 import re
 import subprocess
@@ -22,10 +29,12 @@ import sys
 import time
 
 SYS = os.environ.get('THINCLIENT_SYS', '/sys')
+STATE = os.environ.get('THINCLIENT_BT_STATE', '/run/thinclient-bluetooth-on')
 BLUETOOTHCTL = os.environ.get('THINCLIENT_BLUETOOTHCTL', '/usr/bin/bluetoothctl')
 SYSTEMCTL = os.environ.get('THINCLIENT_SYSTEMCTL', '/usr/bin/systemctl')
 POWER_TRIES = 5
 POWER_WAIT = 2
+AGAIN_SECONDS = 10      # blocked again this soon after a lift: left blocked, said once
 
 
 def read(path):
@@ -44,27 +53,82 @@ def switches(name=None):
             and read(os.path.join(base, r, 'type')) == 'bluetooth']
 
 
-def unblock(name=None):
-    """Lift the software block on each Bluetooth switch; one line per switch saying what was done or why not."""
+def load(r):
+    """What was done on switch `r` this start: {'lifted': monotonic time of the last lift, 'left': that lift's time
+    when a block right after it was said, 'hard': a hard block was said}; {} before the first run."""
+    try:
+        with open(os.path.join(STATE, r), encoding='utf-8') as handle:
+            state = json.load(handle)
+        return state if isinstance(state, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(r, state):
+    try:
+        os.makedirs(STATE, mode=0o700, exist_ok=True)
+        with open(os.path.join(STATE, r), 'w', encoding='utf-8') as handle:
+            json.dump(state, handle)
+    except OSError:
+        pass
+
+
+def unblock(name=None, now=time.monotonic):
+    """Lift the software block on each Bluetooth switch; one line per switch saying what was done or why not. A hard
+    block is said once per block; a switch blocked again right after a lift is left and said once."""
     lines = []
     for r in switches(name):
         base = os.path.join(SYS, 'class/rfkill', r)
         label = f'{r} ({read(os.path.join(base, "name")) or "?"})'
+        state = load(r)
+        first = not state
+        state['seen'] = True
+        lifted = state.get('lifted')
         if read(os.path.join(base, 'soft')) == '1':
-            try:
-                with open(os.path.join(base, 'soft'), 'w', encoding='ascii') as handle:
-                    handle.write('0')
-            except OSError as error:
-                lines.append(f'{label}: could not lift the software block ({error.strerror or error})')
-                continue
-            if read(os.path.join(base, 'soft')) == '1':
-                lines.append(f'{label}: software block still on after lifting it')
-                continue
-            lines.append(f'{label}: software block lifted')
-        else:
+            if isinstance(lifted, (int, float)) and now() - lifted < AGAIN_SECONDS:
+                if state.get('left') != lifted:     # said once; later changes in the same window say nothing
+                    lines.append(f'{label}: blocked again within {AGAIN_SECONDS} s of lifting it; left blocked')
+                    state['left'] = lifted
+            else:
+                try:
+                    with open(os.path.join(base, 'soft'), 'w', encoding='ascii') as handle:
+                        handle.write('0')
+                except OSError as error:
+                    lines.append(f'{label}: could not lift the software block ({error.strerror or error})')
+                else:
+                    state['lifted'] = now()           # a lift that did not hold counts too: no second try at once
+                    if read(os.path.join(base, 'soft')) == '1':
+                        lines.append(f'{label}: software block still on after lifting it')
+                        state['left'] = state['lifted']
+                    else:
+                        lines.append(f'{label}: software block lifted')
+        elif first:
             lines.append(f'{label}: no software block')
         if read(os.path.join(base, 'hard')) == '1':
-            lines.append(f'{label}: blocked in hardware (a key, a switch or the firmware setup); software cannot lift it')
+            if not state.get('hard'):
+                lines.append(f'{label}: blocked in hardware (a key, a switch or the firmware setup); '
+                             'software cannot lift it')
+            state['hard'] = True
+        elif state.pop('hard', False):
+            lines.append(f'{label}: hardware block gone')
+        save(r, state)
+    return lines
+
+
+def blocked_again(since, name=None):
+    """After the power step: the switches this run lifted (at or after `since`) that were blocked again meanwhile,
+    said once each and left blocked."""
+    lines = []
+    for r in switches(name):
+        base = os.path.join(SYS, 'class/rfkill', r)
+        state = load(r)
+        lifted = state.get('lifted')
+        if (read(os.path.join(base, 'soft')) == '1' and isinstance(lifted, (int, float)) and lifted >= since
+                and state.get('left') != lifted):
+            label = f'{r} ({read(os.path.join(base, "name")) or "?"})'
+            lines.append(f'{label}: blocked again right after lifting it; left blocked')
+            state['left'] = lifted
+            save(r, state)
     return lines
 
 
@@ -99,14 +163,19 @@ def main(argv):
     if len(argv) > 1 and name is None:
         print(f'not a radio switch name: {argv[1]!r}', file=sys.stderr)
         return 2
+    since = time.monotonic()
     lines = unblock(name)
-    if not lines:
+    if not switches(name):
         print('no Bluetooth radio switch' + (f' named {name}' if name else ''))
         return 0
     for line in lines:
         print(line)
-    if any(line.endswith('software block lifted') or line.endswith('no software block') for line in lines):
+    # the power step: at the first run of a switch, after a lift, and when a hardware block has gone; a change that
+    # needs nothing (the echo of our own lift) prints nothing
+    if any(line.endswith(('software block lifted', 'no software block', 'hardware block gone')) for line in lines):
         print(power_on())
+        for line in blocked_again(since, name):
+            print(line)
     return 0
 
 

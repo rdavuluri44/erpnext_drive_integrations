@@ -110,7 +110,7 @@ def verdict(adapter, switches, shown):
     if any(hard for _, hard in switches):
         return 'blocked in hardware: a key, a switch or the firmware setup; software cannot lift it'
     if any(soft for soft, _ in switches):
-        return 'blocked by software: the start step did not lift it (see thinclient-bluetooth-on below)'
+        return 'blocked by software: not lifted, or blocked again right after a lift (see thinclient-bluetooth-on below)'
     if re.search(r'^\s*Powered:\s*yes\s*$', shown, re.M):
         return 'ready: the adapter is on'
     return 'not powered: no block, but BlueZ has not switched the adapter on'

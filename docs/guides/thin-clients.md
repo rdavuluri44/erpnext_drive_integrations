@@ -748,6 +748,24 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   Bluetooth radio switch is switched on as it appears (`thinclient-bluetooth-on`, started by udev per switch), then
   BlueZ is asked to power the adapter. A block by a key, a switch or the firmware setup cannot be lifted by software
   and is said so. On a laptop this also leaves Bluetooth on for its other system (the firmware keeps the state).
+- **Bluetooth switched off during use comes back by itself** (owner, 1 January 2027: "yes, turn Bluetooth back on by
+  itself"; before, only at start). A flight-mode key or anything else that switches a Bluetooth radio switch off by
+  software is undone at once: udev starts the same step at every change of the switch
+  (`71-thinclient-bluetooth-on.rules`, `ACTION=="change"`).
+  - **No fight:** one lift per change. A switch blocked again within 10 seconds of a lift (`AGAIN_SECONDS`; a key held
+    down, or the PC's firmware) is left blocked and said once in the journal ("blocked again ... left blocked"); the
+    next block after that is lifted again. The change that our own lift makes starts the step too, which then does
+    nothing.
+  - **A hardware block** (a key or switch the firmware handles, or the firmware setup) cannot be lifted: the journal
+    says it once per block, and "hardware block gone" when it ends, then BlueZ is asked to power the adapter.
+  - **What a person sees:** nothing new. The line "Bluetooth is off on this PC. Turn it on with its key or switch." is
+    proposed for a hardware block, not agreed and not built: the browser's own "Turn on Bluetooth?" prompt is
+    Chromium's and has no room for our text, and our one place, the bottom bar of a passkey step
+    (`consent-extension/bluetooth.js`, `web-extension/bluetooth.js`), shows only inside a desk of a PC with several
+    desks today (`thinclient-consent-host` answers "none" elsewhere).
+  - Wi-Fi is not switched back on during use (not decided); it is still switched on at start (`thinclient-wifi`).
+  - What the step did per switch is kept in memory for this start (`/run/thinclient-bluetooth-on`). The support
+    report's `state:` line says "blocked by software: not lifted, or blocked again right after a lift".
 - **One browser through the start; the start screen stays and sweeps the other way each time** (P207, owner, 10
   December 2026: "after the wifi key is entered, the screen flickers"; "now the splash screen comes and goes 2-3 times.
   pl make it stay always but reverse the animation 2nd time, that is 1st time its left to right, 2nd time its right to

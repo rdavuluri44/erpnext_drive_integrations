@@ -1,5 +1,7 @@
 """Bluetooth switched on at start (P205, owner, 10 December 2026): the Lenovo laptop kept the radio switch state its
-Windows left, both Bluetooth switches were soft-blocked, and phone sign-in found Bluetooth it could not turn on."""
+Windows left, both Bluetooth switches were soft-blocked, and phone sign-in found Bluetooth it could not turn on.
+And again when it is switched off during use (owner, 1 January 2027: "yes, turn Bluetooth back on by itself"), with
+no fight: a switch blocked again right after a lift is left blocked and said once."""
 import importlib.machinery
 import importlib.util
 import os
@@ -30,6 +32,7 @@ class BluetoothOn(unittest.TestCase):
         self.mod = load()
         self.sys = Path(tempfile.mkdtemp())
         self.mod.SYS = str(self.sys)
+        self.mod.STATE = str(self.sys / 'state')
         self.calls = []
 
     def switch(self, number, kind, name, soft, hard='0'):
@@ -95,6 +98,105 @@ class BluetoothOn(unittest.TestCase):
         self.assertIn('BlueZ not running yet', self.mod.power_on(sleep=lambda s: None))
         self.assertFalse(any(c[-2:] == ('power', 'on') for c in self.calls))
 
+    def soft(self, base, value=None):
+        if value is not None:
+            (base / 'soft').write_text(value + '\n', encoding='utf-8')
+        return (base / 'soft').read_text().strip()
+
+    def test_switched_off_during_use_is_lifted_again(self):
+        a = self.switch(0, 'bluetooth', 'hci0', '0')
+        self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 100.0), ['rfkill0 (hci0): no software block'])
+        self.soft(a, '1')                                    # a flight-mode key, later
+        self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 500.0), ['rfkill0 (hci0): software block lifted'])
+        self.assertEqual(self.soft(a), '0')
+
+    def test_the_change_our_own_lift_makes_does_nothing(self):
+        self.switch(0, 'bluetooth', 'hci0', '1')
+        self.bluez(active=True, powered_after=0)
+        self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 100.0), ['rfkill0 (hci0): software block lifted'])
+        self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 101.0), [])
+        self.calls.clear()
+        self.assertEqual(self.mod.main(['x', 'rfkill0']), 0)
+        self.assertEqual(self.calls, [])                     # no power step for a change that needs nothing
+
+    def test_blocked_again_at_once_is_left_and_said_once(self):
+        a = self.switch(0, 'bluetooth', 'hci0', '1')
+        self.mod.unblock('rfkill0', now=lambda: 100.0)
+        self.soft(a, '1')
+        self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 103.0),
+                         [f'rfkill0 (hci0): blocked again within {self.mod.AGAIN_SECONDS} s of lifting it; '
+                          'left blocked'])
+        self.assertEqual(self.soft(a), '1')                  # not fought
+        self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 104.0), [])
+        self.assertEqual(self.soft(a), '1')
+        self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 100.0 + self.mod.AGAIN_SECONDS + 1),
+                         ['rfkill0 (hci0): software block lifted'])   # the next block after the window is lifted
+        self.assertEqual(self.soft(a), '0')
+
+    def test_blocked_again_while_the_power_step_runs_is_said_once(self):
+        a = self.switch(0, 'bluetooth', 'hci0', '1')
+        state = {'on': 0}
+
+        def run(*command, timeout=10):
+            self.calls.append(command)
+            if command[0] == self.mod.SYSTEMCTL:
+                return 0, ''
+            if command[-2:] == ('power', 'on'):
+                state['on'] += 1
+                self.soft(a, '1')                            # blocked again at once, as a firmware might
+                return 0, ''
+            if command[-1] == 'show':
+                return 0, 'Controller x\n\tPowered: ' + ('yes' if state['on'] else 'no') + '\n'
+            return 1, ''
+        self.mod.run = run
+        self.mod.POWER_WAIT = 0
+        from io import StringIO
+        from contextlib import redirect_stdout
+        out = StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(self.mod.main(['x', 'rfkill0']), 0)
+        self.assertIn('rfkill0 (hci0): blocked again right after lifting it; left blocked', out.getvalue())
+        self.assertEqual(self.soft(a), '1')
+        self.assertEqual(self.mod.unblock('rfkill0'), [])    # its own change, right after: said already, left
+
+    def test_a_lift_that_does_not_hold_is_not_tried_again_at_once(self):
+        a = self.switch(0, 'bluetooth', 'hci0', '1')
+        real_open = open
+
+        def sticky_open(path, mode='r', *args, **kwargs):
+            handle = real_open(path, mode, *args, **kwargs)
+            if str(path).endswith('soft') and 'w' in mode:
+                handle.close()
+                return real_open(os.devnull, 'w', *args, **kwargs)   # the write goes nowhere: still blocked
+            return handle
+        self.mod.open = sticky_open
+        try:
+            self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 100.0),
+                             ['rfkill0 (hci0): software block still on after lifting it'])
+            self.assertEqual(self.mod.unblock('rfkill0', now=lambda: 101.0), [])
+        finally:
+            del self.mod.open
+        self.assertEqual(self.soft(a), '1')
+
+    def test_a_hard_block_is_said_once_per_block(self):
+        a = self.switch(0, 'bluetooth', 'hci0', '0', hard='1')
+        hard = 'rfkill0 (hci0): blocked in hardware (a key, a switch or the firmware setup); software cannot lift it'
+        self.assertIn(hard, self.mod.unblock('rfkill0'))
+        self.assertEqual(self.mod.unblock('rfkill0'), [])
+        (a / 'hard').write_text('0\n', encoding='utf-8')
+        self.assertEqual(self.mod.unblock('rfkill0'), ['rfkill0 (hci0): hardware block gone'])
+        (a / 'hard').write_text('1\n', encoding='utf-8')
+        self.assertEqual(self.mod.unblock('rfkill0'), [hard])
+
+    def test_the_power_step_runs_when_a_hardware_block_has_gone(self):
+        a = self.switch(0, 'bluetooth', 'hci0', '0', hard='1')
+        self.bluez(active=True, powered_after=0)
+        self.mod.unblock('rfkill0')
+        (a / 'hard').write_text('0\n', encoding='utf-8')
+        self.calls.clear()
+        self.assertEqual(self.mod.main(['x', 'rfkill0']), 0)
+        self.assertTrue(any(c[-1] == 'show' for c in self.calls))
+
     def test_refuses_a_name_that_is_not_a_radio_switch(self):
         self.assertEqual(self.mod.main(['x', '../../etc']), 2)
 
@@ -111,6 +213,16 @@ class BluetoothOn(unittest.TestCase):
         unit = UNIT.read_text(encoding='utf-8')
         self.assertIn('ExecStart=/usr/local/sbin/thinclient-bluetooth-on %i', unit)
         self.assertRegex(unit, r'(?m)^Type=oneshot$')
+        self.assertNotRegex(unit, r'(?m)^RemainAfterExit=')   # each change can start it again
+
+    def test_udev_starts_it_again_at_every_change_of_a_bluetooth_switch(self):
+        rules = [l for l in RULE.read_text(encoding='utf-8').splitlines() if l and not l.startswith('#')]
+        change = [l for l in rules if 'ACTION=="change"' in l]
+        self.assertEqual(len(change), 1, rules)
+        self.assertIn('SUBSYSTEM=="rfkill"', change[0])
+        self.assertIn('ATTR{type}=="bluetooth"', change[0])
+        self.assertIn('RUN+="/usr/bin/systemctl --no-block start thinclient-bluetooth-on@%k.service"', change[0])
+        self.assertFalse(any('wlan' in l for l in rules))   # Wi-Fi during use: not decided
 
     def test_the_image_keeps_it_only_with_bluetooth_on_and_makes_it_runnable(self):
         script = (MODULE / 'customize.sh').read_text(encoding='utf-8')
