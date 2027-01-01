@@ -1047,10 +1047,10 @@ index 14c0f5e..f67f5ae 100644
  		UndoRedoClassBase.call(this);
 diff --git a/cell/model/UndoTrace.js b/cell/model/UndoTrace.js
 new file mode 100644
-index 0000000..92f6039
+index 0000000..e322473
 --- /dev/null
 +++ b/cell/model/UndoTrace.js
-@@ -0,0 +1,3471 @@
+@@ -0,0 +1,3513 @@
 +/*
 + * Copyright (C) 2026 Unformat. Added on 2026-12-31 to a modified version of ONLYOFFICE sdkjs
 + * (Copyright (C) Ascensio System SIA, 2009-2026). It is not part of ONLYOFFICE's release.
@@ -1829,6 +1829,18 @@ index 0000000..92f6039
 +		this.Reason = gone ? "gone" : "";
 +		this.Blocker = gone ? gone.dead.by : null;
 +		return pieces;
++	};
++	/**
++	 * @returns {boolean} true: the step holds several cuts, one of them to another sheet. A person's cut is a step of its own, a macro can do it
++	 */
++	CUndoTrace.prototype.IsCutTwice = function () {
++		let t = this, cuts = this.Steps.filter(function (step) {
++			return step.seq < t.End && isWorksheet(step.change) && CH.historyitem_Worksheet_MoveRange === step.change.nActionType;
++		});
++		return cuts.length > 1 && cuts.some(function (step) {
++			let sheet = step.change.oData.sheetIdTo;
++			return !!sheet && sheet !== step.change.nSheetId;
++		});
 +	};
 +	/**
 +	 * Cells that are cut to another sheet get their formulas written anew there: "B2" becomes "Sheet1!B2". The old text is one of the sheet they
@@ -2728,7 +2740,7 @@ index 0000000..92f6039
 +	 * @param {number} seq
 +	 * @returns {boolean} true: it would not come back as it was
 +	 */
-+	CUndoTrace.prototype.IsCutOff = function (sheet, box, isRow, seq) {
++	CUndoTrace.prototype.IsCutOff = function (sheet, box, isRow, seq, within) {
 +		let t = this, wb = window["Asc"]["editor"].wbModel, ws = wb.getWorksheetById(sheet), graph = wb.dependencyFormulas.sheetListeners[sheet];
 +		// with several blocks in one step the others still stand: their places are not certain here
 +		let isAnyPart = this.Steps.some(function (step) {
@@ -2752,11 +2764,25 @@ index 0000000..92f6039
 +			return isRow ? box.r1 <= area.r1 && area.r2 <= box.r2 && (box.c1 <= area.c1 || area.c2 <= box.c2) :
 +				box.c1 <= area.c1 && area.c2 <= box.c2 && (box.r1 <= area.r1 || area.r2 <= box.r2);
 +		};
++		// a formula that stands in its own area, once the cut cells are at home again: they still stand in the other place now
++		let isWithin = function (listener, area) {
++			let parent = listener.getParent && listener.getParent(), at = listener.shared ? listener.shared.ref : null;
++			at = at || (parent && undefined !== parent.nRow ? new Asc.Range(parent.nCol, parent.nRow, parent.nCol, parent.nRow) : null);
++			if (!at || !parent.ws || parent.ws.getId() !== sheet)
++				return false;
++			if (within.c1 <= at.c1 && at.c2 <= within.c2 && within.r1 <= at.r1 && at.r2 <= within.r2) {
++				let dr = box.r1 - within.r1, dc = box.c1 - within.c1;
++				at = new Asc.Range(at.c1 + dc, at.r1 + dr, at.c2 + dc, at.r2 + dr);
++			}
++			return at.isIntersect(area);
++		};
 +		let isFound = false;
 +		let areas = graph ? Object.values(graph.areaMap) : [];
 +		for (let i = 0; i < areas.length; ++i) {
 +			let elem = areas[i];
-+			if (!isCut(elem.bbox, true))
++			if (!isCut(elem.bbox, true) || (within && !Object.values(elem.listeners).some(function (listener) {
++				return isWithin(listener, elem.bbox);
++			})))
 +				continue;
 +			// a formula shared by many cells listens to all of their areas at once
 +			if (isCut(elem.bbox, false) || Object.values(elem.listeners).some(function (listener) {
@@ -2766,6 +2792,8 @@ index 0000000..92f6039
 +				break;
 +			}
 +		}
++		if (within)
++			return isFound;
 +		isFound = isFound || !ws || (ws.aProtectedRanges || []).concat(ws.userProtectedRanges || []).some(function (item) {
 +			return (item.sqref || (item.ref ? [item.ref] : [])).some(function (area) {
 +				return isCut(area, false);
@@ -2856,6 +2884,9 @@ index 0000000..92f6039
 +			}
 +			case CH.historyitem_Worksheet_MoveRange: {
 +				let sTo = data.sheetIdTo || s;
++				// one cut takes the end of an area, another one brings cells to a sheet: the texts between them are not certain
++				if (!data.copyRange && this.IsCutTwice())
++					return null;
 +				if (this.IsMovedOn(sTo, data.to, seq))
 +					return null;
 +				if (data.copyRange)
@@ -2865,6 +2896,9 @@ index 0000000..92f6039
 +				if (!from || !to || !this.IsKnown(from.s, seq) || !this.IsKnown(to.s, seq) || !this.IsCertain([from.s, to.s], seq))
 +					return null;
 +				if (from.s !== to.s && this.IsCutOff(to.s, to, null, seq))
++					return null;
++				// a sum over its own cell: its area is cut off when the cells come home over an end of it
++				if (from.s === to.s && this.IsCutOff(to.s, to, null, seq, from))
 +					return null;
 +				let range = from.s === to.s ? {r1: Math.min(from.r1, to.r1), c1: Math.min(from.c1, to.c1), r2: Math.max(from.r2, to.r2), c2: Math.max(from.c2, to.c2)} : from;
 +				return [this.Create(change, type, from.s, range, new AscCommonExcel.UndoRedoData_FromTo(new BBox(from), new BBox(to), data.copyRange, to.s))];
@@ -2924,7 +2958,11 @@ index 0000000..92f6039
 +	 * The copy is emptied; what was there before comes back with the other changes of the step
 +	 */
 +	CUndoTrace.prototype.GetReverseCopy = function (change, seq, sheet) {
-+		let place = this.FollowRigid(sheet, change.oData.to, seq, WRITE.Value | WRITE.Style);
++		let from = change.oData.from, to = change.oData.to;
++		// copied over a part of itself: what stood in that part is in no record
++		if (sheet === change.nSheetId && from.r1 <= to.r2 && to.r1 <= from.r2 && from.c1 <= to.c2 && to.c1 <= from.c2)
++			return null;
++		let place = this.FollowRigid(sheet, to, seq, WRITE.Value | WRITE.Style | WRITE.Merge | WRITE.Hyperlink);
 +		let ws = place && window["Asc"]["editor"].wbModel.getWorksheetById(place.s);
 +		// the cells are read from the sheet as it is, so nothing of this undo may move them before
 +		let isMoved = this.Steps.some(function (step) {
@@ -2932,14 +2970,18 @@ index 0000000..92f6039
 +		}, this);
 +		if (!ws || isMoved || !this.IsKnown(place.s, seq))
 +			return null;
-+		// merged cells and links come along with a copy without a record of their own: they would stay behind
-+		let area = new Asc.Range(place.c1, place.r1, place.c2, place.r2);
-+		if ([ws.mergeManager, ws.hyperlinkManager].some(function (manager) {
-+			let found = manager.get(area);
-+			return found.inner.length > 0 || found.outer.length > 0;
-+		}))
++		// merged cells and links come along without a record of their own. The place was cleaned before and nobody has set any there since, so all
++		// that are there now came with the copy
++		let BBox = AscCommonExcel.UndoRedoData_BBox, res = [], t = this, area = new Asc.Range(place.c1, place.r1, place.c2, place.r2);
++		let merged = ws.mergeManager.get(area), links = ws.hyperlinkManager.get(area);
++		if (merged.outer.length || links.outer.length)
 +			return null;
-+		let res = [], t = this;
++		merged.inner.forEach(function (elem) {
++			res.push(t.Create(change, CH.historyitem_Worksheet_ChangeMerge, place.s, elem.bbox, new AscCommonExcel.UndoRedoData_FromTo(new BBox(elem.bbox), new BBox(null))));
++		});
++		links.inner.forEach(function (elem) {
++			res.push(t.Create(change, CH.historyitem_Worksheet_ChangeHyperlink, place.s, elem.bbox, new AscCommonExcel.UndoRedoData_FromToHyperlink(elem.bbox.clone(), null, elem.data.clone())));
++		});
 +		ws.getRange3(place.r1, place.c1, place.r2, place.c2)._foreachNoEmpty(function (cell) {
 +			res.push(t.Create(change, CH.historyitem_Worksheet_RemoveCell, place.s, {r1: cell.nRow, c1: cell.nCol, r2: cell.nRow, c2: cell.nCol},
 +				new AscCommonExcel.UndoRedoData_CellSimpleData(cell.nRow, cell.nCol, new AscCommonExcel.UndoRedoData_CellData(cell.getValueData(), null), null)));
