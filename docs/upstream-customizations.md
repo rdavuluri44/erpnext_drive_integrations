@@ -2809,7 +2809,8 @@ every authentik upgrade.**
 ### AUTHENTIK-4 Our mail templates
 
 - **What:** `invite-recovery/templates/email/cloud-*.{html,txt}`, chosen by file name,
-  using authentik's send-mail context (`url`, `username`); file names can be renamed
+  using authentik's send-mail context (`url`, `username`, `expires`); the `-apple` ones while the link's own
+  passkey step takes the staff's keys only (read through the API at each sending); file names can be renamed
   by profile settings. The recovery stage uses upstream's
   `email/account_confirmation.html`.
 - **Upgrade:** **re-check** with a test send. **Silent:** a changed context gives broken

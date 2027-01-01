@@ -160,8 +160,10 @@ class InvitationBranding(unittest.TestCase):
         prepare_runtime.brand_invitations(self.templates, 'Acme Works', 'acme-')
         prepare_runtime.brand_invitations(self.public, 'Acme Works', 'acme-')
         names = sorted(p.name for p in (self.templates / 'email').iterdir())
-        self.assertEqual(names, ['acme-enrollment-invitation.html', 'acme-enrollment-invitation.txt',
+        self.assertEqual(names, ['acme-enrollment-invitation-apple.html', 'acme-enrollment-invitation-apple.txt',
+                                 'acme-enrollment-invitation.html', 'acme-enrollment-invitation.txt',
                                  'acme-passkey-steps.html', 'acme-passkey-steps.txt',
+                                 'acme-recovery-invitation-apple.html', 'acme-recovery-invitation-apple.txt',
                                  'acme-recovery-invitation.html', 'acme-recovery-invitation.txt',
                                  'acme-test-passkey-invitation.html'])
         html = (self.templates / 'email/acme-enrollment-invitation.html').read_text()
@@ -169,8 +171,8 @@ class InvitationBranding(unittest.TestCase):
         self.assertIn('iCloud Keychain', html, 'iCloud is not the brand')
         self.assertIn('SET UP YOUR ACME WORKS PASSKEY', (self.templates / 'email/acme-enrollment-invitation.txt').read_text())
         page = (self.public / 'invitations.mjs').read_text()
-        self.assertIn('email/acme-recovery-invitation.html', page)
-        self.assertIn('email/acme-enrollment-invitation.html', page)
+        self.assertIn('email/acme-recovery-invitation${words}.html', page)
+        self.assertIn('email/acme-enrollment-invitation${words}.html', page)
         self.assertNotIn('email/cloud-', page)
         self.assertIn('Invite user · Acme Works', (self.public / 'index.html').read_text())
         for path in Path(self.tmp.name).rglob('*'):

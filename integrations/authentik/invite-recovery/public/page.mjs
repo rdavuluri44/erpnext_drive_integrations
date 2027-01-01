@@ -71,6 +71,9 @@ async function load() {
         ? "Test invitations can be opened the chosen number of times and stop working once the passkey is set up. Register a separate passkey on the test host."
         : "Test invitations are single-use. Register a separate passkey on the test host.";
     }
+    if (result.staffKeys) {
+      $("footnote").textContent = "For an iPhone, iPad or Mac only. Add the person to the Apple group first. Android: the phone app has its own invitation.";
+    }
     for (const user of users) {
       const label = `${user.name || user.username} — ${user.username} — ${user.email}`;
       const option = document.createElement("option");

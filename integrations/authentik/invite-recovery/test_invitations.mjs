@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { InvitationClient, FLOW_SLUG, RECOVERY_FLOW_SLUG, approved, invitationKind } from "./public/invitations.mjs";
+import { InvitationClient, FLOW_SLUG, RECOVERY_FLOW_SLUG, STAFF_KEYS, approved, invitationKind } from "./public/invitations.mjs";
 
 const baseUser = { pk: 7, name: "Test user", username: "test-user", email: "test@example.invalid",
   type: "internal", is_active: true, groups_obj: [{ name: "Workspace Users" }], attributes: {}, last_login: null };
@@ -10,10 +10,11 @@ const synthetic = { ...baseUser, username: "fake-engineer", email: "fake-enginee
   path: "qa/mobile-attendance", groups_obj: [{ name: "fake" }] };
 const adminEmail = "operator@example.invalid";
 const now = Date.parse("2026-11-06T08:00:00Z");
+const OLD_KINDS = ["fbfc3007-154e-4ecc-8c0b-6e020557d7bd", "d548826e-79b4-db40-a3d8-11116f7e8349"];
 function fixture({ user = baseUser, devices = [], admin = true, csrf = true,
   sendFails = false, cleanupFails = false, duplicate = false, activeInvite = false,
   missingRecovery = false, listFails = false, test = false, delivery = adminEmail,
-  attemptsAvailable = false, activeSingleUse = true } = {}) {
+  attemptsAvailable = false, activeSingleUse = true, kinds = OLD_KINDS, otherKinds = [] } = {}) {
   const requests = [], invitations = [];
   const client = new InvitationClient({
     test, attemptsAvailable,
@@ -31,6 +32,9 @@ function fixture({ user = baseUser, devices = [], admin = true, csrf = true,
         if (query.get("slug") === testFlow.slug) return page([testFlow]);
         return page(query.get("slug") === FLOW_SLUG ? [flow] : missingRecovery ? [] : [recoveryFlow]);
       }
+      if (path === "flows/bindings/") return page([{ target: query.get("target"), stage: "make" }, { target: query.get("target"), stage: "login" }]);
+      if (path === "stages/authenticator/webauthn/") return page([{ pk: "make", device_type_restrictions: kinds },
+        { pk: "of-another-flow", device_type_restrictions: otherKinds }]);
       if (path === "authenticators/admin/webauthn/") return listFails ? reply({}, 500)
         : page(devices.map((d) => ({ user: { pk: user.pk }, ...d })));
       if (path === "stages/invitation/invitations/" && request.method === "GET") {
@@ -111,6 +115,23 @@ export async function runTests() {
     assert.equal(f.requests.find((r) => r.path.endsWith("/send_email/")).data.template, "email/cloud-recovery-invitation.html");
     assert.equal(writes(f).length, 2);
     assert(!f.requests.some((r) => r.method === "DELETE"));
+  });
+  await check("the words follow the passkeys the step takes, read at every sending", async () => {
+    const template = async (options) => {
+      const f = fixture(options); await f.client.send(7, 24);
+      return f.requests.find((r) => r.path.endsWith("/send_email/")).data.template;
+    };
+    const recovery = { devices: [{ pk: 4 }] };
+    assert.equal(await template({ kinds: STAFF_KEYS }), "email/cloud-enrollment-invitation-apple.html");
+    assert.equal(await template({ kinds: STAFF_KEYS, ...recovery }), "email/cloud-recovery-invitation-apple.html");
+    // Before the rule, after it is taken off, and where nothing is set: the mail of before.
+    for (const kinds of [[...STAFF_KEYS, OLD_KINDS[1]], [], undefined, null]) {
+      assert.equal(await template({ kinds }), "email/cloud-enrollment-invitation.html");
+      assert.equal(await template({ kinds, ...recovery }), "email/cloud-recovery-invitation.html");
+    }
+    assert.equal(await template({ kinds: OLD_KINDS, otherKinds: STAFF_KEYS }), "email/cloud-enrollment-invitation.html");
+    assert.equal((await fixture({ kinds: STAFF_KEYS }).client.load()).staffKeys, true);
+    assert.equal((await fixture().client.load()).staffKeys, false);
   });
   await check("unconfigured recovery does not fall back to first-time enrollment", async () => {
     const f = fixture({ devices: [{ pk: 4 }], missingRecovery: true });

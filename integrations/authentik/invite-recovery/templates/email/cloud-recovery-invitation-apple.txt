@@ -1,0 +1,13 @@
+REPLACE YOUR CLOUD PASSKEYS
+
+iPhone, iPad or Mac: open the link there, save the new passkey in Apple Passwords and confirm it.
+
+{{ url }}
+
+Your old passkeys work until then. After that they are deleted.
+
+Android phone: don't open the link. Your new key is made in our phone app. Ask your administrator.
+
+The page must be on sso.example.com. The link works until {{ expires|date:"j M Y, H:i T" }}.
+
+You didn't ask for this? Tell your administrator. Don't reply to this mail.

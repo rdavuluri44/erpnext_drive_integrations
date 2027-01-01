@@ -7,6 +7,10 @@ export const EXPIRY_HOURS = Object.freeze([1, 6, 12, 24, 48, 72]);
 // P78: how many times the link may be opened; a successful setup ends it earlier.
 export const ATTEMPTS = Object.freeze([1, 2, 3, 4, 5]);
 export const DEFAULT_ATTEMPTS = 5;
+// The passkeys the staff's rule leaves (P82; ../passkey-providers.json): our phone app's and Apple Passwords. authentik
+// calls an app's own kind "Unknown devices".
+export const STAFF_KEYS = Object.freeze(["00000000-0000-0000-0000-000000000000", "3afe8bda-553a-4a9d-bf07-f7a98be90bd6",
+  "fbfc3007-154e-4ecc-8c0b-6e020557d7bd", "dd4ec289-e01d-41c9-bb89-70fa845d4bf2"]);
 const API_ROOT = "/api/v3/";
 const INVITATIONS = "stages/invitation/invitations/";
 
@@ -119,6 +123,21 @@ export class InvitationClient {
     return owners;
   }
 
+  // Whether this flow's own passkey step takes only the staff's keys. Read from authentik each time, so the mail
+  // changes its words at the moment the rule is switched on there, and back when it is taken off.
+  async onlyStaffKeys(flow) {
+    if (!flow?.pk) return false;
+    const [bindings, stages] = await Promise.all([
+      this.list(`flows/bindings/?target=${encodeURIComponent(flow.pk)}&page_size=100`),
+      this.list("stages/authenticator/webauthn/?page_size=100"),
+    ]);
+    const used = new Set(bindings.filter((b) => b.target === flow.pk).map((b) => b.stage));
+    const steps = stages.filter((stage) => used.has(stage.pk));
+    return steps.length > 0 && steps.every((stage) => Array.isArray(stage.device_type_restrictions)
+      && stage.device_type_restrictions.length > 0
+      && stage.device_type_restrictions.every((kind) => STAFF_KEYS.includes(String(kind).toLowerCase())));
+  }
+
   async load() {
     const admin = await this.requireAdmin();
     const flowSlug = this.test ? "mobile-attendance-qa-enroll" : FLOW_SLUG;
@@ -141,7 +160,8 @@ export class InvitationClient {
     const eligible = candidates.map((user) => ({ ...user,
       invitationKind: this.test ? "enrollment" : invitationKind(user, owners.has(String(user.pk))) }));
     eligible.sort((a, b) => (a.name || a.username).localeCompare(b.name || b.username));
-    return { users: eligible, flow, recoveryFlow, // The full-rights account has no mail address of its own.
+    const staffKeys = !this.test && await this.onlyStaffKeys(flow);
+    return { users: eligible, flow, recoveryFlow, staffKeys, // The full-rights account has no mail address of its own.
       delivery: this.test ? admin.email || admin.settings?.full_rights?.mail : undefined };
   }
 
@@ -177,6 +197,7 @@ export class InvitationClient {
         && Date.parse(entry.expires) > this.now())) {
         throw new InvitationError("This user already has a valid invitation. Open Invitations in Authentik to resend or expire it first.");
       }
+      const words = !this.test && await this.onlyStaffKeys(flow) ? "-apple" : "";
       if (!csrfCookie(this.cookie())) throw new InvitationError("Refresh your Authentik administrator session before sending.");
       name = `enroll-${this.test ? user.username : user.pk}-${this.uuid()}`;
       const expires = new Date(this.now() + hours * 3600000).toISOString();
@@ -190,7 +211,7 @@ export class InvitationClient {
       await this.api(`${INVITATIONS}${encodeURIComponent(created.pk)}/send_email/`, {
         method: "POST", data: { email_addresses: [this.test ? delivery : user.email],
           template: this.test ? "email/cloud-test-passkey-invitation.html" : user.invitationKind === "recovery"
-            ? "email/cloud-recovery-invitation.html" : "email/cloud-enrollment-invitation.html" },
+            ? `email/cloud-recovery-invitation${words}.html` : `email/cloud-enrollment-invitation${words}.html` },
       });
       return { email: this.test ? delivery : user.email, expires, kind: user.invitationKind, attempts };
     } catch (error) {

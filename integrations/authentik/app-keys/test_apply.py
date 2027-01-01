@@ -199,6 +199,14 @@ def everything_here():
     FlowStageBinding.objects.create(target=signin, stage=login, order=100)
     guarded(signin, 50, yes["phone-signin-admit"], refused)
 
+    def mail_words_see():
+        """What the invitation page (../invite-recovery) reads to choose the words of its mail, as an administrator."""
+        ask_ = lambda path: Client().get("/api/v3/" + path, HTTP_AUTHORIZATION="Bearer " + keys[boss.username, api]).json()["results"]
+        used = {b["stage"] for b in ask_(f"flows/bindings/?target={add.pk}&page_size=100") if b["target"] == str(add.pk)}
+        return [set(s["device_type_restrictions"]) for s in ask_("stages/authenticator/webauthn/?page_size=100") if s["pk"] in used]
+
+    check(mail_words_see() == [{GOOGLE}], f"before the rule the invitation page sees the old kinds {mail_words_see()}")
+
     def refuses(name, profile=None):
         was = picture()
         _, error = tool("apply", profile)
@@ -247,6 +255,7 @@ def everything_here():
     check(kept(), "every app password and API token is still there")
     check(types("ordinary-use") == types("ordinary-make") == {UNKNOWN, *APPLES}, "the staff's steps take our app and Apple")
     check({name: types(name) for name in reader_steps} == reader_types, "the outside readers' steps keep their lists")
+    check(mail_words_see() == [{UNKNOWN, *APPLES}], f"and the invitation page sees the staff's kinds, so its mail says so {mail_words_see()}")
     check(not ProxyProvider.objects.filter(intercept_header_auth=True).exists(), "no proxy reads the header any more")
     check(who(browser) == plain.username, "with end_existing_sign_ins off nobody is signed out")
     said, _ = walk(Client(), "ordinary", plain.username, google)
