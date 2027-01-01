@@ -245,7 +245,7 @@ discussion that led to a decision is not repeated here.
   stayed shut until somebody's next change was saved.
 - **What doesn't change:** nobody gets in before the colleague's change is in their page, and what a third person still holds stays held.
 - **Way not taken:** our page asking the server again after opening. It would repair our page only, and not the cause; this one can be offered to ONLYOFFICE.
-- **State:** built, tried in the real editor on GitHub with made-up files; not in the first packed version, and not on a site.
+- **State:** built, tried in the real editor on GitHub with made-up files; in the second packed version (1 January 2027), not on a site.
 - **Where:** `integrations/onlyoffice/source/52-joining-frees-locks.patch`; register OFFICE-44; guide `docs/guides/office-editor.md`.
 
 ### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)

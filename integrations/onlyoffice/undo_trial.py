@@ -279,7 +279,9 @@ class Person:
 
     def type(self, where, text, sheet=0):
         self.go(where, sheet)
-        self.p.keyboard.type(text)
+        # a formula at a person's pace: with no time between the keys ONLYOFFICE's list of function names stays open behind it, and Enter takes =DATE() from it (0 of 12 right;
+        # from 20 ms a key 12 of 12, run 53114989642, untouched image)
+        self.p.keyboard.type(text, delay=50 if text.startswith('=') else 0)
         self.p.keyboard.press('Enter')
 
     def call(self, where, code, sheet=0):

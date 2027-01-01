@@ -4271,6 +4271,14 @@ on the pinned image 26 November 2026).
 - **Opened in Excel LTSC 2021** (1 January 2027): 136 workbooks saved by the editor with these patches, all without repair and with their tables; a file damaged on purpose was refused before and after. 27 come from that round
   (`asked`, `cut-to-sheet`, `excel`, `hidden`), 109 from run 53081030621 (`rename`, `heading`, `headings`, `headings-text`, `renamed`, `moved`: OFFICE-20, 21, 23, 36, 39).
   Only opening and tables were looked at; values and looks were not compared.
+- **The second packed version** (1 January 2027): eighteen patches, those thirteen (`40` and `42` are newer than in the first) with `44-sign-stays`, `45-rules-follow`, `51-arrays-stay-whole`, `52-joining-frees-locks` and `60-one-pass`.
+  Run 53103782373 built the pair; run 53107812194 built it anew and found the kept files to be what source and patches give, byte for byte. Right with ours in the second run: `excel`, `rename`, `renamed`, `headings-text`, `cut-to-sheet`, `arrays`,
+  `joining`, `undo-rule`, `undo-sign`, and the swap. In the first: `undo-rule`, `undo-onto`, `undo-noteplace`. Red there: `undo-sign`, because the trial typed without a pause (see the faults not repaired by us); five rounds of it with the
+  repaired trial were all right with ours and all wrong on the untouched image (run 53116090078). `undo-typed`, the same with and without ours: [#4075](https://github.com/ONLYOFFICE/DocumentServer/issues/4075).
+  The other parts of the whole round were not asked again with this pair.
+  Two people and pivot tables, random steps compared with the script without the one pass (run 53107001268): 117 rounds and files, 73 of the steps changed something, none not alike; also with one script of each kind side by side.
+- **The second version opened in Excel LTSC 2021** (1 January 2027): 152 different workbooks saved in run 53107812194 (`arrays` 16, `cut-to-sheet` 11, `excel` 15, `headings-text` 26, `joining` 2, `rename` 14, `renamed` 16, `undo-rule` 52), all without repair
+  and with all their tables; a file damaged on purpose was refused before and after. Values and looks were not compared. A list whose source names a table's column (#4075) is not among them: Excel refuses that one.
 - **Speed** (31 December 2026, GitHub, made-up file, one run each; image's own / ours): opening 2.4 / 2.25 s, 5,000 rows 2.5 / 1.8 s, 1,000 cells written 179 / 158 ms, memory 108 / 109 MB. No difference
   beyond chance.
 - **Workaround to retire:** patch by patch, as ONLYOFFICE takes them over; 11 and 16 stay ours.
@@ -4602,7 +4610,7 @@ on the pinned image 26 November 2026).
 - **Cause (ONLYOFFICE's own):** when the two ends of an area have passed each other, `Range.setOffsetWithAbs` changes them round, but the `$` with them only when the second end was the fixed one.
 - **How:** `integrations/onlyoffice/source/44-sign-stays.patch` (`cell/utils/utils.js`, two lines). Coloured rules and lists without `$` on both ends (OFFICE-28, OFFICE-30) are moved by the same function in some places.
 - **The change record:** no new kind; such a copied formula is recorded with its right text. A formula that is already wrong in a file stays so.
-- **Tests:** compared with plain counting for 47,040 small areas and moves: 7,000 wrong before, none after. `undo_trial.py sign` (`editor-source-trial.yml`) copies such a formula up and back in the real editor; it has not run on GitHub yet.
+- **Tests:** compared with plain counting for 47,040 small areas and moves: 7,000 wrong before, none after. `undo_trial.py sign` (`editor-source-trial.yml`) copies such a formula up and back in the real editor: five rounds right with ours, five wrong on the untouched image (run 53116090078, 1 January 2027).
 - **Upgrade:** **re-apply**. **Upstream:** https://github.com/ONLYOFFICE/DocumentServer/issues/4061 (31 December 2026). Excel 2021, tried with the same steps, gives the right text. **To retire:** yes, when a release gives the right text.
 
 ### ONLYOFFICE's own faults found on the way, not repaired by us (31 December 2026; look again at every upgrade)
@@ -4617,8 +4625,11 @@ on the pinned image 26 November 2026).
 | A renamed heading that comes in from a colleague is moved along with one's own unsent rows and columns (`UndoRedoAutoFilters.UndoRedo` writes `nRow` and `nCol` into the record itself, and asks the real workbook also when it works on a copy). If it were tried on a copy first, it would be moved twice | only read in the code; it does not happen today, because one's own unsent changes are passed over there (OFFICE-33). Tried in both orders with a row and a column: the name lands right. Look again when that is repaired |
 | A renamed or new heading is tried on a copy of the workbook (`autofilters._getColumnName`): the copy takes its own language's word for "Column", not the one in the record. Only the copy's own headings differ | only read in the code |
 | One person types a formula while another deletes a row above the cells it names: the other person's page keeps the old references, and the saved file too when the deletion reached the server first | seen with two people on the untouched image; https://github.com/ONLYOFFICE/DocumentServer/issues/4063 |
+| A whole formula arrives as typed text in one go, without time between the keys: the list of function names opens late, is still open behind the finished formula, and Enter adds a name from it, for example `=DATE()` | seen on the untouched image (run 53114989642, 1 January 2027): 0 of 12 right without a pause, 12 of 12 from 20 ms a key. Nobody types that fast; a trial does, and has to leave time between the keys. Not reported |
+| A table heading with a line break (Alt+Enter) loses it when the file is opened. After a save the column has another name, while formulas still name the old one: Excel opens the file and shows `#REF!` | seen on 1 January 2027, the same in the untouched image and in our build, and in Excel LTSC 2021. Their converter takes the break out of the column's name since 10.0 (`Tables.cpp`, commit db9b1004f of 21 May 2026); the script can't see it any more. Not reported yet |
+| Every save of a sheet with a filter writes the hidden name `_xlnm._FilterDatabase` a second time, after a moved filter with the old place | seen on 1 January 2027, the same in both; harmless in Excel LTSC 2021: no repair note, the right filter. Not reported yet |
 
-Only the last one is reported to ONLYOFFICE.
+Only the formula typed while a row above is deleted is reported to ONLYOFFICE.
 
 ### OFFICE-41 Each lock of a colleague draws the whole selection again (1 January 2027; not repaired)
 
@@ -4744,6 +4755,7 @@ Only the last one is reported to ONLYOFFICE.
 - **Not proven, from reading the source in review:** 1. When a release comes before its change is in the page, the lock waits for the change. No order of messages was found that leads there, and no trial exercises it. 2. A release
   that reaches B before B is signed in to the file is dropped by the page; if the server read its list of locks just before, B would stay shut out as before. 3. Two others each add a **new** rule or protected range on one
   sheet: the first one's release takes the mark away while the other is still at it. Only the mark is wrong; the server still holds the lock. ONLYOFFICE does the same at every save.
+- **Packed** for the sites with the second version (OFFICE-25); `joining` right with it in run 53107812194.
 - **Upgrade:** **re-apply**; first run `joining` on the untouched new version. **To retire:** when it is right there. **Upstream:** reported on 1 January 2027, https://github.com/ONLYOFFICE/DocumentServer/issues/4073.
 
 ## Stalwart mail
