@@ -249,7 +249,6 @@ erpnext.manufacturing.doctype.workstation.workstation.get_job_cards
 erpnext.manufacturing.doctype.workstation.workstation.get_raw_materials
 erpnext.manufacturing.doctype.workstation.workstation.get_workstations
 erpnext.manufacturing.page.bom_browser.bom_browser.get_bom_tree
-erpnext.manufacturing.page.bom_browser.bom_browser.get_boms
 erpnext.manufacturing.report.bom_variance_report.bom_variance_report.get_work_orders
 erpnext.projects.doctype.project.costing.accounts.get_ledger_entries
 erpnext.projects.doctype.project.costing.accounts.get_project_accounts
