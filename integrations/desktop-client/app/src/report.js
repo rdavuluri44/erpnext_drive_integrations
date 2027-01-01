@@ -157,33 +157,40 @@ class Reports {
   async back() {
     const who = await this.who();
     if (!who) return;
-    for (const r of this.#mine(who.user)) if (r.case || r.failed) this.#end(r); else this.tell({ id: r.report.id, state: 'waiting', case: '' });
+    for (const r of this.#mine(who.user)) if (r.case || r.failed) await this.#end(r); else await this.#say(r, 'waiting');
   }
-  // Told once, and kept until a Desk was there to hear it. tell() says whether one was.
-  #end(r) {
-    if (!r.told) r.told = !!this.tell({ id: r.report.id, state: r.failed ? 'failed' : 'sent', case: r.case });
+  // To its own person only: an answer can take a minute, and somebody else may be in by now. tell() says whether a Desk was there to hear it.
+  async #say(r, state) {
+    let who = null;
+    try { who = await this.who(); } catch { /* nobody that we know */ }
+    if (!who || this.#whose(who.user) !== r.whose) return false;
+    return r.told || !!this.tell({ id: r.report.id, state, case: r.case });
+  }
+  // Told once, and kept until then.
+  async #end(r) {
+    if (!r.told && await this.#say(r, r.failed ? 'failed' : 'sent')) r.told = true;
     if (r.told && !Object.keys(r.parts).length) this.#drop(r); else this.#keep(r);
     return r.told;
   }
-  #fails(r) { Object.assign(r, { failed: true, parts: {}, at: this.now() }); return this.#end(r); }
+  async #fails(r) { Object.assign(r, { failed: true, parts: {}, at: this.now() }); return this.#end(r); }
 
   // Everything of the person who is signed in now, and nothing of anybody else. False: later again.
   async #all() {
     const old = () => this.#waiting.filter(x => Math.abs(this.now() - x.at) > WEEK), who = await this.who(), mine = who ? this.#mine(who.user) : [];
-    for (const r of old()) { this.log('report: too old'); if (mine.includes(r) && !r.case && !r.failed) this.#fails(r); else this.#drop(r); }
+    for (const r of old()) { this.log('report: too old'); if (mine.includes(r) && !r.case && !r.failed) await this.#fails(r); else this.#drop(r); }
     if (!who) return false;
     // Every case first, then the pictures and logs: one that is stuck holds up no newer one.
     let good = true;
-    for (const r of this.#mine(who.user)) good = (r.case || r.failed ? this.#end(r) : await this.#opens(r, who)) && good;
+    for (const r of this.#mine(who.user)) good = (await (r.case || r.failed ? this.#end(r) : this.#opens(r, who))) && good;
     for (const r of this.#mine(who.user)) if (r.case) good = (await this.#parts(r, who)) && good;
     return good;
   }
   async #opens(r, who) {
-    const { id } = r.report;
     const ago_s = Math.max(0, Math.min(604800, Math.round((this.now() - r.at) / 1000))), said = await this.#ask('open', { report: JSON.stringify({ ...r.report, ago_s }) }, who);
     if (said.ok !== true && NEVER.has(said.code)) { this.log('report: refused, ' + said.code); return this.#fails(r); }
-    if (said.ok !== true || typeof said.case !== 'string' || !said.case || said.case.length > 32) { this.tell({ id, state: 'waiting', case: '' }); return false; }
+    if (said.ok !== true || typeof said.case !== 'string' || !said.case || said.case.length > 32) { await this.#say(r, 'waiting'); return false; }
     r.case = said.case;
+    this.#keep(r);
     this.log('report: sent');
     return this.#end(r);
   }
