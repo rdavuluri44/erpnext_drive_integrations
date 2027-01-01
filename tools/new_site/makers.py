@@ -21,7 +21,9 @@ SITE, PORTS = 'new.localhost', {'with': 8001, 'without': 8002}
 MAKER, OTHER, HR, BOSS = 'maker@example.com', 'other@example.com', 'hr.maker@example.com', 'boss@example.com'
 WORKERS = {'with': 'worker.a@example.com', 'without': 'worker.b@example.com'}
 CREATED = '2020-01-01 00:00:00.000000'
-DAY = max(time.strftime('%Y-%m-%d', time.gmtime()), f'{time.gmtime().tm_year}-04-01')
+TODAY = time.gmtime(time.time() + 19800)        # in India, as the site
+DAY = time.strftime('%Y-%m-%d', TODAY)
+YEAR_BEGINS = f'{TODAY.tm_year - (TODAY.tm_mon < 4)}-04-01'     # of the fiscal year the wizard made (trial.py)
 
 
 def as_told(mode):
@@ -110,7 +112,7 @@ print("LOOK" + json.dumps({"company": company, "holidays": holidays, "cash": cas
 ASSIGN = '''
 import json, frappe
 frappe.init(site=%(site)r); frappe.connect()
-doc = frappe.get_doc({"doctype": "Salary Structure Assignment", "employee": %(employee)r, "salary_structure": %(structure)r, "from_date": %(day)r[:4] + "-04-01",
+doc = frappe.get_doc({"doctype": "Salary Structure Assignment", "employee": %(employee)r, "salary_structure": %(structure)r, "from_date": %(year_begins)r,
                       "company": %(company)r, "currency": "INR", "base": 31000, "payroll_payable_account": %(payable)r})
 doc.insert(ignore_permissions=True); doc.submit(); frappe.db.commit()
 print("LOOK" + json.dumps(doc.name))
@@ -342,8 +344,8 @@ class Side:
             return doc['docstatus'], doc['status'], self.look('Leave Application', doc['name'], 'owner') == (WORKERS[self.mode],)
 
         def payroll():
-            have['assigned'] = in_the_site(ASSIGN % {'site': SITE, 'employee': have['employee']['name'], 'day': DAY, **made})
-            month = DAY[:4] + '-05'
+            have['assigned'] = in_the_site(ASSIGN % {'site': SITE, 'employee': have['employee']['name'], 'year_begins': YEAR_BEGINS, **made})
+            month = YEAR_BEGINS[:4] + '-05'
             doc = new('Payroll Entry', company=made['company'], posting_date=f'{month}-31', start_date=f'{month}-01', end_date=f'{month}-31', payroll_frequency='Monthly', currency='INR',
                       exchange_rate=1, payroll_payable_account=made['payable'], cost_center=made['cost_center'], salary_slip_based_on_timesheet=0, validate_attendance=0, employees=[])
             said = self.hr.ask('POST', '/api/method/run_doc_method', data={'docs': json.dumps(doc), 'method': 'fill_employee_details'})
@@ -526,7 +528,7 @@ class Side:
             return self.maker.call('frappe.model.workflow.apply_workflow', doc=json.dumps(doc), action='Makers agree')['workflow_state']
 
         def leave():
-            doc = self.hr.save(new('Leave Application', employee=self.have['employee']['name'], leave_type='Leave Without Pay', from_date=DAY[:4] + '-06-10', to_date=DAY[:4] + '-06-10',
+            doc = self.hr.save(new('Leave Application', employee=self.have['employee']['name'], leave_type='Leave Without Pay', from_date=YEAR_BEGINS[:4] + '-06-10', to_date=YEAR_BEGINS[:4] + '-06-10',
                                    company=self.made['company'], posting_date=DAY, status='Open', leave_approver=BOSS, description='for somebody'))
             self.hr.call('frappe.client.save', doc=json.dumps(forged(doc, self.mode == 'with')))
             doc = self.hr.load('Leave Application', doc['name'])
