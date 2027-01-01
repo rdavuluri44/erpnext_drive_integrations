@@ -129,7 +129,8 @@ out = app_settings.value("api_key_accounts")''')
     signed = requests.get(trial.WEB + '/api/method/frappe.auth.get_logged_user', headers={'Host': trial.SITE, 'Authorization': f'token {"k" * 15}:{"s" * 15}'}, timeout=60)
     check('a key of the person signs in, so the next check says something', signed.status_code == 200 and signed.json().get('message') == A, (signed.status_code, signed.text[:200]))
     answer = requests.post(trial.WEB + CALL + 'newest', json={'live': []}, headers={'Host': trial.SITE, 'Authorization': f'token {"k" * 15}:{"s" * 15}'}, timeout=60)
-    check('a key of the person opens nothing', '"lost": {' not in answer.text and '"key"' not in answer.text, (keys, answer.status_code, answer.text[:300]))
+    # our own rule says so (service.me), not an error on the way
+    check('a key of the person opens nothing', answer.status_code == 200 and answer.json().get('message') == {'code': 'not_own_sign_in'}, (answer.status_code, answer.text[:300]))
     site(f'''
 from frappe.utils.password import remove_encrypted_password
 remove_encrypted_password("User", {A!r}, "api_secret")
