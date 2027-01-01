@@ -15,6 +15,143 @@ discussion that led to a decision is not repeated here.
 - **Where:** `integrations/drive/workspace.js`; guide `docs/guides/files-and-links.md`; register DRIVE-12; tests `tests/test_drive_share_wait.py` and `integrations/drive/share_trial.py`, in the real
   Drive and its page. AI-assisted by Claude Code.
 
+### A mail with a program is not accepted (P17; owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.
+- **What:** an arriving mail with a program or script, also inside a zip, is refused at the door; the recipient does not get it. Office files with macros, RAR and 7z archives, archives with a
+  password and encrypted mails stay in the mail. **It replaces** "programs stay in the mail" and the default 0 of `mail_refuse_programs`.
+- **It works by itself,** also while `mail_take_files` is off (its default); then no file leaves its mail. It needs the mail server's filter to be set up. Alternative: only together with taking
+  files; then it would do nothing where that is off.
+- **The mail server's filter finds programs itself,** with the same rules as the ERP (one file in two places, compared by a test) and its last known switch. Alternative: ask the ERP; then every mail with
+  a file, also a PDF, would wait while the ERP does not answer. The ERP's scanner is asked only about a program, so that a virus gets its own answer; without it the program is refused all the same.
+- **Why at the door:** the sender's own server tells the sender. Alternative: a mail from us; with a forged sender it would go to somebody who sent nothing.
+- **A list of its own** (`KINDS` in `programs.py`), a part of the kinds an upload by link refuses. Alternative: that whole list; it has macros, archives, disk images and web pages too, which are to stay.
+- **Chosen with the build:** scripts such as `.py`, `.js` and `.sh` count by their ending, never by a first line `#!`; the names in a locked zip count; a `.url` counts only when it
+  leads to something else than a web page; disk images (`.dmg`, `.iso`) and `.bin` do not count. A signed mail, one with an invitation and one with another mail attached are looked at too.
+  Alternative: leave those out; then any mail with an invitation beside the program would pass.
+- **Every name of a file counts,** because mail programs choose differently between two names. Alternative: the usual one only. `.com`, `.pl` and `.run` are also the end of web
+  addresses: they do not count for a PDF or a picture, and with a space, `www.` or an `@` in the name only when the file begins like a program.
+- **A zip whose list Python does not read is read line by line, with what stands before each file** (1 January 2027), and so is one whose list, end and files say different things. Alternative: skip it, as before; other programs open such a zip.
+- **A too long line counts only in a head.** Alternative: anywhere in the mail; then a mail that quotes one would be refused.
+- **Mails that passed unread are told to the administrators** through the counts the filter already sends to the ERP. Alternative: a new way out of the mail server's machine; it would do the same.
+- **A delivery report about our own mail passes** with what it brings back; ours is what the filter saw leave with a file. Alternative: every report passes, or none; then a program would pass, or
+  a colleague would not learn that their mail did not arrive.
+- **What it does not see** stands in the guide under "Known limits".
+- **State:** built, not on the test site yet; tried with the filter's own tests, not on a real mail server.
+- **Where:** guide `docs/guides/files-in-mail.md`; SOP `docs/sop/file-links.md`; `erpnext_drive_integrations/file_links/programs.py`, `mail_arrivals.py`; `integrations/mail/filter/`; patch
+  `operations/patches/programs_by_mail.py`; tests `tests/test_programs.py`, `tests/test_mail_files_filter.py`, `tests/test_mail_files_erp.py`. AI-assisted by Claude Code.
+
+### A call is seen in every application of the Desk (owner, 31 December 2026, P140)
+
+- **Decided (owner, 31 December 2026):** "build the call notice into the current build".
+- **What people see:**
+
+  | Situation | Shown | The person can |
+  |---|---|---|
+  | Somebody calls, another application is in front | "Ravi is calling." in the Desk's top bar | Join, Decline |
+  | The Windows client is put away | a Windows notification "Ravi is calling." | click it: the window opens with the message |
+  | A call starts in a room | "Call started in Accounts." | Join, or close it |
+  | The call is over or was answered on another device | the message goes | |
+
+- **Join** opens Chat in the call's room with the camera off; the other work stays as it is. One call at a time, the newest one-to-one call first.
+- **Why:** the computer rang, and only a person who had Chat in front could see who called.
+- **Changes what the Desk's page does:** the hidden Chat has a size now, unseen and out of reach of keyboard, mouse and screen reader. Without one it did not start at all until the person opened it, because Element holds the browser for too old. The other applications stay as they were.
+- **A locked Windows PC shows nothing:** Windows can show a notification, and with it the name, on its lock screen. If the call still rings at unlocking, the notification comes then.
+- **Alternatives:** the Desk asks Chat every few seconds (late, and work for nothing); a notification without the name (does not say who calls).
+- **State:** built, not on the test site yet. Not covered: phones; Chat that has not signed in since the sign-in.
+- **Where:** `integrations/chat/web-module/index.js`, `erpnext_drive_integrations/www/place_holder.html` (`DESK-CALL`), `integrations/desktop-client/app/src/core.js` and `app.js`; guides `docs/guides/chat.md`,
+  `docs/guides/desk-portal.md`, `docs/guides/desktop-client.md`; register CHAT-8; tests `tests/test_desk_call_notice.py`, `integrations/chat/call-test/two_people.py`, `integrations/chat/tabs-test/trial.py`,
+  `integrations/desktop-client/app/tests/`. AI-assisted by Claude Code.
+
+### An incoming call is seen on the Chat page (owner, 31 December 2026, P140)
+
+- **Decided (owner, 31 December 2026):** "build the call window repair into the current build"; on the camera: "yes, camera off until the person switches it on".
+- **What people see while the Chat page is shown,** in Element's own window and words:
+
+  | Situation | Shown | The person can |
+  |---|---|---|
+  | A person calls | "Incoming voice call" or "Incoming video call", the caller's name and picture | Join, Decline |
+  | A call starts in a room | "Group call started", the room's name and picture | Join, Decline |
+  | Any video call | the switch "Join with video", off | switch the camera on before Join |
+  | A call comes while the person is in another one | the same window; Join is grey, and "Ongoing call" stands beside it under the mouse | Decline |
+
+- **Not shown:** the technical address under the name, "Expand", the line of who is in the call, every other pop-up of Element, and any sign that one waits.
+- **After Join in this window,** or in the Desk's message (the entry above), the microphone is on and the camera off, unless the person switched it on. This holds for these two alone, not for the call button of a room. With the camera off Element opens the call as it opens voice calls: in its small window over the room.
+- **Why:** the module hid all of Element's pop-ups, the incoming call among them. The computer rang for up to 90 seconds with nothing to press.
+- **Alternatives:** a window of our own (a second one to keep, for what Element has); leaving the camera switch on, as Element does (Join would start the camera at once).
+- **Changes** the decision of 29 November 2026 "Chat: one left pane with a drop-down per space": prompts stay hidden, except the window of a call.
+- **State:** built, not on the test site yet. A call while another application of the Desk is in front: the entry above.
+- **Where:** `integrations/chat/web-module/index.js`; register CHAT-8; guide `docs/guides/chat.md`; tests `tests/test_chat_web_module.py`, `integrations/chat/call-test/two_people.py`,
+  `integrations/chat/tabs-test/trial.py`. AI-assisted by Claude Code.
+
+### A form that was not saved comes back after the next sign-in (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the private copy of unsaved forms into the current build".
+- **What:** while a person changes a form of the business system, the server keeps a private copy. When the sign-in ended before they saved, the Desk asks "Purchase Order not
+  saved. Open it again?" with Open and Delete. The opened form is still unsaved. The copy goes with the save, or after 7 days (setting, 1 to 30).
+- **Why:** the Desk leaves when the sign-in ends, and what was typed was lost. This **replaces** the cost accepted on 29 December 2026 ("Mail signs in inside its own frame").
+- **Only the person opens it:** encrypted, no role has a right on it, and today's rights count again. It is no document: no number, no approval, no report.
+- **Alternatives:** a copy in the browser (computers are shared); Frappe's own drafts, which are documents with a number and visible to others; holding the Desk until the person
+  saves (the session is over, the server takes nothing).
+- **Into a saved document goes only what the person changed;** a form that cannot be shown as it was left does not stay on the screen. **A page that goes deletes nothing**
+  (a shutdown, an update, a closed browser): only the save, Delete, the person's own press on the Desk's question, and the clean-up do.
+- **Cost:** what was typed in the last half minute can be missing; whoever has the server itself can still read a copy; after a reload the browser asked about, the form is
+  offered once more.
+- **State:** built, not on the test site yet.
+- **Where:** guide `docs/guides/desk-portal.md` ("A form that was not saved comes back"); `erpnext_drive_integrations/form_copy/`, `public/form-copy.js`; register FRAPPE-FORMS; tests
+  `tests/test_form_copy.py`, `tools/form_copy_trial/`. AI-assisted by Claude Code.
+
+### A scheduled report's mail holds only the link (owner, 31 December 2026, P182)
+
+- **Decided (owner, 31 December 2026):** "build scheduled reports with only the link, table off by default".
+- **What:** the mail says "{report} is ready." and holds the link to the report's file, which asks for the sign-in. The figures no longer stand in the mail.
+  **Why:** whoever gets the mail forwarded could read them. This answers the point left open on 29 December 2026.
+- **A setting:** `erp_report_in_text` (File Link Settings), default 0 instead of 1. An administrator can put the table back for all scheduled reports.
+- **A site that already runs:** the patch `report_table_off` turns a stored 1 into 0 once, with one line in the migrate output and the change in the page's
+  history. A 1 that somebody chose on purpose looks the same and changes too.
+- **Alternatives:** the table always in the mail, as Frappe does it; a choice for each report, which is easily forgotten.
+- **State:** built, not on the test site yet.
+- **Where:** `erpnext_drive_integrations/file_links/rules.py`, `erpnext_drive_integrations/file_links/erp_senders.py`,
+  `erpnext_drive_integrations/operations/patches/report_table_off.py`; guide `docs/guides/files-and-links.md`; tests `tests/test_mail_erp_links.py`,
+  `tests/test_settings_defaults.py`, `tools/new_site/erp_mails.py`. AI-assisted by Claude Code.
+
+### The restore drill removes its databases' storage (owner, 31 December 2026, P132)
+
+- **Decided (owner, 31 December 2026):** "build the Sunday backup test repair".
+- **What:** the drill removes its databases' storage and fails when something of its own is left. What is left stands by name in the report (`left_behind`).
+- **Only its own:** the drill asks Docker for the storage of each container it started, and removes and checks exactly that. **Alternative:** a general clean-up of unused storage; refused, because it
+  could take something that is not the drill's.
+- **Stopped in the middle:** the drill clears up first. A drill that ends early writes a failed report.
+- **The same in `tools/backup_to_snapshot.py`**, with its two databases; an error that came first is still the one shown.
+- **State:** built, and tried with made-up data on the test server. Installed there on 31 December 2026; its first weekly run is on 3 January 2027.
+- **Where:** `integrations/backup/restore_drill.py`, `tools/backup_to_snapshot.py`; guide `docs/guides/operations-backups-and-recovery.md`; tests `tests/backup/test_backup.py`,
+  `tests/test_backup_to_snapshot.py`. No step of an SOP changes. AI-assisted by Claude Code.
+
+### A thin client that did not start tells the administrator why (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the thin client start text and note into the current build". The person sees one plain sentence; the reason is kept on the stick and goes to
+  the administrator by itself at the next good start.
+- **How it goes:** as a fault report "Did not start" with one of two fixed codes, `refused_start_line` and `refused_check`. The note's words are never sent: a report holds codes only, and
+  what stands on a stick is not trusted. **Alternative:** a field for text in the report; then anything written on a stick would reach the administrator's page.
+- **State:** the ERP knows the two codes; the thin client's part is built with its own update. Not on the test site yet.
+- **Where:** `erpnext_drive_integrations/fault_logs/events.json`; guide `docs/guides/fault-logs.md`; test `tests/test_fault_logs.py`. AI-assisted by Claude Code.
+
+### The Windows client says why it did not start or update (owner, 31 December 2026, P198)
+
+- **Decided (owner, 31 December 2026):** "build the eight texts into the current build". The eight texts are in the guide's table.
+- **After the review:** a setup file whose end is missing says that it is damaged: only `wc.exe` in the product's own folder is the starter. The causes with which `update.exe` ends start at 10, because a program that crashes ends with 2. A file that another program holds is tried again for 2 seconds, and the waiting update is kept. The app now ends itself for an update only when the updater has said yes; with a no, or no answer within 60 seconds, it stays open and says why, after "Restart now" in the Desk in a box with the same sentences. Work that is not saved at the yes is asked about again. A file held for a day is fetched again. Every way in and every answer: the table in `integrations/desktop-client/update/README.md`.
+- **What:** until now every failure said "It did not work. Nothing was changed." or "The program could not start. ...". A full disk, no connection, a damaged file, a program that is still open, an update that
+  runs, a Windows that is too old and a version that gave way to the earlier one now have a sentence of their own. **Why:** a person can do something about most of them.
+- **Named only when known:** by Windows' own error numbers and by our own checks, never by the words of an error. Every other cause keeps its sentence of before. No text says which check refused a file.
+- **"Nothing was changed" only where it is true:** a setup that fails after the switch says "The program could not start. ..." instead, or that the disk is full. A setup
+  file's list of phones counts only with its version: when the switch fails, the list of before is put back as the very same file.
+- **Nothing about approving or checking an update changed.** A file that another program holds is no longer reported as damaged, and a server with a wrong certificate no longer as no connection; both are still refused.
+- **How the app learns the cause:** by the number `update.exe` ends with. Alternative: the last code in `update-status.json`; it is missing exactly when the disk is full or another update runs.
+- **Nobody at the PC:** an update that installs by itself during a pause, and a setup with `--quiet`, show no box when the update does not come.
+- **State:** built, not released. The thin client has other starts and is unchanged.
+- **Where:** `integrations/desktop-client/update/internal/wcu/texts.go`, `integrations/desktop-client/app/pages/too-old.html`, `integrations/desktop-client/app/src/main.js`; guide `docs/guides/desktop-client.md`; SOP
+  `docs/sop/windows-client-install.md`; tests `update/internal/wcu/texts_test.go`, `update/tests/e2e.ps1`. AI-assisted by Claude Code.
+
 ### Files and tasks work in chat rooms of version 12 (owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the chat files repair into the current build".
@@ -229,7 +366,7 @@ discussion that led to a decision is not repeated here.
   rules for mail links; one mail for each recipient. A payslip opens for its employee only. If a PDF cannot be made or Drive is down, the mail waits.
 - **Decided with the coordinator:** an employee without an account gets a code at their own address (the rule for sensitive files, 4 December); Frappe's
   "Attach view link" and "Store sent PDF" stay off; no backup links by mail; "Download your data" asks for the sign-in; a scheduled report's
-  table is a setting, in the mail as Frappe does it, until the owner answers.
+  table is a setting; it was in the mail until the owner answered on 31 December 2026 (entry of that day).
 - **Why one place:** seven parts of the ERP write mails with files, and any app may add one. All end in Frappe's mail queue.
 - **Alternatives:** changing each sender (the next one is forgotten); the mail server's filter (it cannot make a PDF or know whose payslip it is).
 - **Not as before:** 5 December, one shared link for an ordinary file: now one for each recipient. 23 December, the owner kept
@@ -329,7 +466,8 @@ discussion that led to a decision is not repeated here.
   other sign-out counts. **Why:** a person whose names differ would get the bar for ever, and on a shared PC the next leftover must be told.
 - **The Desk leaves although nobody clicked** (the session ended by itself or in another window): Mail saves the message being written, then the
   applications are taken out and the window goes, with no "Leave site?" box. **Why:** that box could stand unseen and stop the whole Desk. **Cost:** an
-  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser.
+  unsaved form of the business system is lost; its session is over, so nothing can save it, and a copy would stay in a shared browser. (*Replaced* 31 December 2026: the server
+  keeps a private copy, guide `docs/guides/desk-portal.md`, "A form that was not saved comes back".)
 - **No application may take the whole window away,** but for Admin's own pages.
 - **Alternatives:** allow the sign-in service in frames (any page could then show it inside itself); only Mail's own sign-in page, without the bar.
 - **Also:** Ctrl+Shift+U in Chat opens the file window of the paperclip; "Reply all" names nobody twice and never the person who writes; the checks
@@ -12067,7 +12205,7 @@ check themselves in keep their existing workflows.
 - **Layout:** a module of Element Web's own plug-in interface, mounted into the unchanged image (no file of
   Element's is replaced, and nothing has to be built): one left pane with the spaces as headings and their rooms in
   drop-downs, "People" for one-to-one chats; Element's space strip, room list (with its search box, filter chips and
-  "+"), space page, settings screen and prompts are hidden; the message box says "Send a message…". Inside the
+  "+"), space page, settings screen and prompts are hidden (since 31 December 2026 the window of an incoming call is shown); the message box says "Send a message…". Inside the
   Desk it follows the Desk's mode and font size, runs Element's own message search for the Desk's search (P53), and
   ends its session on the Desk's sign-out. Register entry CHAT-8.
 - **Clients:** MAS knows exactly two clients, the Desk's chat screen and our phone app; the old-style login other

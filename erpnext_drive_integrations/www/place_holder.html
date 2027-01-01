@@ -71,7 +71,7 @@
 #ph-pick-room{width:min(420px,calc(100vw - 32px))}#ph-pick-room-list{max-height:min(60dvh,480px);overflow:auto}#ph-pick-room-list .ph-row{position:relative;display:block;width:100%;padding:8px 34px 8px 10px;border:0;border-radius:7px;background:transparent;color:inherit;text-align:left;overflow-wrap:anywhere}#ph-pick-room-list .ph-row:hover{background:var(--ph-hover)}#ph-pick-room-list .ph-row small{display:block;color:var(--ph-muted)}#ph-pick-room-list .ph-row:disabled{opacity:.5}
 #ph-pick-room-list .ph-row[aria-pressed=true]::after{content:"";position:absolute;right:14px;top:50%;width:6px;height:11px;margin-top:-8px;border:solid var(--ph-accent);border-width:0 2px 2px 0;transform:rotate(45deg)}
 .ph-tab-fail{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:14px;padding:24px;background:var(--ph-card);color:var(--ph-fg);text-align:center}.ph-tab-fail[hidden]{display:none}.ph-tab-fail p{margin:0}.ph-tab-fail button{padding:8px 16px;border:1px solid var(--ph-accent);border-radius:8px;background:var(--ph-accent);color:#fff}
-.ph-frame{display:block;border:0;width:100%;height:100%}.ph-active #ph-frames{display:block} /* P154 (owner, 1 December 2026): while an app signs in, one plain cover with a turning ring, no logo, the same for every app. */ .ph-loading{position:absolute;inset:0;display:grid;place-items:center;background:#fff}.ph-loading[hidden]{display:none}.ph-loading::after{content:"";width:34px;height:34px;border-radius:50%;border:3px solid rgba(128,128,128,.22);border-top-color:var(--ph-accent);animation:ph-spin .8s linear infinite}html[data-theme=dark] .ph-loading{background:var(--ph-bg)}@media (prefers-reduced-motion:reduce){.ph-loading::after{animation-duration:2.4s}}@keyframes ph-spin{to{transform:rotate(360deg)}}
+.ph-frame{display:block;border:0;width:100%;height:100%}.ph-active #ph-frames{display:block} /* 31 December 2026: Chat keeps its size while it is hidden, unseen and out of reach. In a frame without one Element holds the browser for too old and does not start, so nobody was told of a message or a call before Chat was opened once. */ body:not(.ph-active) #ph-frames:has(>[name=place-holder-chat]){display:block;visibility:hidden}#ph-frames>.ph-frame[name=place-holder-chat][hidden]{display:block!important;visibility:hidden;interactivity:inert;position:absolute;inset:0} /* P154 (owner, 1 December 2026): while an app signs in, one plain cover with a turning ring, no logo, the same for every app. */ .ph-loading{position:absolute;inset:0;display:grid;place-items:center;background:#fff}.ph-loading[hidden]{display:none}.ph-loading::after{content:"";width:34px;height:34px;border-radius:50%;border:3px solid rgba(128,128,128,.22);border-top-color:var(--ph-accent);animation:ph-spin .8s linear infinite}html[data-theme=dark] .ph-loading{background:var(--ph-bg)}@media (prefers-reduced-motion:reduce){.ph-loading::after{animation-duration:2.4s}}@keyframes ph-spin{to{transform:rotate(360deg)}}
 #ph-homeview{position:fixed;inset:var(--ph-bar) 0 0 0;display:grid;place-items:center;padding:24px;color:var(--ph-accent);font-size:18px;text-align:center}.ph-active #ph-homeview{display:none}
 .ph-test-refresh{position:fixed!important;top:calc(var(--ph-bar) + 4px)!important;left:auto!important;right:8px;z-index:75!important;max-width:min(420px,calc(100vw - 16px))!important;padding:12px;border:1px solid var(--ph-line);border-radius:10px;background:var(--ph-card);box-shadow:0 12px 36px #10264030}
 dialog.ph-dialog{max-width:min(460px,calc(100vw - 32px));max-height:calc(100dvh - 32px);padding:22px;border:1px solid var(--ph-line);border-radius:14px;color:var(--ph-fg);background:var(--ph-card);box-shadow:0 18px 60px #10264040}
@@ -384,19 +384,20 @@ document.addEventListener('pointerdown',e=>{if(!e.target.closest('.ph-pop,.ph-te
    put({key, text, actions, stay}): the same key replaces. stay: 'act' until acted on or dropped, 'seen' until opened or closed
    (a × closes one without a button), 'short' 6 seconds. actions: [{label, run, main}]; a press takes the message away first.
    Also: bad (it went wrong), mark (makes the tick or question mark after the first `name` letters), gone (called once when the
-   person has seen, closed or answered it), go (a click on it in the list), plain (it names nothing: see the help view). */
+   person has seen, closed or answered it), go (a click on it in the list), plain (it names nothing: see the help view),
+   first (before every other: a call), close (a × beside its buttons). */
 function noticeList(changed,later,never){const list=new Map(),SHORT=6000,MOST=50;
  const drop=(key,seen)=>{const n=list.get(key);if(!n)return;list.delete(key);never(n.timer);if(seen&&n.gone)try{n.gone();}catch(_){}changed();};
  return{drop,put(n){if(!n||typeof n.text!=='string'||!n.text)return;const key=String(n.key||n.text),old=list.get(key),stay=['act','seen','short'].includes(n.stay)?n.stay:'seen';if(old)never(old.timer);list.delete(key);
    const one=Object.assign({},n,{key,stay,text:n.text.slice(0,600),actions:(Array.isArray(n.actions)?n.actions:[]).slice(0,3)});if(stay==='short')one.timer=later(()=>drop(key),SHORT);list.set(key,one);
    if(list.size>MOST){const x=[...list.values()].find(m=>m.stay!=='act');if(x){never(x.timer);list.delete(x.key);}}changed();},
-  has:key=>list.has(key),/* the newest first */all:()=>[...list.values()].reverse(),press(key,i){const n=list.get(key),a=n&&n.actions[i];if(!a)return;drop(key,true);a.run();}};}
+  has:key=>list.has(key),/* the newest first */all:()=>[...list.values()].reverse().sort((a,b)=>!!b.first-!!a.first),press(key,i){const n=list.get(key),a=n&&n.actions[i];if(!a)return;drop(key,true);a.run();}};}
 /* P198-NOTICES-END */
 const notices=noticeList(()=>paintNotices(),(f,ms)=>setTimeout(f,ms),t=>clearTimeout(t));
 let noticesFit='';
 function noticeText(box,n){const mark=typeof n.mark==='function'&&n.name?n.mark():null;if(mark){const s=document.createElement('span');s.textContent=n.name;box.replaceChildren(s,' ',mark,n.text.slice(n.name.length));}else box.textContent=n.text;}
 function noticeButtons(n){const out=n.actions.map((a,i)=>{const b=document.createElement('button');b.type='button';b.textContent=a.label;if(a.main)b.className='ph-main';b.addEventListener('click',()=>{closePops();notices.press(n.key,i);});return b;});
- if(n.stay!=='act'&&!out.length){const x=document.createElement('button');x.type='button';x.className='ph-n-x';x.textContent='×';x.setAttribute('aria-label','Close');x.addEventListener('click',()=>notices.drop(n.key,true));out.push(x);}return out;}
+ if(n.close||(n.stay!=='act'&&!out.length)){const x=document.createElement('button');x.type='button';x.className='ph-n-x';x.textContent='×';x.setAttribute('aria-label','Close');x.addEventListener('click',()=>notices.drop(n.key,true));out.push(x);}return out;}
 function paintNotices(){const all=notices.all(),box=$('ph-notice'),pop=$('ph-notices'),n=all[0];
  if(n){const text=$('ph-notice-text'),was=text.textContent;if(was!==n.text||n.mark||text.children.length)noticeText(text,n);const more=$('ph-notice-more');more.textContent='+'+(all.length-1);more.hidden=all.length<2;$('ph-notice-acts').replaceChildren(...noticeButtons(n));box.toggleAttribute('data-bad',!!n.bad);}
  else{$('ph-notice-text').textContent='';$('ph-notice-acts').replaceChildren();}
@@ -442,16 +443,21 @@ function keepFocus(){const b=heldBox();if(!b||!inFrame())return;const to=heldLas
 document.addEventListener('focusin',e=>{const b=heldBox();if(b&&b.contains(e.target))heldLast=e.target;});
 let hadIt=null,wasHeld=false,wasCalc=false;const OPENERS=[...pops.map(p=>p[0]),'ph-calc-open'];
 /* here: this page itself has the keyboard, not a page in it. */
-let here=document.hasFocus()&&!inFrame();addEventListener('focus',()=>{here=true;});addEventListener('blur',()=>{here=false;if(inFrame()&&!heldBox())hadIt=document.activeElement;});
+let here=document.hasFocus()&&!inFrame();addEventListener('focus',()=>{here=true;});addEventListener('blur',()=>{here=false;if(inFrame()&&!document.activeElement.hidden&&!heldBox())hadIt=document.activeElement;});
 document.addEventListener('focusin',e=>{if(!heldBox()&&!e.target.closest('dialog')&&e.target.matches('input,textarea,select,[contenteditable]'))hadIt=null;});
 document.addEventListener('keydown',e=>{if(e.key==='Tab'&&!heldBox())hadIt=null;},true);
 function giveBack(){const f=hadIt,a=document.activeElement;if(!f||focusDue||heldBox()||!f.isConnected||f.hidden||!container.contains(f))return;
- if(a&&a!==body&&a!==f&&!OPENERS.includes(a.id)&&a.getClientRects().length)return;if(a===f){if(!here)return;a.blur();}f.focus();}
+ if(a&&a!==body&&a!==f&&!OPENERS.includes(a.id)&&!a.hidden&&a.getClientRects().length)return;if(a===f){if(!here)return;a.blur();}f.focus();}
 /* After the event, not in it: the browser finishes moving the keyboard after "blur", over a focus() called here. */
 addEventListener('blur',()=>setTimeout(keepFocus,0));
 /* The watch is for a page that takes the keyboard while the Desk's window is not in front: no event tells of that. */
 const heldChanged=()=>{const s=stripOpen();container.inert=!!((s&&s.id!=='ph-keys')||menuNow());const b=heldBox();if(b&&!heldWatch)heldWatch=setInterval(keepFocus,200);else if(!b&&heldWatch){clearInterval(heldWatch);heldWatch=0;}const calc=!!$('ph-calc')?.open;if(!b){heldLast=null;setTimeout(payFocus,0);if(wasHeld||(wasCalc&&!calc))setTimeout(giveBack,0);}wasHeld=!!b;wasCalc=calc;};
 new MutationObserver(heldChanged).observe(body,{subtree:true,attributes:true,attributeFilter:['open','hidden']});
+/* The hidden Chat has a size, so a page there can take the keyboard with window.focus(). Our module in Chat stops that; this is the second layer:
+   what is seen here of it (nothing of the Desk had the keyboard) ends within half a second. */
+let lastOn=null;document.addEventListener('focusin',e=>{lastOn=e.target;});
+function leaveHidden(){const a=document.activeElement;if(!inFrame()||!a.hidden){lastOn=a;return;}const b=lastOn;a.blur();if(b&&b!==a&&b!==body&&b.isConnected&&!b.hidden&&b.getClientRects().length)b.focus({preventScroll:true});else payFocus();}
+addEventListener('blur',()=>setTimeout(leaveHidden,0));setInterval(leaveHidden,500);
 /* DESK-FOCUS-END */
 document.addEventListener('keydown',e=>{if(e.key==='Escape')closePops();});
 /* Esc twice puts the Windows client away; the client counts, the Desk says of each Esc it sees whether something here used it (a box, a
@@ -516,6 +522,32 @@ if(has.on)addEventListener('message',async e=>{const d=e.data;f=frames.get('chat
   catch(_){}clearTimeout(quiet);if(running.get(key)===stop){running.delete(key);answer(say);}return;}
  answer({code:'not_asked_right'});});}
 /* CHAT-FILES-END */
+/* DESK-CALL-BEGIN */
+/* A call in Chat while another application is in front (owner, 31 December 2026). Chat says "call" when a call waits for this person's answer and
+   "call-end" when it no longer does; nothing is asked for. One call at a time, in the fixed place for messages and before every other message there:
+   the newest one-to-one call first. While Chat itself is seen its own window tells, never both. Join opens Chat in the call's room and leaves the other work as it is.
+   The Windows client is told the same call: while the window is put away it shows a notice of its own (CONTRACT.md, section 3). Names are plain text, and go nowhere else. */
+if(!ownWindow&&manifest.has('chat')){const calls=new Map(),closed=new Set(),KEY='call';let shown='',told='',n=0,watch=0;
+ const line=v=>[...v.replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]+/g,' ').replace(/\s+/g,' ').trim()].slice(0,80).join('');
+ const chatSeen=()=>{const f=frames.get('chat');return activeTool==='chat'&&!!f&&!f.hidden&&!webForSwitch.front?.()&&!calcForSwitch.front?.();};
+ const first=not=>[...calls.values()].filter(c=>!closed.has(c.id)&&!not(c)).sort((a,b)=>b.direct-a.direct||b.at-a.at)[0]||null;
+ const say=(type,id)=>{const f=frames.get('chat');if(f)tell(f,type,{id});};
+ function look(){for(const c of calls.values())if(Date.now()>=c.ends)calls.delete(c.id);
+  const inChat=chatSeen(),box=first(c=>c.window&&inChat),any=first(()=>false),id=box?box.id:'';
+  if(id!==shown){shown=id;if(!box)notices.drop(KEY);else{const join={label:'Join',main:true,run:()=>{show('chat');say('call-join',box.id);}};
+   notices.put({key:KEY,first:true,stay:'act',close:!box.direct,text:box.direct?box.name+' is calling.':'Call started in '+box.name+'.',
+    actions:box.direct?[join,{label:'Decline',run:()=>say('call-decline',box.id)}]:[join],gone:()=>{closed.add(box.id);shown='';setTimeout(look,0);}});}}
+  if((any?any.id:'')!==told){told=any?any.id:'';wcCall('call',any?{name:any.name,room:!any.direct,left:Math.max(1,Math.round(any.ends-Date.now()))}:null);}
+  /* what is in front changes in many ways (the Web browser, the calculator): looked at while a call waits, and only then */
+  if(calls.size&&!watch)watch=setInterval(look,500);else if(!calls.size&&watch){clearInterval(watch);watch=0;}}
+ addEventListener('message',e=>{const f=frames.get('chat'),d=e.data;if(!f||e.source!==f.contentWindow||e.origin!==originOf(f)||!trusted.has(e.origin)||d?.source!=='cloud-session')return;
+  if(d.type==='ready')calls.clear();/* Chat was loaded again: what still rings is told again */
+  else if(d.type==='call-end')calls.delete(d.id);
+  else if(d.type==='call'&&typeof d.id==='string'&&d.id&&d.id.length<=300&&typeof d.name==='string'&&typeof d.direct==='boolean'&&d.left>0&&d.left<=600000&&(calls.has(d.id)||calls.size<20)){
+   const name=line(d.name.slice(0,1000));if(!name)return;calls.set(d.id,{id:d.id,name,direct:d.direct,window:d.window!==false,ends:Date.now()+d.left,at:calls.get(d.id)?.at||++n});}
+  else return;look();});
+ appShown.push(look);}
+/* DESK-CALL-END */
 /* P182: files in a mail. public/mail_files/desk.js answers the webmail; this page only hands it Mail's frame and the person's sign-in. */
 addEventListener('DOMContentLoaded',()=>window.deskMailFiles?.attach({mail:'https://mail.example.com',frame:()=>frames.get('mail'),origin:originOf,csrf:()=>String(JSON.parse($('ph-tc-data').textContent).csrf||''),chat:toChat}));
 /* P17: a mail that goes to Chat instead waits here until the person is signed in there. */
@@ -531,10 +563,14 @@ const talks=f=>{try{return f.contentWindow.location.origin!==location.origin||!!
 /* What holds unsaved work, by application: the pages' own answers, a file still saving, and an open file whose page does not
    answer in 1.5 seconds (it cannot say that it is saved). */
 let answered=null;const heard=e=>{if(!asking)return;answered.add(e.source);if(e.data.value===true)asking.add(e.source);};
+/* The pages of the business system that keep a private copy of an unsaved form (form-copy.js). Once the person was asked and gives the
+   work up, the copies go before the page does; only a form that was lost is offered again. */
+const formPages=()=>[...frames.values(),...tabFrames].filter(f=>{try{return!!f.contentWindow.__formCopy;}catch(_){return false;}});
+function giveUpForms(then,only){const all=only?formPages().filter(f=>f===only):formPages();if(!all.length)return then();return Promise.all(all.map(f=>Promise.resolve(f.contentWindow.__formCopy.forget()).catch(()=>{}))).then(then);}
 const askUnsaved=()=>new Promise(resolve=>{asking=new Set();answered=new Set();let sent=0;for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'unsaved?'))sent++;
- const silent=()=>(fileTabs?fileTabs.opened():[]).filter(w=>!answered.has(w)),end=()=>{const found=new Set([...asking].map(nameOf));if(fileTabs&&(silent().length||fileTabs.saving()))found.add(manifest.get('drive')?.name||'Drive');asking=null;resolve([...found].filter(Boolean));};
+ const silent=()=>(fileTabs?fileTabs.opened():[]).filter(w=>!answered.has(w)),end=()=>{const found=new Set([...asking].map(nameOf));for(const f of formPages())try{if(f.contentWindow.__formCopy.unsaved())found.add(nameOf(f.contentWindow));}catch(_){}if(fileTabs&&(silent().length||fileTabs.saving()))found.add(manifest.get('drive')?.name||'Drive');asking=null;resolve([...found].filter(Boolean));};
  setTimeout(()=>{if(silent().length)setTimeout(end,1050);else end();},sent?450:0);});const leave=()=>{if(leaving)return;for(const h of signoutEnds)try{h();}catch(_){}leaving=new Set();for(const f of[...frames.values(),...openFileFrames()])if(talks(f)&&tell(f,'signout'))leaving.add(f.contentWindow);if(!leaving.size){finish();return;}setTimeout(finish,2500);};const leaveDialog=$('ph-leave');$('ph-signout').addEventListener('click',async()=>{closePops();if(leaving||asking)return;for(const check of signoutChecks)if(!(await check()))return;const dirty=await askUnsaved();if(!dirty.length){leave();return;}askLeave(dirty);});
-const askLeave=dirty=>{$('ph-leave-text').textContent='You have unsaved work in '+dirty.join(', ')+'. If you sign out now, it will be lost.';leaveDialog.returnValue='stay';leaveDialog.showModal();};leaveDialog.addEventListener('close',()=>{if(leaveDialog.returnValue==='leave')leave();});
+const askLeave=dirty=>{$('ph-leave-text').textContent='You have unsaved work in '+dirty.join(', ')+'. If you sign out now, it will be lost.';leaveDialog.returnValue='stay';leaveDialog.showModal();};leaveDialog.addEventListener('close',()=>{if(leaveDialog.returnValue==='leave')void giveUpForms(leave);});
 /* The bar's Reload: with unsaved work the sign-out's own question, and its answer is a sign-out. */
 window.__cloudMayReload=async()=>{if(leaving||asking||leaveDialog.open)return false;const dirty=await askUnsaved();if(dirty.length)askLeave(dirty);return!dirty.length;};
 /* Font size and mode: kept in this browser, applied to the bar, and told to every application; each applies
@@ -934,7 +970,7 @@ function linkOf(t){const a=t&&t.closest?t.closest(LINKS):null;if(!a)return null;
  if(u.origin!==location.origin||!/^\/(desk|app)(\/|$)/.test(u.pathname)||(a.getAttribute('href')||'').startsWith('#'))return null;
  const own=a.querySelector('.sidebar-item-label')||(a.closest('.desktop-icon')||a).querySelector('.icon-title')||a;return{path:u.pathname+u.search+u.hash,name:own.textContent.trim().slice(0,60)};}
 /* Unsaved work: the form's own check, the one that asks when a browser tab is closed, and then the page's own answer. */
-async function unsaved(f){try{const w=f.contentWindow,e=new w.Event('beforeunload',{cancelable:true});w.dispatchEvent(e);if(e.defaultPrevented)return true;}catch(_){}return holdsUnsaved(f);}
+async function unsaved(f){try{const w=f.contentWindow,e=new w.Event('beforeunload',{cancelable:true});w.dispatchEvent(e);if(e.defaultPrevented||w.__formCopy&&w.__formCopy.unsaved())return true;}catch(_){}return holdsUnsaved(f);}
 /* The Windows client's question at its own end, word for word. */
 const box=$('ph-tab-unsaved'),ask=name=>new Promise(done=>{$('ph-tab-unsaved-text').textContent='You have unsaved work in '+name+'. If you close now, it will be lost.';box.returnValue='stay';box.addEventListener('close',()=>done(box.returnValue==='leave'),{once:true});box.showModal();});
 if(!ownWindow&&deskTabs)for(const app of apps.filter(a=>/^\/desk(\/|$)/.test(a.url))){const tabs=[];let view='';
@@ -946,7 +982,7 @@ if(!ownWindow&&deskTabs)for(const app of apps.filter(a=>/^\/desk(\/|$)/.test(a.u
   frame.addEventListener('load',()=>{t.up=true;wait.remove();try{deskKeys.listen(frame.contentWindow);}catch(_){}hook(frame);sendLook(frame);for(const ms of[1500,5000])setTimeout(()=>sendLook(frame),ms);});
   container.append(frame,wait);tabFrames.add(frame);tabApps.set(frame,app.id);tabs.push(t);view=t.key;paint(true);}
  function drop(t){const i=tabs.indexOf(t);if(i<0)return;tabs.splice(i,1);held--;tabFrames.delete(t.frame);tabApps.delete(t.frame);t.frame.remove();t.wait.remove();if(view===t.key)view=(tabs[Math.min(i,tabs.length-1)]||{key:''}).key;paint(true);}
- async function close(t){if(t.asked)return;t.asked=true;try{if(await unsaved(t.frame)){if(!tabs.includes(t)||box.open)return;view=t.key;paint(true);if(!(await ask(t.name)))return;}drop(t);}finally{t.asked=false;}}
+ async function close(t){if(t.asked)return;t.asked=true;try{if(await unsaved(t.frame)){if(!tabs.includes(t)||box.open)return;view=t.key;paint(true);if(!(await ask(t.name)))return;await giveUpForms(()=>{},t.frame);}drop(t);}finally{t.asked=false;}}
  container.addEventListener('load',e=>{if(e.target===frames.get(app.id))hook(e.target);},true);if(frames.get(app.id))hook(frames.get(app.id));
  deskTabs.add(app.id,{label:app.name,row:()=>tabs.length>0,holds:()=>!!at(),frames:()=>tabs.map(t=>t.frame),note:()=>'',
   tabs:()=>tabs.length?[{key:'',label:app.name,current:!at(),closable:false,select:()=>{view='';paint(true);}},...tabs.map(t=>({key:t.key,label:t.name,title:t.name,current:t.key===view,closable:true,select:()=>{view=t.key;paint(true);},close:()=>void close(t)}))]:[],
@@ -1219,7 +1255,7 @@ const offChecks=[];
 async function switchOff(){closePops();if(hostBusy||leaving||asking)return;hostBusy=true;try{
  const dirty=new Set(await askUnsaved());for(const check of offChecks)try{const n=await check();if(n)dirty.add(n);}catch(_){}
  if(dirty.size){const box=$('ph-off');$('ph-off-text').textContent='You have unsaved work in '+[...dirty].join(', ')+'. If you switch off now, it will be lost.';box.returnValue='stay';box.showModal();await new Promise(r=>box.addEventListener('close',r,{once:true}));if(box.returnValue!=='leave')return;}
- const a=await askThinClient('switch-off');if(a.ok)leave();else sayIt({busy:'The thin client is installing something. Try again in a few minutes.','other-desk-signed-in':'Someone else is still signed in on this thin client. It was not switched off.'}[a.error]||'It did not work. The thin client is still on. Try again.');}finally{hostBusy=false;}}
+ const a=await askThinClient('switch-off');if(a.ok)void giveUpForms(leave);else sayIt({busy:'The thin client is installing something. Try again in a few minutes.','other-desk-signed-in':'Someone else is still signed in on this thin client. It was not switched off.'}[a.error]||'It did not work. The thin client is still on. Try again.');}finally{hostBusy=false;}}
 function paintHost(){$('ph-put-away').hidden=!hostCan('put-away');$('ph-lock').hidden=!hostCan('lock');$('ph-switch-off').hidden=!hostCan('switch-off');}
 paintHost();addEventListener('thinclient-info',paintHost);$('ph-put-away').addEventListener('click',()=>{closePops();wcCall('putAway');});$('ph-lock').addEventListener('click',()=>void lockNow());$('ph-switch-off').addEventListener('click',()=>void switchOff());
 /* P198-HOST-END */
@@ -1649,7 +1685,7 @@ const askedSeen=new Set();
    a page was refused, without an address and without the page it came from. Only the two together ask for the site; the host is used
    once, within 10 seconds, and only while the application it was clicked in is the one on the screen, from the click to the refusal.
    Only from the applications' own frames, each at its own address. */
-let clickedOn='',clickedAt=0,clickedIn=null;const onScreen=f=>!current&&f.isConnected&&f.getClientRects().length>0,
+let clickedOn='',clickedAt=0,clickedIn=null;const onScreen=f=>!current&&f.isConnected&&!f.hidden&&f.getClientRects().length>0,
 clickedHost=()=>{const h=clickedIn&&onScreen(clickedIn)&&Date.now()-clickedAt<10000?clickedOn:'';clickedOn='';clickedIn=null;return h;};
 if(thinClient)addEventListener('message',e=>{const d=e.data;if(d?.source!=='cloud-session'||d.type!=='outside-link')return;const f=[...frames.values(),...openFileFrames()].find(f=>f.contentWindow===e.source);if(!f||e.origin!==originOf(f)||!trusted.has(e.origin)||!onScreen(f))return;clickedOn=webHost(d.host);clickedAt=Date.now();clickedIn=f;});
 function webEvent(d){if(!d||typeof d!=='object')return;
@@ -1901,6 +1937,18 @@ async function archiveNotes(kind,rows,still){if(!rows.size)return;const ids=[...
  for(const[id,x]of rows)if(['archived','coming'].includes(states[id]))paint(x,states[id]);}
 /* m.open, and a link in a mail: the file page of this host with its id, nothing else (fileLink). Such a page gives the file as a download, which a quiet frame takes like any other of
    our own; a page instead of a file (it went away again, a sign-in) is shown in the business system's place. */
+/* P198-FORMS-BEGIN */
+/* A form of the business system that was not saved when the sign-in ended (docs/guides/desk-portal.md): asked about one after another, the
+   newest first, until the person answers. Its page puts it back as it was; the Desk never sees what is in it. */
+async function lostForm(){if(ownWindow||!erpId()||leaving)return;let live=null;try{live=(await navigator.locks.query()).held.map(l=>l.name).filter(n=>n.startsWith('form-copy-')).map(n=>n.slice(10));}catch(_){}
+ const a=await deskErp('form_copy.api.newest',{live}),f=a&&a.lost;if(!f||typeof f.key!=='string'||typeof f.type!=='string')return;
+ notices.put({key:'form-copy',stay:'act',text:f.type.slice(0,140)+' not saved. Open it again?',actions:[{label:'Open',main:true,run:()=>void openForm(f.key)},{label:'Delete',run:()=>void deskErp('form_copy.api.drop',{keys:[f.key]}).then(r=>{if(r)void lostForm();})}]});}
+async function openForm(key){let said='failed';const id=erpId();if(deskTabs)deskTabs.openIn(id,'');show(id);for(let i=0;i<300;i++){const f=frames.get(id);let page=null;try{const w=f.contentWindow;page=w.frappe.app&&w.frappe.router.current_route&&w.__formCopy;}catch(_){}
+  if(page){try{said=await page.open(key);}catch(_){}break;}await new Promise(r=>setTimeout(r,200));}
+ if(said!=='open')notices.put({key:'form-copy-told',stay:'seen',bad:true,text:said==='gone'?'It can\'t be opened any more.':'It did not open. Try again later.',actions:[{label:'OK',run(){}}]});
+ /* a form that did not open is asked about at the next start, not again and again */if(said!=='failed')void lostForm();}
+if(!ownWindow)setTimeout(()=>void lostForm(),3000);
+/* P198-FORMS-END */
 function archiveOpen(path){const f=document.createElement('iframe'),end=()=>{clearTimeout(t);f.remove();},t=setTimeout(end,600000);f.hidden=true;f.title='';f.addEventListener('load',()=>{end();openIn(erpId(),path);});f.src=path;document.body.append(f);}
 /* Told until seen; the ERP keeps them until then. An ERP without the archive is asked once a load. */
 if(!ownWindow){let known=true;const seen=new Set();async function archiveNews(){if(document.hidden||!known)return;const a=await archiveErp('news');if(!a)return;if(!Array.isArray(a.news)){known=false;return;}

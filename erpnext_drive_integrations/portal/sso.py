@@ -1015,6 +1015,21 @@ def from_outside(request):
     return (sent.scheme, sent.netloc) != ("https", ours.netloc)
 
 
+def end_session_here():
+    """Frappe's session of this request goes, on this site only (`cloud_local_clear`). A page sends several calls at once, and each
+    of them finds its sign-in ended: the database then refuses all but the first ("Record has changed since last read", or a
+    deadlock). So it is done again on the rows as they stand now, three times at most; nothing else is written before it."""
+    for left in (2, 1, 0):
+        try:
+            frappe.local.login_manager.logout()
+            frappe.db.commit()
+            return
+        except frappe.QueryDeadlockError:
+            frappe.db.rollback()
+            if not left:
+                raise
+
+
 def before_request():
     if not enabled():
         return
@@ -1040,8 +1055,7 @@ def before_request():
         if frappe.session.user != "Guest":
             frappe.flags.cloud_local_clear = True
             frappe.flags.cloud_logout_cleanup = True
-            frappe.local.login_manager.logout()
-            frappe.db.commit()
+            end_session_here()
         note_signed_out_elsewhere()
         if path == "/login" and frappe.request.method == "GET":
             return   # the sign-in page itself, with the line (after_request)
@@ -1081,8 +1095,7 @@ def before_request():
     if path == "/login" or callback_call:
         if frappe.session.user != "Guest" and revoked(current_record()):
             frappe.flags.cloud_local_clear = True
-            frappe.local.login_manager.logout()
-            frappe.db.commit()
+            end_session_here()
         if callback_call:
             return
     if frappe.conf.get("cloud_dashboard_host") and path in ("/", "/suite", "/apps"):
@@ -1145,8 +1158,7 @@ def before_request():
         if stopped or other or revoked(record):
             frappe.flags.cloud_local_clear = True
             frappe.flags.cloud_logout_cleanup = True
-            frappe.local.login_manager.logout()
-            frappe.db.commit()
+            end_session_here()
             if not path.startswith("/api/") and frappe.request.method == "GET":
                 redirect(FINISH if other else "/login")
             raise frappe.AuthenticationError("Your SSO session has ended. Sign in again.")

@@ -1365,6 +1365,18 @@ Made against: v16.60.0 (`886ab6a`). See also FRAPPE-5, -7, -8, -18.
 - **Before the update:** look at both settings in production and note them in the release record. View links mailed earlier open until they end.
 - **Upgrade:** **re-check** the method `generate_file_and_send_mail` against ours. **Tests:** `tools/new_site/erp_mails.py`.
 
+### FRAPPE-FORMS The page of an unsaved form is read, and a lost one is put back into it
+
+- **What and why:** when the sign-in ends before a form was saved, the person gets it back (guide `docs/guides/desk-portal.md`, "A form that was not saved comes back"). Our script
+  reads the forms Frappe's page holds and puts a lost one back as an unsaved form. No file of Frappe is changed.
+- **Relies on:** `frappe.views.formview[..].frm`, `frm.opendocs`, `cur_frm`, `locals`, `__islocal`, `__unsaved`, `frappe.model.docinfo`, `add_to_locals`, `with_doc`, `clear_doc`,
+  `with_doctype`, `frappe.perm.get_perm`, `frappe.request.ajax_count`, `frm.refresh_fields`, `frm.dirty`, `frm.beforeUnloadListener`, `remove_from_locals`, `frappe.get_route`; the address of `savedocs` and its `localname`; that a new form keeps its files by its
+  temporary name; on the server `tabSessions` with `hash_sid`, `get_expired_threshold`, `impersonated_by` in the session, `frappe.db.after_commit`, `QueryTimeoutError`, `QueryDeadlockError` and `log_error` with `defer_insert`.
+- **How:** `public/form-copy.js`, `form_copy/`, `www/place_holder.html` (block "P198-FORMS").
+- **Upgrade:** **re-check:** the check "Unsaved forms" on GitHub (`tools/form_copy_trial/`) must pass with the new version. **Silent** without it: the page sends nothing, or a form
+  opens with other prices.
+- **Tests:** `tools/form_copy_trial/`, `tests/test_form_copy.py`.
+
 ## HRMS (Frappe HR)
 
 Made against: v16.60.0 (`1b2d7e0`). See also FRAPPE-5, -7, -8.
@@ -1978,6 +1990,21 @@ clean upload 200, the EICAR test file 400).
 - **The Desk's colour theme (P198):** the module sets the variables `--cpd-color-*` of Element's design tokens (11.3.0 read) on `body`, with
   `!important`; critical, success and info colours stay. **Upgrade: re-check** the room list, a room and a dialog in light and dark. **Silent** if a variable is renamed: that part then keeps upstream's
   colour. Test: `tests/test_desk_colours.py` (values and names; no upstream page).
+- **The window of an incoming call (owner, 31 December 2026):** the module hid all of Element's pop-ups (`mx_ToastContainer`), so a computer rang for up to 90 seconds
+  with nothing to press. The pop-up is now hidden only while it holds no `mx_IncomingCallToast`. Element shows one at a time, the highest priority first: a call has 100, every other one less (read in
+  1.12.38; only Element's older kind of call also has 100, and `use_exclusively` puts Element Call in its place). Hidden in the window: the technical address and the line of who is in the call (the last part of
+  `mx_IncomingCallToast_AvatarWithDetails`), "Expand" (`mx_IncomingCallToast_expandButton`) and the edge that shows that more pop-ups wait (`mx_ToastContainer_stacked`). "Join with video" starts on in Element, without a
+  setting; the module presses it once, before the window is painted. Element's setting `user_notice` makes a pop-up of priority 100 too; we don't set it: whoever does must look at it again, for it could stand before a call.
+  The window is at most 360 pixels wide and the name is cut and isolated (`unicode-bidi`) by our style. **Upgrade: re-check** with `integrations/chat/call-test/two_people.py` and `integrations/chat/tabs-test/trial.py`. **Loud** there; without them **silent**: a renamed switch
+  starts the camera at Join, a renamed class hides the window or shows the address. Retire the switch's part once Element has a setting.
+- **A call is told to the Desk (owner, 31 December 2026):** the module reads Element's list of pop-ups (`window.mxToastStore`: `getToasts`, `dismissToast`, its event `update`; keys that begin with `call_`, priority 100), so
+  whatever Element does not ring for is not told. Element does not ring again after its page is loaded again: such a call is looked for once, by the event `org.matrix.msc4075.rtc.notification` and the person's own push rules.
+  Join sends Element's `view_room` with `view_call`, `skipLobby` and `voiceOnly` (camera off); Decline presses Element's button or calls `sendRtcDecline`.
+  In a chat between two people the window names the person who calls, as the Desk's box does (`callName`, `nameTheCaller`: the text of `.mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child`), and shows no picture. **Upgrade: re-check** with the same two trials. **Silent** without them.
+- **Two faults of Element that calls meet (31 December 2026, 1.12.38), worked round in the module:** (1) the ring of a call that came and went before the person's first click starts together with the next call's ring, and goes on when that call is over too
+  (`LegacyCallHandler.play` waits for `AudioContext.resume()`, and `pause` finds nothing to stop); the module lets a looping sound go on only while the window on top rings. (2) A call shown in its room covers the window of another
+  incoming call (`#mx_PersistedElement_container` lies above `#matrixchat`), so Decline can't be pressed; the module shows that window in the browser's top layer. Posted upstream: the first as [element-web#36447](https://github.com/element-hq/element-web/issues/36447), the second as a comment on [element-web#36440](https://github.com/element-hq/element-web/issues/36440#issuecomment-8262262407), with an open repair, #36441. **Retire at the first Element release that holds #36441:** `aboveTheCall` in the module goes. **Upgrade: re-check** both in
+  `integrations/chat/call-test/two_people.py`; retire each once Element has mended it.
 - **The Desk's text size (repaired 31 December 2026):** the module set `baseFontSizeV2`, which Element had already dropped before 1.12.36:
   the Desk's smaller or larger text did nothing in Chat, and nobody was told. Element's setting is now `fontSizeDelta`, the pixels more or less than the browser's own
   size (-2, 0, +2). The trial of the tabs now measures the size and the mode in the real page.

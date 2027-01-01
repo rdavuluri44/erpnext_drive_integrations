@@ -389,7 +389,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `mail_refuse_files` | 0 | 0 to 1 | a tick box: a mail to outsiders with attached files is refused; as above |
 | `mail_refuse_files_inside` | 0 | 0 to 1 | a tick box: a mail to colleagues with attached files is refused; as above |
 | `mail_may_attach` | empty | at most 50 mail logins | services that may still attach files for colleagues; see [files in mails](../../docs/guides/files-in-mail.md) |
-| `mail_refuse_programs` | 0 | 0 to 1 | a tick box: an arriving mail with a program attached is refused |
+| `mail_refuse_programs` | 1 | 0 to 1 | a tick box: an arriving mail with a program or script attached, also in a zip, is refused; it needs the mail server's filter, not `mail_take_files` |
 | `inside_mail_on` | 0 | 0 to 1 | a tick box: mail between colleagues follows `inside_mail`; see [mail between colleagues](../../docs/guides/mail-between-colleagues.md) |
 | `inside_mail` | Restrict | Allow; Allow with a warning; Restrict; Restrict, except some people | what happens to a new mail that goes only to colleagues |
 | `inside_mail_designations` | empty | at most 100 designations | who may still write, for the last choice |
@@ -401,7 +401,7 @@ Settings (Desk, **File Link Settings**, admin; limits checked on save; every cha
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | links one person sends with ERP mails in a day (counted apart from `links_per_person_day`) |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | the largest file attached to an ERP record, in MB (it passes through the server's memory) |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | files one person attaches to ERP records in a day |
-| `erp_report_in_text` | 1 | 0 to 1 | the table of a scheduled report stands in its mail (1) or only in its file (0); the file is a link in any case |
+| `erp_report_in_text` | 0 | 0 to 1 | the table of a scheduled report stands in its mail (1) or only in its file (0); the file is a link in any case |
 | `erp_mail_waiting_alert_minutes` | 60 | 10 to 1440 | minutes a mail of the ERP waits for its files before it is told |
 | `erp_mail_give_up_days` | 7 | 1 to 30 | days it waits before it is given up and its sender told |
 | `erp_mail_refused_days` | 30 | 1 to 365 | days the files beside a refused mail stay in the database |

@@ -7,6 +7,10 @@
 //     filter chips and "+"), home page buttons, settings and prompts are hidden. Element's own search stays (owner,
 //     30 November 2026: "put back the apps's one search"): a "Search" button at the top of the pane opens Element's
 //     search window, Ctrl+K does the same, and a room's own message search is shown;
+//   * shows Element's window of an incoming call, and no other of its pop-ups (owner, 31 December 2026), without the caller's
+//     technical address, "Expand" and the line of who is in the call; its camera switch starts off;
+//   * tells the Desk of a call that waits for an answer, for its box while another application is in front ("call", "call-end"),
+//     and carries out its Join and Decline ("call-join", "call-decline");
 //   * gives the sign-in and sign-out page a plain page background instead of Element's photo (owner, 30 November
 //     2026: "make this white background"; P129): white in light mode, the dark canvas in dark mode, and the footer
 //     ("Powered by Matrix" only; the other links are emptied in config.json) in grey on it;
@@ -21,10 +25,21 @@ import { chatFiles, FILE_STYLE, hideSource } from './files.js';
 const DESK = 'https://erp.example.com';
 const FRAMED = window.self !== window.top;
 const OPEN_KEY = 'uf-chat-open-spaces';
+// In the Desk Chat may be hidden, and its page could still take the keyboard with this: what is typed in another app would be lost, and the Desk cannot
+// always see it. The Desk itself gives Chat the keyboard when it is opened.
+if (FRAMED) window.focus = () => undefined;
 const STYLE = `
-.mx_SpacePanel,.mx_LeftPanel_roomListContainer>:not(#uf-chat-pane),.mx_ToastContainer,
+.mx_SpacePanel,.mx_LeftPanel_roomListContainer>:not(#uf-chat-pane),.mx_ToastContainer:not(:has(.mx_IncomingCallToast)),
+.mx_ToastContainer_stacked::before,.mx_IncomingCallToast_expandButton,.mx_IncomingCallToast_AvatarWithDetails>:last-child>:last-child,
 .mx_HomePage_default_buttons,.mx_HomePage_default_wrapper>*,
 .mx_UserSettingsDialog,.mx_SpaceCreateMenu_wrapper{display:none!important}
+.mx_ToastContainer:has(.mx_IncomingCallToast){grid-template-columns:minmax(0,1fr);max-width:min(360px,calc(100vw - 24px))}
+.mx_IncomingCallToast_AvatarWithDetails[data-uf-person]>:first-child{display:none!important}
+.mx_IncomingCallToast_AvatarWithDetails>:last-child{min-width:0}
+.mx_IncomingCallToast_AvatarWithDetails>:first-child{flex:none}
+.mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child{display:block;max-width:100%;unicode-bidi:isolate}
+.mx_ToastContainer:popover-open{position:fixed;inset:12px auto auto 62px;width:auto;height:auto;margin:0;padding:0;border:0;overflow:visible;background:none}
+.mx_ToastContainer:popover-open:has(.mx_IncomingCallToast_buttons button:last-child:is(:disabled,[aria-disabled=true])) .mx_Toast_toast{padding-bottom:4px}
 .mx_AuthPage:has(.mx_CompleteSecurity_header){visibility:hidden!important}
 #uf-chat-pane .uf-search{display:flex;align-items:center;gap:8px;width:100%;margin:0 0 10px;padding:7px 10px;border:1px solid var(--cpd-color-border-interactive-secondary);border-radius:8px;background:var(--cpd-color-bg-canvas-default);color:var(--cpd-color-text-secondary);font:var(--cpd-font-body-md-regular);cursor:pointer;text-align:left}
 #uf-chat-pane .uf-search span{flex:1 1 auto}
@@ -57,6 +72,7 @@ const STYLE = `
 html.uf-chat-one-room .mx_MatrixChat>[data-group]>#left-panel,html.uf-chat-one-room .mx_MatrixChat>[data-group]>.mx_Separator,html.uf-chat-one-room .uf-chat-menu{display:none!important}
 html.uf-chat-one-room .mx_MatrixChat>[data-group]>[data-panel]:not(#left-panel){flex:1 1 auto!important;min-width:0}
 @media (max-width: 767.98px){
+.mx_ToastContainer{left:12px!important}
 .uf-chat-menu{display:inline-flex}
 .mx_MatrixChat>[data-group] .mx_Separator{display:none!important}
 .mx_RoomHeader>div:has(>.mx_FacePile),.mx_RoomHeader>.mx_FacePile{display:none!important}
@@ -390,6 +406,195 @@ function onPaneClick(event) {
     }
 }
 
+// Owner, 31 December 2026: "yes, camera off until the person switches it on". Element starts "Join with video" on, and Join skips the page before
+// the call: the camera would start at once. Element has no setting for it, so its own switch is pressed once, before the window is painted.
+const cameraSeen = new WeakSet();
+function cameraOff() {
+    for (const box of document.querySelectorAll('.mx_IncomingCallToast_content input[type="checkbox"]')) {
+        if (cameraSeen.has(box)) continue;
+        cameraSeen.add(box);
+        if (box.checked) box.click();
+    }
+}
+
+// Owner, 31 December 2026: a call is seen in every app of the Desk. A call is told while it waits for this person's answer: from the moment Element
+// opens its window for it (so what Element does not ring for is not told) until the window is gone: answered or declined here or on another device, over,
+// or its time is up. Element opens no window for a call that began before this page was loaded: that one is looked for once, after the sign-in.
+const CALL = 'org.matrix.msc4075.rtc.notification', DECLINE = 'org.matrix.msc4310.rtc.decline', CALL_PRIORITY = 100;
+// While the page starts Element opens windows for a moment for calls that are over: nothing is told before that look. In a room only the newest call counts:
+// a missed one is announced for as long as it would have rung, and declining that one instead of the call that rings would do nothing.
+const waiting = new Map();     // by the id of the event that announced the call
+const callsOver = new Set();
+let callsSettled = false;
+let callsHeard = null, callsTimer = 0;
+const callToasts = () => (window.mxToastStore ? window.mxToastStore.getToasts() : [])
+    .filter((toast) => toast.priority === CALL_PRIORITY && /^call_/.test(toast.key) && toast.props && toast.props.notificationEvent);
+// A call that nobody clicked for leaves its ring waiting in Element, also when the call is over: it starts together with the next call's ring, and nothing ends it
+// (LegacyCallHandler.play, 1.12.38). So a sound that goes round and round is heard only while the window on top rings, and only one at a time.
+let ring = null;
+const ringWanted = () => {
+    const top = window.mxToastStore && window.mxToastStore.getToasts()[0];
+    return !!top && callToasts().includes(top) && top.props.notificationEvent.getContent().notification_type === 'ring';
+};
+const quiet = (sound) => {
+    if (ring === sound) ring = null;
+    try { sound.stop(); } catch (_) { /* not started */ }
+};
+if (window.AudioBufferSourceNode) {
+    const { start } = window.AudioBufferSourceNode.prototype;
+    window.AudioBufferSourceNode.prototype.start = function (...when) {
+        start.apply(this, when);
+        if (!this.loop) return;
+        if (ring && ring !== this) quiet(ring);
+        ring = this;
+        if (!ringWanted()) quiet(this);
+    };
+}
+// A call that still rings at the first click is heard from then on: the page asks for the sound again while it rings.
+let held = null;
+if (window.AudioContext) {
+    const { resume } = window.AudioContext.prototype;
+    window.AudioContext.prototype.resume = function () {
+        if (ringWanted()) held = this;
+        return resume.call(this);
+    };
+}
+/** A call that is shown in its room lies above everything of Element's page, the window of another call too: that window goes to the browser's top layer.
+ *  Element's hint under the grey Join stays below that layer: the window ends right under its buttons then. */
+function aboveTheCall() {
+    const box = document.querySelector('.mx_ToastContainer');
+    if (!box || !box.showPopover) return;
+    const up = !!box.querySelector('.mx_IncomingCallToast') && !!document.querySelector('#mx_PersistedElement_container iframe');
+    if (up === box.hasAttribute('popover')) return;
+    if (up) {
+        box.setAttribute('popover', 'manual');
+        box.showPopover();
+    } else box.removeAttribute('popover');
+}
+/** One line of plain words, without signs that turn or hide the text around them. */
+const oneLine = (text) => Array.from(String(text || '').replace(/[\u200b\u200e\u200f\u202a-\u202e\u2060-\u206f\ufeff]/g, '').replace(/[\p{Cc}\s]+/gu, ' ').trim()).slice(0, 80).join('');
+/** When its ringing ends: Element's own reckoning (getNotificationEventSendTs, MAX_RING_TIME_MS), at most ten minutes. */
+function ringEnds(event) {
+    const { sender_ts: said, lifetime } = event.getContent(), sent = event.getTs();
+    const from = Number.isFinite(said) && Math.abs(said - sent) < 15000 ? said : sent;
+    return from + Math.min(Number.isFinite(lifetime) ? lifetime : 90000, 600000);
+}
+const inCall = (cli, room) => cli.matrixRTC.getRoomSession(room).memberships.map((one) => one.userId || one.sender);
+/** Is this person in a call on this very page? */
+function inCallHere(cli) {
+    if (!document.querySelector('#mx_PersistedElement_container iframe')) return false;
+    const mine = (one) => (one.userId || one.sender) === cli.getUserId() && one.deviceId === cli.getDeviceId();
+    return cli.getRooms().some((room) => cli.matrixRTC.getRoomSession(room).memberships.some(mine));
+}
+function callOver(cli, call) {
+    if (Date.now() >= call.ends || !cli.getRoom(call.room.roomId)) return true;
+    if (!call.key && inCallHere(cli)) return true;     // without a window of Element nothing makes its Join grey
+    const people = inCall(cli, call.room);
+    return !people.length || people.includes(cli.getUserId());
+}
+function endCall(id) {
+    waiting.delete(id);
+    callsOver.add(id);
+    tell({ type: 'call-end', id });
+}
+/** Between two people a call has the name of the person who calls; a room has its own name. The same for the Desk's box and for Element's window. */
+function callName(cli, event, room) {
+    const content = (cli.getAccountData('m.direct') || { getContent: () => ({}) }).getContent();
+    const direct = Object.values(content).flat().includes(room.roomId);
+    if (!direct) return { direct, name: oneLine(room.name) };
+    const sender = event.getSender(), member = room.getMember(sender);
+    const name = oneLine(member && member.rawDisplayName);     // `name` adds the account when two people here have the same name
+    return { direct, name: !name || name === sender ? chatName(sender) : name };
+}
+/** Element's window writes the chat's name there, beside the chat's picture. The text is changed in place, so Element's page goes on with the same element;
+ *  the picture is Element's own drawing and is left out between two people. */
+function nameTheCaller() {
+    const box = document.querySelector('.mx_IncomingCallToast_AvatarWithDetails>:last-child>:first-child');
+    if (!box || !box.firstChild) return;
+    const cli = client(), top = window.mxToastStore && window.mxToastStore.getToasts()[0];
+    if (!cli || !top || !callToasts().includes(top)) return;
+    const event = top.props.notificationEvent, room = cli.getRoom(event.getRoomId());
+    const { direct, name } = room ? callName(cli, event, room) : {};
+    box.closest('.mx_IncomingCallToast_AvatarWithDetails').toggleAttribute('data-uf-person', direct === true);
+    if (direct && box.firstChild.nodeValue !== name) box.firstChild.nodeValue = name;
+}
+function callWaits(cli, event, key) {
+    const id = event.getId(), room = cli.getRoom(event.getRoomId());
+    if (!id || !room || waiting.has(id) || callsOver.has(id)) return;
+    const call = { id, key, room, ends: ringEnds(event), at: event.getTs() };
+    if (callOver(cli, call)) return;
+    for (const other of waiting.values()) {
+        if (other.room.roomId !== room.roomId) continue;
+        if (other.at > call.at) return;
+        endCall(other.id);
+    }
+    const { direct, name } = callName(cli, event, room);
+    waiting.set(id, call);
+    tell({ type: 'call', id, room: room.roomId, name, direct, left: call.ends - Date.now(), window: !!key });
+}
+/** Element's list of pop-ups changed, or a second went by while a call waits. */
+function lookAtCalls() {
+    const cli = client();
+    if (!cli || !cli.getUserId()) return;
+    const toasts = callToasts();
+    if (ring && !ringWanted()) quiet(ring);
+    if (!ring && held && held.state === 'suspended' && ringWanted()) held.resume().catch(() => undefined);
+    for (const [id, call] of waiting) {
+        if ((!call.key || toasts.some((toast) => toast.key === call.key)) && !callOver(cli, call)) continue;
+        endCall(id);
+    }
+    if (callsSettled) for (const toast of toasts) callWaits(cli, toast.props.notificationEvent, toast.key);
+    nameTheCaller();     // also when the chat gets another name while it rings: Element writes that into the same text, and no element comes or goes
+    const look = waiting.size || toasts.length;
+    if (look && !callsTimer) callsTimer = setInterval(lookAtCalls, 1000);
+    if (!look && callsTimer) { clearInterval(callsTimer); callsTimer = 0; }
+}
+function hearCalls() {
+    if (!FRAMED || !window.mxToastStore || callsHeard === window.mxToastStore) return;
+    callsHeard = window.mxToastStore;
+    callsHeard.on('update', lookAtCalls);
+    lookAtCalls();
+}
+/** Calls that rang already when this page was loaded. */
+function earlierCalls(cli) {
+    if (!FRAMED) return;
+    callsSettled = true;
+    lookAtCalls();
+    const me = cli.getUserId();
+    for (const room of cli.getRooms()) {
+        const events = room.getLiveTimeline().getEvents().slice(-50);
+        const event = events.filter((one) => one.getType() === CALL && one.getSender() !== me).pop();
+        if (!event || Date.now() >= ringEnds(event) || !inCall(cli, room).includes(event.getSender())) continue;
+        if (events.some((one) => one.getType() === DECLINE && one.getSender() === me && one.relationEventId === event.getId())) continue;
+        const actions = cli.getPushActionsForEvent(event);
+        if (actions && actions.notify) callWaits(cli, event, '');
+    }
+    lookAtCalls();
+}
+/** Join in the Desk's box: what Join in Element's window does, always with the camera off. The Desk may have named a tab in the same moment: its room
+ *  is gone to first. */
+function joinCall(id) {
+    const call = waiting.get(id);
+    if (!call || !window.mxDispatcher) return;
+    // Element lets nobody into a second call: its own button is off then, and the person sees that window.
+    const join = [...document.querySelectorAll('.mx_IncomingCallToast_buttons button')].pop();
+    if (join && join.disabled) return;
+    setTimeout(() => {
+        window.mxDispatcher.dispatch({ action: 'view_room', room_id: call.room.roomId, view_call: true, skipLobby: true, voiceOnly: true, metricsTrigger: undefined });
+        if (call.key && callToasts().some((toast) => toast.key === call.key)) window.mxToastStore.dismissToast(call.key);      // one that waited behind another
+    }, 150);
+}
+function declineCall(id) {
+    const call = waiting.get(id), cli = client();
+    if (!call || !cli) return;
+    const top = window.mxToastStore && window.mxToastStore.getToasts()[0];
+    const decline = document.querySelector('.mx_IncomingCallToast_buttons button');
+    if (call.key && top && top.key === call.key && decline) { decline.click(); return; }      // its window ends the ringing too
+    cli.sendRtcDecline(call.room.roomId, id).catch(() => undefined);
+    endCall(id);
+    if (call.key) window.mxToastStore.dismissToast(call.key);
+}
+
 /** Element's own settings and "create" dialogs are not for people here: close them if opened. */
 let skippingIdentity = false;
 function closeUnwanted() {
@@ -585,6 +790,10 @@ function onMessage(event) {
         tellTabs();
     } else if (data.type === 'tab') {
         showTab(data);
+    } else if (data.type === 'call-join' && typeof data.id === 'string') {
+        joinCall(data.id);
+    } else if (data.type === 'call-decline' && typeof data.id === 'string') {
+        declineCall(data.id);
     } else if (data.type === 'look') {
         wantedLook = { font: data.font, theme: data.theme };
         applyLook();
@@ -668,6 +877,10 @@ function start() {
     let ready = false;
     const observer = new MutationObserver(() => {
         closeUnwanted();
+        cameraOff();
+        aboveTheCall();
+        nameTheCaller();
+        hearCalls();
         noSource();
         narrow();
         if (!pane || !pane.isConnected) schedule();
@@ -683,12 +896,14 @@ function start() {
                 if (!ready && (state === 'PREPARED' || state === 'SYNCING')) {
                     ready = true;
                     tell({ type: 'ready', signedIn: true, account: chatName(cli.getUserId()) });
+                    setTimeout(() => earlierCalls(cli), 1500);     // Element has worked out by then who is in which call
                 }
                 schedule();
             });
             if (cli.isInitialSyncComplete && cli.isInitialSyncComplete() && !ready) {
                 ready = true;
                 tell({ type: 'ready', signedIn: true, account: chatName(cli.getUserId()) });
+                setTimeout(() => earlierCalls(cli), 1500);
             }
             schedule();
         }

@@ -40,6 +40,13 @@ test('files that come before the page listens all wait for it, in their order an
   assert.deepEqual([got.length, later.map(f => f.name)], [5, ['e.pdf']]);
 });
 
+test('a call goes to the app with its name, its kind and its time', () => {
+  const d = desk(), said = () => d.sent.filter(x => x[1] === 'call').map(x => JSON.parse(x[2]));
+  d.api.call({ name: 'Ravi', room: false, left: 90000, more: 1 });
+  d.api.call(null);
+  assert.deepEqual(said(), [[{ name: 'Ravi', room: false, left: 90000 }], [null]]);
+});
+
 test('what a page keeps for this window ends with the sign-in it was made in', () => {
   const kept = new Map();
   let d = desk(3, kept);

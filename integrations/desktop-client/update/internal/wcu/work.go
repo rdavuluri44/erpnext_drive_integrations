@@ -3,6 +3,7 @@ package wcu
 import (
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
@@ -121,7 +122,7 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 		return "", nil
 	}
 	var r ready
-	if s.readJSON(readyIn, &r) && r.Version == l.Version && s.from(l.Version, l.Package.SHA256) {
+	if s.readJSON(readyIn, &r) && r.Version == l.Version && s.state().Held.Version != l.Version && s.from(l.Version, l.Package.SHA256) {
 		if sum, err := s.offered(l.Version, r.Setup); err == nil && sum == l.Package.SHA256 {
 			return l.Version, nil
 		}
@@ -133,7 +134,19 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 		}
 		return nil
 	}
-	if s.verify(l.Version, l.Package.SHA256) != nil {
+	err = s.verify(l.Version, l.Package.SHA256)
+	if Code(err) == "file_in_use" { // it may be whole: the next check looks again
+		unlock, busy := s.lock(lockIn, 30*time.Second)
+		if busy != nil {
+			return "", busy
+		}
+		long := s.stillHeld(l.Version, now)
+		unlock()
+		if !long {
+			return "", err
+		}
+	}
+	if err != nil {
 		if s.Host.Free(s.Root) < uint64(l.Package.Size)*4 {
 			return "", Error("disk_full")
 		}
@@ -147,13 +160,16 @@ func (s *Store) check(ctx context.Context, f Fetcher, now time.Time, p pointer, 
 		if err != nil {
 			return "", err
 		}
-	} else if in, err := s.config(l.Version); err != nil || ours(in) != nil { // it lies here from a setup file that was not finished
+	} else if in, err := s.config(l.Version); Code(err) == "file_in_use" {
+		return "", err
+	} else if err != nil || ours(in) != nil { // it lies here from a setup file that was not finished
 		return "", Error("package_phones")
 	}
 	unlock, err := s.lock(lockIn, 30*time.Second)
 	if err != nil {
 		return "", err
 	}
+	s.notHeld()
 	if p, ok := s.pointer(); ok && Compare(l.Version, p.Current) > 0 { // a setup may have been faster
 		err = s.offer(ready{Version: l.Version}, data)
 	}
@@ -209,6 +225,36 @@ func (s *Store) adopt(c Config) error {
 	return s.writeJSON(phonesIn, Trust{Phones: c.Phones})
 }
 
+// keepsPhones puts the phones that this PC trusts aside before a setup file brings others. back(true) is for a setup that
+// failed: the very file is there again, or none if none was. It needs no room on the disk. After a power cut the setup goes
+// on when it is started again, as before; what was put aside is cleaned up then.
+func (s *Store) keepsPhones() (back func(failed bool) error, err error) {
+	path := s.path(phonesIn)
+	aside := path + partMark + mark()
+	there := s.exists(phonesIn)
+	if there && os.Link(path, aside) != nil { // a disk that knows no second name for a file
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, disk(err)
+		}
+		if err := s.write(aside, data); err != nil {
+			return nil, err
+		}
+	}
+	return func(failed bool) error {
+		switch {
+		case failed && there:
+			if err := move(aside, path); err != nil {
+				return err
+			}
+		case failed:
+			return retry(func() error { return gone(os.Remove(path)) })
+		}
+		os.Remove(aside) // also after a move: of two names of one file Windows moves none
+		return nil
+	}, nil
+}
+
 // offer says that a version waits, and keeps the list that named its package.
 func (s *Store) offer(r ready, list []byte) error {
 	if err := s.write(s.path(offerIn), list); err != nil {
@@ -221,9 +267,9 @@ func (s *Store) offer(r ready, list []byte) error {
 // was in date when it was fetched; a PC that was off for a while still finishes its update. One approved by a phone that
 // was removed since then does not count any more. setup: a person started the setup file while the program ran.
 func (s *Store) offered(v string, setup bool) (string, error) {
-	data, err := os.ReadFile(s.path(offerIn))
+	data, err := read(s.path(offerIn), "version_unsigned")
 	if err != nil {
-		return "", Error("version_unsigned")
+		return "", err
 	}
 	p, _ := s.pointer()
 	c, err := s.config(p.Current)
@@ -292,30 +338,53 @@ func (s *Store) tidy(keepPackage string) {
 
 // Apply ends the app, switches to the waiting version and starts it. Nothing is ended before the waiting version is
 // known to be whole.
-func (s *Store) Apply(grace time.Duration) error {
-	begin := time.Now()
-	err := s.apply(grace)
-	if err != nil && time.Since(begin) > slowAnswer { // the app no longer waits for a "no": it must not stay away
+// yes tells the app that it has to end now. Until then it stays open, however long that takes. When yes cannot be said, the
+// app has ended by itself: then nothing is done, and the next start installs the update. Without yes (nil) the app hears
+// nothing and ends itself.
+func (s *Store) Apply(grace time.Duration, yes func() error) error {
+	begin, gone := time.Now(), false
+	err := s.apply(grace, func() error {
+		if yes == nil {
+			return nil
+		}
+		if yes() != nil {
+			return Error("app_gone")
+		}
+		gone = true
+		return nil
+	})
+	if yes == nil {
+		gone = time.Since(begin) > slowAnswer
+	}
+	if err != nil && gone { // the app no longer waits for a "no": it must not stay away
 		for end := time.Now().Add(15 * time.Second); s.Host.Running(s.path("versions")) > 0 && time.Now().Before(end); {
 			time.Sleep(200 * time.Millisecond)
 		}
+		s.Left = err
 		if s.Host.Running(s.path("versions")) == 0 {
+			if Code(err) == "still_running" { // not any more, and the starter finishes the update
+				s.Left = nil
+			}
 			s.Host.Start(s.path(starter))
 		}
 	}
 	return err
 }
 
-// slowAnswer: the app ends itself when it has heard nothing for 2 seconds after it asked for the switch.
+// slowAnswer: an app that did not ask for the yes ends itself when it has heard nothing for 2 seconds after it asked for the switch.
 var slowAnswer = 1500 * time.Millisecond
 
-func (s *Store) apply(grace time.Duration) error {
+func (s *Store) apply(grace time.Duration, yes func() error) error {
 	free, err := s.lock(lockIn, 30*time.Second)
 	if err != nil {
 		return err
 	}
 	v, sum, err := s.waiting()
 	if err != nil {
+		free()
+		return err
+	}
+	if err := yes(); err != nil {
 		free()
 		return err
 	}
@@ -328,7 +397,7 @@ func (s *Store) apply(grace time.Duration) error {
 	}
 	free()
 	if _, err := s.Host.Start(s.path(starter)); err != nil {
-		return Error("start")
+		return startFailed(err)
 	}
 	return nil
 }
@@ -336,7 +405,11 @@ func (s *Store) apply(grace time.Duration) error {
 // waiting gives the version that waits, and the SHA-256 of its package from its list.
 func (s *Store) waiting() (string, string, error) {
 	var r ready
-	if !s.readJSON(readyIn, &r) || !versionRE.MatchString(r.Version) {
+	data, err := read(s.path(readyIn), "nothing_ready")
+	if err != nil {
+		return "", "", err
+	}
+	if json.Unmarshal(data, &r) != nil || !versionRE.MatchString(r.Version) {
 		return "", "", Error("nothing_ready")
 	}
 	if p, ok := s.pointer(); ok && Compare(r.Version, p.Current) <= 0 {
@@ -347,8 +420,14 @@ func (s *Store) waiting() (string, string, error) {
 	if err == nil {
 		err = s.verify(r.Version, sum)
 	}
-	if err != nil { // the next check fetches it again
-		s.removeFile(readyIn)
+	if err != nil {
+		if Code(err) == "file_in_use" { // it waits on, and the next check looks at it. Only a check begins a new day
+			if s.state().Held.Version != r.Version {
+				s.stillHeld(r.Version, time.Now())
+			}
+		} else { // the next check fetches it again
+			s.removeFile(readyIn)
+		}
 		return "", "", err
 	}
 	return r.Version, sum, nil
@@ -383,6 +462,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 			}
 			if err != nil {
 				s.Log("finish", err) // the version that is there still starts
+				s.Left = err
 			}
 		}
 	}
@@ -398,6 +478,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 			}
 			s.registerAgain(p.Previous)
 			s.Log("went back", nil)
+			s.Left = Error("version_failed")
 			return true, nil
 		}
 		if p.Starts == 0 {
@@ -413,7 +494,7 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 	s.step("start the app")
 	proc, err := s.Host.Start(s.program(p.Current), args...)
 	if err != nil && !watch {
-		return false, Error("start")
+		return false, startFailed(err)
 	}
 	if !watch {
 		return false, nil
@@ -436,6 +517,13 @@ func (s *Store) launchOnce(args []string) (again bool, err error) {
 		return false, s.writeJSON(pointerIn, now)
 	}
 	return false, nil
+}
+
+func startFailed(err error) error {
+	if full := disk(err); full == Error("disk_full") {
+		return full
+	}
+	return Error("start")
 }
 
 func (s *Store) registerAgain(v string) {
@@ -504,10 +592,20 @@ func (p Payload) Open() (Config, List, error) {
 	return c, l, sameSum(p.Zip, l.Package)
 }
 
-// Setup installs, updates or repairs from a setup file, and starts the app.
-func (s *Store) Setup(p Payload, c Config, l List) error {
+// Setup installs, updates or repairs from a setup file, and starts the app. An error after something was changed says so (changed).
+func (s *Store) Setup(p Payload, c Config, l List) (err error) {
+	done := false
+	defer func() {
+		if err != nil && done {
+			err = changed{err}
+		}
+	}()
 	checking, err := s.lock(checkIn, time.Second)
-	if err != nil { // an update check is under way: this replaces it
+	if err != nil { // an update check is under way: this replaces it, and closes the program too
+		if err := s.fits(p, c, l); err != nil {
+			return err
+		}
+		done = s.Host.Running(s.path("versions")) > 0
 		s.Host.Stop(s.Root, 0)
 		if checking, err = s.lock(checkIn, 30*time.Second); err != nil {
 			return err
@@ -515,21 +613,28 @@ func (s *Store) Setup(p Payload, c Config, l List) error {
 	}
 	defer checking()
 	old, had := s.pointer()
-	if had { // a trial stays apart from a release: remove the one before the other is installed
-		if in, err := s.config(old.Current); (err == nil && in.Channel != c.Channel) || (err != nil && c.Channel == TrialChannel) {
-			return Error("other_channel")
-		}
+	if err := s.otherChannel(old, had, c); err != nil {
+		return err
 	}
 	if !had || Compare(l.Version, old.Current) >= 0 {
 		if err := s.stage(p.Zip, l, c, nil); err != nil {
+			done = done || had && !s.usable(old.Current) // it was the damaged one, and its place is empty now
 			return err
 		}
-		if err := s.adopt(c); err != nil {
+		back, err := s.keepsPhones()
+		if err != nil {
 			return err
 		}
-		if err := s.install(l, p.List, had); err != nil {
+		if err = s.adopt(c); err == nil {
+			err = s.install(l, p.List, had)
+		}
+		if again := back(err != nil); again != nil {
+			done = true // the phones are not as they were
+		}
+		if err != nil {
 			return err
 		}
+		done = true
 	} // an older setup file changes nothing: it starts what is there
 	now, ok := s.pointer()
 	if !ok {
@@ -540,14 +645,43 @@ func (s *Store) Setup(p Payload, c Config, l List) error {
 		return err
 	}
 	s.step("register")
+	done = true
 	if err := s.Host.Register(inUse, s.Root, now.Current, true); err != nil {
 		return Error("register")
 	}
 	s.step("registered")
 	if _, err := s.Host.Start(s.path(starter)); err != nil {
-		return Error("start")
+		return startFailed(err)
 	}
 	return nil
+}
+
+// otherChannel: a trial stays apart from a release. Remove the one before the other is installed.
+func (s *Store) otherChannel(old pointer, had bool, c Config) error {
+	if !had {
+		return nil
+	}
+	in, err := s.config(old.Current)
+	if Code(err) == "file_in_use" {
+		return err
+	}
+	if (err == nil && in.Channel != c.Channel) || (err != nil && c.Channel == TrialChannel) {
+		return Error("other_channel")
+	}
+	return nil
+}
+
+// fits is what can be known before anything is closed: the right channel, and room on the disk.
+func (s *Store) fits(p Payload, c Config, l List) error {
+	old, had := s.pointer()
+	if err := s.otherChannel(old, had, c); err != nil || had && Compare(l.Version, old.Current) < 0 {
+		return err
+	}
+	_, total, err := CheckZip(p.Zip, l.Package.Size)
+	if err != nil || s.verify(l.Version, l.Package.SHA256) == nil {
+		return err
+	}
+	return s.room(total)
 }
 
 func (s *Store) install(l List, list []byte, had bool) error {

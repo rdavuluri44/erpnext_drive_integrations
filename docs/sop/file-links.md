@@ -103,6 +103,8 @@ admin's incident notes, with the link's name.
 - No code arrives: the code goes only to the address that sent the first mail. The sender looks in their spam folder.
 - "We do not accept this kind of file": a program, an office file with macros, an archive with a password, or a zip that
   unpacks to very much. Ask for a PDF, an ordinary office file or a smaller zip. A virus gives the sender the same words; you get a mail that says so.
+- "Programs can't be sent to us by email.": the mail had a program or script in it, perhaps inside a zip, and nobody here got it. Ask for the
+  mail again without it.
 - "This file is too big": the limit is a setting; the admin decides whether to raise it.
 
 - They pressed "I will not send it" by mistake: the request has ended. Ask them to send a new mail with the link.

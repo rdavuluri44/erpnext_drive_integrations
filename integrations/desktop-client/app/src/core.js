@@ -434,6 +434,14 @@ const NOTICES = {
 };
 const noticeText = kind => (typeof kind === 'string' && Object.hasOwn(NOTICES, kind) ? NOTICES[kind] : null);
 
+// A call in Chat: the name and the time until its ringing ends come from the Desk, the words are ours. The name is one line of plain text, and is never logged.
+const callOf = a => {
+  if (!a || typeof a !== 'object' || typeof a.name !== 'string' || a.name.length > 200 || typeof a.room !== 'boolean' || !Number.isInteger(a.left) || a.left < 1 || a.left > 600000) return null;
+  const name = [...a.name.replace(/[\u0000-\u001f\u007f-\u009f\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\ufeff]+/g, ' ').replace(/\s+/g, ' ').trim()].slice(0, 80).join('');
+  return name ? { name, room: a.room, left: a.left } : null;
+};
+const callText = call => (call.room ? 'Call started in ' + call.name + '.' : call.name + ' is calling.');
+
 const CALL_MOST = 512 * 1024;
 const isId = s => typeof s === 'string' && /^[A-Za-z0-9_-]{1,140}$/.test(s);
 const sizeOf = args => { try { return JSON.stringify(args).length; } catch { return Infinity; } };
@@ -515,6 +523,7 @@ function parseDeskCall(name, args) {
   if (n === 0 && ['hello', 'signedOut', 'lock', 'restartForUpdate', 'putAway', 'web.show', 'web.hide', 'support.close', 'rights.show', 'rights.hide'].includes(name)) return { what: name };
   if (name === 'held' && n === 2 && typeof a === 'string' && /^[0-9]{1,10}$/.test(a) && ['box', 'desk', 'page', 'free'].includes(b)) return { what: name, id: a, state: b };
   if (name === 'notify' && n === 2 && noticeText(a) && Number.isInteger(b) && b >= 0 && b <= 1000000) return { what: name, kind: a, count: b };
+  if (name === 'call' && n === 1) { const call = a === null ? null : callOf(a); return a === null || call ? { what: name, call } : null; }
   if (name === 'unsaved' && n === 1 && Array.isArray(a) && a.length <= 50 && a.every(x => typeof x === 'string' && x.length <= 320)) return { what: name, names: a.filter(Boolean).map(x => x.slice(0, 80)) };
   if (name === 'keepOffline' && n === 2) { const inbox = lines(a), tasks = lines(b); return inbox && tasks ? { what: name, inbox, tasks } : null; }
   if (name === 'web.sites' && n === 1 && Array.isArray(a)) return { what: name, sites: a };
@@ -574,6 +583,22 @@ class Notices {
   // True when the count grew and the window is put away.
   tell(kind, count, away) { const before = this.#seen.get(kind) || 0; this.#seen.set(kind, count); return count > before && away; }
   clear() { this.#seen.clear(); }
+}
+
+// The notice of a call: only while the window is put away and the PC is not locked, for Windows may show a notice, and with it the name, on its lock screen.
+// A call that still rings when the PC is unlocked gets its notice then.
+class CallNotice {
+  #call = null; #shown = false;
+  set(call, now) { if (call) this.#shown = false; this.#call = call && { ...call, ends: now + call.left }; }
+  // 'show' or 'take' when something has to be done, else ''
+  look(now, away, locked) {
+    if (this.#call && now >= this.#call.ends) this.#call = null;
+    const wanted = !!this.#call && away && !locked;
+    if (wanted === this.#shown) return '';
+    this.#shown = wanted;
+    return wanted ? 'show' : 'take';
+  }
+  get text() { return this.#call ? callText(this.#call) : ''; }
 }
 
 // The last copy, in memory only. The clock counts milliseconds since Windows started, sleep included.
@@ -657,6 +682,19 @@ const weakensUs = variable => { const n = variable.toLowerCase(); return WEAK.ha
 // Whether a start argument lets another program into the engine. The only argument of ours is --autostart; Windows itself adds
 // nothing. Everything else ends the program, so a list of dangerous names cannot be too short.
 const badArguments = args => args.filter(a => a !== '--autostart');
+
+// How update.exe ended, as the word of the page "too-old": only a cause that it knows (update/internal/wcu/texts.go has the same numbers).
+const CAUSES = { 10: 'disk', 11: 'network', 12: 'damaged', 13: 'open', 14: 'busy' };
+const updateWord = code => CAUSES[code] || 'failed';
+// The same sentences as on that page, for the box in front of the Desk.
+const UPDATE_TEXTS = {
+  failed: 'It did not work. Nothing was changed.',
+  disk: 'The disk is full. Nothing was changed.',
+  network: 'No connection. Nothing was changed.',
+  damaged: 'The file is damaged. Nothing was changed.',
+  open: 'The program is still open. Restart the PC.',
+  busy: 'An update is running. Try again in a minute.',
+};
 
 // -1, 0 or 1; "v" in front does not count.
 function compareVersions(a, b) {
@@ -774,4 +812,4 @@ const moveBoxes = (boxes, down) => boxes.map(([x, y, w, h]) => { const top = Mat
 
 module.exports = { hasCommand, isReceived, samePerson, keepsThings, fromOf, KEPT_COOKIES, cookiesToGo, cookieKey, reaches, isDeskPage, isSignOut, isServiceSignOut, moveBoxes, DeskWatch, CLIENT_COOKIE, clientCookie, PAGES, parseAddress, isAppAddress, ipv4, isPrivateNetwork, isHostName, isLoopback, parseConfig, decide, isOurs, originOf, kindOf, mayDownload, linkOf, leavesDesk, takenLink, atSignIn, signInFailed,
   keyOf, deskWord, route, KeyHold, Switching, EscapeTwice, COVERS, FileRequests, ProxyRule, resolverRules, isChat, mayCapture, nodeHello, parseNodeLine, restartPause, noticeText, RIGHTS_START, RightsTime, parseDeskCall, nameText, NameCover, isCount, CALL_MOST, coverOf, isPage, parsePageCall,
-  pageFileType, SupportQuestion, Notices, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };
+  pageFileType, SupportQuestion, Notices, CallNotice, OfflineCopy, CopyBlock, fileName, fileType, reachesOut, nameFrom, weakensUs, badArguments, updateWord, UPDATE_TEXTS, compareVersions, isTooOld, readyVersion, lastGood, PauseWait, pauseTry, STARTS_AWAY_SECONDS };

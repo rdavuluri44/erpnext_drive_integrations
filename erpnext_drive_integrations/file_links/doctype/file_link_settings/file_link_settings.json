@@ -4,7 +4,7 @@
  "module": "File Links",
  "engine": "InnoDB",
  "creation": "2026-12-05 20:00:00.000000",
- "modified": "2026-12-30 01:00:00.000000",
+ "modified": "2026-12-31 01:00:00.000000",
  "modified_by": "Administrator",
  "owner": "Administrator",
  "issingle": 1,
@@ -501,9 +501,9 @@
    "fieldname": "erp_report_in_text",
    "fieldtype": "Int",
    "label": "A scheduled report's table stands in its mail (1) or only in its file (0)",
-   "default": "1",
+   "default": "0",
    "reqd": 1,
-   "description": "0 to 1; default 1."
+   "description": "0 to 1; default 0."
   },
   {
    "fieldname": "erp_mail_waiting_alert_minutes",
@@ -674,9 +674,9 @@
    "fieldname": "mail_refuse_programs",
    "fieldtype": "Int",
    "label": "An arriving mail with a program attached is refused (1) or arrives with it (0)",
-   "default": "0",
+   "default": "1",
    "reqd": 1,
-   "description": "0 to 1; default 0."
+   "description": "0 to 1; default 1."
   },
   {
    "fieldname": "mail_files_gb_hour",

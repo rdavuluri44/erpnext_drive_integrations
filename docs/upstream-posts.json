@@ -579,6 +579,52 @@
           "result": "commented; the issue had no reply from the maintainers yet"
         }
       ]
+    },
+    {
+      "id": "element-ring-after-missed-call",
+      "url": "https://github.com/element-hq/element-web/issues/36447",
+      "kind": "issue",
+      "posted": "2026-12-31",
+      "summary": "Element 1.12.38: the ring of a call missed before the first click starts with the next call, and goes on after that call is over (our module ends it)",
+      "p_items": [
+        "P140"
+      ],
+      "register": [
+        "CHAT-8"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T18:28:34Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "posted; no existing report of this cause found (searched incoming call, ringing, ringtone, ring sound, call toast, decline call, AudioContext); near it: #29349, #20832, #30189. When a release mends it, the module's part that ends such a ring goes (CHAT-8)"
+        }
+      ]
+    },
+    {
+      "id": "element-toast-behind-call",
+      "url": "https://github.com/element-hq/element-web/issues/36440#issuecomment-8262262407",
+      "kind": "comment",
+      "posted": "2026-12-31",
+      "summary": "Element 1.12.38: the window of an incoming call lies behind a running call, so Decline cannot be clicked; added to another reporter's issue (our module lifts that window)",
+      "p_items": [
+        "P140"
+      ],
+      "register": [
+        "CHAT-8"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2026-12-31T18:28:36Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2026-12-31",
+          "result": "commented; the repair is the open pull request #36441. At the first Element release that holds #36441, aboveTheCall in our module goes (CHAT-8)"
+        }
+      ]
     }
   ]
 }

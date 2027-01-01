@@ -119,6 +119,7 @@ CROSSED = {
     ('erp-addon-shell', 'admin-record'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'desktop-updates'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'fault-logs'): (SHELL, 'hooks.py'),
+    ('erp-addon-shell', 'form-copy'): (SHELL, 'hooks.py'),
     ('erp-addon-shell', 'file-archive'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'file-links'): (FILL, 'settings_fill.py'),
     ('erp-addon-shell', 'notifications'): (FILL, 'settings_fill.py'),

@@ -118,9 +118,17 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | No Bluetooth | "Phone sign-in is not available on this PC right now. Ask your administrator." | ask |
 | No connection | "No connection. Trying again by itself." With a last copy: "No connection. This is the last copy. Deciding needs a connection." or "… Changing a task needs a connection." | read, wait |
 | Update ready (the Desk's) | "An update is ready. Restart to finish it." | "Restart now", "Later" |
-| Too old | "This version is too old. Update it to go on." Failed: "It did not work. Nothing was changed." | "Update now", "Try again" |
+| Too old | "This version is too old. Update it to go on." Failed: "It did not work. Nothing was changed.", or its cause (below) | "Update now", "Try again" |
 | Settings missing | "This program is not set up on this PC. Ask your administrator." | "Close" |
 | The engine does not start | "The program could not start. Restart the PC. If it happens again, ask your administrator." | "Close" |
+| **The disk is full,** at an update or a setup (this row and the next seven: owner, 31 December 2026) | "The disk is full. Nothing was changed." | "Try again"; "OK" in Windows' own box |
+| The disk is full, at the start | "The disk is full. Free some space." | "OK" |
+| No network during an update | "No connection. Nothing was changed." | "Try again" |
+| The update file or the setup file is damaged | "The file is damaged. Nothing was changed." | "Try again"; "OK" |
+| The program is still open during an update | "The program is still open. Restart the PC." | "Try again"; "OK" |
+| Started while an update, or another start, runs | "An update is running. Try again in a minute." | "OK"; "Try again" |
+| Windows is too old, at the setup | "This Windows is too old." | "OK" |
+| The new version did not start, the old one is back | "The update did not work. The earlier version is back." | "OK" |
 | A LocalSend file arrived (the Desk's) | the same words as on a thin client: "Saved to Drive → Downloads: ..." ([LocalSend](thin-client-localsend.md); owner, 26 December 2026). ~~"The file is in your downloads."~~ | |
 | A page's download (the Desk's) | the same words. It did not come through: "The file was not downloaded. Try again." ~~"The file is in your downloads.", "Open", "Show in folder"~~ (replaced 26 December 2026: nothing is saved on the PC) | "Close" |
 | A download from another site is blocked | "This file was blocked. It is not from one of our sites." | |
@@ -133,8 +141,15 @@ on 25 December 2026, the pause and Lock once more that day; the texts are in `ap
 | A browser on the PC, for a person whose block is on ([sign-in](sign-in.md)) | "Use ERP Desktop on this PC to sign in. Ask your administrator if you do not have it." | |
 | A helper asks to see the window | "<name> wants to help you and asks to see this window. Nothing is shown unless you allow it. You can end it at any time." (owner, 26 December 2026) | "Allow", "Decline" |
 | A helper sees the window | "<name> is seeing this window." On a page the helper may not see: "<name> can't see this page." | "End now" |
-| Quit, with unsaved work | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
+| Quit, with unsaved work. It names what is still unsaved, and goes by itself when nothing is | "You have unsaved work in <app>. If you close now, it will be lost." | "Keep working", "Close anyway" |
 | Something waits, window put away | "An approval is waiting for you." "You have new mail." "You have a new chat message." "A task is overdue." "Someone wants to send you a file." "Someone is seeking help." "Sign in again to keep getting notifications." | click it |
+| Somebody calls in Chat, or a call starts in a room, window put away | "Ravi is calling." "Call started in Accounts." | click it: the window opens with the call's message |
+
+**When a cause is named.** Only when Windows or our own check says it for certain, never by the words of an error: the disk is full (Windows' errors 112 and 39), a file is in use (32) or a program
+of ours does not end, there is no connection or it broke off, a signature, checksum or size does not fit. Everything else keeps "It did not work. Nothing was changed." or "The program could not
+start. ...". Which check said no stands only in `update.log`. **After something was changed no text says that nothing was:** a setup that fails after the switch says what the start says.
+An update that the program installs by itself while it is paused, and a setup started with `--quiet`, show none of these boxes when the update does not come. The texts stand once, in
+`integrations/desktop-client/update/internal/wcu/texts.go`; a test compares the page, the program and this table with it.
 
 ## 4. The rules (logic)
 
@@ -146,7 +161,8 @@ unless a line says otherwise.
 | Same experience as the thin client: tabs, Admin's tabs, the Ctrl+Tab strip, the session message and the update notice are the Desk's own, shared. **Every change of a thin-client screen also names what happens in the Windows client** | Owner: "i want experience to be simiar on both platforms" |
 | Full screen, ~~only a Close button. Close puts the window away~~ no window button: Esc twice puts it away (replaced 28 December 2026: the row took room of the screen), ~~and Alt+F4~~ (Alt+F4 does nothing since 25 December 2026); it stays on the taskbar and in Alt+Tab | Owner: "it starts on full screen with only close button, no minimize", "its always available on alt+tab". A window that is only beside the clock would leave Alt+Tab, so it is minimised too |
 | Installs and starts with Windows without asking | Owner. Pinning to the taskbar cannot be done without Windows asking the person, so starting with Windows takes its place |
-| Notifications on by default, only while the window is put away, no names and no amounts | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
+| Notifications on by default, only while the window is put away, no names and no amounts, but for a call (next line) | Owner: "so the user knows if something is waiting for him"; other people can see the screen |
+| The notification of a call names the caller or the room (owner, 31 December 2026). **While the PC is locked, a call shows nothing there.** If it still rings when the PC is unlocked, the notification comes then; one that is shown goes when the PC is locked. When the program can't read whether the PC is locked, it counts as locked. It also goes when the Desk's page goes: a pause, a version that is too old, a page that crashes or does not load, a sign-out | A person must know who calls; Windows can show a notification on its lock screen, to anybody |
 | Sign-in by phone only | As on thin clients; no secret on the PC |
 | Electron, with Chromium's sandbox on for every page and no Node.js in any page (owner, 26 December 2026, after a trial; sections 5 and 6) | The sandbox keeps a page that exploits a flaw away from the person's files |
 | Only our own sites load in the Desk. Another address the person clicks goes to the Desk, one per click: a listed website opens inside the window, for any other the person can ask. An address may be typed in a new tab (owner, 27 December 2026). Nothing opens in the PC's own browser (owner, 26 December 2026) | One rule for thin clients and Windows clients |
@@ -237,7 +253,7 @@ unless a line says otherwise.
 for that moment either. What an input method (Chinese, Japanese) composes is not held.
 
 **A box of Windows is open** (a page's own message, a file or print window; 29 December 2026): it is in front of our window, over a website too, and has the keyboard. A click on the window behind it, a second start, the icon's Open and a
-clicked notification bring that box; the keys of the Desk do nothing until it is closed. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
+clicked notification bring that box; the keys of the Desk do nothing until it is closed. When it closes, our window has the front, unless the person works in another program by then. Two messages at once come one after the other. The log says only "Desk", "local page" or "embedded page". **When a page, an editor or a website
 ends by itself,** the page in front gets the keyboard back, so both pairs of keys work without a click.
 
 The tab shown last stays when applications are switched. The print window closes with Esc and its own Cancel. Windows keeps Alt+Tab, the Win key, Ctrl+Alt+Del and
@@ -461,10 +477,10 @@ Desk's calls to the node on this PC.
 | Update: the list and its approval | `list_missing`, `list_too_large`, `list_damaged`, `list_invalid`, `list_product`, `list_channel`, `list_serial`, `list_expired`, `list_not_yet`, `chain_broken`, `approval_unknown`, `approval_other`, `approval_damaged`, `approval_clock` |
 | ERP, help | [help inside the Desk](support-help.md), section 3 |
 | ERP, the browser block | [sign-in](sign-in.md) |
-| Update: the download | `not_https`, `redirect`, `network`, `package_missing`, `package_size`, `package_checksum`, `disk`, `disk_full` |
+| Update: the download | `not_https`, `redirect`, `network`, `server_wrong`, `package_missing`, `package_size`, `package_checksum`, `disk`, `disk_full`, `file_in_use` |
 | Update: the package | `package_damaged`, `package_unsafe`, `package_incomplete`, `package_product`, `package_channel` |
 | Update: settings | `config_missing`, `config_damaged`, `config_invalid`, `config_key` |
-| Update: switching | `nothing_ready`, `version_incomplete`, `version_damaged`, `version_unsigned`, `other_channel`, `older`, `still_running`, `start`, `register`, `busy`, `not_installed`, `windows_too_old`, `unexpected` |
+| Update: switching | `nothing_ready`, `app_gone`, `version_incomplete`, `version_damaged`, `version_unsigned`, `other_channel`, `older`, `still_running`, `start`, `register`, `busy`, `not_installed`, `windows_too_old`, `unexpected` |
 | Approval service `/approve-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_code` (404), `key_mismatch`, `not_a_desktop_client` (409), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` |
 | Approval service `/renew-desktopclient` | `bad_request` (400), `unauthorised` (401), `not_allowed_from` (403), `unknown_node` (404), `not_a_desktop_client`, `node_expired`, `renewed_recently`, `key_changed` (409), `keys_unreadable` (503; also at the approval), `daily_limit` (429), `headscale_unreachable` (502), `headscale_refused` (Headscale's own status) |
 | ERP `client_renewal.challenge` and `renew`, in the answer; no screen shows them | `not_signed_in`, `not_by_passkey`, `sign_in_too_old`, `not_available`, `too_many`, `bad_challenge`, `busy`, `not_known`, `bad_proof`, `other_person`, or the approval service's code. After `unknown_node`, `not_a_desktop_client`, `node_expired` and `key_changed` only a new approval helps |
@@ -588,7 +604,8 @@ run 51995478453; the checks are listed in [`app/README.md`](../../integrations/d
 - a real printer, and a page that calls `window.print()` by itself;
 - two monitors, sleep and a changed network;
 - Windows' own keys (Alt+Tab, the Win key, Ctrl+Alt+Del, Win+L), and the keys in a real document in the office editor;
-- notifications as a person sees them;
+- notifications as a person sees them, and whether the name in the notification of a call stays in Windows' list of past notifications (Electron has no "don't keep" for this kind); and whether a mail's notification that came after a call's stays when the call's is taken away;
+- a file window or a message is open and another program is in front: whether the shortcut, the icon's Open and a clicked notification bring that box;
 - a second PC and a clean PC;
 - LocalSend between two real PCs, and a helper's view through the relay;
 - a large download through the private network, and many people at once.

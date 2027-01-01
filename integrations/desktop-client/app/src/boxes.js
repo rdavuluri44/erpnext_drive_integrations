@@ -5,8 +5,9 @@ const { BaseWindow, dialog } = require('electron');
 
 class Boxes {
   static LOOK = 200;      // ms between two looks whether the box before has gone
+  static GIVEN = 1000;    // ms from that sign to our window taking part again; it was a tenth of a second
   static NO_MORE = 'Prevent this app from creating additional dialogs';      // the engine's own words
-  #line = Promise.resolve(); #passing = false;
+  #line = Promise.resolve(); #passing = false; #given = -Infinity;
   // window(), log(text)
   constructor(app) { this.app = app; this.shown = false; }
   get open() { const w = this.app.window(); return !!w && !w.isDestroyed() && !w.isEnabled(); }
@@ -60,6 +61,18 @@ class Boxes {
       passing.show();
       passing.destroy();
     } catch { /* the window ended meanwhile */ }
+  }
+
+  // A box that has the front and closes gives it to our window (WM_ACTIVATE, with the box as the window before). A file window does so while our window still takes
+  // nothing (it is disabled), so Windows passes the front on to whatever program lies behind, and only then lets our window take part again (WM_ENABLE). Then we ask for
+  // it back. Without that sign another program had the front as the box closed, and it keeps it: nothing is asked.
+  activated(yes, before) { if (yes && before && this.open) this.#given = performance.now(); }
+  closed() {
+    if (performance.now() - this.#given > Boxes.GIVEN) return;
+    this.#given = -Infinity;
+    const w = this.app.window(), asks = () => { if (w && !w.isDestroyed() && w.isEnabled() && w.isVisible() && !w.isMinimized()) w.focus(); };
+    asks();
+    setImmediate(asks);
   }
 }
 

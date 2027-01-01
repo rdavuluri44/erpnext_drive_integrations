@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
   push:
     branches: ['p198/**', 'p140/**', main]
-    paths: &paths ['integrations/chat/configure.py', 'integrations/chat/element-config.json', 'integrations/chat/web-module/**', 'integrations/chat/call-test/two_people.py', 'deployment/stacks/chat.compose.json', '.github/workflows/real-call.yml']
+    paths: &paths ['integrations/chat/configure.py', 'integrations/chat/element-config.json', 'integrations/chat/web-module/**', 'integrations/chat/call-test/two_people.py', 'erpnext_drive_integrations/www/place_holder.html', 'deployment/stacks/chat.compose.json', '.github/workflows/real-call.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -16,7 +16,7 @@ concurrency:
 jobs:
   call:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

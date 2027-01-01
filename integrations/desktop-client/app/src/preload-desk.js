@@ -103,6 +103,7 @@ const api = {
   web: freeze({...web, on: (name, fn) => on(name === 'web' ? name : '', fn)}), support,
   helper: () => helper,
   notify: (kind, count) => say('notify', kind, count),
+  call: (what) => { const {name, room, left} = what || {}; say('call', what ? {name: String(name).slice(0, 200), room: room === true, left} : null); },
   unsaved: (list) => say('unsaved', isArray(list) ? list : []),
   keepOffline: (inbox, tasks) => say('keepOffline', inbox || [], tasks || []),
   signedOut: () => say('signedOut'),

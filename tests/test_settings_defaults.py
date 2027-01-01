@@ -383,6 +383,27 @@ class TheLateLimitAtTheRelease(unittest.TestCase):
                       text.split('[post_model_sync]', 1)[1].split())
 
 
+class ProgramsByMailAtTheRelease(unittest.TestCase):
+    """Programs are not accepted by email (owner, 31 December 2026): a stored 0, the old default, becomes 1, once."""
+
+    PAGE, FIELD = 'File Link Settings', 'mail_refuse_programs'
+
+    def test_the_old_default_changes_and_nothing_else(self):
+        import contextlib
+        import io
+        from erpnext_drive_integrations.operations.patches import programs_by_mail
+        for stored, after, notes in (({self.FIELD: '0', 'mail_take_files': '0'}, {self.FIELD: 1, 'mail_take_files': '0'}, 2),
+                                     ({self.FIELD: '1'}, {self.FIELD: '1'}, 0), ({}, {}, 0)):
+            with fake_site({self.PAGE: dict(stored)}) as site, contextlib.redirect_stdout(io.StringIO()):
+                programs_by_mail.execute()
+                programs_by_mail.execute()
+                self.assertEqual((site.values.get(self.PAGE, {}), len(site.logged)), (after, notes))
+
+    def test_it_runs_in_the_migrate(self):
+        text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
+        self.assertIn('erpnext_drive_integrations.operations.patches.programs_by_mail', text.split('[post_model_sync]', 1)[1].split())
+
+
 class TheClosingAtNoonAtTheRelease(unittest.TestCase):
     """The HR Head is told at noon (owner, 30 December 2026): a stored 20, the old default, becomes 12; anything else stays."""
 
@@ -418,6 +439,41 @@ class TheClosingAtNoonAtTheRelease(unittest.TestCase):
     def test_it_runs_in_the_migrate(self):
         text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
         self.assertIn('erpnext_drive_integrations.operations.patches.closing_at_noon', text.split('[post_model_sync]', 1)[1].split())
+
+
+class TheReportTableAtTheRelease(unittest.TestCase):
+    """A scheduled report's mail holds only the link (owner, 31 December 2026): a stored 1, the old default, becomes 0."""
+
+    PAGE, FIELD = 'File Link Settings', 'erp_report_in_text'
+
+    @staticmethod
+    def run_it():
+        import contextlib
+        import io
+        from erpnext_drive_integrations.operations.patches import report_table_off
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            report_table_off.execute()
+        return said.getvalue().splitlines()
+
+    def test_one_becomes_nought_with_one_line_and_again_changes_nothing(self):
+        with fake_site({self.PAGE: {self.FIELD: '1', 'mail_files_max': '10'}}) as site:
+            lines = self.run_it()
+            self.assertEqual(site.values[self.PAGE], {self.FIELD: 0, 'mail_files_max': '10'}, 'only this box')
+            self.assertEqual(len(lines), 1)
+            self.assertIn('erp_report_in_text: 1 -> 0: set', lines[0])
+            self.run_it()
+            self.assertEqual((site.values[self.PAGE][self.FIELD], len(site.logged)), (0, 2), 'twice is once')
+
+    def test_off_and_none_stay(self):
+        for stored in ({self.FIELD: '0'}, {self.FIELD: ''}, {}):
+            with self.subTest(stored=stored), fake_site({self.PAGE: stored}) as site:
+                self.run_it()
+                self.assertEqual((site.values[self.PAGE], site.logged), (stored, []))
+
+    def test_it_runs_in_the_migrate(self):
+        text = (ROOT / 'erpnext_drive_integrations/patches.txt').read_text(encoding='utf-8')
+        self.assertIn('erpnext_drive_integrations.operations.patches.report_table_off', text.split('[post_model_sync]', 1)[1].split())
 
 
 class TheDecidedValuesAtTheRelease(unittest.TestCase):

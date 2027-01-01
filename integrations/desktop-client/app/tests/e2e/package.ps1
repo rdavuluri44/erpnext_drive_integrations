@@ -83,10 +83,19 @@ try {
   $v = (Main '1.0.0')[0].MainModule.FileVersionInfo
   Check "the program has its name and version ($($v.FileDescription), $($v.FileVersion))" ($v.FileDescription -eq $name -and $v.FileVersion -like '1.0.0*')
 
-  Release '1.1.0'
+  Release '1.1.0' @('--too-old-after', '2020-01-31')
   $p = Start-Process "$root\versions\1.0.0\update.exe" check -RedirectStandardOutput "$Work\answer.json" -PassThru; $null = $p.Handle; $p.WaitForExit(120000) | Out-Null
   Check "the update is ready ($(Get-Content "$Work\answer.json" -Raw))" ((Get-Content "$root\update-ready.json" -Raw | ConvertFrom-Json).version -eq '1.1.0')
-  Start-Process "$root\versions\1.0.0\update.exe" apply
+  # The person presses "Update now" while another program holds a file of the new version; then once more without it.
+  Await 'the running app is too old' { (Log) -match 'page: too-old' } 240
+  $app = (Main '1.0.0')[0].Id
+  $held = [IO.File]::Open("$root\versions\1.1.0\resources\app.asar", 'Open', 'Read', 'None')
+  python "$PSScriptRoot\press.py" $app 'Update now' 'The program is still open. Restart the PC.'; Check 'a file is held: the app says so' (-not $LASTEXITCODE)
+  Start-Sleep 12; Picture 'package-1b-held'
+  python "$PSScriptRoot\press.py" $app '-' 'The program is still open. Restart the PC.'
+  Check 'the app is still open and shows it' (-not $LASTEXITCODE -and (Main '1.0.0').Count -eq 1 -and (Main '1.0.0')[0].Id -eq $app -and (Test-Path "$root\update-ready.json"))
+  $held.Close()
+  python "$PSScriptRoot\press.py" $app 'Try again' '-'; Check 'Try again' (-not $LASTEXITCODE)
   Await 'the new version runs' { (Main '1.1.0').Count -eq 1 -and (Main '1.0.0').Count -eq 0 } 180
   Await 'it came up: no longer on trial' { -not (Get-Content "$root\current.json" -Raw | ConvertFrom-Json).trial }
   System '1.1.0'

@@ -48,7 +48,8 @@ class DeskSide(unittest.TestCase):
         self.assertIn('<button value="stay" autofocus>', DESK)
         # Closing the question any other way (Escape) keeps the person signed in.
         self.assertIn("leaveDialog.returnValue='stay';leaveDialog.showModal()", DESK)
-        self.assertIn("if(leaveDialog.returnValue==='leave')leave();", DESK)
+        # The copies of the forms the person gives up are deleted first (form_copy); it goes on without the answer too.
+        self.assertIn("if(leaveDialog.returnValue==='leave')void giveUpForms(leave);", DESK)
 
     def test_it_lets_every_open_application_end_its_session_and_never_waits_forever(self):
         self.assertIn("tell(f,'signout')", DESK)

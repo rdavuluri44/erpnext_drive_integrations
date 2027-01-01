@@ -468,14 +468,15 @@ admin sets it in the private profile. Drive reads it at its start.
 | `mail_file_unsent_days` | 90 | 7 to 365 | admin |
 | `mail_files_per_person_day` | 200 | 1 to 5000 | admin |
 | `mails_with_files_per_person_day` | 200 | 1 to 5000 | admin |
-| `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_refuse_files_inside`, `mail_refuse_programs`, `mail_check_inside_links` | off | on / off | admin; see [files in mails](files-in-mail.md) |
+| `mail_take_files`, `mail_put_links`, `mail_refuse_files`, `mail_refuse_files_inside`, `mail_check_inside_links` | off | on / off | admin; see [files in mails](files-in-mail.md) |
+| `mail_refuse_programs` | on, once the mail server's filter is set up | on / off | admin; as above |
 | `mail_picture_max_kb` | 300 | 20 to 2000 | admin; as above |
 | `link_after_delete` | off, until the owner decides | on / off | admin |
 | `sent_folder_hour` | 2 | 0 to 23 | admin |
 | `erp_mail_links_per_person_day` | 500 | 1 to 10000 | admin |
 | `erp_attachment_max_mb` | 25 | 1 to 2000 | admin |
 | `erp_attachments_per_person_day` | 200 | 1 to 5000 | admin |
-| `erp_report_in_text` | 1 | 0 to 1 | admin; section 8 |
+| `erp_report_in_text` | 0 | 0 to 1 | admin; section 8 |
 | `erp_mail_waiting_alert_minutes` | 60 | 10 to 1440 | admin; section 8 |
 | `erp_mail_give_up_days` | 7 | 1 to 30 | admin; section 8 |
 | `erp_mail_refused_days` | 30 | 1 to 365 | admin; section 8 |
@@ -1008,7 +1009,7 @@ on no server yet.
 | Frappe's Error Log gets no link and no file when the mail server refuses a mail | review, 29 December |
 | The link of a colleague may go to their address outside: the ERP tells the mail server's filter so (`X-Cloud-Inside-Links`) | review, 29 December |
 | The mail waits when the file cannot be stored | owner, 29 December |
-| The table of a scheduled report: a setting, in the mail as Frappe does it | open: the owner is asked |
+| The mail of a scheduled report says "{report} is ready." and holds the link; its table is a setting, off by default | owner, 31 December (before: in the mail as Frappe does it, until the owner answered) |
 | Frappe's "Attach view link" and "Store sent PDF" are off and stay off; no backup links by mail; "Download your data" asks for the sign-in | 29 December: each opened a file without signing in, or kept a second copy |
 
 **In the code:** `erpnext_drive_integrations/file_links/erp_queue.py`, `erp_mail_rules.py`, `erp_mail.py`, `erp_senders.py`; who opens it

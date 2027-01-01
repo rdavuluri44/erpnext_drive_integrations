@@ -177,6 +177,12 @@ def root_at(x, y):
     return user32.GetAncestor(user32.WindowFromPoint(w.POINT(int(x), int(y))), 2)
 
 
+def place(window, after, left, top, width, height, how):
+    """after: -1 above everything, -2 no longer so. Without the types Windows gets half of that number and moves nothing."""
+    user32.SetWindowPos.argtypes = [c_void_p, c_void_p, *[ctypes.c_int] * 4, w.UINT]
+    return bool(user32.SetWindowPos(window, c_void_p(after), left, top, width, height, how))
+
+
 def _send(*inputs):
     block = (Input * len(inputs))(*inputs)
     if user32.SendInput(len(inputs), block, sizeof(Input)) != len(inputs):
