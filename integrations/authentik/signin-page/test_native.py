@@ -375,7 +375,7 @@ def outside_readers(staff):
     PolicyBinding.objects.get_or_create(target=Application.objects.get(slug='page-erp'), group=staff, defaults={'order': 0})
     tool['apply']({'expect_base_url': BASE, 'site': 'erp.example.com', 'public_key': base64.b64encode(bytes(32)).decode(), 'caller_group': callers.name, 'staff_groups': [staff.name],
                    'erp_clients': ['page-erp'], 'applications': ['page-erp'], 'signin_flow': OLD}, Path(tempfile.mkdtemp()) / 'outside.json')
-    lena = person('lena@auditfirm.example', Group.objects.get(name='Outside Readers'))
+    lena = person('reader@auditfirm.example', Group.objects.get(name='Outside Readers'))
     key, now = Passkey(FOREIGN).kept_for(lena), int(timezone.now().timestamp())
     lena.type, lena.attributes = 'external', {'unformat_outside': {'on': True, 'starts': now - 60, 'ends': now + 86400, 'case': 'CASE-1', 'ways': ['laptop'],
                                                                    'key': str(WebAuthnDevice.objects.get(user=lena).pk)}}

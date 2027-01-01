@@ -472,6 +472,7 @@ def without_a_name(call, plain):
             once = browser(**more)
             if first:
                 start(once, first, plainly)
+            once.get(anew + marks)          # as a browser does: authentik notes there whose login it was
             said, _, _ = start(once, key, urlencode({'next': anew + marks}))
             goes = once.get(said.get('to', '/')).headers.get('Location', '')
             check(who(once) == lena and goes.startswith(('/if/flow/to-app/', 'https://x.example.com/back?code=')), f'asked anew on purpose, {"somebody" if first else "nobody"} signed in before: one passkey is enough {goes.partition("?")[0]}')
