@@ -83,7 +83,7 @@ def install(site, owners=OWNERS, limiter=True):
     class Cache:
         store = {}
 
-        def get_value(self, key):
+        def get_value(self, key, use_local_cache=True):
             return self.store.get(key)
 
         def set_value(self, key, value, expires_in_sec=None):

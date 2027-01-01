@@ -62,7 +62,7 @@ class Cache:
     def __init__(self):
         self.data = {}
 
-    def get_value(self, key):
+    def get_value(self, key, use_local_cache=True):
         return self.data.get(key)
 
     def set_value(self, key, value, expires_in_sec=None):
