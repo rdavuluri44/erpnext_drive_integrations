@@ -4481,7 +4481,8 @@ Only the last one is reported to ONLYOFFICE.
 - **What and why:** F5:F8 holds the array formula `=A14:A17*2`, and a filter hides row 6. Rows 5 to 8 are chosen and deleted. Only the visible rows go; F6 stays, and still says that the array is F5:F8.
   The person who deleted sees 30, a colleague 34. The saved file holds the array with its old area, so when it is opened again it writes over three cells that stand below it now. Nothing says so.
   Seen on the untouched image 10.0.0.169 (run 53064076336, 1 January 2027): deleted, cleared, merged or filled under a filter, and a row of a table put in or deleted above a wider array; with one and with two people, on both
-  pages, in the saved file and when it is opened again. The same run with the repair: all 72 answers right. The other places below were seen without a page, in ONLYOFFICE's own source (`model_trial/array-rows.js`).
+  pages, in the saved file and when it is opened again. The same run with the repair: all 72 answers right. Random rounds met it too, with two people on the untouched image
+  (run 53064074811): K7 to K9 showed 0, 0 and 116 to one and 24, 26 and 182 to the other, and an undo changed nothing. The other places below were seen without a page, in ONLYOFFICE's own source (`model_trial/array-rows.js`).
 - **What is right:** Excel LTSC 2021 refuses it: "You can't change part of an array" (1 January 2027, `array_trial.py files`, all eight steps). The editor has the same message and uses it when a part is chosen.
 - **Cause (ONLYOFFICE's own):** the window asks about the chosen rows, and the step then leaves out the rows that a filter hides.
 - **Every place looked at:**
