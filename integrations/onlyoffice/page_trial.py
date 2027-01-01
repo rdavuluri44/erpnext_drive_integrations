@@ -575,6 +575,7 @@ def password(browser, name):
     """What the editor offers on its Protection tab and what a file saved with a password is for the file rule (P17). It only looks."""
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'mail/filter'))
     import file_rule
+    known = set(t.FOUND)
     v, said = t.Visit(browser, t.book()), {}
     v.js('()=>{const tab=document.querySelector("[data-tab=protect]"); if(tab) tab.click()}', wait=2)
     said['on the tab'] = v.js('()=>[...document.querySelectorAll("#toolbar section.panel.active button, [data-tab=protect].panel button")].filter(e=>e.getBoundingClientRect().width).map(e=>e.innerText.trim()).filter(Boolean)')
@@ -598,6 +599,8 @@ def password(browser, name):
     while time.time() < end and not t.SAVES.get(v.ident):
         time.sleep(2)
     data = (t.SAVES.get(v.ident) or [b''])[-1]
+    if data[:4].hex() == 'd0cf11e0' and t.UNTIDY not in known:
+        t.FOUND.discard(t.UNTIDY)       # a locked workbook cannot be read, and here it should not be
     said.update(saved=len(data), begins=data[:4].hex(), rule=file_rule.look(io.BytesIO(data), ['a.xlsx'], file_rule.KINDS) if data else None)
     return said
 
