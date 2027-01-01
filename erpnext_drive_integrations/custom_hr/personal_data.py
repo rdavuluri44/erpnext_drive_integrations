@@ -294,6 +294,7 @@ def setup():
     _pay_level_closed()
     _right('Employee', rules.ADMIN_ROLE, 0, ('read',))
     _right('Employee', rules.OWNER_ROLE, 0, ('read', 'write'))   # the owner links the HR Head's and the administrators' records (`user_id`)
+    _reads_only('Leave Ledger Entry', 'All')   # the entries come from leave papers; HR User and HR Manager may write them, as in Frappe HR
     for role in (rules.HEAD, rules.OWNER_ROLE):
         _right('User', role, rules.PERSONAL_LEVEL, ('read',))
     _right('Email Queue', rules.HEAD, 0, ('read',))   # only mails about personal records: kept_query
@@ -491,6 +492,14 @@ def _pay_level_closed():
     for row in frappe.get_all('Custom DocPerm', filters={'parent': 'Employee', 'permlevel': rules.PAY_LEVEL}, fields=['name', 'role']) or []:
         if row['role'] not in kept:
             _drop(row)
+
+
+def _reads_only(doctype, role):
+    """This role reads the type and does nothing else with it."""
+    for row in _rows_of(doctype, role):
+        frappe.db.set_value('Custom DocPerm', row['name'], dict.fromkeys(('write', 'create', 'submit', 'cancel', 'amend', 'delete', 'import', 'email', 'export',
+                                                                         'share'), 0), update_modified=False)
+    frappe.clear_cache(doctype=doctype)
 
 
 def _only(doctype, role, level, allowed):
