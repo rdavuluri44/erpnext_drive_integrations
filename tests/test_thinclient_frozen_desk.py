@@ -1043,7 +1043,8 @@ window.top = window;
 const chrome = {runtime: {id: 'x', lastError: undefined, onMessage: {addListener: () => {}},
   sendMessage: (m, cb) => { sent.push(m); if (cb) cb(m.cmd === 'desk-words' ? Object.assign({on: deskWords !== 'off'},
     deskWords === 'taken' ? {taken: true} : {}) : undefined); }}};
-vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, Date, document: undefined});
+vm.runInNewContext(fs.readFileSync(script, 'utf8'), {window, chrome, Date, document: undefined,
+  location: {protocol: 'https:'}});
 let stopped = 0;
 const key = (type, o) => { const e = Object.assign({isTrusted: true, ctrlKey: false, altKey: false, shiftKey: false,
   metaKey: false, repeat: false, preventDefault() { if (type === 'keydown') stopped++; }, stopImmediatePropagation() {}}, o);
