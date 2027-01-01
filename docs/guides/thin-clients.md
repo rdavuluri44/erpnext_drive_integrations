@@ -2293,6 +2293,11 @@ updates?", then "go, include it into this delta".
 
 Refusals of `update-restart` (HTTP 409 on the service's socket, shown on the notice): `no-update` (no update is
 waiting), `busy` (something is being written), `signed-in` (someone is signed in and the page has no Desk sign-out).
+Asked, but no answer in time (`tcweb.Unanswered`): `not-answered`, "No answer yet. The PC may still restart." (it
+may: the service can still take it; 1 January 2027, our own words, on the text review list). The notice shows only
+these fixed lines (`UPDATE_TEXTS` in `thinclient-consent-host`, the same list in `update-notice.js`), never a
+service's own words; anything else, a service that is not running too: "The restart could not be started. Try again
+in a minute." (`failed`).
 Log lines of `thinclient-profile-ctl`: "restart asked for on the update notice: now | after-sign-out", "restarting
 for the update (Restart now on the notice)". Tests: `tests/test_thinclient_update_notice.py`.
 `THINCLIENT_UPDATE_REMIND_SECONDS` (in the service's environment) replaces the hours by seconds for a virtual PC's
@@ -5855,6 +5860,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 
 | Situation | Text shown | What the person can do |
 |---|---|---|
+| Lock chosen, the lock page still starting (about 19 seconds on a slow PC; 1 January 2027) | every monitor: the organization's logo and "Locked. One moment.", a still picture on the lock page's white | wait |
 | Signed in, Lock in the menu, or 15 min without input | the organization's logo, "Locked. <first name> is signed in." and "Unlock" | press Unlock |
 | Unlock pressed | the sign-in service's passkey prompt, as at sign-in | use the phone or key |
 | The same person's passkey | back exactly where they were | work |
@@ -5893,8 +5899,33 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   starting while the screen was locked all end
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
   and every monitor stays covered until the kiosk (with its sway) has stopped, also when a restart of the kiosk asked
-  for meanwhile cuts the stop short; then it starts again. A kiosk that has not stopped after two minutes is killed;
-  if it still does not end, the screens stay covered until the PC is switched off or restarted (in the log). While the
+  for meanwhile cuts the stop short; then it starts again. Stopped means nothing of the old kiosk is left: its old
+  program gone (also every thread of it), and nothing left in the kiosk's own group of processes (systemd may call the
+  kiosk "failed" while some of it still runs: that is not stopped). Before the cover goes off, whatever else the ended
+  session left (a browser that hangs, say) is ended too, within 5 seconds; what still remains is written to the log,
+  and the end goes on. A session service that does not answer never keeps the kiosk from being stopped, and the lock
+  waits at most 10 seconds for it when it asks who is signed in. A kiosk start that is refused is logged and asked once
+  more; refused twice (and again at the last look), the old session is gone and the screen would stay empty, so it is
+  reported (`kiosk_not_started`) and the PC restarts. While the PC is switching off, nothing is started again and
+  no restart is asked; a kiosk that holds the switch-off up gets the power forced off after 3 minutes, never a
+  restart (a restart only when the PC is restarting, or it is the lock's own restart). Nothing is forced while the
+  stick's install drive or an install onto this PC's disk is being written (its service at work, also while it is
+  still starting, or the program `thinclient-install`, `thinclient-erase-install` or `thinclient-stick install`
+  running): that is waited for, at most 10 minutes. An update is not waited for: it goes into the idle slot.
+  A failure in any step of the end or the restart is logged and the
+  rest goes on. A kiosk
+  that has not stopped after two minutes is killed;
+  if it still does not end in 30 seconds, the screens stay covered and its end is still looked for, every 0.2 seconds,
+  for `lock.stuck_restart_seconds` (5 minutes): one that ends meanwhile ends the session as usual (the cover off, the
+  sign-in page). After that the PC restarts by itself and reports why (owner, 1 January 2027: "yes, restart it by
+  itself and report why"; before, the screens stayed grey until somebody switched the PC off): first a fault report,
+  `screen_frozen`, part `screen`, with the code `kiosk_not_ended` in its log, written and synced on TC_DATA (see "Fault
+  reports to the ERP"); then one more look at the kiosk (ended by then: no restart, the session ends as usual); then
+  `systemctl reboot`, forced if this service still runs 3 minutes later, and at once without systemd a minute after
+  that. A failure in the session's end itself goes the same way. The report is best
+  effort: without TC_DATA, or when it cannot be written, the PC restarts all the same (a restart is what the person
+  would have to do) and the report goes out only if it could be sent before. The cover stays on until the restart;
+  nothing of the session is shown. While the
   session ends, the lock still answers at once: asked whether it is locked, it says so and that the session is ending;
   Lock in the menu then answers "locked" and is kept for nothing, so the next person's session never starts locked. The
   lock is let go once the end is over and the session open then is not the one that ended. The lock service
@@ -5929,6 +5960,20 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   22 December 2026; before, Ctrl+W closed the lock browser and ended the session). A page cannot cancel these keys and
   Chromium has no policy for them. If the lock browser still ends, the session ends (as a restart would), never an
   unlock. Not checked on a real PC: that sway matches the Shift forms with `--to-code`.
+- **While the lock page starts** (owner, 1 January 2027: "a", to "Should the screens show the logo with "Locked. One
+  moment." while the lock page starts"; before, the covered monitors were plain grey for the 19 seconds or so a slow PC
+  takes): right after the lock command, `thinclient-lock` starts `tclock-wait` as the kiosk user. It puts a still
+  picture on every monitor, one that comes meanwhile too: the logo the start page and the lock page show (`logo.js`;
+  ours without it), fitted as the lock page fits it, and "Locked. One moment." under it, on the lock page's white. No
+  animation. It lies on sway's background layer, under every window, with no keyboard and no input, so it can cover or
+  show nothing of the session: it stands where the lock's empty workspaces were grey. It is ended as soon as the lock
+  window is there (the lock page takes its place on its monitor; the others are grey again, as before), when the
+  session ends, at the unlock, and by itself once the screen is no longer locked. Not at the session's idle end (no
+  lock). Drawn without a new package: the text with `tcmark`'s TrueType reader and fill (DejaVu Sans), the logo by a
+  small SVG reader (paths, rectangles, circles, ellipses, polygons, groups, transforms, plain colours, a stroke of the
+  fill's colour) or a PNG reader; a logo with anything else (text, images, gradients, masks, filters, style sheets or
+  classes, far too many points) is left out and the line shows alone. If it cannot start, the monitors stay grey, as
+  before, and the lock goes on.
 - **The first name** is the first word of the full name the Desk shows on its user button (handed over by the kiosk's
   extension, for the Desk's own address only), else the part of the e-mail address before "@".
 - **The session's end after an hour** replaces "the session never ends by idle on the thin client" (before this
@@ -5945,6 +5990,7 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
 | `rootfs/usr/local/sbin/thinclient-lock`, `thinclient-lock.service` | The root service: `now` (lock at once; Win+L until 25 December 2026; the log says who asked: "lock: locked (Lock in the person's menu)" for the kiosk user, "(asked by root on the thin client)" for root, since 29 December 2026), `name`, `status` on `/run/thinclient/lock.sock` (kiosk user and root); the idle lock and the session's end; the lock window, its control pipe and the unlock check; the watchdog |
 | `rootfs/usr/local/lib/thinclient/tclock.py` | The texts (`TEXTS`, `TEXT_PENDING_OWNER`), `same_person`, `account`, `signin_url`, `whoami`, `due`, the lock state for `tcwindow` (`locked_pid`, `while_locked`), `Cdp` |
 | `rootfs/usr/share/thinclient/pages/lock.html` | The lock page: logo, text, Unlock |
+| `rootfs/usr/local/lib/thinclient/tclock-wait` | The still picture while the lock page starts (1 January 2027): `layout`, `logo_path`, `read_svg`, `read_png`, `picture`, `Screens` (one background-layer surface per monitor); started and ended by `thinclient-lock` (`System.start_picture`, `stop_picture`, `Locker._picture_on`, `_picture_off`); text `tclock.TEXTS['waiting']` |
 | `rootfs/usr/share/thinclient/sway/config` | The mode `thinclient-lock` (Win+L and the closing keys bound to `nop`). Win+L's `exec /usr/local/sbin/thinclient-lock now` in the default mode is gone since 25 December 2026 (P198, section 18.12.6) |
 | `rootfs/usr/local/lib/thinclient/tcwindow.py` | `Sway.locked`, `is_lock_window`; `command` filtered while locked |
 | `consent-extension/content.js`, `background.js`, `sbin/thinclient-consent-host` | `tc-name`: the Desk's full name and user to the lock |
@@ -5957,6 +6003,7 @@ Settings (in the signed file; who changes them: the company's administrator):
 | `lock.idle_minutes` | 15 | 1 to 120 |
 | `lock.unlock_seconds` | 120 | 30 to 600 |
 | `lock.phone_unlock` | false | true or false (keep false until the phone app exists) |
+| `lock.stuck_restart_seconds` | 300 | 60 to 3600: a kiosk that did not end at the session's end even when killed is waited for this long more, the screens covered; then a fault report and the PC restarts (owner, 1 January 2027; the numbers are ours) |
 | `web.idle_minutes` (the session's end) | 60 | 5 to 240 |
 
 Tests: `tests/test_thinclient_lock.py`; `tests/test_thinclient_sway.py` (the bindings); `tests/test_thinclient_web.py`.
@@ -7261,6 +7308,8 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 | `graphics_crashed` | Chromium's GPU process exited or hung (its own line), the kernel's GPU hang or reset lines, sway's renderer lost | `graphics` |
 | `helper_crashed` | Chromium's network service crashed or a child process did not start; one of our services that run all the time failed, unasked (`tcfaults.HELPERS`) | `program`; `node` for the private network's |
 | `out_of_memory` | the kernel's out-of-memory killer took a process of the Desk's or the Web app's unit (its line names the unit) | `desk`; `browser`; `program` for another unit |
+| `screen_frozen`, `kiosk_not_started` | at a session's end the kiosk ended, but systemd refused to start it again, twice, and once more just before the restart: `thinclient-lock` says `stuck` with `why` `not_started` (root only), the same report with this code at s 0, then the PC restarts (second reading, 1 January 2027) | `screen` |
+| `screen_frozen`, `kiosk_not_ended` | at a session's end the kiosk did not end even when killed, nor `lock.stuck_restart_seconds` (5 minutes) later: `thinclient-lock` says `stuck` (root only) on the service's socket just before it restarts the PC (owner, 1 January 2027); always a report of its own, its log what came before and `kiosk_not_ended` at s 0; the answer `1` once it is written and synced on TC_DATA, `0` when not (the PC restarts either way; a report still waiting goes after the restart, once) | `screen` |
 | `start_failed` | "did not start": the start before never showed the kiosk (no beat; not a PC that only hosts desks) within 3 minutes; or a start before this one was refused by the image check (31 December 2026; see "A refused start"): one report at this start's good mark, its log only the code `refused_start_line` or `refused_check` | `start` |
 | `sign_in_failed` | a sign-in came back to the sign-in gateway's empty 400 more than three times in a minute in one tab, so the restart of P252 gave up | `sign_in` |
 | `update_failed` | the start before had written a new version for this start, and this start runs another one; once for each version | `update` |

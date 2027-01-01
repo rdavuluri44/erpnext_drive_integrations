@@ -36,7 +36,12 @@ What it watches (each a code or a number, never a line of our own log, a text, a
 - a refused start before this one (owner, 31 December 2026): thinclient-stick's good mark (root, on the same socket)
   gives the code word of the start-up image's note and its time, never a word of the note: one report start_failed,
   part start, the code in its log. Its one-byte answer comes only once the report is in the queue on TC_DATA, written
-  and synced, so the good mark deletes the note only then; one such report a start (the mark keeps it).
+  and synced, so the good mark deletes the note only then; one such report a start (the mark keeps it);
+- a kiosk that did not end at the session's end, even when killed (owner, 1 January 2027: "yes, restart it by itself
+  and report why"): thinclient-lock (root, on the same socket) says "stuck" just before it restarts the PC; one report
+  screen_frozen, part screen, with kiosk_not_ended in its log (tcfaults.Faults.stuck). Its one-byte answer: 1 once the
+  report is in the queue on TC_DATA, written and synced; 0 when it is not (no TC_DATA: in memory only, lost with the
+  restart unless it went out first). The PC restarts either way; a report still waiting goes after the restart.
 
 Personal (Guest): only that it hung; nothing is noted while it runs, and what was noted is forgotten at its end
 (tcfaults.Faults.personal). thinclient-profile-ctl tells this service (root, on the same socket) before Personal's
@@ -443,7 +448,18 @@ class Service:
             return True
         elif what == 'refused' and uid == 0:     # thinclient-stick good (root): a refused start before this one
             return self.refused(msg['code'], msg.get('at'))
+        elif what == 'stuck' and uid == 0:       # thinclient-lock (root): the kiosk did not end; the PC restarts
+            return self.stuck(msg.get('why'))
         return False
+
+    def stuck(self, why=None):
+        """The report of a kiosk that did not end even when killed (why 'not_started': that was not started again).
+        True once it is in the queue on TC_DATA, written and synced; False when the queue is in memory only or could
+        not be written (it is sent all the same, if it can be before the restart)."""
+        kept = self.faults.stuck() if why is None else self.faults.stuck(why)
+        what = 'was not started again' if why == 'not_started' else 'did not end even when killed'
+        log(f'the kiosk {what}: reported' + ('' if kept and self.on_disk else ' (in memory only)'))
+        return kept and self.on_disk
 
     def refused(self, code, at=None):
         """One report of a refused start in this start. True (the note may go) once it is in the queue on TC_DATA,
@@ -511,6 +527,8 @@ class Service:
                     if msg:
                         if self.kiosk(msg, pid, uid) is True:
                             conn.sendall(b'1')      # a root word taken (Personal's browser opens; the note may go)
+                        elif msg['what'] == 'stuck':
+                            conn.sendall(b'0')      # not kept on TC_DATA: the lock restarts the PC at once all the same
                 except (OSError, ValueError, UnicodeDecodeError, struct.error):
                     continue
                 except Exception as exc:   # noqa: BLE001 one word, whatever it holds, never ends the socket

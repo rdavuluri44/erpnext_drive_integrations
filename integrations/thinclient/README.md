@@ -317,6 +317,7 @@ default (in `thinclient.py`, `DEFAULTS`) and a range checked before anything is 
 | `lock.idle_minutes` | `15` | 1 to 120 (the session lock, in the signed file): minutes with no key, mouse or touchpad input before the screen locks, while someone is signed in. Lock in the person's menu locks at once (Win+L until 25 December 2026). Read every round: nothing restarts. |
 | `lock.unlock_seconds` | `120` | 30 to 600: an unlock (the sign-in service's passkey page in the lock window) not finished within this goes back to the lock screen with "Unlock did not work. The screen is still locked." |
 | `lock.phone_unlock` | `false` | Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): unlock from the company phone app. Keep it off: the phone app and its server part do not exist yet, and its texts are not agreed (`tclock.TEXT_PENDING_OWNER`). |
+| `lock.stuck_restart_seconds` | `300` | 60 to 3600 (owner, 1 January 2027: "yes, restart it by itself and report why"): at a session's end, a kiosk that did not end even when killed is waited for this many seconds more, the screens covered; one that ends meanwhile ends the session as usual. Then a fault report (`screen_frozen`, code `kiosk_not_ended`, written and synced on TC_DATA) and the PC restarts. Left out of the signed file at its default. |
 | `update.remind_hours` | `4` | 1 to 24 (P258, in the signed file): after **Later** on the notice "An update is ready. Restart to finish it.", the hours before it shows again. Read at every "Later": nothing restarts. Left out of the signed file at its default, so images built before P258 (and before P222) still take the file. |
 | `update.windows_job_idle_minutes` | `0` | 0 to 240. **Not read since 23 December 2026** (Windows jobs removed, guide, section 27); still accepted so signed settings that name it are not refused. |
 | `update.phone_approval` | `null` = off | Updates approved on an administrator's phone (owner's choice B, 25 December 2026; guide, section 30). `{"mode": "key-and-phone", "trusted_phones": <list>}`, where the list is the ERP's `desktop_updates` first list of phones for `thinclient`, exactly as it gives it (`v`, `product` `thinclient`, `channel` `stable` or `trial`, `serial`, 1 to 20 `phones`; no `prev`), or `{"mode": "off"}`. Any other value refuses the whole file. **One way:** the first applied file that switches it on is kept on TC_DATA (`update-approval.json`, beside the kept links); later files that leave it out, switch it off or carry another first list change nothing (a journal line says so), and later phones come only through the phone-approved chain. Left out of the signed file while off, so older images still take the file. |
@@ -1152,14 +1153,77 @@ desparately, they just can restart pc". The guide is `docs/guides/thin-clients.m
   workspace stays with no binding and the cover stays on (also at the idle end, at that start and after a refused
   unlock) until the kiosk has stopped (`systemctl stop`, then its unit read every `KIOSK_POLL_SECONDS` until it is inactive or
   failed or runs a new main process, because a kiosk restart planned by `thinclient-profile-ctl` can replace the stop
-  job; at most `KIOSK_STOP_SECONDS` in all); then the kiosk starts again. A kiosk still there after
+  job; at most `KIOSK_STOP_SECONDS` in all); then the kiosk starts again. Stopped means no process of the old kiosk is
+  left (`System.kiosk_left`): its old main process is gone, or a zombie with at most one thread left (the same
+  process, told by its start time in `/proc/<pid>/stat`, wherever it runs: `pam_systemd` may put it in a session
+  scope; `stat` gives the first thread's state, and another can still hang in the kernel); when that process was not
+  known, no sway of the kiosk user is left in `/proc` (same rule); and, for inactive or failed, the unit's cgroup
+  (`systemctl show -p ControlGroup`, its `cgroup.procs`) is empty or gone. Then, before the cover goes off, what the
+  ended session left in its logind scope (`/user.slice/user-<kiosk uid>.slice/session-<id>.scope`, read from the old
+  main process before the stop; any other cgroup is left alone) is killed (`cgroup.kill`) and waited for, at most
+  `SCOPE_KILL_SECONDS` (5): a hung browser of the ended session never lives on beside the next person. What is still
+  there then is logged by name and the end goes on (no restart for it). When the old main process was not known, a
+  running kiosk has ended only when every sway of the kiosk user started after this end began (`only_new_sways`:
+  their start times against `/proc/uptime`). Each end forgets the last end's process, start time and scope first, and
+  a profile service that does not answer (`CtlError`, or `OSError` such as its 60 s time limit) never keeps the kiosk
+  from being stopped. Presence and status are asked with `PROFILE_ASK_SECONDS` (10) as their limit, as the lock's
+  rounds (and so an unlock or the menu's Lock) wait on them; the session's end keeps tcweb's 60 s. `tcweb.Client.call`
+  turns a timeout or a broken connection once connected into `tcweb.Unanswered`, a `CtlError` that is also an
+  `OSError`, so every caller that catches either keeps its behaviour. A kiosk start that systemd refuses is logged and
+  asked once more after `KIOSK_START_AGAIN_SECONDS` (2); refused twice, `end_session` says no (`end_failure`
+  `not_started`): the report (`stuck` with `why` `not_started`, code `kiosk_not_started`), the last look (which starts
+  it once more) and the restart. While the PC goes down (`System.going_down`: `systemctl is-system-running` says
+  stopping) nothing is started or restarted: a refused kiosk start is not asked again, and `restart_pc` asks no restart
+  but, after `RESTART_FORCE_SECONDS`, forces the power off (`poweroff --force`, then `--force --force`), as a restart
+  only when systemd runs one (a `reboot.target` job): a Switch off never becomes a restart. When `list-jobs` fails or
+  names neither (`unknown`): after the lock's own accepted restart it is a restart; otherwise it is asked once more
+  after the wait, then the power goes off. Before each forced step, a write with no second copy is waited for, at most
+  `WRITE_WAIT_SECONDS` (600) for the whole restart, looked at every `WRITE_LOOK_SECONDS` (5), the cover on. It counts
+  when `tcpower.busy_reason` says `busy` or `kept-on` and `tcpower.no_second_copy` says yes: the ActiveState of
+  `thinclient-stick-install.service` or `thinclient-install.service` is active, activating, deactivating or reloading
+  (`systemctl show -p ActiveState`; a oneshot unit is "activating" while it works, when `is-active` says no), or a
+  process runs `thinclient-install` or `thinclient-erase-install`, or `thinclient-stick` with `install` as its next
+  argument (in the first six of its command line). `thinclient-stick` with any other word (an update into the idle
+  slot, the boot files) is not waited for. Not known counts as a write.
+  No answer in time
+  (`tcweb.Unanswered`) is "not known", never "nobody": the Desk's
+  `/session/status` answers 503 (asked again), LocalSend's round fails and keeps what it had, the update notice's
+  restart says "No answer yet. The PC may still restart." (`not-answered`). Each step of the end (the picture, the
+  lock browser, the
+  settings, its thread) and of the restart (the report, the restart itself) is caught on its own and logged: a failure
+  in one never leaves the PC covered without its end or its restart; with no thread for the end, the PC is reported
+  and restarted at once. The kiosk unit keeps systemd's
+  default stop timeouts, so systemd can mark it `failed` with processes still around after its final SIGKILL (about
+  360 s in all; second reading, 1 January 2027): that is not an end. Not known counts as not ended. A kiosk still
+  there after
   `KIOSK_STOP_SECONDS` is killed (`systemctl kill --signal=SIGKILL`; when that fails, its old main process) and waited
   for again, at most `KIOSK_KILL_SECONDS`; one that does not end even then, or a systemd that does not answer, keeps
-  the cover on for good and the lock does nothing more (logged once), so the screens stay covered until the PC is
-  switched off or restarted.
-  The unit has `OOMScoreAdjust=-900`; the lock browser is started through `choom -n 0`. Known limit: in the second
-  between the service ending and systemd starting it again, a monitor switched on again is not covered. So does `thinclient-profile-ctl` saying the session is no longer open; when it does
-  not answer, the screen stays locked.
+  the cover on, and its end is still read every `KIOSK_POLL_SECONDS` for `lock.stuck_restart_seconds` (300): one that
+  ends meanwhile ends the session as usual. After that the lock does nothing more but report it and restart the PC
+  (owner, 1 January 2027: "yes, restart it by itself and report why"; before, the screens stayed covered until somebody
+  switched the PC off): `System.report_stuck` says `stuck` to `thinclient-faults` (root only), which queues one
+  `screen_frozen`, part `screen`, with the code `kiosk_not_ended`, writes and syncs the queue on TC_DATA and answers
+  `1` (`0` when it is not kept; at most `STUCK_REPORT_SECONDS`, 10, are waited for); then one more look at the kiosk
+  (`System.late_end`: ended by then, the session ends as usual, with no restart); then `System.restart_pc`
+  (`systemctl --no-block reboot`; `systemctl reboot --force` when this service still runs `RESTART_FORCE_SECONDS`,
+  180, later, or at once when the restart is refused; `systemctl reboot --force --force`, without systemd, when this
+  service still runs `FORCE_AGAIN_SECONDS`, 60, after that, or at once when systemd does not take it). A failure in the
+  session's end itself (a program that cannot start, say) goes the same way: report, the look, the restart. The cover
+  stays on until the restart.
+  `thinclient-profile-ctl` saying the session is no longer open ends the session too; when it does not answer, the
+  screen stays locked. The unit has `OOMScoreAdjust=-900`; the lock browser is started through `choom -n 0`. The cover
+  is this service's: when it ends while the screen is locked, systemd starts it again after about a second, and from
+  that start every monitor is covered again and the session ends (a monitor switched on in that second is covered
+  then).
+- **While the lock page starts** (owner, 1 January 2027: "a"): right after the lock command `thinclient-lock` starts
+  `lib/thinclient/tclock-wait` as the kiosk user (`System.start_picture`, through `choom -n 0`), a still picture on
+  every monitor on sway's background layer (under every window; no keyboard, no input): the logo of `logo.js` (ours
+  without it) and "Locked. One moment." (`tclock.TEXTS['waiting']`), laid out and coloured as the lock page. It is
+  ended (`stop_picture`) once the lock window is there, when the session ends, at the unlock, and it ends by itself once
+  `/run/thinclient/locked` is gone. Not at the session's idle end. Drawn with the standard library only (`tcmark`'s
+  TrueType reader and fill; a small SVG and PNG reader); a logo it cannot draw is left out and the line shows alone:
+  one with a style sheet or classes, numbers out of range, more than `POINTS_MOST` (200 000) points or groups deeper
+  than `DEPTH_MOST` (32), or one whose drawing fails. It runs with the kiosk user's own groups only.
 - **Desks:** each desk VM has its own kiosk, sway and `thinclient-lock`: each desk locks on its own.
 - **Phone-app unlock (Decision 2):** `lock.phone_unlock` (off). With it on, the lock page shows a pending line with two
   digits and nothing answers it yet; no server part exists.

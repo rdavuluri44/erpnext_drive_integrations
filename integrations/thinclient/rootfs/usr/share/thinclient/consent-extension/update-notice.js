@@ -12,6 +12,10 @@
   if (window.top !== window || window.opener) return;   // the kiosk's own window only, not the Desk's pop-ups
   let host = null;
   let note = null;
+  // The only lines shown after Restart now (= thinclient-consent-host's UPDATE_TEXTS); any other answer: FAILED.
+  const SAID = ['There is no update waiting.', 'An update is being written. Try again in a minute.',
+    'Sign out first, then restart.', 'No answer yet. The PC may still restart.'];
+  const FAILED = 'The restart could not be started. Try again in a minute.';
   const css = `
     .card{position:fixed;left:16px;bottom:16px;z-index:2147483646;max-width:340px;padding:12px 14px;border-radius:10px;
       background:#1f3a5f;color:#fff;font:14px/1.4 system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.35);pointer-events:auto}
@@ -36,7 +40,7 @@
     say('');
     chrome.runtime.sendMessage({type: 'update-restart', signout: !!signout}, (r) => {
       void chrome.runtime.lastError;
-      if (!r || !r.ok) { say((r && r.message) || 'The restart could not be started. Try again in a minute.'); return; }
+      if (!r || !r.ok) { say(r && SAID.includes(r.message) ? r.message : FAILED); return; }
       if (r.restart === 'after-sign-out' && signout) { clear(); signout.click(); return; }
       say('Restarting…');
     });

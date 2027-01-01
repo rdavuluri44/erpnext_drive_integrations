@@ -11,6 +11,7 @@ import importlib.machinery
 import importlib.util
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -431,6 +432,35 @@ class Helper(unittest.TestCase):
         self.assertEqual(host_mod.update_answer({'type': 'update-status'}, refuse),
                          {'type': 'update', 'ready': False, 'show': False})
 
+    def test_a_service_not_running_gets_the_fixed_line_never_its_own_words(self):
+        def down(verb, args):
+            raise tcweb.CtlError('not-running', 'the Browser is not running on this thin client', 503)
+        self.assertEqual(host_mod.update_answer({'type': 'update-restart', 'signout': False}, down),
+                         {'type': 'update-restart', 'ok': False, 'error': 'failed',
+                          'message': 'The restart could not be started. Try again in a minute.'})
+
+        def busy(verb, args):
+            raise tcweb.CtlError('busy', 'some other words of the service', 409)
+        self.assertEqual(host_mod.update_answer({'type': 'update-restart', 'signout': False}, busy)['message'],
+                         'An update is being written. Try again in a minute.')
+
+    def test_the_notice_shows_only_the_helpers_own_texts(self):
+        script = (EXTENSION / 'update-notice.js').read_text(encoding='utf-8')
+        said = re.search(r'const SAID = \[(.*?)\];', script, re.S).group(1)
+        self.assertEqual(sorted(re.findall(r"'([^']*)'", said)), sorted(host_mod.UPDATE_TEXTS.values()))
+        self.assertIn(f"const FAILED = '{host_mod.UPDATE_NOT_STARTED}';", script)
+        for code, text in ((c, t) for c, t in host_mod.UPDATE_TEXTS.items() if c != 'not-answered'):
+            self.assertIn(text, (LIB / 'tcupdate.py').read_text(encoding='utf-8'), code)   # tcupdate's own refusals
+
+    def test_a_restart_asked_but_not_answered_in_time_promises_nothing_wrong(self):
+        def hang(verb, args):
+            raise tcweb.Unanswered('not-running', 'the Browser did not answer', 503)
+        self.assertEqual(host_mod.update_answer({'type': 'update-restart', 'signout': False}, hang),
+                         {'type': 'update-restart', 'ok': False, 'error': 'not-answered',
+                          'message': 'No answer yet. The PC may still restart.'})
+        self.assertEqual(host_mod.update_answer({'type': 'update-status'}, hang),
+                         {'type': 'update', 'ready': False, 'show': False})
+
 
 # ---------- the extension, with node ----------
 
@@ -501,6 +531,12 @@ onMessage({type: 'update', show: true, text: 'An update is ready. Restart to fin
 press(find(body, 'Restart now'), true);
 restartReply(signout === 'yes' ? {ok: true, restart: 'after-sign-out'} : {ok: false, message: 'Sign out first, then restart.'});
 out.note = find(body, 'Sign out first, then restart.') ? 'refused shown' : '';
+if (signout !== 'yes') {          // an answer not on the notice's own list: its fixed line, never the words
+  press(find(body, 'Restart now'), true);
+  restartReply({ok: false, message: 'the Browser is not running on this thin client'});
+  out.internal = !!find(body, 'the Browser is not running on this thin client');
+  out.fallback = !!find(body, 'The restart could not be started. Try again in a minute.');
+}
 out.hiddenAfterRestart = !find(body, 'Restart now');
 onMessage({type: 'update', show: false}); out.hiddenWhenNotShown = !find(body, 'Later');
 out.sent = sent;
@@ -543,6 +579,8 @@ class Extension(unittest.TestCase):
         self.assertEqual(out['sent'][-1], {'type': 'update-restart', 'signout': False})
         self.assertEqual(out['clicked'], 0)
         self.assertEqual(out['note'], 'refused shown')
+        self.assertFalse(out['internal'], 'no internal words on the screen')
+        self.assertTrue(out['fallback'])
         self.assertTrue(out['hiddenWhenNotShown'])
 
     def test_the_manifest_loads_it_in_the_top_page_only(self):

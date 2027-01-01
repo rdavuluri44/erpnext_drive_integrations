@@ -91,7 +91,7 @@ fi
 in_root systemctl enable thinclient-profile-ctl.service
 
 echo "== the session lock: Lock in the menu, the lock after the idle time, unlocked by the person's passkey"
-chmod 755 "$root/usr/local/sbin/thinclient-lock"
+chmod 755 "$root/usr/local/sbin/thinclient-lock" "$root/usr/local/lib/thinclient/tclock-wait"
 in_root systemctl enable thinclient-lock.service
 
 echo "== the monitor off and the power-off when idle (P251)"

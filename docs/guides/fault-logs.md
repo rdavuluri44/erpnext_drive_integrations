@@ -111,7 +111,12 @@ of the reporting itself is never reported. 120 calls a minute for each address.
   (31 December 2026) is sent at the next good start: `thinclient-stick good` reads the note the start-up image left on the stick and gives
   only its code word (`refused_start_line` or `refused_check`, an exact match) and its time to `thinclient-faults` (root only, on its
   socket), which queues one `start_failed`, part `start`, with that code in its log, writes and syncs the queue, and only then lets the
-  note be deleted; one such report a start ([thin clients](thin-clients.md), "A refused start").
+  note be deleted; one such report a start ([thin clients](thin-clients.md), "A refused start"). A kiosk that did not end
+  at a session's end even when killed (1 January 2027): `thinclient-lock` says `stuck` (root only) on the same socket
+  just before it restarts the PC, and one `screen_frozen`, part `screen`, with `kiosk_not_ended` in its log, is written
+  and synced first ([thin clients](thin-clients.md), section 25, "Never unlocked by a failure"). A kiosk that ended but
+  was refused a new start, twice (and once more at the last look): `stuck` with `why` `not_started`, the same report
+  with `kiosk_not_started`.
 
 | Setting (Phone App Settings) | Default | Range |
 |:--|:--|:--|

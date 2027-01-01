@@ -51,10 +51,13 @@ DEFAULT_FLOW = '/flows/-/default/authentication/'
 FLOW = re.compile(r'^/if/flow/([a-z0-9_-]{1,100})/$')
 EMAIL = re.compile(r'^[^\s@]{1,64}@[^\s@]{1,253}$')
 
+# stuck_restart_seconds (owner, 1 January 2027: "yes, restart it by itself and report why"): a kiosk that did not end
+# at the session's end even when killed is waited for this much longer, the screens covered; then a fault report and
+# the PC restarts. 60 to 3600 (our own numbers: at least a minute for a slow PC, at most an hour behind a grey screen).
 DEFAULTS = {'idle_minutes': 15, 'unlock_seconds': 120, 'phone_unlock': False, 'session_minutes': 60,
-            'save_seconds': 60}
+            'save_seconds': 60, 'stuck_restart_seconds': 300}
 LIMITS = {'idle_minutes': (1, 120), 'unlock_seconds': (30, 600), 'session_minutes': (5, 240),
-          'save_seconds': (10, 300)}
+          'save_seconds': (10, 300), 'stuck_restart_seconds': (60, 3600)}
 
 # Table 6, agreed by the owner on 22 December 2026 (the first name shown; no sign-out button).
 TEXTS = {
@@ -66,6 +69,9 @@ TEXTS = {
     # texts"); never "Locked.  is signed in.".
     'locked_no_name': 'Locked.',
     'other_no_name': 'Only the person who is signed in can unlock this screen. To use this PC now, restart it.',
+    # The still picture on every covered monitor while the lock page starts (owner, 1 January 2027: "a", to "Should the
+    # screens show the logo with "Locked. One moment." while the lock page starts"; tclock-wait draws it).
+    'waiting': 'Locked. One moment.',
 }
 # Decision 2 (owner, 22 December 2026: "build but dont apply until mobile app is ready"): the phone-app unlock is
 # built switched off (lock.phone_unlock). Table 9's texts are NOT agreed: they are shown only with the switch on, and

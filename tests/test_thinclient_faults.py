@@ -1351,5 +1351,120 @@ class RefusedStartService(unittest.TestCase):
         self.assertIn("conn.sendall(b'1')", text)
 
 
+class StuckKiosk(Base):
+    """A kiosk that did not end at the session's end, even when killed (owner, 1 January 2027: "yes, restart it by
+    itself and report why"): thinclient-lock says "stuck" just before it restarts the PC; one report of its own,
+    screen_frozen, part screen, with kiosk_not_ended at s 0, written and synced first."""
+
+    def test_the_word_is_roots_only_and_carries_nothing_else(self):
+        self.assertEqual(tcfaults.from_kiosk({'what': 'stuck', 'text': PRIVATE[0], 'part': 'desk'}, 0),
+                         {'what': 'stuck'})
+        for uid in (None, 1000, 1):
+            self.assertIsNone(tcfaults.from_kiosk({'what': 'stuck'}, uid))
+        self.assertEqual(tcfaults.STUCK_CODE, 'kiosk_not_ended')
+        self.assertIn(tcfaults.STUCK_CODE, tcfaults.EVENTS)
+        events = json.loads(EVENTS_COPY.read_text(encoding='utf-8'))['events']
+        self.assertEqual(events['kiosk_not_ended'],
+                         ['The screen program did not end, even when stopped by force; the PC was restarted', False])
+
+    def test_a_kiosk_not_started_again_has_its_own_code(self):
+        self.assertEqual(tcfaults.from_kiosk({'what': 'stuck', 'why': 'not_started'}, 0),
+                         {'what': 'stuck', 'why': 'not_started'})
+        self.assertEqual(tcfaults.from_kiosk({'what': 'stuck', 'why': 'other'}, 0), {'what': 'stuck'})
+        self.assertIsNone(tcfaults.from_kiosk({'what': 'stuck', 'why': 'not_started'}, 1000))
+        self.assertIn('kiosk_not_started', tcfaults.EVENTS)
+        events = json.loads(EVENTS_COPY.read_text(encoding='utf-8'))['events']
+        self.assertEqual(events['kiosk_not_started'],
+                         ['The screen program did not start again after a session ended; the PC was restarted', False])
+        f = self.faults()
+        self.assertTrue(f.stuck('not_started'))
+        self.assertEqual(f.queue[-1]['log'][-1], {'s': 0, 'e': 'kiosk_not_started'})
+        self.assertEqual((f.queue[-1]['kind'], f.queue[-1]['part']), ('screen_frozen', 'screen'))
+
+    def test_one_report_with_what_came_before_and_the_code_written_and_synced(self):
+        synced = []
+        f = self.faults(write_synced=lambda path, text: synced.append(json.loads(text)))
+        f.note('signed_out')
+        self.mono.now += 200
+        self.assertTrue(f.stuck())
+        self.assertEqual(len(synced), 1, 'the queue is written and synced before the answer')
+        (report,) = synced[0]['queue']
+        self.assertEqual((report['kind'], report['part'], report['mode'], report['again'], report['up_s']),
+                         ('screen_frozen', 'screen', 'work', 0, 321))
+        self.assertEqual(report['log'], [{'s': 200, 'e': 'signed_out'}, {'s': 0, 'e': 'kiosk_not_ended'}])
+        self.assertEqual(report['mem'], {'total_mb': 4000, 'free_mb': 1200, 'app_mb': 700})
+        self.assertEqual(tcfaults.rebuilt(report)['log'], report['log'], 'read back from the stick as it was')
+
+    def test_always_its_own_report_never_an_again_of_an_earlier_one(self):
+        f = self.faults(write_synced=lambda path, text: None)
+        first = f.happened('screen_frozen', 'screen')
+        self.mono.now += 60
+        self.assertTrue(f.stuck())
+        self.assertEqual(f.waiting, 2)
+        self.assertNotEqual(f.queue[-1]['id'], first)
+        self.assertEqual(f.queue[-1]['log'][-1], {'s': 0, 'e': 'kiosk_not_ended'})
+        self.mono.now += 60                     # a later screen_frozen of the screen counts as again of this one
+        self.assertEqual(f.happened('screen_frozen', 'screen'), f.queue[-1]['id'])
+
+    def test_while_personal_runs_only_what_personal_may_send(self):
+        f = self.faults(write_synced=lambda path, text: None)
+        f.personal(True)
+        f.stuck()
+        report = f.queue[-1]
+        self.assertEqual((report['kind'], report['part'], report['mode'], report['up_s']),
+                         ('screen_frozen', 'browser', 'personal', 0))
+        self.assertNotIn('log', report)
+        self.assertNotIn('mem', report)
+
+    def test_a_queue_that_is_not_written_says_no_and_the_report_is_still_sent(self):
+        def broken(path, text):
+            raise OSError('disk full')
+        f = self.faults(write_synced=broken)
+        self.assertFalse(f.stuck())
+        self.assertEqual(f.waiting, 1, 'kept in memory: it may still go out before the restart')
+        self.drain(f)
+        (origin, body), = self.net.bodies
+        self.assertEqual(json.loads(body['report'])['log'][-1], {'s': 0, 'e': 'kiosk_not_ended'})
+
+    def test_after_the_restart_it_goes_from_the_queue_once(self):
+        store = self.dir / 'faults' / 'reports.json'
+        self.assertTrue(self.faults(store=store).stuck())
+        again = self.faults(store=store)        # the next start reads the queue
+        self.assertEqual(again.waiting, 1)
+        self.drain(again)
+        self.assertEqual(len(self.net.bodies), 1)
+        self.assertEqual(again.waiting, 0)
+
+
+class StuckKioskService(unittest.TestCase):
+    def setUp(self):
+        self.script = load('thinclient_faults_stuck', RFS / 'usr/local/sbin/thinclient-faults')
+
+    def service(self, on_disk=True, kept=True):
+        svc = self.script.Service.__new__(self.script.Service)
+        svc.mode, svc.lock, svc.on_disk, svc.mark = 'work', threading.Lock(), on_disk, {}
+        svc.box, svc.stalls = tcfaults.Box(), tcfaults.Stalls()
+        svc.faults = mock.Mock()
+        svc.faults.stuck.return_value = kept
+        return svc
+
+    def test_only_root_and_yes_only_when_kept_on_tc_data(self):
+        svc = self.service()
+        self.assertFalse(svc.kiosk({'what': 'stuck'}, 9, uid=1000))
+        svc.faults.stuck.assert_not_called()
+        self.assertTrue(svc.kiosk({'what': 'stuck'}, 9, uid=0))
+        svc.faults.stuck.assert_called_once_with()
+        self.assertFalse(self.service(on_disk=False).kiosk({'what': 'stuck'}, 9, uid=0))
+        self.assertFalse(self.service(kept=False).kiosk({'what': 'stuck'}, 9, uid=0))
+        svc = self.service()
+        self.assertTrue(svc.kiosk({'what': 'stuck', 'why': 'not_started'}, 9, uid=0))
+        svc.faults.stuck.assert_called_once_with('not_started')
+
+    def test_the_socket_answers_0_when_not_kept(self):
+        text = (RFS / 'usr/local/sbin/thinclient-faults').read_text(encoding='utf-8')
+        self.assertIn("elif what == 'stuck' and uid == 0:", text)
+        self.assertIn("elif msg['what'] == 'stuck':\n                            conn.sendall(b'0')", text)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -982,6 +982,24 @@ class Reports(unittest.TestCase):
             self.assertEqual(ls.post_report(ORIGIN, item, opener=opener(403, other)), 'drop', other)
         self.assertEqual(ls.post_report(ORIGIN, item, opener=opener(500, 'failed')), 'retry')
 
+    def test_no_answer_in_time_from_the_profile_service_is_not_known_never_nobody(self):
+        # second reading, 1 January 2027: a hang must not read as "nobody signed in" (that ends running transfers)
+        service = load_service()
+
+        class Client:
+            def __init__(self, error):
+                self.error = error
+
+            def call(self, verb, args=None):
+                raise self.error
+        hang = service.tcweb.Unanswered('not-running', 'the Browser did not answer', 503)
+        down = service.tcweb.CtlError('not-running', 'not running', 503)
+        with self.assertRaises(service.tcweb.Unanswered):
+            service.signed_in_user(Client(hang))
+        self.assertEqual(service.work_ticket(Client(hang)), {}, 'no ticket: never the person before')
+        self.assertEqual(service.signed_in_user(Client(down)), '')
+        self.assertEqual(service.work_ticket(Client(down)), {})
+
     def test_the_service_waits_a_beat_after_an_ended_session(self):
         service = load_service()
         self.journal.add(self.event(1), 'ann@example.com', 'v1.t.s', '')

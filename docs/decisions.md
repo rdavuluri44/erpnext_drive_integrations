@@ -16516,3 +16516,102 @@ check themselves in keep their existing workflows.
   (`REFUSED_CODES`, `refused_at`, `Faults.refused`), `rootfs/usr/local/sbin/thinclient-faults` (`Service.refused`);
   tests `tests/test_thinclient_verify.py`, `tests/test_thinclient_stick.py`, `tests/test_thinclient_faults.py`, the
   copy `tests/fixtures/fault_logs_events.json`. AI-assisted by Claude Code.
+
+### Thin clients: a PC whose kiosk does not end behind the lock's cover restarts by itself and says why (1 January 2027)
+
+- **Decided:** the owner, 1 January 2027: "yes, restart it by itself and report why". **Replaces** "a kiosk that does
+  not end even when killed keeps the screens covered until the PC is switched off or restarted" (only a log line).
+- **What:** at a session's end the kiosk is stopped (2 minutes) and killed (30 seconds) as before. If it still runs,
+  the cover stays and its end is still looked for, every 0.2 seconds, for `lock.stuck_restart_seconds` (default 300;
+  60 to 3600, our own numbers: a slow PC gets at least a minute, nobody waits more than an hour behind a grey screen).
+  One that ends meanwhile ends the session as usual, with no report and no restart. Then `thinclient-lock` says
+  `stuck` to `thinclient-faults` (root only), which queues one report `screen_frozen`, part `screen`, with the new
+  event code `kiosk_not_ended` at s 0 after what came in the ten minutes before, and answers once the queue on TC_DATA
+  is written and synced (up to 10 seconds). Then the PC restarts (`systemctl reboot`; forced when this service still
+  runs 3 minutes later; `reboot --force --force`, without systemd, a minute after that). Nothing of the session is
+  shown: the cover is on until the restart.
+- **Ended means nothing left** (second reading, 1 January 2027): inactive or failed counts only when the old main
+  process is gone or a zombie (told by its start time) and the unit's cgroup is empty or gone. The kiosk unit keeps
+  systemd's default stop timeouts, so systemd marks it `failed` at about 360 seconds with processes still around after
+  its final SIGKILL; before this, that counted as ended and the cover came off. **Alternative:** a shorter wait (set
+  aside: `failed` would still be read as ended). Just before the restart the kiosk is looked at once more: ended by
+  then, no restart. A failure in the session's end itself also goes to the report and the restart.
+- **Third reading, 1 January 2027:** a zombie counts as ended only with at most one thread left (`/proc/<pid>/stat`
+  gives the first thread's state; another, graphics say, can still hang in the kernel). When the old main process was
+  not known, no sway of the kiosk user may be left. Before the cover goes off, the ended session's logind scope (only
+  `/user.slice/user-<kiosk uid>.slice/session-<id>.scope`, read before the stop) is emptied with `cgroup.kill`, waited
+  for up to 5 seconds, so a hung browser of the ended session, with its sign-in in memory, never lives on beside the
+  next person; what is left is logged by name, never a restart for it. **Alternative:** wait for the scope to empty
+  before the cover goes off (set aside: one process left there would restart the PC at every session's end).
+- **Fourth reading, 1 January 2027:** each end forgets the last end's process, start time and scope before anything
+  else, so a failure before the new ones are read never lets the last look take the cover off; a profile service that
+  does not answer (a timeout or broken connection, `OSError`) no longer stops the end before the kiosk is stopped. With
+  the old main process not known, a running kiosk counts as ended only when every sway of the kiosk user started after
+  this end began, so a healthy new kiosk is not taken for a stuck one.
+- **Fifth reading, 1 January 2027:** each step of the end and of the restart is caught and logged on its own (with no
+  thread for the end: reported and restarted at once); presence and status are asked of the profile service with a
+  10-second limit, the end keeps 60; `tcweb.Client.call` raises `Unanswered` (a `CtlError` that is also an `OSError`)
+  for a timeout or broken connection, so callers of either kind keep their behaviour (all callers checked: the one
+  that catches both separately, Switch off in the menu, answers "failed" either way); a refused kiosk start is logged
+  and asked once more.
+- **Sixth reading, 1 January 2027:** no answer in time is "not known", never "nobody": `/session/status` answers 503
+  for `Unanswered` (the Desk asks again; before, "nothing to record" stopped its asking), LocalSend lets it go up (its
+  round fails, transfers go on), the update notice's restart answers `not-answered`, "No answer yet. The PC may still
+  restart." (our own words). A kiosk refused a new start twice is reported with the new code `kiosk_not_started`
+  (the ERP's `events.json` gets it too) and the PC restarts: the old session is gone, the screen would stay empty.
+- **Seventh reading, 1 January 2027:** the update notice shows only fixed lines by code (`UPDATE_TEXTS`, the same
+  list in `update-notice.js`), never a service's own words: a profile service that is not running no longer puts
+  "the Browser is not running on this thin client" on the screen, but "The restart could not be started. Try again in
+  a minute."
+- **Eighth reading, 1 January 2027:** a Switch off never becomes a restart. While the PC goes down
+  (`systemctl is-system-running`: stopping) the kiosk is not started a second time and no restart is asked; a kiosk
+  that holds the switch-off up gets the power forced off after the wait (`poweroff --force`, then `--force --force`),
+  a forced restart only when systemd runs a restart (a `reboot.target` job). LocalSend's work ticket is `{}` again on a
+  timeout (only the signed-in person's lookup lets it go up), so a transfer is never recorded under the person before.
+- **Ninth reading, 1 January 2027:** what the PC is going down for can be "unknown" (list-jobs fails or names neither):
+  after the lock's own accepted restart that is a restart; otherwise list-jobs is asked once more after the wait, then
+  the power goes off (an update's restart that hangs just then is not left switched off when it says so). Before
+  anything is forced, a write with no second copy (the stick's install drive, an install onto this PC's disk:
+  `tcpower.no_second_copy`, asked only when `busy_reason` says `busy`) is waited for, up to 10 minutes in all, the
+  cover on. An update's write is not waited for: its idle slot is a second copy. **Tenth reading:** the units' state is
+  read with `systemctl show -p ActiveState` (active, activating, deactivating, reloading count; the install drive's
+  oneshot unit is "activating" while it works, and `is-active` said no), and `thinclient-stick install` counts by its
+  command line; `busy_reason`'s `kept-on` no longer hides such a write.
+- **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
+  what the person would have to do. A report not yet sent goes after the restart from the queue, once.
+- **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",
+  not a "just before" event; the ERP's side adds it to its `events.json` (agreed 1 January 2027), our copy is
+  `tests/fixtures/fault_logs_events.json`. No new kind: the ERP's twelve stay. **Alternative:** a new kind (set aside:
+  it would change the ERP's form for one case the kind `screen_frozen` already names).
+- **Where:** guide `docs/guides/thin-clients.md` (section 25, "Never unlocked by a failure"; the settings; the fault
+  kinds table), `docs/guides/fault-logs.md`; code `integrations/thinclient/rootfs/usr/local/sbin/thinclient-lock`
+  (`System.end_session`, `report_stuck`, `restart_pc`, `Locker._restart_stuck`), `rootfs/usr/local/lib/thinclient/tclock.py`
+  and `tcsettings.py` (`stuck_restart_seconds`), `tcfaults.py` (`STUCK_CODE`, `Faults.stuck`),
+  `rootfs/usr/local/sbin/thinclient-faults` (`Service.stuck`); tests `tests/test_thinclient_lock.py`,
+  `tests/test_thinclient_faults.py`. AI-assisted by Claude Code.
+
+### Thin clients: a still picture with the logo and "Locked. One moment." while the lock page starts (1 January 2027)
+
+- **Decided:** the owner, 1 January 2027: "a", to "Should the screens show the logo with "Locked. One moment." while
+  the lock page starts". **Replaces** plain grey on every covered monitor from the lock until the lock page's browser
+  comes (about 19 seconds on a slow virtual PC, up to the 90 of `WINDOW_WAIT`).
+- **What:** `thinclient-lock` starts `tclock-wait` as the kiosk user right after the lock command, only at a lock (not
+  at the session's idle end). One surface on sway's background layer on every monitor: the logo of `logo.js` (as the
+  start page and the lock page; ours without it) and "Locked. One moment.", laid out and coloured as the lock page,
+  still. It is ended once the lock window is there, when the session ends, at the unlock, and by itself once the lock
+  state file is gone.
+- **Why this way:** the background layer lies under every window, so the picture can cover or show nothing of the
+  session and the lock window covers it by itself; no new package (the image has no SVG renderer and no swaybg): the
+  text with `tcmark`'s TrueType reader and fill, the logo by a small SVG and PNG reader of our own. **Alternatives:**
+  swaybg with a picture made at build time (set aside: a new package and a build step for the signed logo, which
+  changes without a build); the overlay layer (set aside: it would lie over the lock window too and need timing to
+  take it away).
+- **Not covered:** a logo with text, images, gradients, masks, filters, a style sheet or classes (second reading, 1
+  January 2027: such a logo came out black), numbers out of range, more than 200 000 points or groups deeper than 32
+  is left out, also one whose drawing fails (the line shows alone); a PNG
+  logo over a million pixels is left out (the picture must come within seconds).
+- **Where:** guide `docs/guides/thin-clients.md` (section 25: the table, "While the lock page starts", the code table);
+  code `integrations/thinclient/rootfs/usr/local/lib/thinclient/tclock-wait`,
+  `rootfs/usr/local/sbin/thinclient-lock` (`System.start_picture`, `stop_picture`, `Locker._picture_on`,
+  `_picture_off`), `rootfs/usr/local/lib/thinclient/tclock.py` (`TEXTS['waiting']`), `customize.sh`; tests
+  `tests/test_thinclient_lock.py` (`StillPictureTest` and the Locker's). AI-assisted by Claude Code.
