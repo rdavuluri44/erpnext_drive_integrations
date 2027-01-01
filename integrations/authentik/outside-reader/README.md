@@ -17,7 +17,7 @@ Tried with stand-ins (`tests/test_outside_reader_signin.py`, `tests/test_outside
 | in the same flow, on our own computers only (P415) | the passkey in the person's phone; before there is one, on to the ERP's page `/outside-office`; see below |
 | a plain group rule on every other application without a staff group, and a policy beside it that says why | refuses an outside reader also when our own check breaks |
 | a policy on every authorization flow | an outside reader opens the ERP and nothing else, in the period, with a sign-in not older than `hours` |
-| a policy in the place of the staff group on the ERP's applications | the staff as before; an outside reader only with a sign-in of the own flow |
+| a policy in the place of the staff groups on the ERP's applications | the staff as before; an outside reader only with a sign-in of the own flow |
 | claim `unformat_outside` | tells the ERP the case, the end and the place of the sign-in (`laptop` or `office`) |
 | application `outside-reader-commands` | hears the ERP's signed calls: `admit`, `invite`, `dismiss`, `tidy` |
 
@@ -86,7 +86,7 @@ github.com/passkeydeveloper/passkey-authenticator-aaguids, commit `d6ec190a6127a
    | `name`, `group` | `outside-reader`, `Outside Readers` | small letters, digits, "-"; a group of its own. The ERP calls `outside-reader-commands`: keep the name | operator |
    | `site`, `public_key` | none | the ERP's site name and public key | operator |
    | `caller_group` | none | the group of the ERP's own service account | operator |
-   | `staff_groups`, `other_groups` | none | every group whose members are never outside readers; exactly one of the first opens each of `applications` | operator |
+   | `staff_groups`, `other_groups` | none | every group whose members are never outside readers; one or more of the first open each of `applications`, and no group outside the first may stand there: `plan` names it and `apply` stops. With more than one the application is in the mode "any" | operator |
    | `erp_clients`, `applications` | none | the ERP's client and the one of the gateway in front of it; their applications | operator |
    | `signin_flow` | none | the ordinary sign-in | operator |
    | `gate_addresses` | none | the gates of the thin clients and the Windows clients: not for outside readers | operator |
@@ -107,8 +107,8 @@ github.com/passkeydeveloper/passkey-authenticator-aaguids, commit `d6ec190a6127a
   application added later is named by it until the next `apply`. Nothing here sets the schedule up; it counts as done when it has run once and said so.
 - **After every change** of a flow or an application, and after each run of another tool that changes them: `check(profile)`, and `apply` when it names something.
 - **After every upgrade of authentik** (register: AUTHENTIK-26), before the upgrade counts as done: `check(profile)` is `[]`, and one member of the staff signs
-  in to the ERP afresh. Our policy stands in the place of the staff group there and refuses when it breaks, so a fault would stop everybody's sign-in to the ERP.
-  The way out is `rollback('<receipt>')`, which puts the staff group back; keep the receipt at hand during the upgrade.
+  in to the ERP afresh. Our policy stands in the place of the staff groups there and refuses when it breaks, so a fault would stop everybody's sign-in to the ERP.
+  The way out is `rollback('<receipt>')`, which puts the staff groups back; keep the receipt at hand during the upgrade.
 
 ## The ERP's calls and their codes
 
@@ -162,5 +162,5 @@ It holds also where no authorization flow runs, for example for a token. **An ap
 
 ## The way back
 
-`everybody_out(profile)`: nobody of the group can sign in any more, without the ERP. `rollback('<receipt>')` does this and takes everything out; the staff group stands on the ERP's applications again. An application that got more rules since keeps the mode "all", so that it does not open wider.
+`everybody_out(profile)`: nobody of the group can sign in any more, without the ERP. `rollback('<receipt>')` does this and takes everything out; the staff groups stand on the ERP's applications again. An application that got more rules since keeps the mode "all", so that it does not open wider.
 Afterwards take `outside_readers` out of the browser block's profile.

@@ -29,6 +29,7 @@ ordinary account, and nothing here gives an ordinary account anything.
 
 Which device made a key is what the device says of itself (README.md). Written with AI assistance (Claude).
 """
+import ast
 import base64
 import json
 import os
@@ -147,11 +148,10 @@ return claim(token)
 OPEN = CORE + '''
 
 def open_(user, http):
-    """In the place of the staff group on the ERP's application: the staff group as before, or an outside reader whose period runs and who
+    """In the place of the staff groups on the ERP's application: whoever is in one of them as before, or an outside reader whose period runs and who
     signed in in the own flow. An app password has no such login, so it opens nothing."""
     from authentik.core.models import Group
-    group = Group.objects.filter(name=STAFF_GROUP).first()
-    if group is not None and group.is_member(user):
+    if any(group.is_member(user) for name in STAFF_GROUPS for group in Group.objects.filter(name=name)):
         return True
     from authentik.events.signals import get_login_event
     mark, now = outside(user), now_()
@@ -788,8 +788,8 @@ def expression(p, kind):
     return f'{HEAD}SETTINGS = {_settings(p)!r}\n{RULE}\n{CALLS[kind]}'
 
 
-def open_expression(p, group):
-    return f'{HEAD}SETTINGS = {_core_settings(p)!r}\nSTAFF_GROUP = {group!r}\n{OPEN}'
+def open_expression(p, groups):
+    return f'{HEAD}SETTINGS = {_core_settings(p)!r}\nSTAFF_GROUPS = {sorted(set(groups))!r}\n{OPEN}'
 
 
 def claim_expression(p):
@@ -882,17 +882,39 @@ def _keeps_out(p, app):
 
 
 def _policies(p):
-    """{name: its text}; None for one whose text needs the staff group it stands for."""
+    """{name: its text}; None for one whose text needs the staff groups it stands for."""
     n = names(p)
     return {n['other']: _other_expression(p), **{n[kind]: expression(p, kind) for kind in CALLS}, **{_open_name(p, slug): None for slug in p['applications']}}
 
 
 def _staff_binding(p, app):
-    """(our binding on this application, the staff group's own binding)"""
+    """(our binding on this application, the staff groups' own bindings)"""
     from authentik.policies.models import PolicyBinding
     rows = list(PolicyBinding.objects.filter(target=app))
     return ([b for b in rows if b.policy_id and b.policy.name == _open_name(p, app.slug)],
             [b for b in rows if b.group_id and b.group.name in p['staff_groups'] and b.enabled and not b.negate])
+
+
+def _unnamed(p, app):
+    """The groups with a rule on this application that the profile's `staff_groups` does not name."""
+    from authentik.policies.models import PolicyBinding
+    return sorted({b.group.name for b in PolicyBinding.objects.filter(target=app) if b.group_id and b.group.name not in p['staff_groups']})
+
+
+def _let_in(p, expression):
+    """Whether this is our own text for some of the profile's staff groups, and for no other."""
+    line = next((x for x in expression.splitlines() if x.startswith('STAFF_GROUPS = ')), '')
+    try:
+        groups = ast.literal_eval(line.partition(' = ')[2])
+    except (SyntaxError, ValueError):
+        return False
+    return bool(groups) and set(groups) <= set(p['staff_groups']) and expression == open_expression(p, groups)
+
+
+def _stood(said, slug):
+    """The staff groups the receipt names for this application; one written before there could be several holds just the one."""
+    before = said['staff'][slug]
+    return [before] if isinstance(before, dict) else before
 
 
 def _bound(rows, policy, negate, on_error):
@@ -1067,10 +1089,17 @@ def _look(p):
             problems.append(f'no application {slug!r}')
             continue
         mine, staff = _staff_binding(p, app)
-        if len(mine) + len(staff) != 1:
-            problems.append(f'{slug}: exactly one staff group must open it')
+        unnamed = _unnamed(p, app)
+        if unnamed:
+            problems.append(f'{slug}: staff_groups does not name {", ".join(map(repr, unnamed))}, which stands on it')
+        elif not mine and not staff:
+            problems.append(f'{slug}: no group of staff_groups opens it')
+        elif mine and staff or len(mine) > 1:
+            problems.append(f'{slug}: a staff group stands beside our own rule')
+        elif len(staff) > 1 and app.policy_engine_mode != 'any':
+            problems.append(f'{slug}: in the mode "all" a person has to be in every staff group on it; our rule would ask for one')
         elif staff or not _bound(mine, found[_open_name(p, slug)], False, False) \
-                or not any(mine[0].policy.expression == open_expression(p, name) for name in p['staff_groups']):
+                or not _let_in(p, mine[0].policy.expression):
             changes.append(f'{slug}: also for outside readers')
     app = Application.objects.filter(slug=n['app']).first()
     if app is None or app.provider_id or app.policy_engine_mode != 'all' or not _bound(PolicyBinding.objects.filter(target=app), found[n['command']], False, False):
@@ -1120,9 +1149,11 @@ def apply(profile, receipt_path):
     for slug in p['applications']:
         staff = _staff_binding(p, Application.objects.get(slug=slug))[1]
         if staff:
-            said['staff'][slug] = {'group': staff[0].group.name, 'order': staff[0].order}
+            said['staff'][slug] = [{'group': b.group.name, 'order': b.order} for b in staff]
         elif slug not in said['staff']:
-            raise RuntimeError(f'{slug}: the receipt does not say which staff group stood there')
+            raise RuntimeError(f'{slug}: the receipt does not say which staff groups stood there')
+        elif {row['group'] for row in _stood(said, slug)} - set(p['staff_groups']):
+            raise RuntimeError(f'{slug}: a staff group of the receipt is not in staff_groups')
     for app, need in _others(p):
         if need == 'add':
             said.setdefault('apps', {}).setdefault(app.slug, app.policy_engine_mode)
@@ -1132,7 +1163,7 @@ def apply(profile, receipt_path):
         group = Group.objects.filter(name=p['group']).first() or Group.objects.create(name=p['group'], is_superuser=False, attributes={})
         texts = _policies(p)
         for slug in p['applications']:
-            texts[_open_name(p, slug)] = open_expression(p, said['staff'][slug]['group'])
+            texts[_open_name(p, slug)] = open_expression(p, [row['group'] for row in _stood(said, slug)])
         policies = {name: ExpressionPolicy.objects.update_or_create(name=name, defaults={'expression': text, 'execution_logging': False})[0]
                     for name, text in texts.items()}
         flows = {slug: Flow.objects.update_or_create(slug=slug, defaults=wants)[0] for slug, wants in _flow_wants(p).items()}
@@ -1191,7 +1222,7 @@ def apply(profile, receipt_path):
             app = Application.objects.get(slug=slug)
             for old in sum(_staff_binding(p, app), []):
                 old.delete()
-            _bind(app, policies[_open_name(p, slug)], False, False, said['staff'][slug]['order'])
+            _bind(app, policies[_open_name(p, slug)], False, False, min(row['order'] for row in _stood(said, slug)))
         app, _ = Application.objects.update_or_create(slug=n['app'], defaults={'name': 'Outside readers: the ERP\'s calls', 'provider': None, 'meta_launch_url': '',
                                                                              'policy_engine_mode': 'all'})
         PolicyBinding.objects.filter(target=app).delete()
@@ -1244,13 +1275,14 @@ def rollback(receipt_path):
     n = names(said)
     with transaction.atomic():
         everybody_out(said)
-        for slug, before in said['staff'].items():
+        for slug in said['staff']:
             app = Application.objects.filter(slug=slug).first()
             if app is not None:
-                group = Group.objects.get(name=before['group'])
                 PolicyBinding.objects.filter(target=app, policy__name=_open_name(said, slug)).delete()
-                if not PolicyBinding.objects.filter(target=app, group=group).exists():
-                    PolicyBinding.objects.create(target=app, group=group, order=before['order'], enabled=True, negate=False, failure_result=False)
+                for before in _stood(said, slug):
+                    group = Group.objects.get(name=before['group'])
+                    if not PolicyBinding.objects.filter(target=app, group=group).exists():
+                        PolicyBinding.objects.create(target=app, group=group, order=before['order'], enabled=True, negate=False, failure_result=False)
         for app in Application.objects.all():
             for row in _keeps_out(said, app):
                 row.delete()
