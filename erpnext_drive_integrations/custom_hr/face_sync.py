@@ -965,6 +965,8 @@ def _request(employee, reason):
     if code:
         refuse('Only the worker’s own supervisor or engineer, or a supervisor or engineer of the worker’s department '
                'at their site, can ask for a re-registration.', 'not_your_worker', frappe.PermissionError)
+    from erpnext_drive_integrations.custom_hr import age_rules
+    age_rules.check(employee, age_rules.FACE)  # P421: nobody under 18
     reason = str(reason or '').strip()
     if not 10 <= len(reason) <= 300:
         refuse('Give the reason for the re-registration in 10 to 300 characters.', 'reregistration_reason')

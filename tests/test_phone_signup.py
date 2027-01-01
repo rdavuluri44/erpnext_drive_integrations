@@ -519,10 +519,10 @@ def reset():
     user('sup@example.com', roles=['Field Supervisor'])
     TABLES['Employee'] = {
         'EMP-1': {'name': 'EMP-1', 'user_id': 'ravi@example.com', 'status': 'Active', 'company_email': None,
-                  'cell_number': '9876543210', 'employee_name': 'Ravi'},
+                  'cell_number': '9876543210', 'employee_name': 'Ravi', 'date_of_birth': '1990-01-02'},
         'EMP-2': {'name': 'EMP-2', 'user_id': None, 'status': 'Active', 'company_email': 'asha@example.com',
-                  'cell_number': '91234 56789', 'employee_name': 'Asha'},
-        'EMP-PM': {'name': 'EMP-PM', 'user_id': 'pm@example.com', 'status': 'Active', 'cell_number': '9000000001'},
+                  'cell_number': '91234 56789', 'employee_name': 'Asha', 'date_of_birth': '1990-01-02'},
+        'EMP-PM': {'name': 'EMP-PM', 'user_id': 'pm@example.com', 'status': 'Active', 'cell_number': '9000000001', 'date_of_birth': '1990-01-02'},
     }
     TABLES['Field Site'] = {'SITE-1': {'name': 'SITE-1', 'enabled': 1}}
     TABLES['Field Site Member'] = {
@@ -1110,6 +1110,19 @@ class Decisions(unittest.TestCase):
         self.assertEqual(only_request()['state'], rules.EXPIRED)
         self.assertEqual(SERVICE[0].invitations, {})
 
+    def test_nobody_under_18_or_without_a_date_of_birth_is_approved(self):
+        """P421: at the identity check and again at the approval, by the record as it is then."""
+        person = TABLES['Employee']['EMP-1']
+        for born, code in (('2008-12-03', 'under_18'), (None, 'birth_date_missing')):
+            person['date_of_birth'] = born   # the day before the 18th birthday; no date
+            self.assertEqual(code_of(self.confirm)[0], code)
+            self.assertEqual(only_request()['state'], rules.PENDING)
+        person['date_of_birth'] = '2008-12-02'   # 18 today
+        self.confirm()
+        person['date_of_birth'] = '2008-12-03'
+        self.assertEqual(code_of(self.approve)[0], 'under_18')
+        self.assertEqual((only_request()['state'], SERVICE[0].invitations), (rules.CONFIRMED, {}))
+
     def test_a_leaver_gets_no_link(self):
         self.confirm()
         self.approve()
@@ -1285,6 +1298,10 @@ class FirstAdminBootstrap(unittest.TestCase):
         source = Path(signup.__file__).read_text(encoding='utf-8')
         self.assertEqual(source.count('if _signin_administrator(existing, '), 2, 'the first key and the re-key')
         self.assertNotIn("if existing.get('is_superuser')", source)
+
+    def test_nobody_under_18_is_the_founding_one_either(self):
+        TABLES['Employee']['EMP-1']['date_of_birth'] = '2008-12-03'   # P421: 18 tomorrow
+        self.assertEqual(code_of(self.bootstrap)[0], 'under_18')
 
     def test_a_sign_in_administrator_is_still_refused_here(self):
         SERVICE[0].users['ravi@example.com']['is_superuser'] = True

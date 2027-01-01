@@ -55,6 +55,27 @@ discussion that led to a decision is not repeated here.
 - **Where:** `integrations/drive/workspace.js`; guide `docs/guides/files-and-links.md`; register DRIVE-12; tests `tests/test_drive_share_wait.py` and `integrations/drive/share_trial.py`, in the real
   Drive and its page. AI-assisted by Claude Code.
 
+### Nobody under 18 (owner, 31 December 2026, P421)
+
+- **Decided (owner, 31 December 2026; build ordered on 1 January 2027):** who is under 18 by the
+  date of birth on the employee record is not registered, gets no face and is not approved, in the ERP and for the phone. Without a date of birth the same is refused.
+- **The server alone decides, on the day of the action.** Alternative: the joining date; then somebody who is 17 today could be registered for later.
+- **18 is fixed in the code.** Alternative: a setting with 18 as its lowest value; nobody asked for more than 18.
+- **People already on record: only a list, nothing is switched off,** and their record can still be saved, above all to set them to Left. Their attendance goes on: their worked
+  days are to be paid. Alternative: switch them off; then nobody could settle the case, and the days would be missing.
+- **The HR Head sees the list, an administrator at most the number** (and only while there is no HR Head), by the owner's rule of 27 December 2026 that
+  administrators look after the system and not after people's records. Alternative, as first designed: a call for administrators with the names.
+- **Nothing about a refusal is stored by us,** not even the code in the phone's request list; whether a note may be kept is open. Frappe's Data Import keeps the message of a refused row: it has no name and no date.
+- **A selection with one refused person is refused as a whole, by name.** Alternative: let the others through; the answer of `team_request` has no place for a refused person, and a new field
+  would change what the phone app reads.
+- **`team_request` answers the two codes only to an app that knows them,** because the app repeats it after an unknown code; the decision refuses in any case.
+- **Chosen with the build:** confirming a face that waits and joining a site's member list ask too; a move to another supervisor of the same site and a new phone for somebody who had one don't, so that nobody
+  on record is switched off that way.
+- **Open:** a document that shows only a year; vendors' people and outside readers; job applicants; who is alerted; a page for the list.
+- **State:** built, not on the test site yet.
+- **Where:** guide `docs/guides/field-attendance.md` ("Nobody under 18"); SOP `docs/sop/nobody-under-18.md`; `custom_hr/age_rules.py`, `custom_hr/age_list.py`, asked in `custom_hr/guards.py`, `service.py`, `teams.py`,
+  `face_service.py`, `face_sync.py` and `phone_app/signup.py`; register ERPNEXT-5; tests `tests/test_nobody_under_18.py`, `tests/test_phone_signup.py`, `tools/new_site/ages.py`. AI-assisted by Claude Code.
+
 ### A mail with a program is not accepted (P17; owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.

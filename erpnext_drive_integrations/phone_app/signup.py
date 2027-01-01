@@ -350,6 +350,14 @@ def person_active(doc):
     return not user or _enabled_user(user)
 
 
+def of_age(doc):
+    """P421: nobody under 18 is approved, by the date of birth on the employee record as it is now."""
+    from erpnext_drive_integrations.custom_hr import age_rules
+    employee = doc.get('employee') or _user_employee(erp_user(doc))
+    if employee:
+        age_rules.check(employee, age_rules.APPROVE)
+
+
 def erp_user(doc):
     """The account the request is for: fixed at the identity check (`account`); before it, the person's user."""
     return doc.get('account') or doc.get('user') or (
@@ -1277,6 +1285,7 @@ def confirm_identity(name, check_code, id_document, phone_list_seen, version):
         refuse('This request has expired. The person asks again.', 'expired')
     if not person_active(doc):
         refuse('This person is no longer active.', 'person_inactive')
+    of_age(doc)
     try:
         document = rules.id_document(id_document)
     except SignupError as error:
@@ -1355,6 +1364,7 @@ def approve(name, version):
         refuse('This request has expired. The person asks again.', 'expired')
     if not person_active(doc):
         refuse('This person is no longer active.', 'person_inactive')
+    of_age(doc)
     account = _account(doc)
     if not _enabled_user(account):
         refuse('This person has no account in the business system yet. Make one (the full mail address), then '
@@ -1540,6 +1550,7 @@ def bootstrap_founding(name, check_code, id_document, issued_by, role=FIRST_ADMI
         refuse('This request has expired. The person asks again.', 'expired')
     if not person_active(doc):
         refuse('This person is no longer active.', 'person_inactive')
+    of_age(doc)
     try:
         document = rules.id_document(id_document)
     except SignupError as error:

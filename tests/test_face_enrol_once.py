@@ -137,6 +137,8 @@ class World:
         if doctype == request_log.LOG:
             rows = [r for r in self.log.values() if all(r.get(k) == v for k, v in filters.items())]
             return Row(rows[0]) if rows else None
+        if fields == 'date_of_birth':
+            return '1990-01-02'
         if doctype == 'Employee':
             return Row(name='EMP-1', employee_name='Worker One', status='Active')
         if doctype == face_service.ENROLMENT and filters in self.enrolments:

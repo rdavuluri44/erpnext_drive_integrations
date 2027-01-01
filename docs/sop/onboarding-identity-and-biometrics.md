@@ -46,7 +46,8 @@ message, a mail or a call: always the person and their phone in front of the pro
 3. **The project manager meets the employee in person** and compares them with an **original** identity document:
    Aadhaar, PAN card, driving licence, voter ID, passport or company ID card. The name and the face photo in the
    request must match the person and the document. Photocopies, photos of a document and a document of someone else
-   are not accepted.
+   are not accepted. Compare the date of birth with the employee record as well: nobody under 18 is approved
+   ([nobody under 18](nobody-under-18.md)).
 4. **The phone's fingerprints and faces, together.** On the employee's phone, open the phone's own security settings
    and list the enrolled fingerprints and faces. **Remove every one that is not the employee's** (family members, a
    previous owner). If the employee will not remove them, stop: refuse the request.
