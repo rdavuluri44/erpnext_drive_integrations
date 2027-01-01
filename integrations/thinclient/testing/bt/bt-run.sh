@@ -29,7 +29,12 @@
 #           false or a paired device; prompt, Discoverable or Connectable not false (Pairable recorded); closed,
 #           Pairable or Connectable not false. No paired devices is the baseline: no phone takes part. The control
 #           reads Pairable with bluetoothctl's default agent registered (yes expected) and after it ended (no
-#           expected). Case r reads prompt, closed and idle around a BlueZ restart with a prompt open. The CHECKS line
+#           expected). Case r reads prompt, closed and idle around a BlueZ restart with a prompt open; after the
+#           restart Pairable must read false too (check restart, 1 January 2027: the image's PairableTimeout = 1).
+#           The pairing window (1 January 2027): once the adapter is up, btpc.sh pairtimeout turns Pairable on over
+#           D-Bus and fails unless it reads false again within 3 s. Phone sign-in still offered with that setting: the
+#           QR sheet and getClientCapabilities' hybridTransport in the cases below (finishing it needs a real phone;
+#           it never pairs). The CHECKS line
 #           counts PASS, FAIL and NOT RUN (no adapter) CHECK lines, prompt readings with Pairable yes, readings with
 #           Connectable yes, PHONE lines and NOT PROOF lines; a FAIL makes the run end 1.
 #           A PHONE "QR sheet: no" counts only when the picture shows "Turn on Bluetooth?" (else NOT PROOF: the
@@ -252,6 +257,7 @@ adapter_up() {   # the virtual adapter, both browsers started after it, and the 
   grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping"; exit 1; }
   grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
   S "$D check idle adapter-up"
+  S "$D pairtimeout adapter-up"
   S "$D kiosk"; desk_up b-fresh
   S "$D check idle b-browser-started"
   S "$D mem"
@@ -289,7 +295,7 @@ end_readings() {
   $T ocr r-desk-use | tee "$WORK/ocr-r-desk-use.txt" | grep -v -E '^\s*$' | head -12
   S "$D check prompt r-before-restart"
   S "systemctl restart bluetooth; sleep 8"; S "$D bt"
-  S "$D check prompt r-after-restart"
+  S "$D check restart r-after-restart"
   $T keys tap:shift; sleep 1
   $T ocr r-desk-use-restarted | tee "$WORK/ocr-r-desk-use-restarted.txt" | grep -v -E '^\s*$' | head -12
   S "$D result 9223 desk.tcdesk.example"
@@ -359,6 +365,7 @@ say "STATE b: a virtual adapter"
 S "$D vhci" | tee "$WORK/vhci.txt"
 grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping (b and c not run)"; exit 1; }
 grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
+S "$D pairtimeout b-adapter-up"
 round b
 say "STATE c1: the adapter powered off by BlueZ"
 S "$D poweroff"

@@ -766,6 +766,16 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   - Wi-Fi is not switched back on during use (not decided); it is still switched on at start (`thinclient-wifi`).
   - What the step did per switch is kept in memory for this start (`/run/thinclient-bluetooth-on`). The support
     report's `state:` line says "blocked by software: not lifted, or blocked again right after a lift".
+- **The pairing window closes by itself** (owner, 1 January 2027: "a": it closes after 1 second; a try with a slow
+  phone follows). BlueZ 5.82 has no `Pairable` setting in `/etc/bluetooth/main.conf`, only `AlwaysPairable` and
+  `PairableTimeout`. The image adds `PairableTimeout = 1` under `[General]` of the package's own file (customize.sh,
+  images with `bluetooth` on; the rest of the file stays as Debian ships it, and the build stops when the line is not
+  there exactly once). Whatever turns pairing on has it turned off again 1 second later. Phone sign-in does not pair
+  (the phone is found over Bluetooth, the rest goes over the internet), so it is not affected. The Bluetooth test run checks it:
+  `btpc.sh pairtimeout` turns Pairable on over D-Bus and fails unless it reads off again within 3 seconds, and with a
+  passkey prompt open after BlueZ is started again Pairable must read off (`btpc.sh check restart`); the phone choice
+  is still checked by its QR sheet and `getClientCapabilities()`. Finishing a sign-in with a real, slow phone is a
+  separate try.
 - **One browser through the start; the start screen stays and sweeps the other way each time** (P207, owner, 10
   December 2026: "after the wifi key is entered, the screen flickers"; "now the splash screen comes and goes 2-3 times.
   pl make it stay always but reverse the animation 2nd time, that is 1st time its left to right, 2nd time its right to

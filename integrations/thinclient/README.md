@@ -90,7 +90,9 @@ for the kiosk user only), every getty, the debug shell and Ctrl+Alt+Del are mask
   by a key or the firmware setup stays and is reported. The same step runs again at every change of the switch during
   use (1 January 2027: the same rules file, `ACTION=="change"`), so a flight-mode key does not leave Bluetooth off; a
   switch blocked again within 10 seconds of a lift is left blocked and logged once (no fight). Wi-Fi is switched on at
-  start only.
+  start only. The pairing window closes by itself (1 January 2027): customize.sh adds `PairableTimeout = 1` under
+  `[General]` of BlueZ's own `/etc/bluetooth/main.conf`, so BlueZ turns Pairable off 1 second after anything turns it
+  on; phone sign-in does not pair.
 - **Printing:** CUPS, no discovery (no Avahi, no cups-browsed). `thinclient-printers` creates each queue from the
   profile with `lpadmin -m everywhere` (driverless IPP Everywhere at `ipp://<address>/ipp/print`). A printer that
   does not answer yet (asleep, off) gets a placeholder queue that is listed but **refuses jobs with a clear reason**;

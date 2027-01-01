@@ -6,6 +6,8 @@ import importlib.machinery
 import importlib.util
 import os
 import re
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -232,6 +234,57 @@ class BluetoothOn(unittest.TestCase):
         self.assertIsNotNone(branch)
         for name in ('71-thinclient-bluetooth-on.rules', 'thinclient-bluetooth-on@.service', 'sbin/thinclient-bluetooth-on'):
             self.assertIn(name, branch.group(1))
+
+
+DEBIAN_LIKE = """[General]
+
+# How long to stay in pairable mode before going back to non-pairable
+#PairableTimeout = 0
+
+[Policy]
+#AutoEnable=true
+"""
+
+
+class PairingWindow(unittest.TestCase):
+    """The pairing window closes by itself (owner, 1 January 2027: "a"): the image adds PairableTimeout = 1 under
+    [General] of BlueZ's own main.conf, only in images with Bluetooth on; the build stops when it is not set once."""
+
+    def block(self):
+        script = (MODULE / 'customize.sh').read_text(encoding='utf-8')
+        start = script.index('  conf="$root/etc/bluetooth/main.conf"')
+        head = script[:start].rsplit('\nif ', 1)[1]
+        self.assertTrue(head.startswith('[ "$TC_BLUETOOTH" = yes ]; then\n'), head)
+        return script[start:script.index('\nfi\n', start)]
+
+    def apply(self, text):
+        root = Path(tempfile.mkdtemp())
+        (root / 'etc/bluetooth').mkdir(parents=True)
+        conf = root / 'etc/bluetooth/main.conf'
+        conf.write_text(text, encoding='utf-8')
+        out = subprocess.run(['bash', '-c', 'set -euo pipefail; root=$1\n' + self.block(), 'customize', str(root)],
+                             capture_output=True, text=True, timeout=30)
+        return out.returncode, conf.read_text(encoding='utf-8')
+
+    def test_only_in_images_with_bluetooth_on(self):
+        self.block()
+
+    @unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash and GNU sed on Linux')
+    def test_one_line_under_general_and_the_rest_as_debian_ships_it(self):
+        code, text = self.apply(DEBIAN_LIKE)
+        self.assertEqual(code, 0)
+        self.assertEqual(text, DEBIAN_LIKE.replace('[General]\n', '[General]\nPairableTimeout = 1\n', 1))
+
+    @unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash and GNU sed on Linux')
+    def test_a_set_pairable_timeout_is_replaced(self):
+        code, text = self.apply('[General]\nPairableTimeout = 0\n[Policy]\n')
+        self.assertEqual(code, 0)
+        self.assertEqual(text, '[General]\nPairableTimeout = 1\n[Policy]\n')
+
+    @unittest.skipUnless(shutil.which('bash') and os.name == 'posix', 'needs bash and GNU sed on Linux')
+    def test_the_build_stops_without_a_general_section_or_with_two(self):
+        self.assertEqual(self.apply('[Policy]\n')[0], 1)
+        self.assertEqual(self.apply('[General]\n[General]\n')[0], 1)
 
 
 if __name__ == '__main__':

@@ -195,7 +195,10 @@ again) the stand-in Desk and a stand-in site ask `PublicKeyCredential.getClientC
 use one; each prompt is photographed and read (`shots/bt-STATE-WINDOW-make.png` and its `.txt`), with BlueZ's state
 while it is up, and the page cancels its own request. At set points `bt/btpc.sh check` reads the adapter's
 Pairable, Discoverable and Connectable and its paired devices (the points and FAIL rules are in the scripts' headers;
-`--part checks` runs only these readings). Two desks sharing one adapter cannot run here (a desk is a third
+`--part checks` runs only these readings). Since 1 January 2027 (the image's `PairableTimeout = 1`), once the adapter
+is up `bt/btpc.sh pairtimeout` turns Pairable on over D-Bus and fails unless it reads off again within 3 seconds, and
+after BlueZ is started again with a prompt open Pairable must read off (`check restart`); the control watches BlueZ's
+signals too, as Pairable is on for under 2 seconds. Two desks sharing one adapter cannot run here (a desk is a third
 level of virtualisation). It drives the PC with `tcend_try.py`, `tcend_pc.py` and `tcbrowser_pc.py` of the dialogs
 branch (`--tools`), as the sound run.
 
