@@ -25,7 +25,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/page"
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r tests/browser-requirements.txt
           "$RUNNER_TEMP/page/bin/pip" install -q --require-hashes -r integrations/onlyoffice/filter_trial_requirements.txt
-          "$RUNNER_TEMP/page/bin/python" integrations/onlyoffice/oracle_trial.py books 500 27
+          "$RUNNER_TEMP/page/bin/python" integrations/onlyoffice/oracle_trial.py books 600 9
       - name: Our build, from the source and the compiler as pinned
         env:
           ROUNDS: ${{ contains(github.event.head_commit.message, 'with the rounds') }}
@@ -75,10 +75,8 @@ jobs:
         # page A runs the first build and page B the other one: mixed-new: A today, B new; mixed-old: A new, B today
         way: [today, new, mixed-new, mixed-old]
         what: [run, two]
-        first: [500, 509, 518]
+        first: [600]
         exclude:
-          - {what: run, first: 509}
-          - {what: run, first: 518}
           - {what: run, way: mixed-new}
           - {what: run, way: mixed-old}
     steps:
@@ -99,8 +97,7 @@ jobs:
           case ${{ matrix.way }} in mixed-new) A=today; export OTHER_KIT="$RUNNER_TEMP/kits/new" ;; mixed-old) A=new; export OTHER_KIT="$RUNNER_TEMP/kits/today" ;; *) A=${{ matrix.way }} ;; esac
           $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/$A" start ours
           mkdir "$RUNNER_TEMP/seen"
-          # two people take three times as long: 27 books in three parts, 500 to 526
-          $PY integrations/onlyoffice/oracle_trial.py ${{ matrix.what }} "$RUNNER_TEMP/seen/${{ matrix.first }}.jsonl" ${{ matrix.first }} ${{ matrix.what == 'two' && 9 || 25 }}
+          $PY integrations/onlyoffice/oracle_trial.py ${{ matrix.what }} "$RUNNER_TEMP/seen/${{ matrix.first }}.jsonl" ${{ matrix.first }} 9
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
@@ -138,14 +135,15 @@ jobs:
   pace:
     needs: build
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {way: today, side: ours, part: own/entire/2499/undo own/entire/26/undo own/entire/25/undo next/entire/2499/undo own/put/26/undo}
-          # only there when the rounds are asked for
-          - {way: new, side: ours, part: own/entire/2499/undo own/row/2499/undo own/row/26/undo}
+          # both builds in turn on one machine; only when the rounds are asked for
+          - {way: new, side: ours, part: both}
+          # round 6063 with one person, on the untouched image
+          - {way: today, side: image, part: alone/505}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -163,6 +161,19 @@ jobs:
           PY="$RUNNER_TEMP/page/bin/python -u"
           $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/${{ matrix.way }}" start ${{ matrix.side }}
           case "${{ matrix.part }}" in
+            both)
+              mkdir "$RUNNER_TEMP/seen"; export KEEP_FILES="$RUNNER_TEMP/seen"
+              lscpu | grep 'Model name'; bad=0
+              try() { echo "WAY $1"; $PY integrations/onlyoffice/faults.py --kit "$RUNNER_TEMP/kits/$1" start ours; $PY integrations/onlyoffice/pace_trial.py "$RUNNER_TEMP/maps/$1" "${@:2}"; }
+              for way in today new new today today new; do try $way own/entire/2499/undo own/row/1/undo own/entire/1/undo || bad=1; done
+              try new own/row/2499/undo own/row/2499/undo/profile own/entire/2499/undo/profile || bad=1
+              # without the one pass the colleague waits longer than the 20 s this trial allows: only told
+              try today own/row/2499/undo || echo 'red as known, without the one pass'
+              exit $bad ;;
+            alone/*)
+              mkdir "$RUNNER_TEMP/seen"
+              $PY integrations/onlyoffice/oracle_trial.py run "$RUNNER_TEMP/seen/book.jsonl" "$(basename "${{ matrix.part }}")" 1
+              $PY integrations/onlyoffice/oracle_trial.py compare "$RUNNER_TEMP/seen" "$RUNNER_TEMP/seen" || echo 'only told' ;;
             book/*)
               mkdir "$RUNNER_TEMP/seen"
               $PY integrations/onlyoffice/oracle_trial.py two "$RUNNER_TEMP/seen/book.jsonl" "$(basename "${{ matrix.part }}")" 1

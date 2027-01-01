@@ -10,6 +10,7 @@
 
 A book has 12 sheets, each with a filtered table and random formulas around it; every sheet is one round: delete, Undo, Redo, and for half of
 them Undo again. From book 500 on also columns that were filled down in two or more goes (each its own shared formula in the file) and array formulas over several cells.
+From book 600 on "Shift cells up" is used beside or under the table: in the older books it was chosen inside the table, where the editor refuses it, so it never did anything.
 The same number gives the same book and the same steps on every build. With two people the editor has no Redo: that step must
 change nothing, so the saved file shows what the Undos have left.
 """
@@ -97,8 +98,16 @@ def make(seed):
     p['far'] = {letter(1 + n) + str(k + 1): formula(own) for k in range(r.randint(0, 6))}
     p['named'] = own + '$%s$%d:$%s$%d' % (letter(left), r.randint(1, top + rows), letter(left), top + rows + r.randint(0, 3))
     p['goes'], p['arrays'] = [], []
+    p['area'] = f"{letter(left)}{p['chosen'][0]}:{letter(left)}{p['chosen'][1]}"
     if seed // SHEETS >= 500:
         more(p, random.Random('more %d' % seed), n, right)
+    if seed // SHEETS >= 600:
+        r = random.Random('up %d' % seed)
+        if r.random() < .2:
+            p['command'] = 'up'
+        if p['command'] == 'up':
+            a, b = (right, p['chosen'][0]) if r.random() < .7 else (left, top + rows + 1)
+            p['area'] = '%s%d:%s%d' % (letter(a), b, letter(a + r.randint(0, 3)), b + r.randint(0, 3))
     return p
 
 
@@ -276,8 +285,7 @@ def two(out, first, books):
                     x.p.bring_to_front()
                     x.f.evaluate('(n)=>{Asc.editor.asc_showWorksheet(n)}', n)
                     x.p.wait_for_timeout(200)
-                area = f"{letter(p['left'])}{p['chosen'][0]}:{letter(p['left'])}{p['chosen'][1]}"
-                a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", area)
+                a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", p['area'])
                 do = {'row': "()=>{Asc.editor.asc_deleteCellsInTable('%s',Asc.c_oAscDeleteOptions.DeleteRows)}" % p['table'], 'entire': t.ENTIRE, 'up': t.UP}[p['command']]
                 for what, code in (('before', None), ('step', do), ('Undo', '()=>{Asc.editor.asc_Undo()}'), ('Redo', '()=>{Asc.editor.asc_Redo()}')):
                     a.told.clear()
@@ -333,8 +341,7 @@ def run(out, first, books):
                 began = time.time()
                 a.f.evaluate('(n)=>{Asc.editor.asc_showWorksheet(n)}', n)
                 hears.wait_for_timeout(150)
-                area = f"{letter(p['left'])}{p['chosen'][0]}:{letter(p['left'])}{p['chosen'][1]}"
-                a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", area)
+                a.f.evaluate("(x)=>{Asc.editor.getJsApi().GetActiveSheet().GetRange(x).Select()}", p['area'])
                 do = {'row': "()=>{Asc.editor.asc_deleteCellsInTable('%s',Asc.c_oAscDeleteOptions.DeleteRows)}" % p['table'], 'entire': t.ENTIRE, 'up': t.UP}[p['command']]
                 steps = [('before', None), ('step', do), ('Undo', '()=>{Asc.editor.asc_Undo()}'), ('Redo', '()=>{Asc.editor.asc_Redo()}')] + [('Undo again', '()=>{Asc.editor.asc_Undo()}')] * p['again']
                 for what, code in steps:
@@ -513,7 +520,7 @@ def compare(one, other):
             before, undone = said.get((k[0], 'before' + tail)), said.get((k[0], 'Undo' + tail))
             if k[1] == 'step' + tail and before and undone and x['seen'] != before['seen']:
                 back = 'back as before' if undone['seen'] == before['seen'] else 'stayed as it was' if undone['seen'] == x['seen'] else 'ELSE'
-                for kind in ['all'] + [e for e in x['extra'] if e in ('two goes', 'arrays')]:
+                for kind in ['all', x['command']] + [e for e in x['extra'] if e in ('two goes', 'arrays')]:
                     went.setdefault(kind, Counter())[back] += 1
         print('%s: Undo after a step that changed something: %s' % (way, {k: dict(v) for k, v in went.items()}))
     print('KNOWN, only in what the Undo sends, everything else as today: %d %s' % (sum(harmless.values()), dict(harmless)))
@@ -525,7 +532,12 @@ def compare(one, other):
                                                                         for n, v in x['seen'].items() if n.endswith(' hidden'))]
     if blind:
         print('NO page told of a hidden row: %s' % blind)
-    return 1 if wrong or not moved or blind else 0
+    # a command that never changed anything is not tried at all; one book alone may not hold each
+    idle = {x['command'] for k, x in a.items() if k[1].startswith('step')} - {x['command'] for k, x in a.items() if k[1] in ('step', 'step, A')
+            and a.get((k[0], k[1].replace('step', 'before')), {}).get('seen') != x['seen']}
+    if idle:
+        print('NEVER changed anything: %s' % sorted(idle))
+    return 1 if wrong or not moved or blind or idle else 0
 
 
 if __name__ == '__main__':
