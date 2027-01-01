@@ -49,5 +49,25 @@ class ContainerfileRewriteTests(unittest.TestCase):
             prepare.rewrite_containerfile(UPSTREAM + 'RUN npm install -g yarn\n', LOCK)
 
 
+class FixedPythonVersions(unittest.TestCase):
+    APP = '[project]\nname = "one"\ndependencies = [%s]\n'
+
+    def test_every_conflict_is_named_at_once(self):
+        pins = '# a comment\nPyPDF==6.21.4\nfile_lock==4.2.9\nclick==8.4.1\n'
+        self.assertEqual(prepare.pin_conflicts(pins, {
+            'one': self.APP % '"pypdf==7.4.2", "file-lock~=4.3.3", "Click~=8.4.1", "pypika @ git+https://example.com/pypika@abc"',
+            'two': self.APP % '"click>=8", "new-one[extra]>=1"', 'three': '[build-system]\nrequires = []\n'}), [
+            'file-lock: fixed at 4.2.9, one asks for ~=4.3.3',
+            'new-one: no fixed version, two asks for >=1',
+            'pypdf: fixed at 6.21.4, one asks for ==7.4.2'])
+
+    def test_a_package_for_another_system_is_not_asked_for(self):
+        self.assertEqual(prepare.pin_conflicts('', {'one': self.APP % '"only-there>=1; sys_platform == \'no-such-system\'"'}), [])
+
+    def test_our_own_app_fits_the_list(self):
+        pins = (ROOT / 'deployment/python-constraints.txt').read_text(encoding='utf-8')
+        self.assertEqual(prepare.pin_conflicts(pins, {'our app': (ROOT / 'pyproject.toml').read_text(encoding='utf-8')}), [])
+
+
 if __name__ == '__main__':
     unittest.main()

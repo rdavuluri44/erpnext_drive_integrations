@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import shutil
 import subprocess
+import tomllib
 
 
 def git_source(url, commit, directory):
@@ -21,6 +22,32 @@ def git_source(url, commit, directory):
     actual = subprocess.check_output(["git", "-C", str(directory), "rev-parse", "HEAD"], text=True).strip()
     if actual != commit:
         raise RuntimeError("Fetched source differs from locked commit")
+
+
+def pin_conflicts(constraints, projects):
+    """Every fixed version (python-constraints.txt) that an app does not take, and every package an app asks for that has none.
+
+    `projects`: app -> the text of its pyproject.toml. Only what the apps ask for themselves: what those packages ask for in
+    turn is tried by the New site check, which installs all the apps with the same list."""
+    from packaging.requirements import Requirement
+    from packaging.utils import canonicalize_name
+    pins = {}
+    for line in constraints.splitlines():
+        name, same, version = line.split("#")[0].strip().partition("==")
+        if same:
+            pins[canonicalize_name(name)] = version
+    found = []
+    for app, text in projects.items():
+        for line in tomllib.loads(text).get("project", {}).get("dependencies", []):
+            asked = Requirement(line)
+            if asked.url or asked.marker and not asked.marker.evaluate():
+                continue
+            pin = pins.get(canonicalize_name(asked.name))
+            if pin is None:
+                found.append(f"{asked.name}: no fixed version, {app} asks for {asked.specifier or 'any'}")
+            elif not asked.specifier.contains(pin, prereleases=True):
+                found.append(f"{asked.name}: fixed at {pin}, {app} asks for {asked.specifier}")
+    return sorted(set(found), key=str.lower)
 
 
 def replace_once(text, old, new):
@@ -66,6 +93,11 @@ def prepare(source, output):
     apps = json.loads((source / "deployment/upstream-lock.json").read_text())
     for name, entry in apps.items():
         git_source(entry["url"], entry["commit"], output / "app-sources" / name)
+    conflicts = pin_conflicts((source / "deployment/python-constraints.txt").read_text(encoding="utf-8"), {
+        "our app": (source / "pyproject.toml").read_text(encoding="utf-8"),
+        **{name: (output / "app-sources" / name / "pyproject.toml").read_text(encoding="utf-8") for name in apps}})
+    if conflicts:
+        raise RuntimeError("deployment/python-constraints.txt does not fit the locked apps:\n  " + "\n  ".join(conflicts))
     shutil.copytree(upstream / "resources", output / "resources")
     shutil.copy2(upstream / "LICENSE", output / "LICENSE.frappe-docker")
     shutil.copy2(source / "deployment/python-constraints.txt", output / "python-constraints.txt")

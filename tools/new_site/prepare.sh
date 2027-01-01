@@ -19,7 +19,8 @@ done < /bench/pins
 mkdir /bench/apps/erpnext_drive_integrations
 cp -r /src/erpnext_drive_integrations /src/pyproject.toml /src/README.md /bench/apps/erpnext_drive_integrations/
 python -m venv /bench/env
-/bench/env/bin/pip install -q --disable-pip-version-check -e /bench/apps/frappe -e /bench/apps/erpnext -e /bench/apps/hrms -e /bench/apps/india_compliance -e /bench/apps/india_payroll \
+# With the fixed versions of the image (BUILD-3): a list that does not fit the apps stops here, and the trial runs on what the image holds.
+/bench/env/bin/pip install -q --disable-pip-version-check -c /src/deployment/python-constraints.txt -e /bench/apps/frappe -e /bench/apps/erpnext -e /bench/apps/hrms -e /bench/apps/india_compliance -e /bench/apps/india_payroll \
   -e /bench/apps/payment_integration_utils -e /bench/apps/razorpayx_integration -e /bench/apps/insights -e /bench/apps/erpnext_drive_integrations
 printf '%s\n' frappe erpnext hrms india_compliance india_payroll payment_integration_utils razorpayx_integration insights erpnext_drive_integrations > /bench/sites/apps.txt
 cat > /bench/sites/common_site_config.json <<'J'

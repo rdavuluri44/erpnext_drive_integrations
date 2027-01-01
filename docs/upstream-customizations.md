@@ -157,8 +157,11 @@ Made against: frappe_docker `0ad1a11`, bench 5.31.1, Node 24.22.1, Yarn 1.22.22
   reviewed environment is reproducible. `sqlglot` was raised to 30.22.0 for
   Insights 3.50.3 (commit `9ec7d2a`).
 - **How:** `deployment/python-constraints.txt`, `tools/prepare_erp_image.py`.
-- **Upgrade:** **re-check** on every app bump. **Loud:** resolver conflict at build time.
-  No single pin has a recorded reason.
+- **Upgrade:** **re-check** on every app bump. **Loud:** `tools/prepare_erp_image.py` stops right after it has fetched the apps and names
+  every version the apps do not take; New site installs all the apps with the same list, which also tries what their packages ask for.
+- **Checked against** Frappe 16.69.1, ERPNext 16.64.2, Frappe HR 16.62.1, India Compliance 16.14.0, India Payroll 16.3.1 and Insights 3.52.2
+  (1 January 2027): Frappe asks for `pypdf` 7.4.2, `filelock` 4.3.3 and `frappe-flow` 0.1.32; every other version stays.
+- **Tests:** `tests/test_prepare_erp_image.py::FixedPythonVersions`.
 
 ### BUILD-4 Node heap for frontend builds
 

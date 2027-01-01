@@ -26,7 +26,7 @@ jobs:
         with:
           node-version: '24'
       # pillow at the ERP's pin (deployment/python-constraints.txt): the sign-up tests decode the photo as the server does
-      - run: pip install 'PyJWT[crypto]>=2.8,<3' 'requests>=2.32,<3' 'PyYAML==6.0.3' 'pillow==13.0.0' 'pypdfium2==5.14.0' 'Jinja2==3.1.6'
+      - run: pip install 'PyJWT[crypto]>=2.8,<3' 'requests>=2.32,<3' 'PyYAML==6.0.3' 'pillow==13.0.0' 'pypdfium2==5.14.0' 'Jinja2==3.1.6' 'packaging==26.3'
       - name: Client identity stays private (P84)
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
