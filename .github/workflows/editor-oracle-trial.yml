@@ -134,6 +134,7 @@ jobs:
   # how long, and is an undo refused for its time? With a profile of both pages
   pace:
     needs: build
+    if: contains(github.event.head_commit.message, 'with the rounds')      # the script with the one pass is built only then
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     strategy:
