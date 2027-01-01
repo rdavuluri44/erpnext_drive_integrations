@@ -256,6 +256,14 @@ def differs(who, first, now):
     return len(off)
 
 
+def told(frames):
+    first = min((f[0] for f in frames), default=0)
+    for at, who, way, text in sorted(frames)[:60]:
+        kind = re.search(r'\\*"type\\*":\\*"(\w+)', text)
+        if kind and kind[1] not in ('cursor', 'ping', 'pong'):
+            print('    %6.2f s after the first: %s %s %s, %d letters' % (at - first, who, way, kind[1], len(text)), flush=True)
+
+
 def back(kind, command, blocks, two, maps=None):
     """The step, Undo, and alone Redo: how long is each person's page busy with each, and are all records there again? Says how many went wrong."""
     book(kind)
@@ -295,6 +303,11 @@ def back(kind, command, blocks, two, maps=None):
             tool.send('Profiler.enable')
             tool.send('Profiler.setSamplingInterval', {'interval': 1000})
             tool.send('Profiler.start')
+        frames = []
+        for (who, _), tool in zip(people, tools) if two else ():
+            for event, way in (('Network.webSocketFrameSent', 'sends'), ('Network.webSocketFrameReceived', 'gets')):
+                tool.on(event, lambda m, who=who, way=way: frames.append((m['timestamp'], who, way, m['response']['payloadData'])))
+            tool.send('Network.enable')
         a.f.evaluate('()=>{window.NOTICE.length=0;window.BEGAN=performance.now()}')
         began, has = time.time(), []
         a.f.evaluate(code)
@@ -315,6 +328,10 @@ def back(kind, command, blocks, two, maps=None):
                 break
         print('PACE %s, %s, %d blocks, %s: %s: busy %s s; shown after %s s' % (kind, command, blocks, 'two people' if two else 'alone', 'Undo REFUSED' if a.refused else what,
               ' / '.join('no answer' if n is None else '%.2f' % ((n - w) / 1000) for n, w in zip(now, was)), ' / '.join('never' if n is None else '%.1f' % n for n in has)), flush=True)
+        if two and what == 'Undo':                          # what goes between the pages, and when: the lock, the changes
+            told(frames)
+        for tool in tools if two else ():
+            tool.send('Network.disable')
         stuck = [None in (n, h) and not a.refused for n, h in zip(now, has)]
         for (who, x), tool, hangs, took in zip(people, tools, stuck, has):
             if hangs:
