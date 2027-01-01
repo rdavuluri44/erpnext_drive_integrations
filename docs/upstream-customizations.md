@@ -4209,8 +4209,9 @@ on the pinned image 26 November 2026).
 - **The first packed version** (1 January 2027) is the pair that run 53055201612 built and tried: the thirteen patches above, the same by checksum. 63 jobs of that round were right, three were red, each explained:
   `page`: ONLYOFFICE refuses a second person's first view now and then, 1 of 30 on the untouched image and 2 of 30 with ours (run 53065350542). `random2`: the trial's judge was wrong, and blames the untouched image the same way, 10 of 10 (run 53069843704);
   repaired in `stress_trial.py`. `count`: broken-off starts, OFFICE-37.
-- **Opened in Excel LTSC 2021** (1 January 2027): 27 workbooks saved by the editor with this pair in that round, all without repair; a file damaged on purpose was refused before and after. They come from `asked`, `cut-to-sheet`, `excel` and `hidden`.
-  Values and looks were not compared. **Still open:** workbooks with a renamed table, a moved heading and a filled heading (OFFICE-21, 36, 39); that round kept none. Not on a site before Excel has opened them.
+- **Opened in Excel LTSC 2021** (1 January 2027): 136 workbooks saved by the editor with these patches, all without repair and with their tables; a file damaged on purpose was refused before and after. 27 come from that round
+  (`asked`, `cut-to-sheet`, `excel`, `hidden`), 109 from run 53081030621 (`rename`, `heading`, `headings`, `headings-text`, `renamed`, `moved`: OFFICE-20, 21, 23, 36, 39).
+  Only opening and tables were looked at; values and looks were not compared.
 - **Speed** (31 December 2026, GitHub, made-up file, one run each; image's own / ours): opening 2.4 / 2.25 s, 5,000 rows 2.5 / 1.8 s, 1,000 cells written 179 / 158 ms, memory 108 / 109 MB. No difference
   beyond chance.
 - **Workaround to retire:** patch by patch, as ONLYOFFICE takes them over; 11 and 16 stay ours.
