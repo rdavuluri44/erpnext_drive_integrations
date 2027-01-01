@@ -259,8 +259,13 @@ class InABrowser(shared.Browser):
         self.assertEqual((self.at(page), told()), ('#drive', ['k7']), 'a question is open: nothing happens, and it is answered')
         page.evaluate("for(const k of['app-next','ctrl-up',{key:'app-next'},'ctrl-up',{key:'app-next',id:7},'ctrl-up',{key:'app-next',id:'a b'},'ctrl-up',{key:'app-next',id:'x'.repeat(65)},'ctrl-up',null])ON.key(k)")
         self.assertEqual(told(), [], 'without an id there is nothing to answer')
-        page.evaluate("(()=>{deskKeys.host=()=>{throw new Error('x')};try{ON.key({key:'app-next',id:'k8'})}catch(_){}})()")
+        # The Desk's own code fails in the middle of the key: where it looks whether a question is open.
+        failed = page.evaluate("""(()=>{const was=document.querySelectorAll;let failed=0,why='';document.querySelectorAll=function(what){if(what==='dialog[open]'){failed++;throw new Error('made to fail');}return was.apply(this,arguments);};
+try{ON.key({key:'app-next',id:'k8'});}catch(e){why=e.message;}finally{document.querySelectorAll=was;}return[failed,why];})()""")
+        self.assertEqual(failed, [1, 'made to fail'], 'the key did fail')
         self.assertEqual(told(), ['k8'], 'it failed, and the page does not hang')
+        page.evaluate("ON.key('ctrl-up');ON.key({key:'app-next',id:'k9'});ON.key('ctrl-up')")
+        self.assertEqual((self.at(page), told()), ('#mail', ['k9']), 'and the next key works')
 
     def test_a_plain_browser_keeps_its_own_keys(self):
         page = self.desk(client=False)
