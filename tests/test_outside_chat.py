@@ -884,7 +884,9 @@ class Address(Site):
         self.assertFalse(enabled('outside_chat', {'outside_chat': False}))
         self.assertTrue(enabled('outside_chat', {'outside_chat': True}))
         self.assertTrue(enabled('phone_app', {}), 'the other features stay on unless switched off')
-        self.assertIn('"outside_chat", "support_help", "fault_logs", "error_reports", "personal", "pay", "presence", "api_keys", "admin_record", "owner", "outside_access"):', text)
+        loop = next(n for n in tree.body if isinstance(n, ast.For) and getattr(n.target, 'id', '') == '_feature')
+        self.assertIn('outside_chat', ast.literal_eval(loop.iter))
+        self.assertIn('_feature_enabled(_feature, _configured)', ast.unparse(loop.body[0]))
         from erpnext_drive_integrations.outside_chat import hooks as fragment
         for methods in list(fragment.scheduler_events['cron'].values()) + [fragment.scheduler_events['hourly']]:
             for method in methods:
