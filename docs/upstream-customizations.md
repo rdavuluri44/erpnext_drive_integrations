@@ -4290,7 +4290,7 @@ on the pinned image 26 November 2026).
 - **Tests:** `undo_trial.py rule`, and `undo_trial.py onto` for cells cut onto a rule, in the real editor: each case asks everybody's window, the saved file and that file opened again; wrong on the untouched image. `source/rule_oracle.js` (in the build, without a
   browser): 20,000 random rules and moves; ONLYOFFICE's own function moves the formula of each cell by itself, and the rule must say what more than half of them say, else what the untouched editor says.
 - **Tests without a browser:** `model_trial/rule-cells.js`: single cells put in or deleted, against what Excel has. `model_trial/rules.js`, as `lists.js` for OFFICE-30: what every cell of every rule looks at before a step and after its undo, on both pages and for one who opens the file late.
-- **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** a text is ready, not posted yet. **To retire:** yes, when a release passes that part by itself.
+- **Upgrade:** **re-apply**; first run `undo_trial.py rule` on the untouched new version. **Upstream:** the cuts are reported, https://github.com/ONLYOFFICE/DocumentServer/issues/4074 (1 January 2027); R1C1 isn't yet. **To retire:** yes, when a release passes that part by itself.
 
 ### OFFICE-29 Several sheet views deleted at once: wrong ones go (31 December 2026; re-apply)
 

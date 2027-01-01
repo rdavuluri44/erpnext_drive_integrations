@@ -1087,6 +1087,29 @@
           "result": "posted; seen on 10.0.0 build 169 only"
         }
       ]
+    },
+    {
+      "id": "onlyoffice-cut-rules",
+      "url": "https://github.com/ONLYOFFICE/DocumentServer/issues/4074",
+      "kind": "bug report",
+      "posted": "2027-01-01",
+      "summary": "Cells cut onto a part of a coloured rule are taken out of it; a rule cut to another sheet keeps its old formula there, and stays on the old sheet too (our correction OFFICE-28; the rule that stays on the old sheet isn't corrected)",
+      "p_items": [
+        "P61"
+      ],
+      "register": [
+        "OFFICE-28"
+      ],
+      "status": "waiting",
+      "watch": true,
+      "last_seen": "2027-01-01T04:47:33Z",
+      "thread_state": "open",
+      "checks": [
+        {
+          "date": "2027-01-01",
+          "result": "posted; seen on 10.0.0 build 169 with one and two people; compared with Excel LTSC 2021"
+        }
+      ]
     }
   ]
 }
