@@ -249,7 +249,12 @@ class Policy(unittest.TestCase):
                          ['  bindsym ' + key + ' nop' for key in
                           ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return',
                            'Mod1+Return', 'Shift+space', 'Ctrl+space')] +
-                         ['  bindsym --to-code Mod1+F4 nop', '  bindsym --to-code Ctrl+n nop'])
+                         ['  bindsym --to-code Mod1+F4 nop', '  bindsym --to-code Ctrl+n nop'] +
+                         # 1 January 2027 (tcfrozen.py): the mode "thinclient-keys": nop with a mark (sway does
+                         # nothing; tcwindow's watch hands Ctrl+` to the Desk), then Alt+F4 and Ctrl+N as everywhere
+                         ['  bindsym --to-code Ctrl+grave nop thinclient-app-next',
+                          '  bindsym --to-code Ctrl+Shift+grave nop thinclient-app-previous',
+                          '  bindsym --to-code Mod1+F4 nop', '  bindsym --to-code Ctrl+n nop'])
 
 
 class LinkLog(unittest.TestCase):

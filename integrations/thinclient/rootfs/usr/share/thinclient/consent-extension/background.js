@@ -614,6 +614,7 @@ chrome.webNavigation.onCommitted.addListener((e) => {
   if (e.frameId === 0 && lastLook && lastLook.tab === e.tabId) lastLook = null;   // P198
   if (e.frameId === 0) ctrlWordsTabsGone(e.tabId);   // P369: the Desk's tab loads another page (below)
   if (e.frameId === 0) deskKeysGone(e.tabId);        // 1 January 2027: the new document says key-taken again
+  deskReloadCommitted(e);                            // 1 January 2027: our loading.html goes on to the Desk
   if (e.frameId !== 0 || !/^https?:/.test(e.url || '')) return;
   shown.delete(e.tabId);
   shown.add(e.tabId);
@@ -628,7 +629,7 @@ function overGone(tabId) {
   overWaiters.push(() => {});
   port.postMessage({type: 'over', on: false});
 }
-chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; faultTabGone(tabId); supportGone(tabId); overGone(tabId); ctrlWordsTabsGone(tabId); deskKeysGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
+chrome.tabs.onRemoved.addListener((tabId) => { if (lastLook && lastLook.tab === tabId) lastLook = null; faultTabGone(tabId); supportGone(tabId); overGone(tabId); ctrlWordsTabsGone(tabId); deskKeysGone(tabId); deskReloadTabGone(tabId); shown.delete(tabId); backs.delete(tabId); leftAlone.delete(tabId); });
 
 // The Desk's own window: the kiosk's first (its lowest id) ordinary or app window. Pop-ups (print view, sign-in) and
 // later windows are windows the Desk opened.
@@ -1159,11 +1160,11 @@ function deskReloadAsked(tabId) {
   const entry = deskReloads.get(tabId);
   if (entry) entry.asked = true;
 }
-chrome.webNavigation.onCommitted.addListener((e) => deskReloadCommitted(e));
-chrome.tabs.onRemoved.addListener((tabId) => {
+// (called from the one commit listener and the one closed-tab listener above)
+function deskReloadTabGone(tabId) {
   const entry = deskReloads.get(tabId);
   if (entry) { clearTimeout(entry.timer); deskReloads.delete(tabId); }
-});
+}
 // 28 December 2026 (CONTRACT section 9, "Between the key and the box"): the letters typed in the Web window after
 // Alt+Space before the Desk's box had the keyboard, to the Desk's own page (its top frame), for its command box;
 // desk-link.js posts them as {source: 'thinclient', type: 'typed', text}. 0 to TYPED_MAX characters without control

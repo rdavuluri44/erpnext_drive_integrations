@@ -578,13 +578,14 @@ class WebCtlFrozen(unittest.TestCase):
         self.assertEqual(len({first, second, third}), 3, 'a new id for each press and repeat')
         self.assertEqual(self.told[-1], ('app-previous', third, 'desk'))
         self.assertEqual(len(self.laters), 1)
-        self.kiosk('key-taken', {'id': second})
         self.clock.now += 3
-        self.assertTrue(self.ctl.wait_check(), 'an answer to a later press does not end the wait for the first')
+        self.assertTrue(self.ctl.wait_check(), 'one box for all the presses')
         self.press()
         self.assertFalse(self.ctl.wait_check(), 'no second box')
         self.assertEqual(len(self.boxes), 1)
         self.assertEqual(sum(1 for line in self.boxes[0].lines if line.get('show')), 1)
+        self.kiosk('key-taken', {'id': second})                     # CONTRACT section 9, 1 January 2027
+        self.assertFalse(self.ctl.status()['frozen']['shown'], 'an answer to a later press takes the box away')
 
     def test_the_browser_comes_forward_with_the_box(self):
         self.ctl.show()
@@ -737,8 +738,12 @@ class WebCtlFrozen(unittest.TestCase):
         self.assertTrue(tcfrozen.id_ok(kid))
         self.assertEqual(self.ctl.switched, switched, '"switched" rises only for app-next')
         self.assertEqual(self.laters, [], 'app-previous alone starts no wait')
-        self.assertRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:app-previous', tcwindow.STRIP_TITLE)
-        self.assertNotRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:app-next', tcwindow.STRIP_TITLE)
+        self.assertEqual(tcwindow.STRIP_TITLE.match('tcweb-tabs tax 40 tax:3 - 12 - 9 7:app-previous').group(17),
+                         'app-previous')
+        self.assertNotRegex('tcweb-tabs tax 40 tax:3 - 12 - 9 7:app-next 8:', tcwindow.STRIP_TITLE,
+                            'app-next is no ninth word')
+        alone = tcwindow.STRIP_TITLE.match('tcweb-tabs tax 40 tax:3 - 12 - 9 7:app-next')
+        self.assertIsNone(alone.group(17), 'alone it reads as the tenth word (letters), never as a key')
 
     def test_load_again_that_did_not_work_brings_the_box_again(self):
         self.ctl.show()

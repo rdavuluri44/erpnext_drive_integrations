@@ -1954,7 +1954,7 @@ Nothing loads again by itself. Alt+Home and Alt+Space stay as they are (the Desk
   nothing while locked; the watch calls `on_app_key` for the two bindings and `on_focus` when the keyboard moves.
 - `thinclient-web-ctl`: `app_key`, `switch_to_desk` (the ids; `back` for Ctrl+Shift+\` in the Browser, from
   `desk_word`), `wait_check` (the time is up), `key_taken` (request
-  `key-taken` {id}), `desk_keys` (request `desk-keys` {taken, support}), `frozen_answer`, `frozen_round` (every half
+  `key-taken` {id}), `desk_answers` (request `desk-keys` {taken, support}), `frozen_answer`, `frozen_round` (every half
   second, with the name's drawing: the lock, Guest), `keys_sync` (at each focus change, each `tick`, `show` and
   `desk-keys`). The keys stream carries `{"type": "key", "key", "id", "front"}` and `{"type": "desk-reload"}`. `status`
   has `frozen` {taken, waiting, shown}. `DeskKeys.tell_reload` keeps a "Load again" while no helper listens.

@@ -14,6 +14,7 @@ import importlib.util
 import ast
 import json
 import os
+import re
 import struct
 import sys
 import tempfile
@@ -2487,9 +2488,17 @@ class SwayConfigTest(unittest.TestCase):
                   ('Return', 'KP_Enter', 'space', 'Escape', 'Tab', 'Shift+Tab', 'Shift+Return', 'Ctrl+Return',
                    'Mod1+Return', 'Shift+space', 'Ctrl+space')] + ['bindsym --to-code Mod1+F4 nop',
                                                                   'bindsym --to-code Ctrl+n nop']
-        self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing + boxing)
+        # 1 January 2027 (tcfrozen.py): the mode "thinclient-keys", only while the Desk answers key-taken: Ctrl+` and
+        # Ctrl+Shift+` are "nop" with a mark (sway does nothing; tcwindow's watch hands the key to the Desk); the lock's
+        # mode has no Ctrl+` binding, so there Ctrl+` reaches only the lock page
+        handing = ['bindsym --to-code Ctrl+grave nop thinclient-app-next',
+                   'bindsym --to-code Ctrl+Shift+grave nop thinclient-app-previous',
+                   'bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop']
+        self.assertEqual(binds, ['bindsym --to-code Mod1+F4 nop', 'bindsym --to-code Ctrl+n nop'] + closing + boxing +
+                         handing)
         self.assertNotIn('thinclient-lock now', '\n'.join(lines))
-        self.assertTrue(all(line.endswith(' nop') for line in binds), 'no key binding acts')
+        self.assertTrue(all(re.search(r' nop( thinclient-app-(next|previous))?$', line) for line in binds),
+                        'no key binding acts')
         start = lines.index('mode "thinclient-lock" {')
         self.assertEqual(lines[start + 1:start + 2 + len(closing)], closing + ['}'])
         self.assertTrue(all(line.endswith(' nop') for line in lines[start + 1:start + 1 + len(closing)]))

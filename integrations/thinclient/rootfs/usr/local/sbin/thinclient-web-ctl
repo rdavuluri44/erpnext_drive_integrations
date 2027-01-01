@@ -1102,7 +1102,7 @@ class Ctl:
             log('frozen: the Desk answered: the box is gone')
         return {'known': known}
 
-    def desk_keys(self, taken, support):
+    def desk_answers(self, taken, support):
         """The extension's "desk-keys": whether the Desk's page answers key-taken (false at each new document, at the
         sign-in and when its tab goes) and whether a support question or view is on. The page gone, or a support
         question: the wait ends, and the box goes."""
@@ -1570,7 +1570,7 @@ class Ctl:
         if verb == 'box':           # 28 December 2026 (tcbox.py): a message box in the Desk (the consent extension)
             return self.box(args.get('open'), args.get('kind'), args.get('support') is True, args.get('place')), None
         if verb == 'desk-keys':     # 1 January 2027 (tcfrozen.py): the Desk answers key-taken; a support question
-            return self.desk_keys(args.get('taken'), args.get('support')), None
+            return self.desk_answers(args.get('taken'), args.get('support')), None
         if verb == 'key-taken':     # 1 January 2027: the Desk's answer to one id
             return self.key_taken(args.get('id')), None
         if verb == 'desk-reload-failed':    # 1 January 2027: "Load again" did not work (the consent extension)
