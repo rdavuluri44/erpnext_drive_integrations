@@ -13,6 +13,7 @@ import time
 import requests
 
 import islands
+import pay_levels
 
 SITE, WEB = 'new.localhost', 'http://127.0.0.1:8000'
 FIRST, SECOND, THIRD = 'first@example.com', 'second@example.com', 'third@example.com'
@@ -142,7 +143,6 @@ def main():
     check('our app installs before the wizard', done.returncode == 0, (done.stdout + done.stderr)[-3000:])
     if failed:
         return
-    import pay_levels
     pay_levels.as_it_stands('after the install', check, in_the_site)
     now = look()
     check('the formats of India are set although no language is chosen', now['number_format'] == '#,##,###.##' and not now['language'],

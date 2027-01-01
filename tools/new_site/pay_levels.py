@@ -148,7 +148,9 @@ def promotion(check, head, others, person):
     shown = lambda answer: [each for each in (*PROMOTED, NOW['ctc']) if each in answer.text.replace(',', '')]
     seen = ways(head)
     for way, answer in seen.items():      # or an empty answer would pass for the others too
-        check(f'a promotion, the HR Head, {way}: the figures are there', bool(shown(answer)), (answer.status_code, answer.text[-500:]))
+        if way != 'history':              # Frappe opens the list of versions to administrators only; the HR Head reads them beside the form
+            check(f'a promotion, the HR Head, {way}: the figures are there', bool(shown(answer)), (answer.status_code, answer.text[-500:]))
+    check('a promotion, the HR Head, form: also the figure before the correction', PROMOTED[0] in shown(seen['form']), (seen['form'].status_code, seen['form'].text[-500:]))
     for who, b in others:
         for way, answer in ways(b).items():
             check(f'a promotion, {who}, {way}: no figure of it', not shown(answer), (answer.status_code, shown(answer)))

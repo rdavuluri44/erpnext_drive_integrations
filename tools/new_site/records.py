@@ -89,7 +89,8 @@ person = make(doctype="Employee", first_name="Marked", employee_name="Marked", c
               date_of_joining="2020-01-02", status="Active", pan_number=%(pan)r, uan_number=%(amount)r, esic_card_no=%(amount)r, bank_ac_no=%(amount)r, bank_name="Bank", salary_mode="Bank")
 def before(about, name, data):
     make(doctype="Version", ref_doctype=about, docname=name, data=data if isinstance(data, str) else json.dumps(data))
-kept = make(doctype="Employee", first_name="Kept", employee_name="Kept", company=company, gender="Female", date_of_birth="1990-01-02", date_of_joining="2020-01-02", status="Active")
+# Not at work: an active person without an account needs a site and a supervisor before anybody can save the record (guards.validate_employee).
+kept = make(doctype="Employee", first_name="Kept", employee_name="Kept", company=company, gender="Female", date_of_birth="1990-01-02", date_of_joining="2020-01-02", status="Inactive")
 before("Employee", kept, {"changed": [["employee_name", "Called before", "Kept"], ["pan_number", "EARLIER-" + %(pan)r, "x"]],
                             "added": [["documents", {"document_number": "ROW-ADDED-" + %(pan)r}]], "removed": [["documents", {"document_number": "ROW-REMOVED-" + %(pan)r}]],
                             "row_changed": [["documents", 0, "row", [["document_number", "ROW-CHANGED-" + %(pan)r, "x"]]]]})
