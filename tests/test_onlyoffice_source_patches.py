@@ -43,6 +43,7 @@ BRACKETS = {
     '45-rules-follow.patch': {'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']"], 'lists, by a counted place': ['before[index]', 'after[index]', 'all[index]', 'all[index - 1]', 'starts[index + 1]', 'Points[History.Index]'],
                               'maps by an id': ['ruleIds[key]', 'listeners[parsed.getListenerId()]', 'listeners[listenerId]', 'listenerId in listeners']},
     '50-own-rules.patch': {'a map by row number': ['heights[bbox.r1]', 'heights[key]', 'Object.keys(heights)']},
+    '51-arrays-stay-whole.patch': {'a map by the number of a formula in their own list (setIndexNumber), as in their line beside it': ['checked[parsed._index]']},
     '60-one-pass.patch': {
         'names that ONLYOFFICE keeps (its own exports)': ['window["Asc"]', '["editor"]', "window['AscCH']", "window['AscCommonExcel']"],
         'maps by the id of a sheet, a formula or a place': ['sheetListeners[sheetId]', 'cellIndex in sheetContainer.cellMap', 'cellMap[cellIndex]', 'areaIndex in sheetContainer.areaMap', 'areaMap[areaIndex]',
