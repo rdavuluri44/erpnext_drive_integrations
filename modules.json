@@ -1206,18 +1206,30 @@
     {
       "id": "error-reports",
       "title": "Report error",
-      "summary": "A person who is stopped tells the administrators with one button (P107, in the making). So far the grey rule: what of a picture, a sentence and a log may leave a device, as one data file with a reader in Python and one in JavaScript.",
+      "summary": "A person who is stopped tells the administrators with one button (P107, in the making). So far the grey rule (what of a picture, a sentence and a log may leave a device) and the calls that take a report; the cases and the button follow.",
       "readme": "erpnext_drive_integrations/error_reports/README.md",
       "paths": [
         "erpnext_drive_integrations/error_reports/**",
+        "tests/test_error_reports.py",
         "tests/test_grey_rule.py",
         "tests/grey_examples.js"
       ],
-      "depends_on": [],
+      "depends_on": [
+        "erp-addon-shell",
+        "custom-hr",
+        "fault-logs"
+      ],
       "tests": [
+        "tests/test_error_reports.py",
         "tests/test_grey_rule.py"
       ],
-      "upstream": []
+      "upstream": [
+        {
+          "name": "Frappe Framework",
+          "license": "MIT",
+          "url": "https://github.com/frappe/frappe"
+        }
+      ]
     },
     {
       "id": "fault-logs",

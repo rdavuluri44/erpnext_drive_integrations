@@ -22,7 +22,7 @@ RULES = json.loads((PLACE / 'grey.json').read_text(encoding='utf-8'))
 def wrong(rules):
     """The examples whose result the rules do not give, each with what came."""
     g, e = grey.Grey(rules), rules['examples']
-    tried = ([(x, g.sentence(x['text'], x['private'])) for x in e['sentence']] + [(x, g.log(x['text'])) for x in e['log']]
+    tried = ([(x, g.sentence(x['text'], x['private'])) for x in e['sentence']] + [(x, g.log(x['text'], x.get('names', ()))) for x in e['log']]
              + [(x, g.private_page(x['page'])) for x in e['private_page']])
     return [(x, got) for x, got in tried if got != x['gives']]
 
@@ -65,6 +65,12 @@ class Examples(unittest.TestCase):
         for path, value, name in takes:
             with self.subTest(name):
                 self.assertTrue(wrong(without(path, value)), 'no example needs it')
+
+    def test_known_names_go(self):
+        # longest first, or the rest of a name would stay
+        self.assertEqual(grey.log('Asha Rao Dev called', ['Asha Rao', 'Asha Rao Dev']), f"{RULES['grey']} called")
+        self.assertEqual(grey.log('it is ok', ['it', None, 7, '']), 'it is ok')
+        self.assertIn('Asha', grey.log('Asha called'))           # nobody quoted it and nobody named it: it can't be told (the guide says so)
 
     def test_a_long_line_takes_no_time(self):
         for text in ('"' + '\\' * 50000, "'" * 50000, 'a' * 50000, 'a.' * 25000, 'a@' * 25000, '1,' * 25000, '11,' * 20000, 'eyJ' * 16000,

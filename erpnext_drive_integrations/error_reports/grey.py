@@ -11,6 +11,10 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'grey.json'),
     RULES = json.load(_file)
 
 
+NAMES_MOST = 200
+BEFORE, AFTER = '(?<![0-9A-Za-z])', '(?![0-9A-Za-z])'
+
+
 class Grey:
     def __init__(self, rules):
         log = rules['log']
@@ -55,10 +59,11 @@ class Grey:
             before = hidden
         return self._all(self.personal, self._all(self.secrets, ''.join(out)))
 
-    def log(self, text):
-        """Every line stays, with its time and place; secrets, quoted texts, and the whole text of a fault from reading data go."""
+    def log(self, text, names=()):
+        """Every line stays, with its time and place; secrets, quoted texts, and the whole text of a fault from reading data go. `names`: those the client knows
+        at that moment (the person signed in, names on the page); each goes, and each of its words of three letters or more."""
         out, unfinished = [], False
-        for line in re.split(r'\r\n|\r|\n', self._all(self.secrets, text)):
+        for line in re.split(r'\r\n|\r|\n', self._known(self._all(self.secrets, text), names)):
             time = self.time.match(line)
             if time:
                 head, line, unfinished = time.group(), line[time.end():], False
@@ -80,6 +85,12 @@ class Grey:
                 line, unfinished = self._words(line)
                 out.append(head + line)
         return '\n'.join(out)
+
+    def _known(self, text, names):
+        words = {w for name in list(names)[:NAMES_MOST] if isinstance(name, str) for w in (name.strip(), *re.split(r'[ .,_-]+', name)) if len(w) >= 3}
+        for word in sorted(words, key=lambda w: (-len(w), w)):
+            text = re.sub(f'{BEFORE}{re.escape(word)}{AFTER}', self.grey, text, flags=re.I)
+        return text
 
     def _words(self, line):
         """(the line, whether a quotation in it has no end: then the next line is still part of it)"""

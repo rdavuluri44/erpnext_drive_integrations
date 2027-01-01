@@ -357,6 +357,15 @@
     "gives": "2027-01-01 09:10:11 cannot open C:\\Users\\▇▇▇\\x and /home/▇▇▇/x"
    },
    {
+    "text": "2027-01-01 09:10:11 sent for Asha Rao, then ASHA (a+b) and rao; raoul stays",
+    "names": [
+     "Asha Rao",
+     "(a+b)",
+     "of"
+    ],
+    "gives": "2027-01-01 09:10:11 sent for ▇▇▇, then ▇▇▇ ▇▇▇ and ▇▇▇; raoul stays"
+   },
+   {
     "text": "2027-01-01 09:10:11 mail to asha.rao@example.com refused",
     "gives": "2027-01-01 09:10:11 mail to ▇▇▇ refused"
    },

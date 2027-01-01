@@ -12,8 +12,10 @@ discussion that led to a decision is not repeated here.
 - **Every page of ours is named as open or private,** and a test fails when one is missing. Without a name a page is grey. Alternative: only private pages are listed; then a forgotten page shows what it holds.
 - **Buttons and the error sentence are drawn again as text** on a grey page, buttons only from a fixed list. Alternative: leave their places uncovered; then a wrong place shows a piece of the page.
 - **Named private beyond the decided kinds:** pages with codes, keys, faces, camera pictures, documents, and websites of others.
-- **Mail addresses, telephone numbers and amounts go from the log also when nobody quoted them.** Names that stand there without quotation marks can't be told and stay.
-- **State:** the grey rule is built; the calls, the cases and the button are not.
+- **Mail addresses, telephone numbers and amounts go from the log also when nobody quoted them.** Our programs write no names there, and the client takes out those it knows;
+  one that another program wrote without quotation marks can still stay.
+- **The calls stand behind one small store** (`cases.py`), because it is not decided yet where the cases are kept. Until then `offer` says that nothing can be reported, and no button shows.
+- **State:** the grey rule and the calls are built; the cases, the administrators' page and the button are not.
 - **Where:** guide `docs/guides/report-error.md`; `erpnext_drive_integrations/error_reports/`; `integrations/desktop-client/CONTRACT.md` section 24; tests `tests/test_grey_rule.py`. AI-assisted by Claude Code.
 
 ### A mail with a program is not accepted (P17; owner, 31 December 2026)

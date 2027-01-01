@@ -2,8 +2,8 @@
 
 One guide for the button "Report error" on the Desk, the Windows client, the thin client and, later, the phone app (P107). Written with AI assistance (Claude).
 
-**State, 1 January 2027: in the making.** Built: the grey rule (section 5). Not built yet: the calls, the cases, the administrators' page and the button itself. Where the cases are kept and
-the form of their number are still to be decided; the calls below don't depend on it.
+**State, 1 January 2027: in the making.** Built: the grey rule (section 5) and the calls `offer`, `open` and `attach` (sections 0, 1, 3 and 4). `offer` answers `on: false` until it is decided where the cases
+are kept and how their number looks, so no client shows a button yet. Not built: the cases, the administrators' page, the SMS (section 2), re-opening (section 7) and the button itself.
 
 ## Workflow
 
@@ -28,8 +28,10 @@ the form of their number are still to be decided; the calls below don't depend o
 ## Code
 
 - `erpnext_drive_integrations/error_reports/grey.json`, `grey.py`, `grey.js`: the grey rule. The thin client carries the first two unchanged.
+- `api.py` (the calls), `rules.py` (what a report may hold), `service.py` (who, how many, once or twice), `files.py` (the encrypted picture and log), `cases.py` (the store of the cases: the one
+  file that the open decision changes). Proxy: `deployment/config/proxy/cloud-native-clients.yaml`, three routes for the thin client.
 - `integrations/desktop-client/CONTRACT.md`, section 24: the Desk and the Windows client.
-- Tests: `tests/test_grey_rule.py` with `tests/grey_examples.js`. They run every example in both languages, take each rule out once, and fail when a page of ours is not named.
+- Tests: `tests/test_error_reports.py` (the calls with a store in memory). `tests/test_grey_rule.py` with `tests/grey_examples.js`. They run every example in both languages, take each rule out once, and fail when a page of ours is not named.
 
 **A new page** is named in `grey.json` in the same change: under `open` when it shows no pay, bank details, amounts, mail, chat, task notes, codes, keys or documents, else under `private` with the reason.
 **A new button** whose word should stay readable on a grey page goes under `labels`.
@@ -112,7 +114,7 @@ Used only while `offer` says `sms` true. At first it is **false on every site**,
 
 ## 3. The picture and the log: `POST attach`
 
-After `open` said `ok`. One call for each part: `{"id", "part": "picture" | "log", "sha256", "data": "<base64>", ...the same kind of proof}`. Answer `{"ok": true}`; refusals as above.
+After `open` said `ok`. One call for each part: `{"id", "part": "picture" | "log", "sha256", "data": "<base64>", ...the same kind of proof}`; with a `ticket` also `client` and `name` as in the report. Answer `{"ok": true}`; refusals as above.
 
 | | Picture | Log |
 |:--|:--|:--|
@@ -157,7 +159,14 @@ One file, `erpnext_drive_integrations/error_reports/grey.json`, holds the rule a
 | A page | `grey.json` names every page of ours as open or private. Private, or without an entry (a new one, ERPNext's own forms): all grey, then the buttons and the error sentence are drawn again as text (section 6) |
 | A page that is named there | the full picture, without the places the Desk gives as boxes (a name or an amount in the error sentence) |
 
-`grey.py`: `sentence(text, private)` (a list, or None for no list), `log(text)`, `private_page(code)`.
+`grey.py`: `sentence(text, private)` (a list, or None for no list), `log(text, names)`, `private_page(code)`, `label(text)`.
+
+**Names in the log.** Three steps, because a program can't tell a name from any other word:
+1. Our own programs write no name there: codes and numbers only.
+2. The client gives `names`: the person signed in and, where the Desk can tell them, the names on the page. Each goes, also alone as a first or last name of three letters or more.
+3. What stands in quotation marks goes, whatever it is.
+
+**What can still stay:** a name that another program (the browser engine, a driver, Windows) wrote without quotation marks and that the client did not know.
 
 ## 6. Between the Desk and the thin client
 
@@ -167,7 +176,7 @@ The Desk runs in the thin client's browser and knows which page is in front; the
 
 | From | Message | Meaning |
 |:--|:--|:--|
-| Desk | `{source: 'desk', type: 'report', id, kind, page, code, message, all, boxes, message_box, labels}` | the person pressed. `all` true: everything grey. `boxes`: at most 32 `[x, y, w, h]`, painted solid grey. `message_box` and `labels`: below |
+| Desk | `{source: 'desk', type: 'report', id, kind, page, code, message, all, boxes, message_box, labels, names}` | the person pressed. `all` true: everything grey. `boxes`: at most 32 `[x, y, w, h]`, painted solid grey. `message_box` and `labels`: below |
 | Thin client | `{source: 'thinclient', type: 'report-taken', id}` | the picture is taken. Until then, 2 seconds at most, the Desk paints nothing new, so that the boxes fit |
 | Thin client | `{source: 'thinclient', type: 'report-state', id, state, case}` | `sent` with `case`, `waiting` (kept, goes by itself), or `failed` |
 
@@ -178,6 +187,7 @@ The Desk runs in the thin client's browser and knows which page is in front; the
   - `message_box`: one `[x, y, w, h]` or `null`, the place of the error sentence. Drawn there is `message`, the same text that goes to the server (after the grey rule, at most 300 characters, broken into lines), and nothing else. `▇` is drawn as a solid block.
   - A text that does not fit its box is made smaller, then cut; never drawn outside it. A box of a wrong form or outside the picture: that text is left out. More than 32 labels: none is drawn.
   - Both may come with `all: false` too; the client uses them only when it covers everything.
+- `names`: at most 200 texts of up to 80 characters, for cleaning the log and for nothing else; never kept, never sent.
 - **Units** are those of section 17: pixels of the whole screen, that is the Desk window's position plus CSS pixels, times `devicePixelRatio`, rounded outwards.
 - **The Windows client** has the same under its own names: `report` in `desktopClient.can`, `desktopClient.report({...})` in place of the message and of `report-taken`, and the event `report` for the state. Its picture is its own window's page area, as in section 17.
 
@@ -191,4 +201,13 @@ Texts for these states: "Sent. Case T-1042.", "Will be sent.", "No SMS yet." wit
 
 ## Setup checklist
 
-Nothing to set up yet. It is filled in with the calls.
+1. Install the three routes `cloud-native-error-report-offer`, `-open` and `-attach` of the proxy file by hand, as for the fault reports.
+2. `offer` answers without a sign-in: `{"ok": true, "on": false, "sms": false}` for now.
+3. Switch the feature off with `error_reports: false` under `cloud_features`; the daily deletion goes on.
+
+| Setting (Phone App Settings) | Default | Range |
+|:--|:--|:--|
+| `error_reports_per_hour` | 6 | 1 to 60 |
+| `error_reports_per_day` | 20 | 1 to 200 |
+| `error_report_parts_days` | 14 | 1 to 30 |
+| `error_report_store_mb` | 1024 | 128 to 10240 |

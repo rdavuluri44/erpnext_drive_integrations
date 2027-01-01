@@ -164,6 +164,10 @@
   "fault_serious_times",
   "unsaved_form_days",
   "unsaved_form_person_mb",
+  "error_reports_per_hour",
+  "error_reports_per_day",
+  "error_report_parts_days",
+  "error_report_store_mb",
   "windows_client_name"
  ],
  "fields": [
@@ -1350,6 +1354,34 @@
    "fieldtype": "Int",
    "default": "10",
    "description": "Default 10; allowed 1 to 100. The oldest go first, never the newest."
+  },
+  {
+   "fieldname": "error_reports_per_hour",
+   "label": "\"Report error\": reports a person may send in an hour",
+   "fieldtype": "Int",
+   "default": "6",
+   "description": "Default 6; allowed 1 to 60. One more is refused and waits on the device."
+  },
+  {
+   "fieldname": "error_reports_per_day",
+   "label": "\"Report error\": reports a person may send in a day",
+   "fieldtype": "Int",
+   "default": "20",
+   "description": "Default 20; allowed 1 to 200. One more is refused and waits on the device."
+  },
+  {
+   "fieldname": "error_report_parts_days",
+   "label": "\"Report error\": days the picture and the log are kept",
+   "fieldtype": "Int",
+   "default": "14",
+   "description": "Default 14; allowed 1 to 30. The case itself stays longer."
+  },
+  {
+   "fieldname": "error_report_store_mb",
+   "label": "\"Report error\": MB of all pictures and logs together",
+   "fieldtype": "Int",
+   "default": "1024",
+   "description": "Default 1024; allowed 128 to 10240. When it is full, a case comes without them."
   },
   {
    "fieldname": "windows_client_name",

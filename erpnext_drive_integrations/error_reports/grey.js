@@ -33,11 +33,20 @@
       return [all(personal, all(links, line)), unfinished];
     }
 
-    // Every line stays, with its time and place; secrets, quoted texts, and the whole text of a fault from reading data go.
-    function log(text) {
+    // names: each goes, and each of its words of three letters or more.
+    function known(text, names) {
+      const words = new Set(names.slice(0, 200).filter(n => typeof n === 'string').flatMap(n => [n.trim(), ...n.split(/[ .,_-]+/)]).filter(w => w.length >= 3));
+      for (const word of [...words].sort((a, b) => b.length - a.length || (a < b ? -1 : 1)))
+        text = text.replace(new RegExp('(?<![0-9A-Za-z])' + word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '(?![0-9A-Za-z])', 'gi'), grey);
+      return text;
+    }
+
+    // Every line stays, with its time and place; secrets, quoted texts, and the whole text of a fault from reading data go. names: those the client knows at
+    // that moment (the person signed in, names on the page).
+    function log(text, names = []) {
       const out = [];
       let unfinished = false;
-      for (let line of all(secrets, text).split(/\r\n|\r|\n/)) {
+      for (let line of known(all(secrets, text), names).split(/\r\n|\r|\n/)) {
         const at = time.exec(line);
         let head = '';
         if (at) { head = at[0]; line = line.slice(head.length); unfinished = false; } else {

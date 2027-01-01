@@ -7,7 +7,7 @@ const rules = JSON.parse(fs.readFileSync(process.argv[3], 'utf8')), g = require(
 const wrong = [];
 const look = (what, x, got) => { if (got !== x.gives) wrong.push({ what, x, got }); };
 for (const x of e.sentence) look('sentence', x, g.sentence(x.text, x.private));
-for (const x of e.log) look('log', x, g.log(x.text));
+for (const x of e.log) look('log', x, g.log(x.text, x.names));
 for (const x of e.private_page) look('private_page', x, g.privatePage(x.page));
 for (const [text, gives] of [['Report error', true], ['Asha Rao', false], ['', false], [null, false]]) look('label', { text, gives }, g.label(text));
 process.stdout.write(JSON.stringify(wrong));

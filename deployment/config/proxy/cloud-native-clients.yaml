@@ -198,6 +198,38 @@ http:
       - cloud-native-pc-fault-size
       - cloud-native-clean-headers
       tls: {}
+    # P107: "Report error" of a thin client, which has the ticket of its session and no cookie. These three exact paths only; the calls check the
+    # ticket themselves (error_reports/api.py).
+    cloud-native-error-report-offer:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.error_reports.api.offer`) && Method(`GET`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-error-report-size
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-error-report-open:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.error_reports.api.open`) && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-error-report-size
+      - cloud-native-clean-headers
+      tls: {}
+    cloud-native-error-report-attach:
+      rule: Host(`erp.example.com`) && Path(`/api/method/erpnext_drive_integrations.error_reports.api.attach`) && Method(`POST`)
+      entryPoints:
+      - https
+      priority: 335
+      service: public-erp@file
+      middlewares:
+      - cloud-native-error-report-size
+      - cloud-native-clean-headers
+      tls: {}
     # P182: our own link page, opened by a recipient without a sign-in. The page is static (the link's secret is
     # in the fragment, never sent in a request line); its three calls are POST, these exact paths, and check the
     # secret themselves (file_links/public.py). Nothing else of the site passes.
@@ -381,6 +413,9 @@ http:
     cloud-native-pc-fault-size:
       buffering:
         maxRequestBodyBytes: 81920
+    cloud-native-error-report-size:
+      buffering:
+        maxRequestBodyBytes: 3145728
     cloud-native-report-upload-size:
       buffering:
         maxRequestBodyBytes: 3145728
