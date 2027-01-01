@@ -21,8 +21,6 @@ const page = more => {
 	const p = T.make(), {A, X, wb} = p.S, s = p.S.sheets[0], put = (a, v) => s.getRange2(a).setValue(v);
 	p.last = 8;
 	more(p);
-	// as the editor does it: a table that gets another area tells the formulas
-	s.autoFilters.handlers = s.handlers = wb.handlers = {trigger: (name, t) => name === 'changeRefTablePart' && wb.dependencyFormulas.changeTableRef(t)};
 	for (let r = 1; r <= 16; r++) put('A' + r, 'r' + r);
 	put('B3', 'Num');
 	put('C3', 'Kind');
