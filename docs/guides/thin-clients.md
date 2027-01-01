@@ -7624,8 +7624,15 @@ The thin client draws nothing of its own in this step: its own pages get no butt
 - **No answer is no `failed`** (the same readers). When `thinclient-faults` does not answer the helper (it is starting
   again, or slower than 25 seconds), the report may still go: while following, nothing is told and it is asked
   again; `failed` is told only when `thinclient-faults` says so, after its check of who is signed in. A press that
-  got no answer at all is told nothing more than `report-taken` (who is signed in can't be asked; the helper logs
-  it); what `thinclient-faults` kept of it is told to its person after their next load. **Replaced:** until
+  got no answer at all (`thinclient-faults` down) is told nothing, not even `report-taken`, and nothing is asked
+  after it (the helper logs one line): the Desk then sends the report itself after 2.5 seconds, without the PC's
+  picture and log, and says what is true; the same id of the same person is the same case on the server, so no
+  second case is made. A `report-taken` without a state would have made the Desk show "Will be sent." and
+  "1 report not sent yet." for a report nobody sends; a question asked a moment later could have answered
+  `failed` for an id the service does not know and hidden the Desk's own "Sent". A press whose end is not known
+  yet (`failed` from the press, or `taken` and then the connection broke) and whose person check got no answer or
+  `other` is followed, so its first answer is told. After an hour of asking (`REPORT_ASK`) one last ask: an end
+  is told; still waiting is logged and told after the next load. **Replaced:** until
   1 January 2027 no answer was told as `failed`, and a later `sent` was then lost on the Desk.
 - **The list after a load, asked once more** (the same readers). When `thinclient-faults` does not answer, or can't
   tell who is signed in (the ticket service did not answer once just as the Desk loaded; its answer then says
@@ -7741,7 +7748,7 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   (`names` too), and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's
   page only: `report-taken` (the picture is taken; the Desk paints nothing new until then, 2 seconds at most) and
   `report-state` (`waiting`, `sent` with the case, or `failed`); a waiting report is asked again every 5 seconds for a
-  minute, then every minute for an hour, and the Desk is told when it changes. `tc-info`'s `can` has `report`; without
+  minute, then every minute for an hour, then one last time, and the Desk is told when it changes. `tc-info`'s `can` has `report`; without
   it the Desk sends the case itself, without a picture or a log.
 - **A page inside the Desk that did not open** (the server side's contract, section 24, 1 January 2027), so ordinary
   people meet the button too: the Desk's page is told `{source: 'thinclient', type: 'frame-failed', origin, code,

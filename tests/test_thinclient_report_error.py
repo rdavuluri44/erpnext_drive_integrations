@@ -1217,12 +1217,13 @@ class ConsentHost(unittest.TestCase):
 
     def tell(self, press, states):
         """A press whose lines from thinclient-faults are `press`, then report_state answers `states` in turn; what the
-        Desk is told, and the answers not asked."""
-        told, states = [], iter(states)
+        Desk is told, and the answers not asked (past them: no answer). Everything told: self.told."""
+        told, states, self.notes = [], iter(states), []
         with mock.patch.object(self.host, '_faults_lines', return_value=iter(press)), \
-                mock.patch.object(self.host, 'report_state',
-                                  side_effect=lambda rid, path=None: next(states, ('waiting', ''))):
+                mock.patch.object(self.host, 'report_note', side_effect=self.notes.append), \
+                mock.patch.object(self.host, 'report_state', side_effect=lambda rid, path=None: next(states, None)):
             self.host.report_tell(desk(), told.append, sleep=lambda s: None)
+        self.told = told
         return [(m['state'], m['case']) for m in told if m['type'] == 'report-state'], list(states)
 
     def test_no_answer_while_following_is_still_waiting(self):
@@ -1243,14 +1244,43 @@ class ConsentHost(unittest.TestCase):
         self.assertEqual((told, left), ([], [('sent', 'T-9')]), 'nothing told; asked no more after a few "other"')
         told, _ = self.tell([{'taken': True}, {'state': 'waiting'}], [('other', ''), ('waiting', ''), ('sent', 'T-3')])
         self.assertEqual(told, [('waiting', ''), ('sent', 'T-3')], 'one "other" (the ticket service once): asked on')
-        told, left = self.tell([{'taken': True}, {'state': 'failed'}], [('other', ''), ('sent', 'T-4')])
+        told, left = self.tell([{'taken': True}, {'state': 'failed'}], other + [('sent', 'T-4')])
         self.assertEqual((told, left), ([], [('sent', 'T-4')]), "a failed press of another person: nothing told")
         told, _ = self.tell([{'taken': True}, {'state': 'failed'}], [('failed', '')])
         self.assertEqual(told, [('failed', '')])
-        told, _ = self.tell([{'taken': True}, {'state': 'failed'}], [None])
-        self.assertEqual(told, [], 'not taken, and who is signed in cannot be asked: nothing told')
-        told, _ = self.tell([], [None])
-        self.assertEqual(told, [], 'no answer at all: nothing told (its person hears it after a load, if it was kept)')
+
+    def test_no_answer_at_all_nothing_is_told_the_desk_sends_it_itself(self):
+        # reader, 1 January 2027 (a MUST): a report-taken without a state makes the Desk show "Will be sent." for a
+        # report nobody sends; without it the Desk sends the report itself after 2.5 s and says what is true
+        told, left = self.tell([], [('failed', '')])
+        self.assertEqual((self.told, left), ([], [('failed', '')]), 'no report-taken, and nothing is asked')
+        self.assertEqual(len(self.notes), 1, 'one log line')
+        told, left = self.tell([{'what': 'x'}], [('failed', '')])
+        self.assertEqual((self.told, left), ([], [('failed', '')]))
+
+    def test_a_press_without_its_end_yet_is_followed(self):
+        # reader, 1 January 2027: `failed` from the press, or `taken` and then the connection broke, and the person
+        # check got no answer or "other": followed, so "Will be sent." does not stand until the next load
+        told, _ = self.tell([{'taken': True}, {'state': 'failed'}], [None, ('failed', '')])
+        self.assertEqual(told, [('failed', '')])
+        told, _ = self.tell([{'taken': True}, {'state': 'failed'}], [('other', ''), ('failed', '')])
+        self.assertEqual(told, [('failed', '')], 'one "other": asked on')
+        told, _ = self.tell([{'taken': True}], [None, ('waiting', ''), ('sent', 'T-5')])
+        self.assertEqual(self.told[0], {'type': 'report-taken', 'id': RID})
+        self.assertEqual(told, [('waiting', ''), ('sent', 'T-5')], 'taken, then the connection broke')
+
+    def test_following_ends_with_one_last_ask(self):
+        # reader, 1 January 2027: after REPORT_ASK one last ask; an end is told, still waiting is left to the next load
+        for last, expect in ((('sent', 'T-6'), [('sent', 'T-6')]), (('waiting', ''), []), (None, []), (('other', ''), [])):
+            told, notes = [], []
+            states = iter([('waiting', '')] * 3 + [last])
+            with mock.patch.object(self.host, 'REPORT_ASK', ((5, 3),)), \
+                    mock.patch.object(self.host, 'report_note', side_effect=notes.append), \
+                    mock.patch.object(self.host, 'report_state', side_effect=lambda rid, path=None: next(states)):
+                self.host.report_follow(RID, 'waiting', told.append, sleep=lambda s: None)
+            self.assertEqual([(m['state'], m['case']) for m in told], expect, last)
+            self.assertEqual(len(notes), 0 if expect else 1, 'still not sent: logged')
+            self.assertEqual(self.host.FOLLOWED, set())
 
     def back(self, answers):
         """report_back with thinclient-faults answering `answers` in turn (None: no answer); what the Desk is told,
@@ -1326,8 +1356,7 @@ class ConsentHost(unittest.TestCase):
         told = []
         with mock.patch.object(self.host, 'FAULTS_SOCK', str(Path(tempfile.gettempdir()) / 'no-such-faults.sock')):
             self.host.report_tell(desk(), told.append, sleep=lambda s: None)
-        self.assertEqual(told, [{'type': 'report-taken', 'id': RID}],
-                         'who is signed in cannot be asked: no failed is told (the Desk shows what it shows without it)')
+        self.assertEqual(told, [], 'not taken: no report-taken and no state, so the Desk sends the report itself')
 
 
 class Extension(unittest.TestCase):

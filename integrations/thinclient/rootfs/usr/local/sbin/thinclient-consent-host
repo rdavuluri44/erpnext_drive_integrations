@@ -103,8 +103,9 @@ to thinclient-faults on the same socket, on a thread of its own. Back to the Des
 once the picture is taken, and {"type": "report-state", id, state, case}: "waiting" (kept, it goes by itself), "sent"
 with the case, or "failed"; a waiting one is asked again (REPORT_ASK) and told when it changes, as long as it is the
 report of the person signed in (asked again right after the press too). A press with no answer of thinclient-faults at
-all: report-taken, and nothing more (who is signed in can't be asked); while a report is followed, no answer tells
-nothing (never failed). After the Desk has
+all: nothing at all (no report-taken, no state), so the Desk sends the report itself, without the PC's picture and
+log; while a report is followed, no answer tells nothing (never failed); after REPORT_ASK one last ask, then the
+next load tells it. After the Desk has
 loaded (the extension's "report-back", contract section 24), the same "report-state" for each report of the person
 signed in whose end no Desk heard yet; the extension's "report-heard" {ids} says which ends a Desk page took."""
 import json
@@ -522,6 +523,7 @@ def report_follow(rid, state, send, path=None, sleep=time.sleep, others=0):
                 if now == 'other':
                     others += 1
                     if others >= REPORT_OTHER_MOST:
+                        report_note(f'report: {rid[:8]}: not of the person signed in; told after their next load')
                         return
                     continue
                 others = 0
@@ -530,6 +532,14 @@ def report_follow(rid, state, send, path=None, sleep=time.sleep, others=0):
                     send({'type': 'report-state', 'id': rid, 'state': state, 'case': case})
                 if state != 'waiting':
                     return
+        # the end of REPORT_ASK: one last ask; an end is told, anything else is left to the next load (logged)
+        sleep(REPORT_ASK[-1][0])
+        got = report_state(rid, path)
+        if got is not None and got[0] in ('sent', 'failed', 'waiting') and got[0] != state:
+            send({'type': 'report-state', 'id': rid, 'state': got[0], 'case': got[1]})
+            if got[0] != 'waiting':
+                return
+        report_note(f'report: {rid[:8]}: still not sent after an hour; told after the next load')
     finally:
         _following(rid, False)
 
@@ -591,23 +601,23 @@ def report_tell(msg, send, path=None, sleep=time.sleep):
             state = answer['state']
             break
     answers.close()
+    if not taken and state is None:
+        # no answer of thinclient-faults at all: not taken. No report-taken and no state, so the Desk sends the report
+        # itself (without the PC's picture and log) and says what is true; nothing is asked of a service that may be
+        # back a moment later, which would answer "failed" for an id it does not know and hide the Desk's own "Sent"
+        report_note(f'report: {rid[:8]}: no answer of thinclient-faults; not taken, the Desk sends it itself')
+        return
     if not taken:
         send({'type': 'report-taken', 'id': rid})
     # who is signed in is asked once more before anything is told: the press's answer can come up to
     # REPORT_KEPT_SECONDS later, and somebody else may be signed in by then ("other": nothing is told here)
     got = report_state(rid, path)
-    if got is None:
-        if state in ('waiting', 'sent'):
-            report_follow(rid, None, send, path, sleep)   # taken: told once thinclient-faults answers
-        else:   # not taken, or no answer at all, and who is signed in can't be asked: nothing is told (thinclient-faults
-            # keeps a press it did not take for its own person, Reports.not_taken, told after that person's next load)
-            report_note(f'report: {rid[:8]}: no answer of thinclient-faults; nothing told')
+    if got is None or got[0] == 'other':
+        # no answer, or somebody else (or the ticket service did not answer once): followed, nothing told yet; the
+        # first answer of this person is told, so the Desk is never left with "Will be sent." by this press
+        report_follow(rid, None, send, path, sleep, others=1 if got else 0)
         return
-    was, (state, case) = state, got
-    if state == 'other':                          # somebody else signed in meanwhile: told to its person later; or
-        if was in ('waiting', 'sent'):            # the ticket service did not answer once: a few more asks
-            report_follow(rid, None, send, path, sleep, others=1)
-        return
+    state, case = got
     send({'type': 'report-state', 'id': rid, 'state': state, 'case': case})
     report_follow(rid, state, send, path, sleep)
 
