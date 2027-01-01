@@ -104,7 +104,7 @@ Owner, 31 December 2026: "go, block anyone under 18". SOP: [nobody under 18](../
 - **The list** of people on record (every status but Left) who are under 18 or have no date of birth is made once a day, without the date. The **HR Head** sees the
   names. An administrator never does ("he doesn't have any business to look at personal records", owner, 27 December 2026); while there is no HR Head they get the
   number only. Nobody is alerted. There is a call, no page yet.
-- **A first team for several people:** the whole selection is refused, and the message names everybody it is about whose record the asker may open. The others
+- **A first team for several people:** the whole selection is refused, and the message names everybody it is about whose record the asker may open, and counts the rest. The others
   are not let through by themselves, because the answer has no place for a refused person and the phone would show all as asked for.
 - **The phone's request for a first team** is refused when it is made only if the app knows the two codes: the app repeats a request after a code it does not know. Until
   the site config `mobile_age_codes_from_version` names the first version that does, the request is taken and refused at the decision.

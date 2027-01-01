@@ -42,6 +42,7 @@ Only the date of birth on the employee record. Keep no note of a person who was 
 
 - **A refused person is 18:** the date on the record is wrong. Look at the document again and correct it.
 - **Nobody can confirm a waiting face or team:** the person is under 18 or has no date of birth. Reject the request; ask again when that is settled.
-- **Several people were chosen for a first team:** the message names who is refused. Take them out and send the others.
+- **Several people were chosen for a first team:** the message names who is refused. Take them out and send the others. It gives only a number
+  for people whose record you may not open: ask the HR Head who they are.
 
 AI-assisted by Claude Code.

@@ -175,8 +175,11 @@ class Places(Base):
         self.frappe.has_permission = lambda doctype, ptype, doc, user: doc == 'EMP-2'
         self.patch(self.m.age, 'app_knows', lambda: True)
         self.assertEqual(ask(), 'under_18')
-        with self.assertRaisesRegex(Exception, "^Name of EMP-2: Under 18: can't be approved.$"):
+        with self.assertRaisesRegex(Exception, "^Name of EMP-2, 1 more person: Under 18: can't be approved.$"):
             teams.request(['EMP-1', 'EMP-2'], 'S1', 'sup@x', actor='hr@x')   # only who may be seen is named
+        self.frappe.has_permission = lambda *a, **k: False
+        with self.assertRaisesRegex(Exception, "^2 people: Under 18: can't be approved.$"):
+            teams.request(['EMP-1', 'EMP-2'], 'S1', 'sup@x', actor='hr@x')
         self.patch(self.m.age, 'app_knows', lambda: False)
         self.assertEqual(ask(), 'supervisor_needed', 'taken; the decision refuses it')
 

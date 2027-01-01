@@ -83,13 +83,16 @@ def check_record(doc):
 
 def check_selection(workers, user):
     """People chosen together for a first team. The answer of the call has one request per worker and no place for a refusal, and the
-    phone app reads it as it is: so the selection is refused as a whole, naming everybody it is about whose record `user` may open."""
+    phone app reads it as it is: so the selection is refused as a whole, naming everybody it is about whose record `user` may open and
+    counting the others."""
     found = [(worker, problem(frappe.db.get_value('Employee', worker.name, 'date_of_birth'))) for worker in workers]
     for code in CODES:
         people = [worker for worker, got in found if got == code]
         if people:
             names = [w.employee_name or w.name for w in people if frappe.has_permission('Employee', 'read', doc=w.name, user=user)]
-            refuse(code, APPROVE, ', '.join(names))
+            hidden = len(people) - len(names)
+            counted = [f'{hidden}{" more" if names else ""} {"person" if hidden == 1 else "people"}'] if hidden else []
+            refuse(code, APPROVE, ', '.join(names + counted))
 
 
 def check_members(before, after):
