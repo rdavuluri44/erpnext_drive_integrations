@@ -5,9 +5,9 @@
 > **Planned change (owner, 3 December 2026, P178, not built):** the sign-up code over WhatsApp is replaced; the new check of the mobile number is open. See [Outside communication](outside-communication.md).
 
 **State:** live for the Desk and every web application; the phone app's sign-in is live on the native-client
-route. The phone-held keys (P82): the business system's half of the approved phone sign-up is built and on test
-(2 December 2026, branch `p82/erp-signup`); the app's key and the sign-in service's enrolment flow are built
-alongside, and the rest of P82 is decided, not built. Last checked against the code: 2 December 2026.
+route. The phone-held keys (P82): the sign-in service's rule and the app's enrolment flow (`integrations/authentik/app-keys`) run on the
+test site's sign-in service since 2 December 2026, and are part of this build since 1 January 2027 (that version: not applied anywhere
+yet). Production is a decision of its own. Last checked against the code: 1 January 2027.
 
 ## 1. What it is for, and who uses it
 
@@ -38,32 +38,36 @@ Desk and every application behind it (the business system, Drive, the DMS, mail,
      [README](../../integrations/authentik/login-claim/README.md); not run on any sign-in service yet).
 4. **Check the approved passkey providers** in `integrations/authentik/passkey-providers.json`. If you change it, run
    `tools/sync_passkey_providers.py`, which rewrites every copy the sign-in service needs.
-5. **Install the invitation companion** (`integrations/authentik/invite-recovery/`, `install_native.py` in `ak shell`,
+5. **Apply the app-keys rule** (`integrations/authentik/app-keys/configure_app_keys.sh <server container> <profile>
+   apply <backup dir>`, after its `check`): every passkey step gets its gate, the passkey steps admit only "Unknown
+   devices" and Apple Passwords, and the app's enrollment flow `erp-mobile-enrollment` is made. Never apply the
+   provider list without it.
+6. **Install the invitation companion** (`integrations/authentik/invite-recovery/`, `install_native.py` in `ak shell`,
    after an inventory and backup of the native flows). Both **Invite users** and **Invitations** must show under
    Flows and Stages afterwards.
-6. **Set the business system's site config** (section 5): turn on `cloud_sso_enforced`, set `cloud_oidc_issuer` to
+7. **Set the business system's site config** (section 5): turn on `cloud_sso_enforced`, set `cloud_oidc_issuer` to
    the ERP provider's issuer, and keep `cloud_approved_claim` unset, or matching the claim the mapping sends.
-7. **Render the runtime** with the private profile: `landing_url` (the company website), the brand, the template
+8. **Render the runtime** with the private profile: `landing_url` (the company website), the brand, the template
    prefix and the logo.
-8. **For the phone sign-up (P82):** in the sign-in service, a service account in "App Key Invitation Issuers" with
+9. **For the phone sign-up (P82):** in the sign-in service, a service account in "App Key Invitation Issuers" with
    an API token that may add and view invitations and view flows, users and WebAuthn devices (its CONTRACT.md 5.5); the enrolment flow `erp-mobile-enrollment`
    (the sign-in service's half). Put the token, the address and ERP Mobile's AAGUID in the business system's site
    config `cloud_signup_authentik` through the private profile (section 5). Open the proxy route of the two open
    calls (`deployment/config/proxy/cloud-native-clients.yaml`).
-9. **Set the sign-in screen's words and the tab's title** (P206) with
+10. **Set the sign-in screen's words and the tab's title** (P206) with
    `integrations/authentik/signin-text/signin_text.py` in `ak shell`, from the private profile: the deployment's
    `brand_name` and the slugs of the flows a person sees. `plan`, then `apply` (keep the receipt), then `check` must be
    empty. The screen then shows the logo and one line, "Log in to continue", and the tab "Log in to continue -
    <brand_name>" (the tool's README).
-10. **Install the gateway's routes** (P252): the ERP host's proxy file carries `erp-public-auth-callback` and the
+11. **Install the gateway's routes** (P252): the ERP host's proxy file carries `erp-public-auth-callback` and the
    `public-signin-restart` middleware (`deployment/config/proxy/identity-apps.yaml`; on a test site
    `tools/prepare_ingress.py` renders them), so a sign-in that waited too long starts again instead of an empty 400.
    Keep the ERP gateway's access token validity as the blueprint sets it (`minutes=5`); the test site uses the same.
    Check: open `https://<erp host>/outpost.goauthentik.io/callback?X-authentik-auth-callback=true&state=x&code=x` in a
    private window; "Signing you in" shows and the sign-in page follows.
-11. **Let the sign-in page ask for the passkey at once** (P198) with `integrations/authentik/signin-page/signin_page.py`: its
+12. **Let the sign-in page ask for the passkey at once** (P198) with `integrations/authentik/signin-page/signin_page.py`: its
    [README](../../integrations/authentik/signin-page/README.md) has the order (the phones' keys, the claim, this page, the claim again with both flows), the switch and the way back.
-12. **Check it in a browser:** sign in once with a passkey in a fresh session, sign out, and see that you land on
+13. **Check it in a browser:** sign in once with a passkey in a fresh session, sign out, and see that you land on
    the company website. Do this after **every** business-system or sign-in deployment, because the unit tests
    cannot see the live mapping (SOP A8).
 
@@ -350,6 +354,23 @@ it takes two people besides the person.
 The steps for people are in the SOP [onboarding to UNformat ERP](../sop/onboarding-identity-and-biometrics.md); the
 calls in `custom_hr/API.md`, "Phone sign-up".
 
+**Enrolling a phone's key (P82; what the sign-in service does):**
+1. The person asks for access in the app; the project manager checks them in person; the admin approves
+   ([onboarding](../sop/onboarding-identity-and-biometrics.md)).
+2. The ERP's sign-up service creates a one-time invitation (at most 24 hours) for the person's existing account and
+   hands it to the app.
+3. The app opens the enrollment flow `erp-mobile-enrollment`, makes the key in the phone's secure hardware (strong
+   fingerprint or face at every use), and sends its Android key attestation twice: to the key step, and again to the
+   attestation step that follows, because the sign-in service keeps only part of it.
+4. The sign-in service checks the attestation in full: Google's roots and revocation list, our package and signing
+   key, secure hardware, a locked phone with a verified system, a biometric at every use, never backed up, made for
+   this flow's challenge. It records the key on the person, signed, and removes their previous phone key.
+5. The app signs in with the new key, by itself on every Android version (the only way on Android 9 to 13), or a
+   computer signs in through the phone. Every sign-in checks that the key is the recorded one, that its certificate
+   still meets today's settings and that Google has not revoked its chain since. No proxy takes a
+   password from a request header; app passwords have [a rule of their own](app-passwords.md) and are not deleted by this one. Exact steps for the app
+   and the ERP's sign-up: `integrations/authentik/app-keys/CONTRACT.md`.
+
 **Decided, not built (P82):** see the "decided" rules below. A computer signs in by scanning a QR code with the phone;
 the phone app and the Desk allow one phone and one computer session per person; sessions end after 30 minutes without
 activity.
@@ -369,6 +390,8 @@ works end to end on the test site and the owner decides. Steps for people: SOP
   sends such a tab back to the Desk by itself (see [thin clients](thin-clients.md)).
 - **The passkey prompt appears twice:** it should not. The business system accepts a sign-in from the last
   10 minutes.
+- **"APP_KEY_...REFUSED" in the app:** the sign-in service refused the key, the invitation or the sign-in; the
+  admin reads the reason in its events (`app_keys`) and follows [the phone's key](../sop/phone-key.md), step 8.
 - **"This identity is not approved":** the account is not in the approved-user group, or the mapping sends another
   claim name. Check the account first, then the mapping (section 5).
 - **"Start a new SSO session":** the browser was signed out or belongs to another person. Sign in again from the
@@ -467,7 +490,7 @@ not check it against the maker's. Certain is: the key was made with the one link
 of the sign-in: `outside_not_known`, `outside_ended`, `outside_not_yet`, `outside_device`); `portal/browser_block.py` and `integrations/authentik/browser-block/` (setting `outside_readers`: both layers ask the period);
 `outside_access/readers.py` (the record). Tests: `tests/test_outside_reader_signin.py`, `tests/test_outside_signin.py`, `integrations/authentik/outside-reader/test_native.py`.
 
-**Setup checklist:** (1) the texts stand in `TEXTS`; (2) `outside_reader.py`: plan, apply, check; (3) both flows into the app-keys rule's `exempt_flows`; (4) `outside_readers` into the browser block's profile, apply it again;
+**Setup checklist:** (1) the texts stand in `TEXTS`; (2) `outside_reader.py`: plan, apply, check; (3) the app-keys rule applied again: it knows both flows by name; (4) `outside_readers` into the browser block's profile, apply it again;
 (5) `check` of all three is empty; (6) the real try of the tool's README on the test site.
 
 ## 4. The rules
@@ -478,7 +501,8 @@ of the sign-in: `outside_not_known`, `outside_ended`, `outside_not_yet`, `outsid
 | One computer session per person: a newer computer sign-in (no device claim, or `qr`) ends the person's older computer browsers on the site; never the browser signing in now, nor one holding a `phone`, `tablet` or `apple` session, nor the phone app's own sign-in, nor a browser a signed-in phone app hangs on: ending that one would sign the phone out. *Narrowed on 27 December 2026 (security review):* only while the app's token lives (not revoked, not signed out, not too old; or its code is less than 10 minutes old), and never a browser whose sign-in is recorded as a computer's. ~~Any browser an app code or token ever came from~~ let a person's old browser outlive every sign-out. Left open: a computer's browser that was signed in at the app's own address counts as the app's while that token lives; signing the app out ends it. The ended computer shows the sign-in page with "You signed in on another computer, so you were signed out here." until its next sign-in. | Owner, 24 December 2026 (P172): "we dont want to keep people signedin in more than one sessions, not counting mobile client"; the screens table agreed the same day ("yes", then "go, record it and build the erp"). Replaces: computers were not limited (only the tablet and QR second devices were, one at a time). | "One computer session per person (P172)" |
 | Sign-in goes only through the sign-in service, with a passkey; a password sign-in on the business system is refused. | The owner, from the first move to single sign-on; enforced by `cloud_sso_enforced`. | "Sign-in settings the ERP depends on are one setting each" |
 | The business system admits only an identity whose approval claim is a literal `true` (active, and in the approved-user group). | Owner and agent, 20 November 2026 (P49): production's mapping sent an older name and new sign-ins failed for days, so the name is one setting and a test compares the two sides. | "Sign-in settings the ERP depends on are one setting each, and tested against authentik (P49)" |
-| Only approved passkey providers: Apple Passwords, Bitwarden (also with Vaultwarden), Google Password Manager, Chrome on Mac. Anything else is refused, including providers that report no identity. | Owner, 25 November 2026 (P79): phones on Android 13 or older need Google Password Manager; Chrome on Mac keeps the key on that Mac only, so a lost Mac needs a recovery invitation. | "Approved passkey providers are one setting (P79)" |
+| Only keys made by our phone app (Android key attestation to Google's roots, our package and signing key, secure hardware, a strong biometric at every use, never backed up), and Apple Passwords for the Apple exception group. Google Password Manager, Samsung Pass, Bitwarden, Chrome on Mac, security keys and codes are refused, and so is a sign-in without a passkey. The administrators' recovery link stays outside the rule as the backup door. | Owner, 2 December 2026 (P82): "no short cuts, let's take the full app to the trials"; a security key or a synced passkey can be handed on, a personal phone's key cannot. On the test sign-in service since 2 December 2026; production with P82's production step. SOP: [the phone's key](../sop/phone-key.md) (A18). | "Only our app's keys sign in: the app-keys rule on the sign-in service (P82)" |
+| ~~Only approved passkey providers: Apple Passwords, Bitwarden (also with Vaultwarden), Google Password Manager, Chrome on Mac.~~ Replaced on 2 December 2026 by the rule above (production keeps it until P82's production step). | Owner, 25 November 2026 (P79). | "Approved passkey providers are one setting (P79)" |
 | One passkey prompt per sign-in: the business system accepts an authentication from the last 10 minutes. | Owner, 20 November 2026 (P56): with "0 seconds" a one-second-old sign-in counted as too old and the person was asked twice. | "Logout ends on the website; one passkey prompt per sign-in (P56)" |
 | The sign-in screen shows the logo and one line, "Log in to continue", never an app's name; the passkey screens say "Set up your passkey" and "Replace your passkeys"; the browser tab carries the deployment's `brand_name`. authentik's own line "Log in to continue to <app>." is hidden by a marked block in the brand's style sheet (register AUTHENTIK-19). | Owner, 10 December 2026 (P206): "keep a single line as 'Log in to continue'"; "tomorrow we're not sure what will be hosted in the apps, lets keep it generic". Replaces "Sign in to <our name>" and "Log in to continue to <app>". | "One line on the sign-in screen, and the deployment's name on the boot menu and the tab (P206)" |
 | A sign-in that comes back to the sign-in gateway after its cookie expired starts again by itself (at most twice a minute per tab, then a "Sign in again" button), at the page asked for when it is on the same site, otherwise the Desk; never the bare "HTTP ERROR 400". The gateway's 5-minute access token validity stays as it is. | Owner, 14 December 2026 (P252), after people saw "HTTP ERROR 400" when the passkey prompt had waited; the test site had a 1-hour validity, so test never showed it, and now uses production's 5 minutes. Register AUTHENTIK-21. | "A sign-in that waited too long starts again instead of an empty 400 (P252)" |
@@ -502,9 +526,15 @@ of the sign-in: `outside_not_known`, `outside_ended`, `outside_not_yet`, `outsid
 | Frappe's old `?cmd=` call is refused on every address. | Security audit, 11 November 2026: it reached guest methods without passing the sign-in service. | — (code note in `portal/guard.py`) |
 | The sign-in service runs a patched version (2026.8.7): a failing policy closes the door instead of being skipped. | Agent, accepted by the owner, 26 November 2026 (P83): a critical flaw let someone skip the passkey gate. | "Upgrade authentik to 2026.8.7 for its security fixes (P83)" |
 | Sign-ins from unusual places alert the admin (not blocked at first); locations kept 90 days, seen only by the admin. | Owner, 26 November 2026 (P82). **Decided, not built.** | "Sign-ins from unusual places alert the admin (P82)" |
-| The phone holds the key: made in the phone's secure hardware, unlocked only by strong biometrics, never copied; computers sign in by QR from the phone. | Owner, 25 and 26 November 2026 (P82). **Decided, not built.** | "Onboarding through the project manager and the admin…", "Computer sign-in by QR runs through our own app…" |
-| One phone and one computer session per person; the newest of a kind ends the older. A tablet only on request, approved by the admin. | Owner, 25 and 30 November 2026 (P82). **Decided, not built.** | "Apple users: Apple Passwords until the Apple app…" |
-| Sessions end when the browser closes, on sign-out, or after 30 minutes without activity. | Owner, 25 November 2026 (P82). **Decided, not built** (see the gap below). | P82 in the work list |
+| The phone holds the key: made in the phone's secure hardware, unlocked only by strong biometrics, never copied; computers sign in by QR from the phone. | Owner, 25 and 26 November 2026 (P82). **The sign-in service's check is built and on test (2 December 2026); the app's key and the QR sign-in are being built.** | "Onboarding through the project manager and the admin…", "Computer sign-in by QR runs through our own app…", "Only our app's keys sign in…" |
+| ~~One phone and one computer session per person; the newest of a kind ends the older. A tablet only on request, approved by the admin.~~ Replaced on 2 December 2026 by the second-device rule below (P172). | Owner, 25 and 30 November 2026 (P82). | "Apple users: Apple Passwords until the Apple app…" |
+| ~~Sessions end when the browser closes, on sign-out, or after 30 minutes without activity.~~ Replaced for second devices on 2 December 2026 by the idle and 4-hour rule below (P172). | Owner, 25 November 2026 (P82). | P82 in the work list |
+| Every sign-in carries its device: `phone` (the phone key in the app), `tablet` (an admin-approved tablet key on its tablet), `qr` (a computer signed in through the phone), `apple` (the Apple group); the ERP reads it as the claim `unformat_device`. The app tells its own sign-in from a QR sign-in in the signed counter (odd, even), so a computer cannot pass for the phone. | Owner, 2 December 2026 (P172): verify, approve and pay only on the phone. **Sign-in side built (P173), on the test sign-in service since 2 December 2026; the ERP side is P173's ERP half; the app's counter rule is for the app's developer.** SOP: [second devices](../sop/second-devices.md). | "Device and presence security… (P172)", "The sign-in service's device rules (P173)" |
+| One second device at a time (a QR computer or a tablet): a new one ends the old one when it opens its first application; the phone's sign-in is never pushed out. Unlocking a computer's screen opens none and ends nothing (1 January 2027). A tablet key only for an executive, issued by an administrator (or the tablet issuers' group), never for a QR sign-in. | Owner, 2 December 2026 (P172). **Sign-in side built (P173).** SOP: [second devices](../sop/second-devices.md). | "The sign-in service's device rules (P173)" |
+| A second device is signed out after 15 to 60 minutes without use (default 30, the ERP's owner-only setting) and after 4 hours in any case: the ERP enforces both on its sessions; the sign-in service ends a second device's sign-in 4 hours after it was made. | Owner, 2 December 2026 (P172); authentik has no idle timeout, so idle is the ERP's. **Sign-in side built (P173).** | "The sign-in service's device rules (P173)" |
+| Only the ERP's service account may call the sign-in service's phone-key commands; an administrator's key is never suspended by a call. | Design, 1 January 2027 (P173), as for the browser block. | "The rules for the phones' keys come into the build (P82, P173)" |
+| A person absent or on leave who acts that day: the ERP suspends their keys (sign-in refused with `APP_KEY_SUSPENDED`, sessions and tokens ended, no invitations), and lifts the suspension on the decision of the project manager and HR. | Owner, 2 December 2026 (P172). **Sign-in side built (P173).** | "The sign-in service's device rules (P173)" |
+| A re-key (after the face match and the project manager's confirmation, decided by the ERP) is an invitation with the re-key mark; the new key replaces the old phone key, always online. | Owner, 2 December 2026 (P172). **Sign-in side built (P173).** SOP: [enrolment and re-keying](../sop/app-key-enrolment-and-rekey.md). | "The sign-in service's device rules (P173)" |
 | A phone key not used for 7 days is removed by the sign-in server; the admin can set other periods per group. | Owner, 26 November 2026 (P82). **Decided, not built.** | "ERP Mobile keys not used for 7 days…", "Unused-key grace days are set per group…" |
 | Apple users keep Apple Passwords, in an exception group, until the Apple app exists. | Owner, 30 November 2026 (P82, P50). In use by group membership. | "Apple users: Apple Passwords until the Apple app, then one key per device (P82, P50)" |
 | Computer sign-in by QR runs through our own app on every Android version, keeping the Bluetooth nearness check; it is retired when no active phone below Android 14 is left. Before any real sign-in, its encryption code is reviewed by a second AI agent (Codex), with the owner accepting the report. **The review is scheduled before the QR sign-in is built** (owner, 1 December 2026, "as recommended"): it is the first step of building it (P82). | Owner, 26 November 2026 (P82): staff on older phones must sign in on a computer too; temporary, about a year. **Decided, not built.** SOP: [device and session review](../sop/device-and-session-review.md) step 7. | "Computer sign-in by QR runs through our own app on every phone…" |
@@ -550,6 +580,11 @@ of the sign-in: `outside_not_known`, `outside_ended`, `outside_not_yet`, `outsid
   `deployment/config/proxy/identity-apps.yaml` (production) and `outpost-return` in `tools/prepare_ingress.py` (test);
 - `portal/combined.py`: user creation on a combined site;
 - `integrations/authentik/`: the blueprint, providers list, first administrator and invitations;
+- `integrations/authentik/app-keys/`: the phone-key rule (the gates, the phone's and the tablet's enrollment flows)
+  and its contract with the app and the ERP (`CONTRACT.md`). P173 adds: the device class at every sign-in gate, the
+  suspension gate (after the sign-in gate and first in every authorization flow), the session gate after the sign-in
+  step (4 hours, one second device), the device claim on the ERP's provider, and the command policy the ERP calls
+  (`suspend`, `lift_suspension`, `end_second_device_sessions`, `end_other_sessions`, `allow_tablet`, `status`; CONTRACT.md section 8);
 - `deployment/stacks/identity.compose.json`.
 
 **Settings (site config of the business system):**
@@ -642,6 +677,17 @@ until the Windows client is in production, `logins_missing()` at the sign-in ser
 and the re-key's (P172): `rekey_reason_needed`, `rekey_tries_exceeded`, `cue_expired`, `cue_invalid`, `engine_off`,
 `rekey_not_available`, `no_clear_face`, `not_live`, `cue_not_followed`, `face_not_matched`, `busy`.
 
+**App-keys settings** (the deployment's private app-keys profile; every setting, default and range in
+`integrations/authentik/app-keys/README.md`): the app's AAGUID and package, the allowed signing digests (debug key on
+test, release key on production), the Apple group, the revocation check (on, fail closed), the security floor
+(TEE), boot states (verified only), biometric at every use (on), the invitation's longest life (24 hours), the
+issuers' group, and the flows outside the rule with their reason; P173: the tablet's enrollment flow
+(`erp-tablet-enrollment`), the tablet issuers' group (`Tablet Key Invitation Issuers`, empty by default), and the
+providers that get the device claim (`device_claim_providers`). Changed by the operator through the profile, with
+the owner's word for any security number; `counter_route` (`off` until the app's developer confirms the counter rule:
+until then no sign-in counts as the phone). Fixed in code (owner, P172): a second device's sign-in lasts at most 4
+hours; odd counter = the app's own sign-in, even = a computer.
+
 **Fixed in code:**
 - the fresh-sign-in window, 600 s (`FRESH_WINDOW`);
 - the restart page (P252): at most 2 automatic restarts a minute per browser tab (`MAX_TRIES`, `WINDOW_MS` in
@@ -683,6 +729,9 @@ and the re-key's (P172): `rekey_reason_needed`, `rekey_tries_exceeded`, `cue_exp
   - "Native mobile token expired";
   - "The originating SSO session has ended".
 - `guard.py`: "Not found" for any `cmd=` call.
+- the app-keys gates (sign-in service): "APP_KEY_SIGNIN_REFUSED", "APP_KEY_REFUSED", "APP_KEY_INVITATION_REFUSED",
+  "APP_KEY_PROVIDER_REFUSED", "APP_KEY_SUSPENDED", "APP_KEY_SESSION_REFUSED", each with a plain sentence; the reason
+  code is only in the service's events. The ERP's calls answer "APP_KEYS_OK" or "APP_KEYS_REFUSED <code>".
 
 **Tests:**
 - `tests/test_signin_settings.py` (the claim on both sides; branding; tuning);
@@ -694,6 +743,8 @@ and the re-key's (P172): `rekey_reason_needed`, `rekey_tries_exceeded`, `cue_exp
 - `tests/test_first_admin.py`;
 - `tests/test_phone_signup.py` (the phone sign-up's rules and refusals);
 - `tests/test_signin_restart.py` (P252: the routes on production and test, the page's target and loop guard).
+
+- `tests/test_app_keys.py`, and on the sign-in service `configure_app_keys.sh ... native-test` and `smoke.sh`.
 
 ## 6. SOPs and related guides
 
@@ -708,7 +759,7 @@ and the re-key's (P172): `rekey_reason_needed`, `rekey_tries_exceeded`, `cue_exp
     [changing the providers](../sop/passkey-providers-change.md) (A5), [the sign-in check after a
     deploy](../sop/sign-in-check-after-deploy.md) (A8), [device and session review](../sop/device-and-session-review.md)
     (A12, draft), [dual approval](../sop/super-admin-dual-approval.md) (A13, draft), [office computer
-    certificates](../sop/office-computer-certificates.md) (A17, draft).
+    certificates](../sop/office-computer-certificates.md) (A17, draft), [the phone's key](../sop/phone-key.md) (A18).
 - **Guides:** [invite and onboard](invite-and-onboard.md), [roles and access](roles-and-access.md),
   [leavers](leavers.md), [the backup door](backup-door.md), [the Desk](desk-portal.md).
 - **Work items:** P08, P25, P49, P56, P77, P78, P79, P82, P83, P133, P139.

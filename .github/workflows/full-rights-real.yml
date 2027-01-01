@@ -5,8 +5,8 @@ name: Real authentik
 on:
   workflow_dispatch:      # by hand, when the path filters below skip a commit
   push:
-    branches: ['p198/**', main]
-    paths: &paths ['integrations/authentik/browser-block/**', 'integrations/authentik/app-passwords/**', 'erpnext_drive_integrations/custom_hr/app_passwords.py', 'tests/test_app_passwords.py', 'integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
+    branches: ['p198/**', 'p173/**', main]
+    paths: &paths ['integrations/authentik/app-keys/**', 'integrations/authentik/browser-block/**', 'integrations/authentik/app-passwords/**', 'erpnext_drive_integrations/custom_hr/app_passwords.py', 'tests/test_app_passwords.py', 'integrations/authentik/full-rights/**', 'integrations/authentik/outside-reader/**', 'integrations/authentik/login-claim/**', 'integrations/authentik/signin-page/**', 'integrations/authentik/invite-recovery/native_recovery.py', 'deployment/stacks/identity.compose.json', '.github/workflows/full-rights-real.yml']
   pull_request:
     paths: *paths
 permissions:
@@ -147,3 +147,37 @@ jobs:
           . ../steps.sh; native by_hand
           python3 integrations/authentik/app-passwords/test_business_system.py off ../given
           native off
+
+  # P82 and P173, on an authentik of its own: the rules for the phones' keys change every flow. First the tool (it makes what the second
+  # test needs: an administrator and an application's flow), then the gates themselves, which roll everything back.
+  app-keys:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: authentik and PostgreSQL, the images of deployment/stacks/identity.compose.json
+        run: |
+          image() { python3 -c "import json;print(json.load(open('deployment/stacks/identity.compose.json'))['services']['$1']['image'])"; }
+          made_up=$(openssl rand -hex 32)
+          echo "::add-mask::$made_up"
+          docker network create ak
+          docker run -d --name db --network ak -e POSTGRES_USER=ak -e POSTGRES_DB=ak -e POSTGRES_PASSWORD="$made_up" "$(image postgresql)"
+          docker run -d --name server --network ak -e AUTHENTIK_POSTGRESQL__HOST=db -e AUTHENTIK_POSTGRESQL__USER=ak -e AUTHENTIK_POSTGRESQL__NAME=ak \
+            -e AUTHENTIK_POSTGRESQL__PASSWORD="$made_up" -e AUTHENTIK_SECRET_KEY="$made_up$made_up" -e AUTHENTIK_ERROR_REPORTING__ENABLED=false \
+            -e AUTHENTIK_DISABLE_UPDATE_CHECK=true -e APP_KEYS_THROWAWAY=yes -e OUTSIDE_READER_THROWAWAY=yes \
+            -v "$PWD/integrations/authentik/app-keys:/app-keys:ro" -v "$PWD/integrations/authentik/outside-reader:/outside-reader:ro" "$(image server)" server
+          for _ in $(seq 120); do docker exec server ak healthcheck >/dev/null 2>&1 && exit 0; sleep 5; done
+          docker logs --tail 60 server; exit 1
+      - name: The tool, a full apply, app passwords stay, outside readers stay, only the ERP may call, the way back
+        run: |
+          docker exec server ak shell -c "exec(open('/app-keys/test_apply.py').read())" > apply.txt 2>&1 || true
+          grep -v '^{' apply.txt | cut -c1-900; grep -q '^NATIVE_OK' apply.txt
+      - name: The gates, a key's way in, suspension, one second device, a computer's lock
+        if: ${{ !cancelled() }}
+        run: |
+          docker exec -i -e APP_KEYS_SOURCE_B64="$(base64 -w0 integrations/authentik/app-keys/app_keys.py)" \
+            -e APP_KEYS_TESTVECTORS_B64="$(base64 -w0 integrations/authentik/app-keys/testvectors.py)" server ak shell < integrations/authentik/app-keys/test_native.py > gates.txt 2>&1 || true
+          grep -v '^{' gates.txt | cut -c1-600
+          ! grep -q '^T FAIL' gates.txt && grep -q '^T ROLLED-BACK True' gates.txt && grep -Eq '^T DONE ([0-9]+)/\1$' gates.txt

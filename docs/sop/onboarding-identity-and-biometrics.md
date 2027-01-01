@@ -59,7 +59,8 @@ message, a mail or a call: always the person and their phone in front of the pro
    employee's own. The employee gets a mail that a phone was approved. The approval lets that phone, and only that
    phone, fetch a single-use invitation, valid for a day by default; nobody else can see or copy the link.
 7. **The app creates the key** in the phone's secure hardware when it next checks (it does so by itself while the
-   screen is open) and signs the employee in. The request shows **Enrolled**.
+   screen is open) and signs the employee in. The request shows **Enrolled**. What the sign-in service checks, and what to
+   do when it refuses a phone: [the phone's key](phone-key.md) (A18).
 
 ## Re-key (a fingerprint added, a new phone, a lost key)
 

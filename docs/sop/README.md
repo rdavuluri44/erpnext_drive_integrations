@@ -58,6 +58,7 @@ private companion.
 | A14 | Leaver offboarding across every app; the Frappe HR exit procedure triggers key removal and purges the app data (owner, 26 Nov) | HR, admin | person leaves | designed | [leavers](leaver-offboarding.md) (draft) | yes |
 | A16 | Chat names for everyone before a release (`firstname.initial`, made by a script from the sign-in service); the old Notices rooms closed on test (P146) | admin | before a release that brings chat to more people | designed | [chat names](chat-names.md) (draft) | yes |
 | A17 | Office computers: issue and remove company certificates, keep the allow-list (P82) | admin | new, replaced or departing computer; monthly | designed | [office computer certificates](office-computer-certificates.md) | yes |
+| A18 | The phone's key: enrolment through the app's invitation, replacement, removal, and reading a refusal (P82) | admin, project manager, employee | new person or phone, loss, leaver, refusal | partly (test) | [the phone's key](phone-key.md) | yes |
 
 ### B. Mobile app and devices
 

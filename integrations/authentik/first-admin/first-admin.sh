@@ -68,9 +68,9 @@ link=$(printf '%s\n' "$result" | sed -n 's/^FIRST_ADMIN_LINK //p')
 cat <<MESSAGE
 
 Send this link to $email over a private channel. It works once and expires in
-24 hours. It registers a passkey from Apple Passwords, Bitwarden, Google Password
-Manager or Chrome on Mac; after that the administrator signs in with that passkey
-only. Rerun this command for a new link.
+24 hours. It registers a passkey from an accepted provider (passkey-providers.json:
+with the app-keys rule, Apple Passwords for a member of the Apple group); after that
+the administrator signs in with that passkey only. Rerun this command for a new link.
 
 $link
 

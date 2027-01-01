@@ -5085,7 +5085,8 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   the sign-in service. Its address is found by following the Desk's own redirects without cookies (the gateway sends a
   stranger to the sign-in service, which names its sign-in flow); the flow is the one the Desk's sign-in uses. The
   sign-in service's login stage does not end other sessions (`terminate_other_sessions: false` in the blueprint), so
-  the passkey check leaves the Desk's sign-in as it was (live sign-in service: not checked).
+  the passkey check leaves the Desk's sign-in as it was. The phone-key rules keep it so: a computer's sign-in takes the person's one place only when
+  it opens an application, and the lock opens none (P173, 1 January 2027; on a real authentik in `app-keys/test_native.py`; live sign-in service: not checked).
 - **Never unlocked by a failure** (owner's rule for this build): the lock browser ending, its window missing for 3
   seconds (or not there 30 seconds after the lock), or the lock service starting while the screen was locked all end
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding.

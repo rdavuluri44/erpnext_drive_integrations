@@ -77,8 +77,8 @@ github.com/passkeydeveloper/passkey-authenticator-aaguids, commit `d6ec190a6127a
    | `gate_addresses` | none | the gates of the thin clients and the Windows clients: not for outside readers | operator |
 
 2. In `ak shell`: load `outside_reader.py`, then `plan(profile)`, `apply(profile, '<receipt>')`, `check(profile)` (must be `[]`).
-3. The app-keys rule (P173): both flows into its `exempt_flows`, each with this reason: "outside readers; `outside-reader/` checks the key itself". Then apply it again. Without it, it refuses them
-   ("fails closed"); it does not know Windows Hello.
+3. The app-keys rule (P173): apply it again. It knows both flows by name (`outside-reader-signin`, `outside-reader-passkey`), looks for our own check in them, and leaves our passkey steps as they are. Nothing to list.
+   With another `name` in this profile it does not know them and refuses Windows Hello: keep the name.
 4. `browser-block/`: `"outside_readers": {"group": "Outside Readers", "staff": ["Workspace Users", "Apple Passwords Exception", "Mail Archive Readers"]}` into its profile, the same groups as here; then
    apply it again. Also apply `thinclient-only/` again where it is used: both put their check before every login step, also the two new ones.
 5. `invite-recovery/install_native.py` sets the list of passkeys of **every** step that makes one: after each run of it, `check(profile)` here says "renew the stage", and `apply` puts it right. Until then no
@@ -148,4 +148,4 @@ It holds also where no authorization flow runs, for example for a token. **An ap
 ## The way back
 
 `everybody_out(profile)`: nobody of the group can sign in any more, without the ERP. `rollback('<receipt>')` does this and takes everything out; the staff group stands on the ERP's applications again. An application that got more rules since keeps the mode "all", so that it does not open wider.
-Afterwards take the two flows out of `exempt_flows` and `outside_readers` out of the browser block's profile.
+Afterwards take `outside_readers` out of the browser block's profile.

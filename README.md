@@ -73,12 +73,13 @@ Only public values belong in public_replacements. Store OAuth secrets, registry 
 This small-office system is built on open-source projects, used, integrated or configured here: Frappe
 Framework, ERPNext, Frappe HR, India Compliance, India Payroll, Frappe Insights, Payment Integration Utils,
 RazorpayX Integration, Frappe Bench, frappe_docker (official build recipe), Frappe Suite (app icons),
-authentik, ownCloud Infinite Scale, ownCloud Web, ocis-konnectd, ONLYOFFICE Docs, Closure Compiler, Stalwart
-Mail Server, Bulwark Webmail, Paperless-ngx, Apache Tika, Gotenberg, Coolify, Traefik, nginx, Docker Engine
-(Moby), MariaDB, PostgreSQL, Redis, Python, Node.js, CoreDNS, Tailscale, Headscale, Linux kernel, Ubuntu,
-TrueNAS, Frigate, hls.js, OpenVINO Open Model Zoo (SSDLite MobileNet v2), restic, RustFS, Grafana, Loki,
-Alloy, Prometheus, node_exporter, cAdvisor, Expo and Expo Router, React Native, React, MediaPipe (Face
-Landmarker), OpenCV (opencv-python-headless), YuNet (OpenCV Zoo), AuraFace v1, MiniFASNet ONNX weights
+authentik, cryptography (inside authentik), py_webauthn (inside authentik; its bundled Google roots are read),
+ownCloud Infinite Scale, ownCloud Web, ocis-konnectd, ONLYOFFICE Docs, Closure Compiler, Stalwart Mail Server,
+Bulwark Webmail, Paperless-ngx, Apache Tika, Gotenberg, Coolify, Traefik, nginx, Docker Engine (Moby),
+MariaDB, PostgreSQL, Redis, Python, Node.js, CoreDNS, Tailscale, Headscale, Linux kernel, Ubuntu, TrueNAS,
+Frigate, hls.js, OpenVINO Open Model Zoo (SSDLite MobileNet v2), restic, RustFS, Grafana, Loki, Alloy,
+Prometheus, node_exporter, cAdvisor, Expo and Expo Router, React Native, React, MediaPipe (Face Landmarker),
+OpenCV (opencv-python-headless), YuNet (OpenCV Zoo), AuraFace v1, MiniFASNet ONNX weights
 (face-anti-spoofing), onnx2tf, TensorFlow, LiteRT, Eigen (inside LiteRT and MediaPipe, phone app), ONNX, ONNX
 Runtime, ControlFace10K by HuMInGameLab (synthetic faces, CC BY 4.0); converted to AuraFace face numbers; no
 pictures, OpenCV for Android, ZXing core (QR code reader), MapLibre Native Android (OpenGL ES build), Android

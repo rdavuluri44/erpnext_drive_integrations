@@ -5,7 +5,8 @@ variables. It is safe to rerun: each run invalidates the previous link and issue
 new one, for example when the administrator lost the passkey.
 
 - The administrator has no password and signs in with a passkey from an approved
-  provider only (passkey-providers.json).
+  provider only (passkey-providers.json; with the app-keys rule of P82: Apple Passwords
+  for a member of the Apple group, or the key made by our phone app).
 - The link opens a dedicated flow that registers that passkey and signs in. It
   expires after 24 hours and works once.
 - The built-in `akadmin` is switched off, not deleted: inactive, a random password
@@ -152,8 +153,13 @@ def run():
     if not base.startswith("https://"):
         raise SystemExit("FIRST_ADMIN_ERROR the base URL must be https")
     allowed = sorted({p["aaguid"].lower() for p in providers})
-    types = list(WebAuthnDeviceType.objects.filter(aaguid__in=allowed))
-    if {str(t.aaguid).lower() for t in types} != set(allowed):
+    # P82: our app is not in authentik's device-type list and its keys need the attestation check of the app-keys
+    # gates, so the administrator's first key comes from a listed provider (Apple Passwords) only; an app key is
+    # enrolled afterwards through the app's own flow.
+    listed = sorted({p["aaguid"].lower() for p in providers if p.get("kind") != "app"})
+    allowed = listed
+    types = list(WebAuthnDeviceType.objects.filter(aaguid__in=listed))
+    if {str(t.aaguid).lower() for t in types} != set(listed):
         raise SystemExit("FIRST_ADMIN_ERROR passkey provider metadata is missing in this authentik")
 
     group, _moved = administrators_group()
