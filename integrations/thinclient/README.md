@@ -87,7 +87,13 @@ for the kiosk user only), every getty, the debug shell and Ctrl+Alt+Del are mask
   of the sign-in service, not of the thin client (see the guide). Each Bluetooth radio switch is switched on as it
   appears (P205: `thinclient-bluetooth-on`, from `/etc/udev/rules.d/71-thinclient-bluetooth-on.rules` through
   `thinclient-bluetooth-on@rfkillN.service`), because a laptop keeps the switch state its other system left; a block
-  by a key or the firmware setup stays and is reported.
+  by a key or the firmware setup stays and is reported. The same step runs again at every change of the switch during
+  use (1 January 2027: the same rules file, `ACTION=="change"`), so a flight-mode key does not leave Bluetooth off; a
+  switch blocked again within 10 seconds of a lift is left blocked and logged once (no fight). Wi-Fi is switched on at
+  start only. The pairing window closes by itself (1 January 2027): customize.sh adds `PairableTimeout = 1` under
+  `[General]` of BlueZ's own `/etc/bluetooth/main.conf`, so pairing normally closes again after about a second, and
+  `thinclient-bluetooth-pairable.service` turns pairing off once after every start of BlueZ; phone sign-in does not
+  pair.
 - **Printing:** CUPS, no discovery (no Avahi, no cups-browsed). `thinclient-printers` creates each queue from the
   profile with `lpadmin -m everywhere` (driverless IPP Everywhere at `ipp://<address>/ipp/print`). A printer that
   does not answer yet (asleep, off) gets a placeholder queue that is listed but **refuses jobs with a clear reason**;

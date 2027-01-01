@@ -2,3 +2,8 @@
 # other system left (Bluetooth off, airplane mode), and phone sign-in then finds Bluetooth it cannot turn on.
 # Only in images built with Bluetooth on (customize.sh removes this file otherwise).
 ACTION=="add", SUBSYSTEM=="rfkill", ATTR{type}=="bluetooth", TAG+="systemd", ENV{SYSTEMD_WANTS}+="thinclient-bluetooth-on@%k.service"
+# And again at every change of that switch during use (owner, 1 January 2027: "yes, turn Bluetooth back on by itself"),
+# such as a flight-mode key: the same step, started once per change (a device's SYSTEMD_WANTS acts only when it
+# appears, so the change starts the step itself). The step lifts a software block, says a hardware block once, and
+# leaves a switch blocked again right after a lift (no fight). Our own lift is a change too: the step then does nothing.
+ACTION=="change", SUBSYSTEM=="rfkill", ATTR{type}=="bluetooth", RUN+="/usr/bin/systemctl --no-block start thinclient-bluetooth-on@%k.service"

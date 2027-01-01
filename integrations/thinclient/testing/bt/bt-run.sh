@@ -12,7 +12,8 @@
 #           b  a virtual adapter (hci_vhci with BlueZ's btvirt), powered on by BlueZ and the image's radio switch step
 #           c1 that adapter powered off by BlueZ (bluetoothctl power off), its radio switch not blocked
 #           c2 that adapter's radio switch blocked in software (rfkill), as a laptop that kept another system's
-#              "Bluetooth off"
+#              "Bluetooth off"; held there (1 January 2027: the image's step that switches it on again is masked for
+#              this boot while c2 lasts, as for a switch the step leaves blocked)
 #           c1-fresh  powered off as c1, and the kiosk started again, so the browser starts with it off
 #   --part clicks (29 December 2026): b with both browsers started after the adapter came up, then c1 and c2 with the
 #           prompt's own buttons pressed: "Turn on" on the making prompt, "Use a phone or tablet" on the using prompt
@@ -29,8 +30,18 @@
 #           false or a paired device; prompt, Discoverable or Connectable not false (Pairable recorded); closed,
 #           Pairable or Connectable not false. No paired devices is the baseline: no phone takes part. The control
 #           reads Pairable with bluetoothctl's default agent registered (yes expected) and after it ended (no
-#           expected). Case r reads prompt, closed and idle around a BlueZ restart with a prompt open. The CHECKS line
-#           counts PASS, FAIL and NOT RUN (no adapter) CHECK lines, prompt readings with Pairable yes, readings with
+#           expected). Case r reads prompt, closed and idle around a BlueZ restart with a prompt open; the restart
+#           comes while pairing is on (btpc.sh restartpairing turns it on first), and after it Pairable must read
+#           false too (check restart, 1 January 2027: the image's PairableTimeout = 1 and its pairing-off step after
+#           every BlueZ start). --part checks runs the same restart without a prompt, and BlueZ killed (as a crash)
+#           with pairing on, then started (btpc.sh killpairing, check restart); each says whether the image's
+#           pairing-off step ran again and ended.
+#           The pairing window (1 January 2027): once the adapter is up, btpc.sh pairtimeout turns Pairable on over
+#           D-Bus and fails unless it reads false again within 3 s; phone sign-in is still offered with that setting:
+#           the QR sheet and getClientCapabilities' hybridTransport in the cases below (finishing it needs a real
+#           phone; it never pairs). Bluetooth switched off during use (1 January 2027): btpc.sh relift blocks the
+#           radio switch and fails unless the image lifts it within 5 s, leaves it blocked when it is blocked again at
+#           once, and says so in its journal. The CHECKS line counts PASS, FAIL and NOT RUN (no adapter) CHECK lines, prompt readings with Pairable yes, readings with
 #           Connectable yes, PHONE lines and NOT PROOF lines; a FAIL makes the run end 1.
 #           A PHONE "QR sheet: no" counts only when the picture shows "Turn on Bluetooth?" (else NOT PROOF: the
 #           click may have missed).
@@ -252,6 +263,8 @@ adapter_up() {   # the virtual adapter, both browsers started after it, and the 
   grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping"; exit 1; }
   grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
   S "$D check idle adapter-up"
+  S "$D pairtimeout adapter-up"
+  S "$D relift adapter-up"
   S "$D kiosk"; desk_up b-fresh
   S "$D check idle b-browser-started"
   S "$D mem"
@@ -288,8 +301,8 @@ end_readings() {
   $T keys tap:shift; sleep 1
   $T ocr r-desk-use | tee "$WORK/ocr-r-desk-use.txt" | grep -v -E '^\s*$' | head -12
   S "$D check prompt r-before-restart"
-  S "systemctl restart bluetooth; sleep 8"; S "$D bt"
-  S "$D check prompt r-after-restart"
+  S "$D restartpairing r-restart"; S "$D bt"
+  S "$D check restart r-after-restart"
   $T keys tap:shift; sleep 1
   $T ocr r-desk-use-restarted | tee "$WORK/ocr-r-desk-use-restarted.txt" | grep -v -E '^\s*$' | head -12
   S "$D result 9223 desk.tcdesk.example"
@@ -321,6 +334,10 @@ if [ "$PART" = checks ]; then
   say "STATE c1: powered off by BlueZ (part checks)"
   S "$D poweroff"; sleep 2; S "$D check idle c1-off"
   S "$D poweron"; sleep 2; S "$D check idle b-on-again"
+  say "BlueZ started again while pairing is on (part checks)"
+  S "$D restartpairing checks-restart"; S "$D check restart checks-restart"
+  say "BlueZ killed while pairing is on, then started (part checks)"
+  S "$D killpairing checks-kill"; S "$D check restart checks-kill"
   S "$D mem"
   checks_line
   ending
@@ -359,6 +376,8 @@ say "STATE b: a virtual adapter"
 S "$D vhci" | tee "$WORK/vhci.txt"
 grep -q 'Powered: yes' "$WORK/vhci.txt" || { say "the virtual adapter did not come up: stopping (b and c not run)"; exit 1; }
 grep -q "btvirt to run: $BTVIRT_SHA256" "$WORK/vhci.txt" || { say "GATE: the btvirt that runs is not Debian's: stopping"; exit 1; }
+S "$D pairtimeout b-adapter-up"
+S "$D relift b-adapter-up"
 round b
 say "STATE c1: the adapter powered off by BlueZ"
 S "$D poweroff"

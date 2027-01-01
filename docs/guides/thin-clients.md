@@ -748,6 +748,45 @@ enrolment bundle. Section 8 and the SOP "Enrolling a company's thin clients" hav
   Bluetooth radio switch is switched on as it appears (`thinclient-bluetooth-on`, started by udev per switch), then
   BlueZ is asked to power the adapter. A block by a key, a switch or the firmware setup cannot be lifted by software
   and is said so. On a laptop this also leaves Bluetooth on for its other system (the firmware keeps the state).
+- **Bluetooth switched off during use comes back by itself** (owner, 1 January 2027: "yes, turn Bluetooth back on by
+  itself"; before, only at start). A flight-mode key or anything else that switches a Bluetooth radio switch off by
+  software is undone at once: udev starts the same step at every change of the switch
+  (`71-thinclient-bluetooth-on.rules`, `ACTION=="change"`).
+  - **No fight:** one lift per change. A switch blocked again within 10 seconds of a lift (`AGAIN_SECONDS`; a key held
+    down, or the PC's firmware) is left blocked and said once in the journal ("blocked again ... left blocked"); the
+    next block after that is lifted again. The change that our own lift makes starts the step too, which then does
+    nothing.
+  - **A hardware block** (a key or switch the firmware handles, or the firmware setup) cannot be lifted: the journal
+    says it once per block, and "hardware block gone" when it ends, then BlueZ is asked to power the adapter.
+  - **What a person sees:** nothing new. The line "Bluetooth is off on this PC. Turn it on with its key or switch." is
+    proposed for a hardware block, not agreed and not built: the browser's own "Turn on Bluetooth?" prompt is
+    Chromium's and has no room for our text, and our one place, the bottom bar of a passkey step
+    (`consent-extension/bluetooth.js`, `web-extension/bluetooth.js`), shows only inside a desk of a PC with several
+    desks today (`thinclient-consent-host` answers "none" elsewhere).
+  - Wi-Fi is not switched back on during use (not decided); it is still switched on at start (`thinclient-wifi`).
+  - The step's request to BlueZ to power the adapter takes at most 20 seconds in all from its first call
+    (`POWER_LIMIT`), then one more look of 5 seconds (`LAST_LOOK`), inside its unit's 30; a block that comes
+    meanwhile is said at its end ("blocked again right after lifting it; left blocked"). Each line goes to the
+    journal at once.
+  - What the step did per switch is kept in memory for this start (`/run/thinclient-bluetooth-on`). The support
+    report's `state:` line says "blocked by software: not lifted, or blocked again right after a lift".
+- **The pairing window closes by itself** (owner, 1 January 2027: "a": it closes after 1 second; a try with a slow
+  phone follows). BlueZ 5.82 has no `Pairable` setting in `/etc/bluetooth/main.conf`, only `AlwaysPairable` and
+  `PairableTimeout`. The image adds `PairableTimeout = 1` under `[General]` of the package's own file (customize.sh,
+  images with `bluetooth` on; the rest of the file stays as Debian ships it, and the build stops when the line is not
+  there exactly once). Pairing that is turned on normally closes again by itself after about a second. The image also
+  turns pairing off once after every start of BlueZ (`thinclient-bluetooth-pairable.service`, pulled in by
+  `bluetooth.service` at each of its starts, after a crash too; a oneshot that ends after each run, so the next start
+  runs it again; `thinclient-bluetooth-on pairable-off`, which looks for adapters for up to 10 seconds and ends with
+  an error when it could not turn pairing off). Phone sign-in does not pair
+  (the phone is found over Bluetooth, the rest goes over the internet), so it is not affected. The Bluetooth test run
+  checks it: `btpc.sh pairtimeout` turns Pairable on over D-Bus and fails unless it reads off again within 3 seconds,
+  and `btpc.sh restartpairing` starts BlueZ again while pairing is on (`btpc.sh killpairing`: BlueZ killed as in a
+  crash, then started), after which the step must have run and ended and Pairable must read off
+  (`btpc.sh check restart`; in case r with a passkey prompt open); the phone choice
+  is still checked by its QR sheet and `getClientCapabilities()`. Finishing a sign-in with a real, slow phone is a
+  separate try. PCs that update get it too: the setting and the unit are in the system image, which every update,
+  delta or full, replaces whole and checks against its signed SHA-256.
 - **One browser through the start; the start screen stays and sweeps the other way each time** (P207, owner, 10
   December 2026: "after the wifi key is entered, the screen flickers"; "now the splash screen comes and goes 2-3 times.
   pl make it stay always but reverse the animation 2nd time, that is 1st time its left to right, 2nd time its right to
