@@ -37,6 +37,6 @@ The row keeps when the paper was listed and settled. Write nothing else.
 
 - **"... is more than 5 days ago. Use today's date.":** tick "Edit Posting Date and Time", set today, and save. The vendor's own date stays as it is.
 - **"Arrival Date is more than 5 days ago. Ask the person who may correct it.":** do not change the arrival to get past it. Ask the person who may correct the gate entry.
-- **A paper from before the ERP:** an administrator brings it in with Data Import or as an opening entry.
+- **A paper from before the ERP:** an administrator brings it in with Data Import; a bill also as an opening entry.
 - **You see no list:** your role is not chosen, or you may not open those papers. Ask the administrator.
 - **No list came at all:** the administrator checks that `day_closing` is yes in Phone App Settings and that the background jobs run.

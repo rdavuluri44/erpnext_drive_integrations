@@ -61,6 +61,10 @@ def old(doc, back, **more):
     return frappe.get_doc(doc.doctype, doc.name)
 def mark(doc, field=rules.LATE): return frappe.db.get_value(doc.doctype, doc.name, field)
 
+# Frappe takes 60 new accounts an hour; the checks after this one make some too.
+def not_of_this_hour(): frappe.db.set_value("User", {"name": ["in", list(P.values())]}, "creation", frappe.utils.add_to_date(None, hours=-2), update_modified=False)
+not_of_this_hour(); frappe.db.commit()
+
 # ---------- the first entry ----------
 acting("clerk")
 clock(TODAY + " 11:59:59")
@@ -199,11 +203,11 @@ good("an import by an administrator has none", done(said), said)
 frappe.flags.in_import = False
 said = tries(lambda: pay(day(60)))
 good("an administrator who types keeps it", refused(said), said)
-said = tries(lambda: pay(day(60), is_opening="Yes"))
-good("an opening entry by an administrator has none", done(said), said)
+said = tries(lambda: paper("Sales Invoice", day(60), is_opening="Yes"))
+good("an opening bill by an administrator has none", done(said), said)
 acting("clerk")
-said = tries(lambda: pay(day(60), is_opening="Yes"))
-good("an opening entry by somebody else keeps it", refused(said), said)
+said = tries(lambda: paper("Sales Invoice", day(60), is_opening="Yes"))
+good("an opening bill by somebody else keeps it", refused(said), said)
 kept, rules.too_old = rules.too_old, lambda *a: False
 said = tries(lambda: pay(day(60)))
 good("(broken) without the rule it would be taken", done(said), said)
@@ -250,6 +254,7 @@ P.update(held="held.p@example.com", given="given.p@example.com")
 make(doctype="User", email=P["held"], first_name="held", send_welcome_email=0, roles=[{"role": r} for r in trade + ["Papers Reader"]])
 make(doctype="User", email=P["given"], first_name="given", send_welcome_email=0, roles=[{"role": r} for r in ("Employee", "Papers Reader")])
 make(doctype="User Permission", user=P["held"], allow="Company", for_value=second.name, apply_to_all_doctypes=1)
+not_of_this_hour()
 frappe.share.add("Payment Entry", open_pay.name, P["given"], read=1, flags={"ignore_share_permission": True})
 frappe.db.commit()
 seen = {n: sees(n) for n in P}
