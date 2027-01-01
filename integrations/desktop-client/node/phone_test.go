@@ -91,7 +91,7 @@ func (e *phoneERP) post(url string, body []byte) (int, []byte, error) {
 	}
 	if e.busy > 0 {
 		e.busy--
-		return say(`{"ok":false,"code":"not_available"}`)
+		return say(`{"ok":false,"code":%q}`, []string{"not_available", "limited"}[e.busy%2])
 	}
 
 	switch call {
@@ -331,7 +331,7 @@ func TestPhoneStrangeAnswers(t *testing.T) {
 				}
 				e.p.typed(id, "K7", phoneF)
 			})
-			e.passes(5 * time.Second)
+			e.passes(typedFor + time.Second)
 			if l := e.last(); l.T != "phone_refused" || l.Why != "failed" {
 				t.Errorf("%.60s: told %+v", answer, l)
 			}
@@ -674,6 +674,96 @@ func TestPhoneOneTry(t *testing.T) {
 		if len(e.lines) != n || e.open() || e.count("typed K7") != 0 || e.ends[secretOf(hashOf(2))] != "other_way" {
 			t.Errorf("another try: %+v, asked %v, ends %v", e.lines[n:], e.asked, e.ends)
 		}
+	})
+}
+
+// A thousand made-up numbers, while the ERP does not answer: four questions at once, twenty a minute, and a real phone is heard a minute later.
+func TestPhoneThousandNumbers(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.lost = 1 << 20
+		for i := range 1000 {
+			n := nearby.Number{1, 2, 3, 4, 5, 6, byte(i >> 8), byte(i)}
+			e.say(func() { e.p.near(n, -50) })
+			if i == 10 { // before any of them is asked a second time
+				if got := e.count("heard"); got != atOnce {
+					t.Errorf("%d questions at once", got)
+				}
+			}
+			e.passes(20 * time.Millisecond)
+		}
+		e.inside(func() {
+			if len(e.p.heard) > numbersMost || len(e.p.asks) > asksMost || e.p.flying > atOnce {
+				t.Error("keeps", len(e.p.heard), len(e.p.asks), e.p.flying)
+			}
+		})
+		e.lost = 0
+		e.passes(time.Minute)
+		e.hears(1, -60, 0)
+		e.opens()
+	})
+}
+
+// A number about which the ERP gave no answer is not forgotten for good: the phone that still says it is asked about again.
+func TestPhoneBusyAtTheStart(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.busy = 5
+		e.hears(1, -60, 8*time.Second)
+		e.opens()
+		if len(e.quiet) != 0 {
+			t.Error("quiet", e.quiet)
+		}
+	})
+}
+
+// A long busy time after the typing: the sign-in goes on as soon as the ERP answers.
+func TestPhoneBusyAfterTheTyping(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.hears(1, -60, 0)
+		id := e.opens()
+		e.busy = 10
+		e.say(func() { e.p.typed(id, "K7", phoneF) })
+		e.passes(20 * time.Second)
+		if l := e.last(); l.T != "phone_note" {
+			t.Errorf("told %+v", l)
+		}
+	})
+	phoneTest(t, func(e *phoneERP) { // and not after its time
+		e.hears(1, -60, 0)
+		id := e.opens()
+		e.lost = 1 << 20
+		e.say(func() { e.p.typed(id, "K7", phoneF) })
+		e.passes(typedFor + time.Second)
+		n := e.count("typed K7")
+		if l := e.last(); l.T != "phone_refused" || l.Why != "failed" {
+			t.Errorf("told %+v", l)
+		}
+		if e.passes(time.Minute); e.count("typed K7") != n {
+			t.Error("asked after its time")
+		}
+	})
+}
+
+// The listener breaks: the app hears that, and it is tried again.
+func TestPhoneListenerBreaks(t *testing.T) {
+	phoneTest(t, func(e *phoneERP) {
+		e.say(func() { e.p.where("") })
+		good, broken := e.p.listen, true
+		e.say(func() {
+			e.p.listen = func(ctx context.Context, heard func(nearby.Number, int)) (string, error) {
+				if broken {
+					broken = false
+					panic("broken")
+				}
+				return good(ctx, heard)
+			}
+			e.p.where("held")
+		})
+		if l := e.last(); l.T != "phone_deaf" || l.Why != "other" {
+			t.Errorf("told %+v", l)
+		}
+		e.passes(listenAgain + time.Second)
+		e.hears(1, -60, 0)
+		e.opens()
 	})
 }
 

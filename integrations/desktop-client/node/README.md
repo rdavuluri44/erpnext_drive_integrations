@@ -46,7 +46,8 @@ The app says where the person is, and the node does not take that alone: it neit
 knowledge. That knowledge is the helper's: the Desk names its person with `POST /session/begin`, and it is gone with `POST /session/end`, `signed_out` or the node's
 end. **What it cannot know:** somebody whose Desk has not called `/session/begin` in this run of the node (the first moments after a sign-in or after the node started
 anew, or no ticket from the business system). There it has only the app's word.
-Every refusal ends that start; `not_available` is none (the system is busy), so the node asks again. How a sign-in ended is said
+Anybody near can make numbers up: 4 questions at once and 20 in a minute, and what is more is dropped and not remembered.
+Every refusal ends that start; `not_available` and `limited` are none (the system is busy), so the node asks again. How a sign-in ended is said
 until the system has it, for half a minute at least: without that word the system ends the sign-in again. The characters, the number, the note and the secrets stay in memory and are in no log.
 
 ## Approval

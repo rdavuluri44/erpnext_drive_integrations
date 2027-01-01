@@ -9,8 +9,8 @@ const turn = async () => { for (let i = 0; i < 12; i++) await new Promise(done =
 
 function make(t, more = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  const it = { sent: [], log: [], passed: 0, reloads: 0, drawn: 0, done: 0, near: true, there: true, open: 0, at: 1000, asked: [], cookies: [], removed: [], me: () => [403, '{}'], get: () => [200, step()], post: () => [200, '{"component":"xak-flow-redirect","to":"/"}'] };
-  const fetch = async (url, o) => { it.asked.push({ url, ...o }); const [status, text] = (url.endsWith('/users/me/') ? it.me : o.method === 'GET' ? it.get : it.post)(); return { status, text: async () => text }; };
+  const it = { sent: [], log: [], passed: 0, reloads: 0, drawn: 0, done: 0, near: true, there: true, open: 0, at: 1000, asked: [], cookies: [], removed: [], whos: [], before: () => [403, '{}'], me: () => [403, '{}'], get: () => [200, step()], post: () => [200, '{"component":"xak-flow-redirect","to":"/"}'] };
+  const fetch = async (url, o) => { const who = url.endsWith('/users/me/'); (who ? it.whos : it.asked).push({ url, ...o }); const [status, text] = (who ? (it.whos.length === 1 ? it.before : it.me) : o.method === 'GET' ? it.get : it.post)(); return { status, text: async () => text }; };
   it.phone = new Phone({ config: { hasNode: true, sign_in_site: SITE, deskOrigin: 'https://desk.example.com', ...more }, now: () => it.at, log: x => it.log.push(x), session: () => ({ fetch, cookies: { get: async () => it.cookies, remove: async (url, name) => { it.removed.push([url, name]); } } }),
     send: m => it.sent.push(m), refresh: () => { it.drawn++; it.phone.look(); }, pass: () => it.passed++, reload: () => it.reloads++, done: () => it.done++, near: () => it.near, there: () => it.there, passkeys: () => it.open });
   it.way = (on, known = true) => it.phone.said({ t: 'phone_way', on, known });
@@ -164,7 +164,20 @@ test('the answer is lost, but the sign-in service says that the person is in: si
     it.phone.said({ t: 'phone_note', id: ID, note: NOTE, number: N });
     await turn();
     assert.deepEqual([it.done, it.removed, it.sent.filter(m => m.t === 'phone_end').map(m => m.end)], [1, [], ['signed_in']], name);
-    assert.equal(it.asked.filter(a => a.url === SITE + '/api/v3/core/users/me/').length, 1, 'asked once');
+    assert.deepEqual(it.whos.map(a => [a.url, a.method]), [[SITE + '/api/v3/core/users/me/', 'GET'], [SITE + '/api/v3/core/users/me/', 'GET']], 'before, and once after');
+    assert.ok(it.whos.every(a => a.signal && a.body === undefined));
+    t.mock.timers.reset();
+  }
+});
+
+test('somebody was in there before already, or nobody could say so: a lost answer is no sign-in', async t => {
+  for (const before of [() => [200, '{"user":{"username":"another.person"}}'], () => [502, 'bad'], lostAnswers['no connection']]) {
+    const it = make(t);
+    it.before = before; it.me = () => [200, '{"user":{"username":"another.person"}}']; it.post = lostAnswers['no connection']; it.cookies = [{ name: 'authentik_session', value: 's', path: '/' }];
+    it.ready(); await it.types('K7');
+    it.phone.said({ t: 'phone_note', id: ID, note: NOTE, number: N });
+    await turn(); await turn();
+    assert.deepEqual([it.done, it.phone.state.code, it.removed.length], [0, 'failed', 1]);
     t.mock.timers.reset();
   }
 });

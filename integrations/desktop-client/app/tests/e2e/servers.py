@@ -151,6 +151,7 @@ class Sites:
                 mine = next((c[18:] for c in (self.headers.get("Cookie") or "").split("; ") if c.startswith("authentik_session=")), None)
                 if body is None:
                     mine = mine or f"browser{len(sites.flows)}"
+                    sites.signed.discard(mine)      # whoever gets to the sign-in page is not signed in
                     sites.flow[mine] = f"{next(sites.number):032x}"
                     fields = [{"field_key": "browser", "initial_value": sites.flow[mine]}, {"field_key": "note"}, {"field_key": "number"}]
                     return self.give(200, json.dumps({"component": "ak-stage-prompt", "fields": fields}).encode(), "application/json", Set_Cookie=f"authentik_session={mine}; Path=/; Secure; HttpOnly; SameSite=Lax")

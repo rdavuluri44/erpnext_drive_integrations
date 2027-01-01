@@ -30,9 +30,11 @@ const (
 	wayAgain      = 30 * time.Second // after no answer
 	stillHeard    = 3 * time.Second  // a phone heard longer ago is not near any more
 	numberKept    = 15 * time.Minute // so long a number can't be used again, so it is asked about once
-	numbersMost   = 64
-	asksMost      = 20 // about numbers, in a minute: whoever sends many of them fills no line to the ERP
-	unusedMost    = 3  // windows in which nobody typed, within quietAfter; then this PC opens none by itself for quietFor
+	numbersMost   = 64               // heard just now and not asked about; those asked about are 20 a minute at most, for 15 minutes
+	atOnce        = 4                // questions about numbers under way
+	startsMost    = 8                // for one field
+	asksMost      = 20               // about numbers, in a minute: whoever sends many of them fills no line to the ERP
+	unusedMost    = 3                // windows in which nobody typed, within quietAfter; then this PC opens none by itself for quietFor
 	quietAfter    = 5 * time.Minute
 	quietFor      = 5 * time.Minute
 	typedFor      = 30 * time.Second // from the typing to the end
@@ -58,6 +60,7 @@ type phoneStart struct {
 	n      nearby.Number
 	secret string
 	until  time.Time
+	polled bool // the ERP is being asked how it stands
 }
 
 func (s *phoneStart) hash() string {
@@ -106,6 +109,7 @@ type phoneSignin struct {
 	stateNext  time.Time
 	tried      time.Time // the last typing
 	saidQuiet  bool
+	flying     int // questions about numbers under way
 }
 
 func newPhoneSignin(ctx context.Context, calls viewCalls, get getter, send func(any), lit, nobody func() bool) *phoneSignin {
@@ -113,7 +117,7 @@ func newPhoneSignin(ctx context.Context, calls viewCalls, get getter, send func(
 		heard: map[nearby.Number]*phoneHeard{}, minimum: signalDefault}
 }
 
-var errSomebody = errors.New("somebody is signed in")
+var errSomebody, errOver = errors.New("somebody is signed in"), errors.New("the time is over")
 
 type phoneLine struct {
 	T       string `json:"t"`
@@ -208,8 +212,12 @@ func (p *phoneSignin) typed(id, characters, browser string) {
 		return
 	}
 	s := w.starts[len(w.starts)-1]
-	w.by, w.ends = s, time.Now().Add(typedFor)
+	ends := time.Now().Add(typedFor)
+	w.by, w.ends = s, ends
 	p.later(func() (json.RawMessage, error) {
+		if !time.Now().Before(ends) {
+			return nil, errOver
+		}
 		return p.signed("typed", map[string]string{"secret": s.secret, "characters": characters, "browser": browser}, "wc-typed-v1", s.secret, characters, browser)
 	}, func(raw json.RawMessage, err error) {
 		if p.window != w {
@@ -238,7 +246,7 @@ func (p *phoneSignin) typed(id, characters, browser string) {
 		if w.waits = m.Note == ""; !w.waits {
 			p.noted(m.Note)
 		}
-	})
+	}, endTries) // a busy moment of the ERP ends no sign-in; the time does
 }
 
 // ended: the app is done with the sign-in, or could not do it.
@@ -302,7 +310,7 @@ func (p *phoneSignin) look() {
 		p.hush()
 	}
 	for n, h := range p.heard {
-		if now.Sub(h.at) > numberKept {
+		if age := now.Sub(h.at); age > numberKept || !h.asked && age > stillHeard {
 			delete(p.heard, n)
 		} else if !h.asked && now.Sub(h.at) <= stillHeard && p.may(now) {
 			h.asked = true
@@ -317,8 +325,13 @@ func (p *phoneSignin) look() {
 // may: a window may open now. A PC whose screen is dark has heard nobody; it asks when somebody wakes it, if the phone is
 // still there.
 func (p *phoneSignin) may(now time.Time) bool {
+	return p.waits() && p.on && p.lit() && !now.Before(p.quiet) && !p.crowded(now) && (p.window == nil || p.window.by == nil)
+}
+
+// crowded: no other number is asked about now.
+func (p *phoneSignin) crowded(now time.Time) bool {
 	p.asks = slices.DeleteFunc(p.asks, func(t time.Time) bool { return now.Sub(t) >= time.Minute })
-	return p.waits() && p.on && p.lit() && !now.Before(p.quiet) && len(p.asks) < asksMost && (p.window == nil || p.window.by == nil)
+	return len(p.asks) >= asksMost || p.flying >= atOnce
 }
 
 func (p *phoneSignin) askWay() {
@@ -364,7 +377,7 @@ func (p *phoneSignin) hear() {
 		})
 	})
 	go func() {
-		why, _ := p.listen(ctx, func(n nearby.Number, dBm int) {
+		why := p.listens(ctx, func(n nearby.Number, dBm int) {
 			select { // on a thread of Windows': it never waits
 			case p.do <- func() { p.near(n, dBm) }:
 			default:
@@ -382,21 +395,33 @@ func (p *phoneSignin) hear() {
 	}()
 }
 
+// listens: whatever goes wrong there ends the listening only, and the app hears of it.
+func (p *phoneSignin) listens(ctx context.Context, heard func(nearby.Number, int)) (why string) {
+	defer func() {
+		if recover() != nil {
+			why = "other"
+		}
+	}()
+	why, _ = p.listen(ctx, heard)
+	return why
+}
+
 func (p *phoneSignin) near(n nearby.Number, dBm int) {
 	if !p.waits() || !p.on || dBm < p.minimum || dBm > 20 { // 127 is Bluetooth's "not known"
 		return
 	}
 	h := p.heard[n]
 	if h == nil {
-		if len(p.heard) >= numbersMost {
-			var oldest nearby.Number
-			at := time.Now().Add(time.Hour)
-			for n, h := range p.heard {
-				if h.at.Before(at) {
-					oldest, at = n, h.at
-				}
+		// A number made up costs nothing, so many of them must cost nothing here either: what is too much is dropped and not remembered. A phone
+		// says its number all the time and is heard again.
+		fresh := 0
+		for _, h := range p.heard {
+			if !h.asked {
+				fresh++
 			}
-			delete(p.heard, oldest)
+		}
+		if fresh >= numbersMost || p.crowded(time.Now()) {
+			return
 		}
 		h = &phoneHeard{}
 		p.heard[n] = h
@@ -407,17 +432,23 @@ func (p *phoneSignin) near(n nearby.Number, dBm int) {
 func (p *phoneSignin) ask(n nearby.Number) {
 	at := time.Now()
 	p.asks = append(p.asks, at)
+	p.flying++
 	s := &phoneStart{n: n}
 	p.later(func() (json.RawMessage, error) {
 		return p.signed("heard", map[string]string{"number_hash": s.hash(), "place": "out"}, "wc-heard-v1", s.hash(), "out")
 	}, func(raw json.RawMessage, err error) {
+		p.flying--
+		if errors.Is(err, errNoAnswer) { // nothing was decided: when it is still heard, it is asked about again
+			delete(p.heard, n)
+			return
+		}
 		var m phoneAnswer
 		if err != nil || json.Unmarshal(raw, &m) != nil || !m.OK || !m.Show || !challengeForm.MatchString(m.Secret) || m.Seconds < 1 || m.Seconds > 60 {
 			return
 		}
 		s.secret, s.until = m.Secret, time.Now().Add(time.Duration(m.Seconds)*time.Second)
 		// The person went another way in the meantime, or has typed: a try counts for every start this PC had told of, so this one has none left.
-		if !p.waits() || (p.window != nil && p.window.by != nil) || at.Before(p.tried) {
+		if !p.waits() || (p.window != nil && p.window.by != nil) || at.Before(p.tried) || (p.window != nil && len(p.window.starts) >= startsMost) {
 			p.end(s.secret, "other_way")
 			return
 		}
@@ -461,13 +492,20 @@ func (p *phoneSignin) lookWindow(now time.Time) {
 	}
 	p.stateNext = now.Add(time.Second)
 	for _, s := range ask {
+		if s.polled {
+			continue // its last question is still under way
+		}
+		s.polled = true
 		go func() {
 			raw, err := p.plain(map[string]string{"secret": s.secret})
 			var m phoneAnswer
-			if err != nil || json.Unmarshal(raw, &m) != nil {
-				return // no answer ends nothing: asked again in a second
-			}
-			p.hand(func() { p.state(w, s, m) })
+			answered := err == nil && json.Unmarshal(raw, &m) == nil
+			p.hand(func() {
+				s.polled = false
+				if answered { // no answer ends nothing: asked again in a second
+					p.state(w, s, m)
+				}
+			})
 		}()
 	}
 }
@@ -576,10 +614,10 @@ func (p *phoneSignin) plain(body map[string]string) (json.RawMessage, error) {
 	return settled(p.calls.plain(ctx, phoneMethod+"state", body))
 }
 
-// settled: "not_available" is the ERP being busy for a moment. It decided nothing, so that is no answer.
+// settled: "not_available" is the ERP being busy for a moment, "limited" too many calls. It decided nothing, so that is no answer.
 func settled(raw json.RawMessage, err error) (json.RawMessage, error) {
 	var m phoneAnswer
-	if err == nil && json.Unmarshal(raw, &m) == nil && !m.OK && m.Code == "not_available" {
+	if err == nil && json.Unmarshal(raw, &m) == nil && !m.OK && (m.Code == "not_available" || m.Code == "limited") {
 		return nil, errNoAnswer
 	}
 	return raw, err

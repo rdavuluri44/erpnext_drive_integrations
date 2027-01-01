@@ -108,6 +108,8 @@ class Phone {
     const f = await this.#ask('GET').then(r => browserOf(...r), () => '');
     if (this.window !== w) return;
     w.browser = f;
+    // Nobody is signed in here, by the service's own word: only then "somebody is" can mean this sign-in, should its answer be lost.
+    if (f) w.nobody = this.#ask('GET', null, ME, WHO).then(([status]) => status === 401 || status === 403, () => false);
     this.send({ t: 'phone_typed', id: w.id, characters: text, browser: f });      // without F the node ends it and says so
   }
 
@@ -147,10 +149,11 @@ class Phone {
 
   async #signIn(w, { note, number }) {
     w.noted = true;
-    // null: no answer, or none that says anything. Then the service is asked once who is signed in here; nobody was before.
+    const nobody = await w.nobody;
+    // null: no answer, or none that says anything. Then the service is asked once who is signed in here.
     let ok = await this.#ask('POST', { component: STAGE, browser: w.browser, note, number }).then(r => signedIn(...r) || (unclear(...r) ? null : false), () => null);
     const lost = ok === null;
-    if (lost) ok = await this.#ask('GET', null, ME, WHO).then(r => somebody(...r), () => false);
+    if (lost) ok = nobody && await this.#ask('GET', null, ME, WHO).then(r => somebody(...r), () => false);
     // "Not signed in" never stands before a login: what this browser holds of one goes first.
     if (w.over || (lost && !ok)) { await this.#forget(); ok = false; }
     this.send({ t: 'phone_end', id: w.id, end: ok ? 'signed_in' : 'failed' });
