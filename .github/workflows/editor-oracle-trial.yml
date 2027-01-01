@@ -1,4 +1,4 @@
-# The same random steps on today's build and on the one that moves formulas once (P61, OFFICE-23). Made-up workbooks, no server of ours. Not for joining.
+# The same random steps on today's build and on the one that moves formulas once (P61, OFFICE-23). Made-up workbooks, no server of ours. The rounds from 600 on, and from 700 on with coloured rules. Not for joining.
 name: Editor oracle trial
 on:
   push:
