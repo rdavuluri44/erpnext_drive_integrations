@@ -84,7 +84,7 @@ const FILLS = {
 	'a formula': (p, s) => s.getRange2('B2').setValue('=C3'),
 	'bold cells': (p, s) => s.getRange2('B2:C2').setBold(true),
 	'an array formula': (p, s) => { const r = s.getRange2('B2:B3'); r.setValue('=C2:C3', null, null, r.bbox); },
-	'a table': (p, s) => { s.autoFilters.handlers = s.handlers = p.S.wb.handlers = {trigger: nothing}; s.autoFilters.addAutoFilter('TableStyleLight9', new p.S.A.Range(1, 1, 2, 2)); },
+	'a table': (p, s) => { s.autoFilters.handlers = s.handlers = p.S.wb.handlers = {trigger: (name, t) => name === 'changeRefTablePart' && p.S.wb.dependencyFormulas.changeTableRef(t)}; s.autoFilters.addAutoFilter('TableStyleLight9', new p.S.A.Range(1, 1, 2, 2)); },
 	'a protected area': (p, s) => { const v = new p.S.A.CProtectedRange(s); v.sqref = [p.S.at('B2:C2')]; v.name = 'mine'; s.aProtectedRanges = [v]; },
 	'a high row': (p, s) => s.setRowHeight(40, 1, 1, true),
 };
