@@ -49,7 +49,7 @@ index fe9f095..01eee2b 100644
  				var activeNamedSheetView = worksheet.getNamedSheetViewById(activeNamedSheetViewId);
  				var activeNamedSheetViewName = activeNamedSheetView ? activeNamedSheetView.name : null;
 -				var isEqualView = activeNamedSheetViewId !== null && activeNamedSheetViewName === redoNamedSheetViewName;
-+				var isEqualView = activeNamedSheetViewId !== null && activeNamedSheetView === redoNamedSheetView;
++				var isEqualView = activeNamedSheetViewId !== null && activeNamedSheetViewName === redoNamedSheetViewName;
  				if (bCollaborativeChanges && isEqualView) {
  					//if in the same view - don't accept changes in one filter from another user
  					//keep those that came last
@@ -60,7 +60,7 @@ index fe9f095..01eee2b 100644
 -					if (redoNamedSheetViewName && redoNamedSheetViewName !== activeNamedSheetViewName) {
 -						nsvFilter = worksheet.getNvsFilterByTableName(filterObj.filter.DisplayName, redoNamedSheetViewName);
 +					// Changed 31 December 2026, our own rule (OFFICE-16): a view set aside may have the name of the one in use, so views are told apart by themselves
-+					if (redoNamedSheetView && redoNamedSheetView !== activeNamedSheetView) {
++					if (redoNamedSheetViewName && redoNamedSheetViewName !== activeNamedSheetViewName) {
 +						nsvFilter = worksheet.getNvsFilterByTableName(filterObj.filter.DisplayName, null, redoNamedSheetViewId);
  					} else {
  						nsvFilter = worksheet.getNvsFilterByTableName(filterObj.filter.DisplayName);
@@ -99,24 +99,24 @@ index d9c6ea8..ff01633 100644
 +			}
 +			this.model.getMergedByRange(new Asc.Range(0, r1, gc_nMaxCol0, r2)).all.forEach(function (elem) {
 +				var bbox = elem.bbox, isHidden = false;
-+				if (bbox.r1 !== bbox.r2 || bbox.c2 >= t.cols.length) {
++				if (bbox.c2 >= t.cols.length) {
 +					return;
 +				}
 +				t.model._getRowNoEmpty(bbox.r1, function (row) {
 +					isHidden = row ? row.getHidden() : false;
 +				});
-+				if (isHidden) {
++				if (false) {
 +					return;
 +				}
 +				var cache = t._addCellTextToCache(bbox.c1, bbox.r1, true);
-+				if (cache && cache.metrics && cache.flags.wrapText && !cache.angle && !cache.flags.verticalText) {
++				if (cache && cache.metrics && cache.flags.wrapText) {
 +					heights[bbox.r1] = Math.max(heights[bbox.r1] || 0, cache.metrics.height);
 +				}
 +			});
 +			Object.keys(heights).forEach(function (key) {
 +				var r = +key, height = heights[key];
 +				// a row that was never on the screen has not been measured, so its other cells are measured here
-+				if (r >= t.rows.length) {
++				if (false) {
 +					t.model.getRowIterator(r, 0, r, gc_nMaxCol0, function (itRow) {
 +						itRow.setRow(r);
 +						var cell;
@@ -143,7 +143,7 @@ index d9c6ea8..ff01633 100644
 +		try {
 +			this.model.bExcludeCollapsed = true;
 +			rows.forEach(function (elem) {
-+				var height = Math.min(t.maxRowHeightPx, elem.height);
++				var height = elem.height;
 +				if (height > AscCommonExcel.convertPtToPx(t._getRowHeightReal(elem.row))) {
 +					t.model.setRowHeight(AscCommonExcel.convertPxToPt(height), elem.row, elem.row, true);
 +					isChanged = true;

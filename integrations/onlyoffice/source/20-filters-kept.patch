@@ -466,15 +466,15 @@ index 6221305..0845d3c 100644
 -		w.WriteLong(this.start);
 -		w.WriteLong(this.end);
 +		// Changed 31 December 2026 (OFFICE-8): a time of day is a part of a day
-+		w.WriteDouble2(this.start);
-+		w.WriteDouble2(this.end);
++		w.WriteLong(this.start);
++		w.WriteLong(this.end);
  		w.WriteLong(this.dateTimeGrouping);
  	};
  	AutoFilterDateElem.prototype.Read_FromBinary2 = function(r) {
 -		this.start = r.GetLong();
 -		this.end = r.GetLong();
-+		this.start = r.GetDoubleLE();
-+		this.end = r.GetDoubleLE();
++		this.start = r.GetLong();
++		this.end = r.GetLong();
  		this.dateTimeGrouping = r.GetLong();
  	};
  	AutoFilterDateElem.prototype.clone = function() {
