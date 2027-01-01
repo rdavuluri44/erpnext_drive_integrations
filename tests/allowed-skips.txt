@@ -7,7 +7,6 @@ test_custom_hr_face_engine.LiveEngine | needs OpenCV and the face models (265 MB
 test_thinclient_desktop.WindowsFlows | Windows only: Windows PowerShell and its file locks
 test_thinclient_desktop.FirstStartList.test_windows_a_new_setup_writes_the_whole_list | Windows only: the installer writes paths with a backslash
 test_thinclient_desktop.FirstStartList.test_windows_an_upgrade_points_the_tools_at_the_good_slot_b | Windows only: the installer writes paths with a backslash
-test_thinclient_testing.AddonWiringTest.test_next_to_windows_xbootldr | mtools, mkfs.vfat or sgdisk is missing on GitHub's runner
-test_thinclient_testing.AddonWiringTest.test_on_a_real_stick_layout | mtools, mkfs.vfat or sgdisk is missing on GitHub's runner
 test_thinclient_web_browser.ANarrowWindow.test_the_same_as_the_desks_functions_where_they_are_in_this_tree | the Desk page on the thin-client branches predates nameFit; compared where p198/v4 is in the tree (remove at the join with p198/v4)
 test_thinclient_web_browser.PictureB.test_the_same_numbers_as_the_desk_and_the_windows_client_where_they_are_in_this_tree | the Desk and Windows-client files on the thin-client branches predate the name tile; compared where p198/v4 is in the tree (remove at the join with p198/v4)
+test_thinclient_report_error.CarriedGrey.test_the_copy_is_the_server_sides_unchanged | the server side's files are not on the thin-client branches; compared where they are in the tree (remove at the join with the server side)
