@@ -404,7 +404,7 @@ class TabsPopup(unittest.TestCase):
         self.assertIn("else if (msg.cmd === 'desk-word' && (msg.word === 'app-previous' ? deskTaken :", background)
         self.assertIn("deskWords && (msg.word === 'commands' || msg.word === 'home'))) {", background)
         self.assertIn("if (msg.cmd === 'desk-words') {", background)
-        self.assertIn("reply({on: deskWords});", background)
+        self.assertIn("reply(deskTaken ? {on: deskWords, taken: true} : {on: deskWords})", background)   # 1 January 2027
 
     def test_the_background_keeps_the_letters_after_alt_space_for_a_few_seconds_only_while_the_desk_takes_them(self):
         background = (WEBEXT / 'background.js').read_text(encoding='utf-8')
