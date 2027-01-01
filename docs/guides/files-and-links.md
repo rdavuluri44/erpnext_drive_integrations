@@ -231,6 +231,18 @@ list and a note; it is recorded (Full Copy Record). See the SOP.
 - **Other links.** Drive's own public links are off (below), but one made before still opens. Frappe's public files are not
   switched off: see "Files anybody can open in the ERP" below.
 
+**Sharing a file just stored (owner, 31 December 2026; not yet on the test site).** Drive checks every file for viruses first, which takes a few seconds.
+Drive's page sends a sharing with a colleague or a group when the file is ready:
+
+| Situation | What the page shows | What to do |
+|:--|:--|:--|
+| The file is ready | as always | nothing |
+| Still being checked | "Checking the file… Keep this page open.", then it is shared by itself | wait |
+| Longer than 30 seconds | "Not shared yet. Try again in a minute." | try again |
+| The virus check rejects the file | Drive's own message | nothing |
+
+Leave the page open until the notice is gone: if it is closed before, the file is not shared, and nobody is told.
+
 **Drive's own public links are off (built 29 December 2026; not yet on the test site).** Such a link opened for whoever had it,
 without our page, its code and its record.
 - **Nobody can make one,** the administrator included, in the browser, with Drive's programs or with a call of one's own. In the

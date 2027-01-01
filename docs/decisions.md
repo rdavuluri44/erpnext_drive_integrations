@@ -4,6 +4,17 @@ What we decided and why, for anyone building a similar setup from scratch.
 Newest first. Each entry: **decision**, **why**, and where it lives. The
 discussion that led to a decision is not repeated here.
 
+### Drive's page sends a sharing when the file is ready (owner, 31 December 2026)
+
+- **Decided (owner, 31 December 2026):** "build the Drive sharing wait into the current build".
+- **What:** Drive checks a file just stored for viruses, which takes a few seconds. Drive's page sends a sharing when the file is ready; until then it says "Checking the file… Keep this page open." After 30 seconds
+  it stops and says "Not shared yet. Try again in a minute."
+- **How:** our script in Drive's page.
+- **The 30 seconds are fixed in the script,** not a setting: a setting would need its own way into Drive's page.
+- **State:** built, not on the test site yet.
+- **Where:** `integrations/drive/workspace.js`; guide `docs/guides/files-and-links.md`; register DRIVE-12; tests `tests/test_drive_share_wait.py` and `integrations/drive/share_trial.py`, in the real
+  Drive and its page. AI-assisted by Claude Code.
+
 ### A mail with a program is not accepted (P17; owner, 31 December 2026)
 
 - **Decided (owner, 31 December 2026):** "build the refusal of programs by email into the current build". The sentence for the sender: "Programs can't be sent to us by email." On by default.

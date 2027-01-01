@@ -3078,7 +3078,8 @@ re-checked on the test site from main before that release, and again for the fin
   Drive's router (vue-router 4) keeps for each page (`back`, `current`, `forward`, `position`; an empty record made
   the router's next change go to `<Drive>undefined`, P138). The Desk opens
   Drive at `/files/spaces/projects`. The script's file name carries a date
-  (`workspace-20261224-erp.js` in `web-with-picker.json`, from 24 December 2026: Ctrl+Tab to the Desk's application
+  (`workspace-20261231-erp.js` in `web-with-picker.json`, from 31 December 2026: sharing waits, DRIVE-12; before it
+  `workspace-20261224-erp.js`, from 24 December 2026: Ctrl+Tab to the Desk's application
   switcher instead of Alt+Tab, P198; before it `workspace-20261222-erp.js`, from 22 December 2026: the locale region
   and the recent list without times); change it whenever the script changes, or
   browsers keep the old one. **Upgrade: re-check** each of the five points on a space's top level, a
@@ -3182,7 +3183,7 @@ re-checked on the test site from main before that release, and again for the fin
   /remote.php/dav/spaces/`, `oc:search-files`, KQL `mtime:"last 7 days"` widened to `"last year"`, folders left
   out), with the token Web keeps under `oc_oAuth.user:*`, asking as a script; "No recent files yet." or "Recent files
   could not be loaded." otherwise. A click calls `window.open('/f/<file id>')`, which P277's wrapper hands to the
-  Desk. The list shows names only (owner, 22 December 2026). The script's file name is `workspace-20261224-erp.js` (from 24 December 2026). **Upgrade: re-check** on the test site the list under
+  Desk. The list shows names only (owner, 22 December 2026). The script's file name is `workspace-20261231-erp.js` (from 31 December 2026). **Upgrade: re-check** on the test site the list under
   the pane's entries (a space, Shares, Preferences), a click inside the Desk on a PC and on a thin client, and the
   folded pane. **Silent** if `#web-nav-sidebar`, `.oc-sidebar-nav`, the token key or the KQL `mtime` values change
   (the list is not shown, or says it could not be loaded). Test: `tests/test_drive_recent.py` (node, with a
@@ -3437,6 +3438,18 @@ re-checked on the test site from main before that release, and again for the fin
   variable is renamed: links would be on again.
 - **Tests:** `tests/test_drive_store.py` (the setting); `integrations/drive/links_trial.py` on GitHub (links on, off and on again:
   Graph, OCS 1 and 2, a whole space, upload boxes, quick links, an internal link opened up, the page in a browser).
+
+### DRIVE-12 Drive's page sends a sharing when the file is ready (owner, 31 December 2026; made against oCIS 9.0.0-rc.3 and its Web)
+
+- **What:** a block of `workspace.js`. Drive's page sends a sharing with a person or a group when the file is ready; until then it says "Checking the file… Keep this page open.", and after 30 seconds "Not shared yet. Try
+  again in a minute."
+- **How:** the page makes its calls with the window's `fetch`; the block stands in front of it. It holds `POST /graph/v1beta1/drives/<space>/items/<file>/invite` while `HEAD /dav/spaces/<file>`
+  answers 425 (being checked, DRIVE-10); no answer to the first question within 10 seconds lets it go on. Every other call passes untouched. The text after 30 seconds goes into the title of Drive's own message
+  (`.oc-notification-message-danger .oc-notification-message-title`, only one that begins with "Failed to add share", as many as were held back); no message is hidden. In another
+  language of Drive's page its own words stay.
+- **Upgrade:** **re-check:** set the new release in `.github/workflows/drive-share-trial.yml` and read its result. **Silent** if Web no longer uses the window's `fetch`, or if the address, the message's
+  classes or its first words change.
+- **Tests:** `tests/test_drive_share_wait.py` (node, with stand-in answers); `integrations/drive/share_trial.py` on GitHub (the real page).
 
 ## ONLYOFFICE Docs (office editor)
 

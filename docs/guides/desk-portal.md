@@ -632,7 +632,7 @@ the lower / upper header) in documents.
   `key:'tab' | 'alt-up'` (Alt+Tab, sent by pages not yet updated) is ignored. Once the strip shows it takes the
   keyboard, so the next keys reach the Desk itself.
 - **How it reaches people:** the Desk page and the business system's script with the ERP release (the script's address
-  carries `?v=20261224-p198`); Drive's script (`workspace-20261224-erp.js`), Mail, Chat, Documents and the editor with
+  carries `?v=20261224-p198`); Drive's script (`workspace-20261231-erp.js`), Mail, Chat, Documents and the editor with
   their own releases; the Web window with the thin-client update. Until an application's release is out, Ctrl+Tab
   pressed inside it does nothing; it works from the Desk bar and the other applications.
 - **Needs a real thin client to test:** Chromium in the Desk's kiosk (full screen) hands Ctrl+Tab to the page before
