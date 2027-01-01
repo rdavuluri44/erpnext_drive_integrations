@@ -3906,7 +3906,8 @@ on the pinned image 26 November 2026).
   only) and `c_oAscError`, by their public names.
 - **Upgrade:** **re-apply** with the other patches (OFFICE-25).
 - **Tests:** `integrations/onlyoffice/filter_trial.py` in the real editor (`.github/workflows/editor-source-trial.yml`);
-  `tests/test_onlyoffice_private_views.py`, `tests/test_editor_safety.py`.
+  `tests/test_onlyoffice_private_views.py`, `tests/test_editor_safety.py`. The untouched image also fails at a plain range (the same error as a table) and
+  at a stored sort rule (point 6): in each of the four rounds that asked it, 31 December 2026 and 1 January 2027.
 - **Upstream:** reported 29 December 2026, [DocumentServer 4051](https://github.com/ONLYOFFICE/DocumentServer/issues/4051). Similar, another place: [DocumentServer 3954](https://github.com/ONLYOFFICE/DocumentServer/issues/3954). sdkjs `master` and
   `develop` had the same code on 29 December 2026.
 - **Workaround to retire:** yes, when ONLYOFFICE handles a view without an entry.
