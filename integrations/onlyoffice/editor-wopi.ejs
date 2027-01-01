@@ -187,9 +187,9 @@ div {
                 "Status": "Document_Loaded"
             });
             innerAlert("App ready");
-            cloudInstallViewFilterGuard();
             cloudFileTabKeys();
             cloudCellTyping();
+            cloudVersions();
         };
 
         /* cloud-integrations (P198; owner, 25 December 2026): the Desk's keys work in every editor too: Ctrl + the key above
@@ -300,67 +300,210 @@ div {
             }, 250);
         };
 
-        /* SHEET-VIEW-FILTER-GUARD-BEGIN */
-        /* ONLYOFFICE 10.0.0 (build 169): a sheet view can hold a column filter with no filter
-           inside (the saved file then has <columnFilter ...></columnFilter>). The editor writes
-           and clones such entries, but several of its methods assume every entry has a filter
-           (CT_NsvFilter.IU() throws "Cannot read properties of null (reading 'IU')", others
-           "(reading 'FH')"), the editor fails to apply changes, the grid stays blank and the
-           workbook is unusable for everyone who opens it (a shared workbook, 20-21 Nov 2026).
-           Patching single methods is whack-a-mole, so empty entries are dropped wherever a view
-           is read, written or copied, and IU() is null-safe. Applied only when the loaded build
-           still has the unsafe IU(); a fixed upstream build is left alone. */
-        var cloudInstallViewFilterGuard = function () {
-            if (cloudInstallViewFilterGuard.done) return;
-            var tries = 0, t = setInterval(function () {
-                try {
-                    var frame = document.querySelector('iframe[name="frameEditor"]');
-                    var w = frame && frame.contentWindow;
-                    var P = w && w.Asc && w.Asc.CT_NsvFilter && w.Asc.CT_NsvFilter.prototype;
-                    if (P && typeof P.IU === 'function') {
-                        clearInterval(t);
-                        cloudInstallViewFilterGuard.done = true;
-                        if (P.IU.cloudSafe || String(P.IU).indexOf('.filter).IU()') < 0) return;
-                        /* In place: the editor's own code may hold this list while it works. Method names
-                           checked against the pinned build's sdkjs/cell/sdk-all.js (23 Nov 2026): zq =
-                           fromStream (file), Eh = Read_FromBinary2 (changes from co-editors), vD = toStream
-                           (file), xh = Write_ToBinary2 (changes sent), clone; IU = isApplyAutoFilter. */
-                        var drop = function (view) {
-                            if (view && view.wB && view.wB.length) {
-                                for (var i = view.wB.length - 1; i >= 0; i--) {
-                                    if (!(view.wB[i] && view.wB[i].filter)) view.wB.splice(i, 1);
-                                }
-                            }
-                        };
-                        ['zq', 'Eh', 'clone'].forEach(function (name) {   /* read and copy: drop afterwards */
-                            var original = P[name];
-                            if (typeof original !== 'function') return;
-                            P[name] = function () { var result = original.apply(this, arguments); drop(this); drop(result); return result; };
-                        });
-                        ['xh', 'vD'].forEach(function (name) {            /* write: drop first, so nothing empty is saved or sent */
-                            var original = P[name];
-                            if (typeof original !== 'function') return;
-                            P[name] = function () { drop(this); return original.apply(this, arguments); };
-                        });
-                        var safe = function () {
-                            var found = null;
-                            if (this.wB && this.wB.length) {
-                                for (var i = 0; i < this.wB.length; i++) {
-                                    var entry = this.wB[i];
-                                    if (entry && entry.filter && entry.filter.IU()) { found = true; break; }
-                                }
-                            }
-                            return found;
-                        };
-                        safe.cloudSafe = true;
-                        P.IU = safe;
-                        return;
+        /* VERSIONS-BEGIN */
+        /* cloud-integrations (P61; owner, 31 December 2026): "Version history" opens the file's versions in the Drive page the person
+           already has: no new window, so nothing a browser could block. ONLYOFFICE's own question there ("... leave without saving?", whose
+           OK undoes every unsaved change) never comes: the changes are saved first, written to Drive, and only then Drive is told.
+           If that is not certain within a minute, the person stays in the file, with the editor's own signs.
+           Drive takes the file from its own address; this page names none. */
+        var makeVersions = function () {
+            /* The server answers each question for a write once: begun (0, with its time), nothing newer (NOT_MODIFIED: all written, or somebody's
+               write runs), an error; and it tells everybody in the file when any write ends. The editor keeps that to itself, so the page hears the
+               messages first. BEFORE: see `look`; AGAIN: when it is asked again; SETTLE: the server notes a change just after saying it has it. */
+            var LONGEST = 60000, BEFORE = 30000, AGAIN = 3000, SETTLE = 300, STEP = 200, NOT_MODIFIED = 4;
+            var line = null, signed = true, asked = [], ours = false;   /* the connection; its questions still open: true for ours, false for the editor's own */
+            var newest = 0, written = -1, running = 0;          /* times (whole seconds): the last change, the newest one in Drive, an automatic write under way */
+            var fresh = false, since = Date.now(), noted = 0;   /* the last change came while we listen; since when we do; when this person's last one was saved */
+            var whole = false;                                  /* we have listened from the first moment: the changes of before are known too */
+            var edits = false, own = false, lost = false, said = false, state = '';
+            var excused = 0, goal = 0, turn = 0, clean = false, ends = [];   /* what has to be in Drive; the last answer: our write's time, or "nothing newer"; the ends since */
+            var change = function (time) {
+                if (!(time > 0)) return;
+                newest = Math.max(newest, time);
+                if (time <= written) written = time - 1;
+            };
+            var hear = function (name, data) {
+                var m = data && data.messages, changes = data && data.changes, i;
+                if (name !== 'message' || !data) return;
+                if (data.type === 'auth' || data.type === 'authChanges') {      /* connected again: what was said meanwhile is not known */
+                    signed = data.type === 'auth';
+                    fresh = false;
+                    written = -1;
+                    running = 0;
+                    since = Date.now();
+                }
+                if (data.type === 'saveChanges' || data.type === 'authChanges') {
+                    for (i = 0; changes && i < changes.length; i++) change(+new Date(changes[i].time));
+                    if (data.type === 'saveChanges') fresh = true;
+                } else if (data.type === 'unSaveLock' && data.time > 0) {
+                    change(data.time);
+                    edits = own = fresh = true;
+                    noted = Date.now();
+                } else if (data.type === 'forceSave' && m) {
+                    if (m.start) { running = m.time; return; }
+                    if (m.time === running) running = 0;
+                    if (m.success) written = Math.max(written, m.time);
+                    ends.push(m);
+                } else if (data.type === 'forceSaveStart' && m) {
+                    if (!asked.shift()) return;
+                    turn = !m.code && m.time || 0;
+                    clean = m.code === NOT_MODIFIED;
+                    /* ONLYOFFICE's fault: a write that failed before is repeated at once, its end comes first and then "begun" without a time. The
+                       editor would show "Saving" for 15 minutes and an error at the end: it is told "nothing newer" instead. */
+                    if (!m.code && !turn) data.messages = { code: NOT_MODIFIED, time: null };
+                    if (state === 'asked') state = m.code && !clean ? 'failed' : turn && turn >= goal ? 'writing' : 'unsure';
+                }
+            };
+            var cut = function () {                             /* open questions are lost with the connection */
+                signed = whole = false;
+                asked = [];
+                if (state === 'asked') { state = 'unsure'; turn = 0; clean = false; }
+            };
+            var listen = function (sockets) {
+                ['emit', 'onevent', 'onconnect'].forEach(function (name) {
+                    var was = sockets.prototype[name];
+                    if (was) sockets.prototype[name] = function (what, data) {
+                        if (line !== this) {
+                            whole = !line && name === 'onconnect';
+                            signed = !whole;
+                            line = this;
+                            line.prependAny(hear);
+                            line.on('disconnect', cut);
+                        }
+                        if (name === 'emit' && data && data.type === 'forceSaveStart') { asked.push(ours); edits = true; }
+                        return was.apply(this, arguments);
+                    };
+                });
+            };
+            var ready = function (api, asc, tell, sign) {
+                var action = asc.c_oAscAsyncAction, error = asc.c_oAscError.ID;
+                var modified = function () { return api.asc_isDocumentModified ? api.asc_isDocumentModified() : api.isDocumentModified(); };
+                var typing = function () { return !!api.asc_getCellEditMode && api.asc_getCellEditMode(); };
+                api.asc_registerCallback('asc_onStartAction', function (type, id) { if (id === action.Disconnect) lost = true; });
+                api.asc_registerCallback('asc_onEndAction', function (type, id) { if (id === action.Disconnect) lost = false; });
+                api.asc_registerCallback('asc_onCoAuthoringDisconnect', function () { lost = true; });
+                api.asc_registerCallback('asc_onError', function (id) {
+                    if (state === 'asked' || state === 'failed' || id === error.ForceSaveButton || id === error.ForceSaveTimeout) said = true;
+                });
+                /* Asks the server; false for somebody who may only look. The editor's own way asks once for each change and never for a reader, so it serves
+                   for the first question only. */
+                var ask = function () {
+                    state = 'asked';
+                    ends = [];
+                    said = clean = false;
+                    turn = 0;
+                    ours = true;
+                    var sent = edits && line;
+                    if (sent) line.emit('message', { type: 'forceSaveStart' });
+                    else sent = api.forceSave();
+                    ours = false;
+                    return sent || edits;
+                };
+                /* What has become of the write we asked for. Only 'written' opens the versions. */
+                var look = function (now) {
+                    if (state !== 'writing' && state !== 'unsure') return state;
+                    for (var i = ends.length - 1; i >= 0; i--) {
+                        if (ends[i].success && ends[i].time >= goal) return 'written';
+                        if (!ends[i].success && (turn ? ends[i].time === turn : ends[i].time >= goal)) return 'failed';
                     }
-                } catch (e) {}
-                if (++tries > 1200) clearInterval(t);   /* about 60 s at 50 ms */
-            }, 50);
+                    if (clean && (goal ? written >= goal : whole)) return 'written';      /* `whole` without a goal: nobody has changed anything */
+                    /* The last change is from before we listened, so the end of its write may be too: a write that still ran would end about now. */
+                    if (clean && !fresh && !running && !ends.length && now - since >= BEFORE) return 'written';
+                    return state;
+                };
+                return function () {
+                    if (state) return;
+                    state = 'saving';
+                    var begun = Date.now(), last = 0, timer = null;
+                    var stop = function (open, show) {
+                        clearInterval(timer);
+                        state = '';
+                        if (show && !said) sign();
+                        if (open) tell();
+                    };
+                    var step = function () {
+                        var now = Date.now();
+                        state = look(now);
+                        if (typing()) return now - begun > 1000 ? stop(false) : undefined;      /* a wrong formula, or the person types on: not taken away from them */
+                        if (lost && (state !== 'saving' || own || modified())) return stop(false);
+                        if (state === 'failed') return stop(false, true);
+                        /* a write known to run says itself how it ends (once only for the same automatic one: its end may never come); anything else is not
+                           known to be saved */
+                        if (now - begun > LONGEST && state !== 'written') {
+                            var runs = state === 'writing' || (running && running >= goal && running !== excused);
+                            excused = running;
+                            return stop(false, !runs);
+                        }
+                        if (state === 'asked' || state === 'writing' || (state === 'unsure' && now - last < AGAIN)) return;
+                        if (state !== 'unsure') {
+                            if (now - begun > LONGEST && (modified() || noted > last)) return stop(false);      /* saved up to the press; they typed on */
+                            if (modified()) {                       /* ours are not with the server yet, or it is being told */
+                                state = 'saving';
+                                api.asc_Save(false);
+                                return;
+                            }
+                            if (state === 'written' && noted <= last) return stop(true);     /* else: typed and saved by itself during the write */
+                            goal = newest;
+                        }
+                        if (edits && (now - noted < SETTLE || !signed || asked.length)) return;     /* the editor's own question first: answers carry no number */
+                        last = now;
+                        if (!ask()) stop(true);
+                    };
+                    timer = setInterval(step, STEP);
+                    said = false;
+                    if (typing()) api.asc_closeCellEditor();        /* once: with a wrong formula it stays open and says why */
+                    step();
+                };
+            };
+            return { listen: listen, ready: ready };
         };
-        /* SHEET-VIEW-FILTER-GUARD-END */
+        var openVersions = null, versions = null;
+        /* from the start: the connection is heard before the server sends what was changed earlier */
+        var cloudLine = function () {
+            var tries = 0;
+            versions = makeVersions();
+            var timer = setInterval(function () {
+                var frame = document.querySelector('iframe[name="frameEditor"]'), w = null, io = null;
+                if (++tries > 4800) clearInterval(timer);
+                try {
+                    w = frame.contentWindow;
+                    io = typeof w.io === 'function' ? w.io : w.require.defined('socketio') && w.require('socketio');
+                } catch (e) {}
+                if (!io || !io.Socket) return;
+                clearInterval(timer);
+                versions.listen(io.Socket);
+            }, 25);
+        };
+        var cloudVersions = function () {
+            var tries = 0, timer = setInterval(function () {
+                var frame = document.querySelector('iframe[name="frameEditor"]'), w = null, menu = null, file = null, main = null;
+                if (++tries > 1200) clearInterval(timer);
+                try {
+                    w = frame && frame.contentWindow;
+                    var editor = w && (w.SSE || w.DE || w.PE || w.PDFE);
+                    menu = editor && editor.getController && editor.getController('LeftMenu');
+                    main = menu && editor.getController('Main');
+                    file = menu && menu.leftMenu && menu.leftMenu.getMenu && menu.leftMenu.getMenu('file');
+                } catch (e) {}
+                if (!file || !menu.api || !main || typeof menu.api.forceSave !== 'function') return;
+                clearInterval(timer);
+                openVersions = versions.ready(menu.api, w.Asc, function () {
+                    try { window.parent.postMessage({ source: 'cloud-editor-ui', type: 'versions' }, '*'); } catch (e) {}
+                }, function () { main.onError(w.Asc.c_oAscError.ID.ForceSaveButton, w.Asc.c_oAscError.Level.NoCritical); });
+                /* the File menu's line is bound to the first function, the two buttons ask for this one */
+                var click = menu.clickMenuFileItem, fire = file.fireEvent;
+                menu.clickMenuFileItem = function (from, action) {
+                    if (action !== 'history') return click.apply(this, arguments);
+                    if (from && from.hide) from.hide();
+                    openVersions();
+                };
+                file.fireEvent = function (name, about) {
+                    if (name === 'item:click' && about && about[1] === 'history') return menu.clickMenuFileItem(file, 'history');
+                    return fire.apply(this, arguments);
+                };
+            }, 100);
+        };
+        /* VERSIONS-END */
 
         var sendEditNotification = function () {
             documentChanged && _postMessage('Edit_Notification', {});
@@ -912,18 +1055,22 @@ div {
                 };
                 /* Two people with the same full name would share one view, and one's filters would reach the other. So while another person of
                    that name is in the file, a short mark made from the person's own id follows the name, the same one every time.
-                   ONLYOFFICE's own list of people (web-apps v10.0.0.169 common controller/Chat.js). The same person twice is one person. */
+                   ONLYOFFICE's own list of people (web-apps v10.0.0.169 common controller/Chat.js). The same person twice is one person.
+                   The list comes in one go and holds the person's own entry too (server v10.0.0.169 endAuth: added first, then the list is sent), so
+                   while that is missing the list is not there yet: null, not known. */
                 var makeNameMark = function (w, user) {
                     return function () {
                         try {
-                            var full = user.fullname || user.name, others = w.SSE.getCollection('Common.Collections.Users').filter(function (p) {
+                            var full = user.fullname || user.name, people = w.SSE.getCollection('Common.Collections.Users');
+                            if (!people.filter(function (p) { return String(p.get('idOriginal')) === String(user.id); }).length) return null;
+                            var others = people.filter(function (p) {
                                 return p.get('username') === full && String(p.get('idOriginal')) !== String(user.id);
                             });
                             if (!others.length) return '';
                             var sum = 2166136261, id = String(user.id);
                             for (var i = 0; i < id.length; i++) sum = Math.imul(sum ^ id.charCodeAt(i), 16777619) >>> 0;
                             return ' (' + ('000' + sum.toString(36)).slice(-4) + ')';
-                        } catch (e) { return ''; }
+                        } catch (e) { return null; }
                     };
                 };
                 var makePrivateViewKeeper = function (api, plain, w, ask, file, say, mark) {
@@ -933,11 +1080,44 @@ div {
                     var HOLD_MS = 20000;                            /* the longest a filter or sort waits for the view */
                     var held = null, heldKey = '', heldTimer = null, stopped = false;
                     /* the name with or without the mark is settled once the person has a view under it, for as long as this opening lasts */
-                    var name = plain, settled = false, was = {};
-                    var settle = function () { if (!settled) name = plain + (mark ? mark() : ''); };
+                    var settled = false, was = {}, asks = {}, own = {};
+                    /* Never over 127 characters: Excel refuses such a name, and the editor cuts it (OFFICE-27) */
+                    var cut = function (text, length) { return text.length > length ? text.substring(0, length).replace(/[\uD800-\uDBFF]$/, '') : text; };
+                    var name = cut(plain, 127);
+                    /* While the list of people is not there, no view is taken by its name (it may be another person's of the same name) and the name is not
+                       settled. The page looks again; after LIST_MS a filter gets a view of its own under the name without the mark */
+                    var sure = false, unsureSince = 0, LIST_MS = 10000;
+                    var settle = function () {
+                        if (settled) return;
+                        var end = mark ? mark() : '';
+                        sure = end !== null;
+                        if (sure) unsureSince = 0;
+                        name = cut(plain, 127 - (end || '').length) + (end || '');
+                    };
+                    /* The editor puts " (2)" behind the name of a view while another person's has it (our patch 20, OFFICE-27): that is not a person's doing */
+                    var carries = function (shown, asked) {
+                        var number = / \(\d{1,3}\)$/.exec(shown);
+                        return shown === asked || !!(number && asked && shown.slice(0, number.index) === cut(asked, 127 - number[0].length));
+                    };
+                    /* The name a new view was made with, whatever number stands behind it by now: "View1 (3)" becomes "View1 (2)" when the first one goes */
+                    var stillAsMade = function (shown, made) { return shown.replace(/ \(\d{1,3}\)$/, '') === made.replace(/ \(\d{1,3}\)$/, ''); };
                     say = say || { show: function () {}, hide: function () {} };
                     var views = function () { return api.asc_getNamedSheetViews() || []; };
-                    var mineIn = function (list) { return list.filter(function (v) { return v.asc_getName() === name; })[0]; };
+                    /* a name this page asked for: with the mark, or without it before the list of people was complete */
+                    var ours = function (shown, asked) { return carries(shown, asked) || carries(shown, cut(plain, 127)); };
+                    /* The view this page made is known by itself, whatever number stands behind its name: two people of one name who filter before the
+                       editor's list of people is complete ask for the same name, and the second went into the first one's view (31 December 2026).
+                       By name only while this page has made none here. */
+                    var mineIn = function (list) {
+                        var key = sheetKey(), v = own[key];
+                        if (v && list.indexOf(v.view) >= 0 && ours(v.view.asc_getName(), v.asked)) return v.view;
+                        if (v) { delete own[key]; settled = false; settle(); }       /* gone, or the person gave it a name */
+                        return sure ? list.filter(function (x) { return x.asc_getName() === name; })[0] : undefined;
+                    };
+                    var claim = function (key, view, asked) {
+                        own[key] = { view: view, asked: asked };
+                        settled = sure && view.asc_getName() === name;       /* with a number behind it another person has the name: the mark is looked up again */
+                    };
                     /* A sheet is known by its own id, never by its place: a sheet put in or moved made views on sheets nobody had
                        filtered (30 December 2026). Ids hold for one opening only, so what is remembered across openings goes by name. */
                     var sheetKey = function () {
@@ -947,9 +1127,9 @@ div {
                     var sheetName = function () {
                         try { return String(api.asc_getWorksheetName(api.asc_getActiveWorksheetIndex())); } catch (e) { return 'sheet'; }
                     };
-                    var isMine = function (v) { return v.asc_getName() === name || v === created[sheetKey()]; };
+                    var isMine = function (v) { return v === mineIn(views()) || v === created[sheetKey()]; };
                     var activeIn = function (list) { return list.filter(function (v) { return v.asc_getIsActive(); })[0]; };
-                    var inOwn = function () { settle(); var active = activeIn(views()), own = !!(active && active.asc_getName() === name); if (own) settled = true; return own; };
+                    var inOwn = function () { settle(); var active = activeIn(views()), mine = active && mineIn(views()); if (!mine || mine !== active) return false; if (sure && mine.asc_getName() === name) settled = true; return true; };
                     /* A new view is a copy of the one the person is in: out of somebody else's view first, or their filters come along. */
                     var leaveOthers = function (list) {
                         var active = activeIn(list);
@@ -1033,7 +1213,7 @@ div {
                             return;
                         }
                         act(function () {
-                            try { api.asc_setActiveNamedSheetView(name); } catch (e) { switchFailed(true); throw e; }
+                            try { api.asc_setActiveNamedSheetView(mine.asc_getName()); } catch (e) { switchFailed(true); throw e; }
                         });
                     };
                     /* A view this page made and could not name goes again: left behind, there would be one more at every visit. Only the very object
@@ -1043,12 +1223,17 @@ div {
                        other for good. ONLYOFFICE can refuse either, each time with a message of its own: after three tries only every 30 seconds. */
                     var NAME_TICKS = 12, binAt = 0, binTries = 0;   /* 3 seconds for a name */
                     var throwAway = function (key) {
-                        (bin[key] = bin[key] || []).push({ view: created[key], name: was[key] });
+                        (bin[key] = bin[key] || []).push({ view: created[key], name: was[key], asked: asks[key] });
                         delete created[key];
                     };
                     var emptyBin = function (key, list) {
                         if (!bin[key]) return false;
-                        bin[key] = bin[key].filter(function (b) { return list.indexOf(b.view) >= 0 && b.view.asc_getName() === b.name; });   /* gone, or named after all, by us or by a person */
+                        bin[key] = bin[key].filter(function (b) {                /* gone, or named after all, by us or by a person */
+                            var now = b.view.asc_getName();
+                            if (list.indexOf(b.view) < 0) return false;
+                            if (ours(now, b.asked)) { claim(key, b.view, b.asked); return false; }
+                            return stillAsMade(now, b.name);
+                        });
                         if (!bin[key].length) { delete bin[key]; binTries = 0; return false; }
                         if (bin[key].some(function (b) { return b.view === activeIn(list); })) act(function () { api.asc_setActiveNamedSheetView(null); });
                         if (Date.now() - binAt < (binTries < 3 ? RETRY_MS : 30000)) return true;
@@ -1057,7 +1242,10 @@ div {
                         var alone = function (v) { return list.filter(function (x) { return x.asc_getName() === v.asc_getName(); }).length === 1; };
                         var free = open.filter(alone), twin = open.filter(function (v) { return !alone(v); })[0];
                         if (twin || free.length) binTries++;
-                        if (twin) act(function () { twin.asc_setName(name); });
+                        if (twin) {
+                            bin[key].forEach(function (b) { if (b.view === twin) b.asked = name; });
+                            act(function () { twin.asc_setName(name); });
+                        }
                         if (free.length) act(function () { api.asc_deleteNamedSheetViews(free); });
                         return true;
                     };
@@ -1070,13 +1258,20 @@ div {
                             if (busy || stopped || reading) return;
                             if (api.asc_isProtectedSheet && api.asc_isProtectedSheet()) return;
                             settle();
-                            var list = views(), mine = mineIn(list), key = sheetKey();
+                            var list = views(), key = sheetKey();
                             if (emptyBin(key, list)) { later(500); return; }
-                            if (mine) { settled = true; delete created[key]; toOwn(key, mine); return; }
+                            if (created[key] && list.indexOf(created[key]) >= 0 && ours(created[key].asc_getName(), asks[key])) { claim(key, created[key], asks[key]); delete created[key]; }
+                            var mine = mineIn(list);
+                            if (mine && !created[key]) { if (sure && mine.asc_getName() === name) settled = true; toOwn(key, mine); return; }
                             if (created[key]) {                         /* left on this sheet before it had its name */
                                 throwAway(key);
                                 later(0);
                                 return;
+                            }
+                            if (!sure) {
+                                if (!unsureSince) unsureSince = Date.now();
+                                if (Date.now() - unsureSince < LIST_MS) { later(300); return; }
+                                if (!held || heldKey !== key) { later(5000); return; }       /* the person's own view opens when the list comes after all */
                             }
                             if ((tries[key] || 0) >= MAX_TRIES) return;
                             if (!held || heldKey !== key) return;       /* no filter or sort waits on this sheet: no view */
@@ -1099,10 +1294,13 @@ div {
                                 try {
                                     if (stopped || sheetKey() !== key) finished = true;     /* never the views of another sheet */
                                     else {
+                                        settle();
                                         var now = views();
-                                        if (mineIn(now)) { settled = true; finished = true; }
+                                        if (created[key] && now.indexOf(created[key]) >= 0 && ours(created[key].asc_getName(), asks[key])) {
+                                            claim(key, created[key], asks[key]); delete created[key]; finished = true;
+                                        }
                                         else if (created[key] && now.indexOf(created[key]) < 0) { delete created[key]; finished = true; }   /* gone: undone, or deleted by hand */
-                                        else if (created[key] && created[key].asc_getName() !== was[key]) {      /* the person gave it a name: it is theirs now */
+                                        else if (created[key] && !stillAsMade(created[key].asc_getName(), was[key])) {      /* the person gave it a name: it is theirs now */
                                             delete created[key];
                                             if (held && heldKey === key) fail();
                                             finished = true;
@@ -1112,7 +1310,7 @@ div {
                                                 throwAway(key);
                                                 if (held && heldKey === key) fail();
                                                 finished = true;
-                                            } else { asked = ticks; act(function () { created[key].asc_setName(name); }); }
+                                            } else { asked = ticks; asks[key] = name; act(function () { created[key].asc_setName(name); }); }
                                         } else if (byHand !== hand) {       /* the person made a view just now: which one is ours is not certain */
                                             if (held && heldKey === key) fail();
                                             finished = true;
@@ -1121,7 +1319,8 @@ div {
                                                active is a colleague's, also when the person goes into it now */
                                             now.forEach(function (v) { if (list.indexOf(v) < 0 && strangers.indexOf(v) < 0 && !v.asc_getIsActive()) strangers.push(v); });
                                             var fresh = now.filter(function (v) { return v.asc_getIsActive() && list.indexOf(v) < 0 && strangers.indexOf(v) < 0 && before.indexOf(v.asc_getName()) < 0; })[0];
-                                            if (fresh) { created[key] = fresh; was[key] = fresh.asc_getName(); made = asked = ticks; act(function () { fresh.asc_setName(name); }); }
+                                            if (fresh) { created[key] = fresh; was[key] = fresh.asc_getName(); asks[key] = name; made = asked = ticks; act(function () { fresh.asc_setName(name); }); }
+                                            else if (ticks >= NAME_TICKS && mineIn(now)) finished = true;      /* ours did not come, and there is one of our name: the same person in another window */
                                         }
                                     }
                                 } catch (e) {}
@@ -1141,7 +1340,7 @@ div {
                     var fail = function () { release(); if (!stopped) say.show(); };
                     var hold = function (key, go) {
                         release();
-                        held = go; heldKey = key;
+                        held = go; heldKey = key; unsureSince = 0;
                         if ((tries[key] || 0) >= MAX_TRIES) tries[key] = 0;   /* a new filter or sort: a fresh round */
                         run();
                         var since = Date.now();
@@ -1160,7 +1359,7 @@ div {
                     /* The file is opened again in this tab: sheets and views are new ones, and the held filter was for the old. */
                     if (api.asc_registerCallback) {
                         api.asc_registerCallback('asc_onCloseFile', function () {
-                            reading = true; round++; busy = false; settled = false; created = {}; was = {}; bin = {}; tries = {};
+                            reading = true; round++; busy = false; settled = false; sure = false; unsureSince = 0; created = {}; was = {}; asks = {}; own = {}; bin = {}; tries = {};
                             if (pending) { w.clearTimeout(pending); pending = null; }
                             if (held) fail();
                         });
@@ -1331,10 +1530,8 @@ div {
         };
 
        var onRequestHistory = function (event) {
-            if (fileInfo.FileVersionPostMessage)
-                _postMessage('UI_FileVersions', {});
-            else if (fileInfo.FileVersionUrl)
-                window.open(fileInfo.FileVersionUrl, "_blank");
+            /* cloud-integrations (P61): never a new window; see VERSIONS above */
+            if (openVersions) openVersions();
         };
 
         var onRequestInsertImage = function (event) {
@@ -1534,7 +1731,7 @@ div {
                     "onRequestRename": fileInfo.SupportsRename && fileInfo.UserCanRename ? onRequestRename : undefined,
                     "onRequestSharingSettings": undefined, /* cloud-integrations: sharing stays in Drive */
                     "onDocumentReady": cloudEditorReady,
-                    "onRequestHistory": fileInfo.FileVersionUrl || fileInfo.FileVersionPostMessage ? onRequestHistory : undefined,
+                    "onRequestHistory": fileInfo.FileVersionUrl && !fileInfo.IsAnonymousUser ? onRequestHistory : undefined, /* cloud-integrations (P61): Drive shows versions to signed-in people only */
                     "onRequestInsertImage": fileInfo.EnableInsertRemoteImage ? onRequestInsertImage : undefined
                 }
 			});
@@ -1546,7 +1743,7 @@ div {
 
             startTime = Date.now();
             docEditor = new DocsAPI.DocEditor("iframeEditor", config);
-            cloudInstallViewFilterGuard();   /* as early as the editor frame exists: views are read while the document loads */
+            cloudLine();
 
             fixSize();
         };

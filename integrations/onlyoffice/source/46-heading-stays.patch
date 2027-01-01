@@ -1,0 +1,50 @@
+diff --git a/cell/model/FormulaObjects/parserFormula.js b/cell/model/FormulaObjects/parserFormula.js
+index 4ce951e..64ee5fe 100644
+--- a/cell/model/FormulaObjects/parserFormula.js
++++ b/cell/model/FormulaObjects/parserFormula.js
+@@ -2819,10 +2819,25 @@ parserHelp.setDigitSeparator(AscCommon.g_oDefaultCultureInfo.NumberDecimalSepara
+ 		return false;
+ 	};
+ 	cStrucTable.prototype.changeTableRef = function () {
++		// Changed by Unformat, 2026-12-31: with a new column in the table the ones behind it have another number. Otherwise the next heading that
++		// gets another word gives this formula the name of the column that has its old number by now
++		this.oneColumnIndex = this._followColumn(this.oneColumnIndex);
++		this.colStartIndex = this._followColumn(this.colStartIndex);
++		this.colEndIndex = this._followColumn(this.colEndIndex);
++		this.hdtcstartIndex = this._followColumn(this.hdtcstartIndex);
++		this.hdtcendIndex = this._followColumn(this.hdtcendIndex);
+ 		if (!this.isDynamic) {
+ 			this._updateArea(null, false);
+ 		}
+ 	};
++	cStrucTable.prototype._followColumn = function (column) {
++		let table = column && this.wb.getTableByName(this.tableName);
++		if (!table || table.getTableNameColumnByIndex(column.index) === column.name) {
++			return column;
++		}
++		let index = table.getTableIndexColumnByName(column.name);
++		return null === index ? column : {wsID: column.wsID, index: index, name: column.name};
++	};
+ 	cStrucTable.prototype.renameTableColumn = function () {
+ 		var bRes = true;
+ 		var columns1, columns2;
+diff --git a/cell/model/UndoRedo.js b/cell/model/UndoRedo.js
+index da64e57..89bad96 100644
+--- a/cell/model/UndoRedo.js
++++ b/cell/model/UndoRedo.js
+@@ -2507,6 +2507,15 @@ function (window, undefined) {
+ 		this.activeCells.r2 = collaborativeEditing.getLockMeRow2(nSheetId, this.activeCells.r2);
+ 		res = this.activeCells.r1  !== r1old || this.activeCells.r2  !== r2old || this.activeCells.c1  !== c1old || this.activeCells.c2  !== c2old;
+ 
++		// Changed by Unformat, 2026-12-31: a heading or a total that got another word has its cell in these two. They go along as well, otherwise
++		// the others and the saved file give the word to another column, or to none
++		if (null != this.nRow && null != this.nCol) {
++			let rowOld = this.nRow, colOld = this.nCol;
++			this.nRow = collaborativeEditing.getLockMeRow2(nSheetId, this.nRow);
++			this.nCol = collaborativeEditing.getLockMeColumn2(nSheetId, this.nCol);
++			res = res || this.nRow !== rowOld || this.nCol !== colOld;
++		}
++
+ 		if (this.autoFiltersObject && this.autoFiltersObject.cellId !== undefined) {
+ 			var curCellId = this.autoFiltersObject.cellId.split('af')[0];
+ 			var range;

@@ -141,6 +141,94 @@ discussion that led to a decision is not repeated here.
 - **Where:** guide `docs/guides/desk-portal.md` ("A form that was not saved comes back"); `erpnext_drive_integrations/form_copy/`, `public/form-copy.js`; register FRAPPE-FORMS; tests
   `tests/test_form_copy.py`, `tools/form_copy_trial/`. AI-assisted by Claude Code.
 
+### Ten files of the editors' start name the parts they build on (31 December 2026, P61)
+
+- **What:** the patch for this ONLYOFFICE release also carries our copies of ten files of the editors' start page. A file no longer stays grey when the browser gets the scripts in an unlucky order.
+- **Why in the files and not around them:** the fault is a missing name in ONLYOFFICE's lists, so the name is added there, as in their own open pull request 3228. Loading the page again by a script of ours would have hidden it and
+  could have lost what somebody typed.
+- **How:** the image's own files with two additions each, checked against the image; all ten or none; the image stays as published.
+- **Goes** when a release of ONLYOFFICE has the names.
+- **Where:** `docs/guides/office-editor.md`, register OFFICE-37.
+
+### Version history shows in Drive's own tab, after saving (owner, 31 December 2026, P61)
+
+- **Decided:** "Version history" in the editor opens a file's versions in the Drive tab the person already has, and the editor saves first. It never throws changes away for this.
+- **Why:** browsers blocked the new window it used, and with unsaved changes the editor asked a question whose OK took them all back.
+- **How:** the editor writes the file to Drive and then tells the Drive page only "versions". Drive takes the file from its own address; the Desk shows it in Drive's tab and accepts for this one exact
+  address form. Without the Desk, Drive shows it in the same browser tab.
+- **Only when it is certain:** the versions open once the server has said that everything is written. Otherwise the person stays in the file with the editor's own signs about saving; no text of ours. This
+  replaces, before any release, the first version, which opened Drive after 15 seconds without a word: the newest version could then be missing silently, and somebody could restore an old one as the newest.
+- **What stays unknown:** a colleague's write that began before the person came. It counts as over when the server says "nothing newer" and nothing is heard for 30 seconds after the person came. If it takes longer, the
+  newest version is missing from the list until it ends. Nothing is lost.
+- **Alternatives, not taken:** a window opened with the click and filled later (still a new window, and empty while saving); ONLYOFFICE's own history view inside the editor (a much
+  larger build; Drive's page already shows and restores versions).
+- **Where:** `docs/guides/office-editor.md`, register OFFICE-31. Drive's script is now served as `workspace-20261231-erp.js`, so that no browser keeps the old one.
+
+### The spreadsheet editor's repairs are changes to its source, built by us (owner, 31 December 2026, P61)
+
+- **Decided (owner, 31 December 2026):** one comprehensive patch for each ONLYOFFICE release, kept up to date until the next one, planned on the latest release, and "always try to find a
+  comprehensive solution that helps OF also in a way instead of throwing workarounds and quick fixes"; then "build the editor patch".
+- **How:** readable patches to ONLYOFFICE's public source; the spreadsheet script is built from it with a pinned compiler and put in the place of the image's own before the editor
+  starts. The image itself stays as published.
+- **Why this can be trusted:** the unchanged source gives the image's own files, byte for byte.
+- **Replaces** the corrections made in the built script at the start (`patch_sdkjs.py`, 3 to 31 December 2026) and the one made by our start page (OFFICE-2). **Why:** they were
+  found by names that change with every build, could not be read, and could not be offered to ONLYOFFICE.
+- **Alternatives, not taken:** our own editor image (gigabytes to build and keep, for two files); only joining the source files without the compiler (35 MB for each browser instead of
+  12 MB); going on with changes in the built script.
+- **All or nothing:** the two files belong together, and the server must run the same script as the browsers.
+- **The built files are in the repository** once for each version meant for a site, not for each trial, because every copy stays in the history.
+- **One table for each release:** `faults.py` says for every fault whether the untouched editor has it, whether ours repairs it, and so whether ours is still needed.
+- **No step back on the way:** the built files go into the repository, and to a site, only with all repairs a site has today. The patch for what a filter leaves behind (OFFICE-19) comes with the
+  one for rows that follow their records (OFFICE-22); without it that fault would return.
+- **"Gone" must be proven:** a trial that was cut off, lacks a case or left an error in the server's log never counts as a repaired fault.
+- **State:** built, tried in the real editor on GitHub with made-up files; not on the test site.
+- **Where:** `integrations/onlyoffice/source/`, `integrations/onlyoffice/editor/`, `integrations/onlyoffice/faults.py`; register OFFICE-25; guide `docs/guides/office-editor.md`.
+
+### A filter follows its records, and deleting table rows leaves hidden records alone (owner, 31 December 2026, P61)
+
+- **Decided (owner, 31 December 2026):** "build the editor patch": one patch for each release of the editor, made at the cause in ONLYOFFICE's source, not one workaround for each menu item.
+- **What:** the hidden marks of a filter move with the records at the four places where cells move; "Reapply" also shows; a new row is seen by everybody in the view; the table's Delete > Row
+  deletes only the rows that show; the hidden rows keep their lists and notes (OFFICE-38); rows that a filter keeps are not counted as deleted, so a colleague's text stays beside its record; every block of rows chosen is locked before it is deleted.
+- **Why there:** every way to move a record (menu, macro, undo, a colleague, the server) goes through these four places. **Alternative:** give the filter again after each command: it would
+  also hide a row just added or a value just typed, for a colleague too, and needs a change at every command.
+- **Unchanged:** a typed value that no longer matches leaves its row until the filter is given again.
+- **On a site:** server and browsers change together, with no file open, every tab loaded again. **Way back:** the script of before, in the same way.
+- **State:** built and tried in the real editor on GitHub with made-up files; not on the test site.
+- **Where:** `integrations/onlyoffice/source/`, `follow_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-22, OFFICE-23, OFFICE-26 and OFFICE-38.
+
+### Undo takes back one's own step with two people in the file, or says that it can't (owner, 31 December 2026, P61)
+
+- **Decided (owner, 31 December 2026):** "build the editor patch": the fault is repaired in ONLYOFFICE's source, at its cause.
+- **What:** the undo follows the place of the step through everything that came after it. What cannot be placed with certainty is refused as a whole, and a short notice beside the cell says so.
+- **Why refuse:** an undo that does nothing can be put right by hand; one that writes into a colleague's cells is not even noticed.
+- **Alternative, not taken:** repair the old rules one by one (each kind of change against each other kind; a missing pair would again write into the wrong cell).
+- **New rows, columns and cells go again only when unused:** the code lists what is harmless, and everything else a colleague did there refuses. **Alternative, not taken:** list what is harmful; a kind
+  nobody thought of (comments were one) would be lost without a word.
+- **Rows that come back say so in the change record** (one optional property), so that each person's own filter decides whether they show. **Alternative, not taken:** guess it from the record's
+  place, which cannot tell a row put back from a new one. A script without the change passes over it.
+- **An undo asks for the same locks as an ordinary step,** all or none, before it changes anything. **Why:** without them an undo and a colleague's step on its way could cross and leave the pages
+  with different rows. **Alternative, not taken:** refuse the undo of table rows whenever others are in the file; it stays the way back if the locks refuse too often.
+- **A kind of change without a known lock is refused** while others are in the file. **Why:** a refusal without need can be put right by hand; a wrong or half result is not noticed.
+- **An undo that would cut a formula, a name, a print area, a protected range or a sparkline is refused** (register OFFICE-24): cells put in sideways or downward over a part of it. **Why:** taking them out again leaves a sum with
+  fewer cells, and nobody notices. **Alternative, not taken:** put each of them back from a note of its own.
+- **The second of two requests steps back in the browser,** also for ordinary steps. **Alternative, not taken:** compare places on the server; the server's program is not changed by this patch.
+- **The source of a drop-down list is repaired in a patch of its own** (`42-lists-follow.patch`, register OFFICE-30), and the two are released together only. **Why:** it is ONLYOFFICE's fault without any undo, and it can
+  be dropped alone when they repair it; without it an undo of lists would sometimes end with a wrong source.
+- **After a colleague's whole rows or columns, the noted state of a list goes along with them before the undo puts it back** (register OFFICE-30). **Why:** refusing was safe, but on a sheet with a list nearly every undo of rows was
+  refused as soon as somebody else had put in or deleted a row. Single cells moved, lines right beside or inside one's own, a changed list, and deleted rows or columns that only the noted list has still refuse (a colleague's undo of such a deletion can't be told from new rows). **Alternative, not taken:** following every kind of move; it can't
+  always be told where the list belongs then.
+- **Each reference in the text of a list or condition is judged alone and written the way most of its cells need it** (register OFFICE-30, with the table of cases). **Why:** one decision for the whole text left `F10<$A$5` on the old
+  cell when row 5 was deleted, because `F10` is not fixed; and following the reference of the first cell alone turned the whole list into `#REF!`. **Alternatives, not taken:** a list for each different text (it would tear lists
+  apart), and the way of ONLYOFFICE's coming release (`#REF!` for all cells as soon as the first one loses its source). An undo that can't be certain about such a source is refused.
+- **Looking for the places of an undo may take 3 seconds** (register OFFICE-24; 1.5 before). **Why:** a right undo after a few seconds is better for people than a refusal. The search itself was made faster too.
+- **An undo that would have to write too many formulas anew is refused before it starts** (register OFFICE-24): more than 20,000, each counted once for each deleted block. **Why:** the page stood still for minutes and
+  then refused all the same. The number can go up when deleting many blocks writes fewer notes.
+- **A formula that an undo writes again from the middle of a step is checked by playing the step forward** (register OFFICE-24): it has to end at the text that was noted, or the undo is refused. **Why:** a wrong formula that nobody is told of is the worst outcome of all; one had come back that way.
+- **An undo of more than 25 blocks of whole rows or columns asks for one lock around them all** (register OFFICE-24). **Why:** the colleague's page draws everything again for each lock and stood still for two minutes with 2,499 blocks. Refusing the undo while a colleague works between the blocks is the smaller harm; there is no refusal by size.
+- **On a site:** server and browsers change together, with no file open, every tab loaded anew. **Way back:** the script of before, in the same way.
+- **State:** built and tried in the real editor on GitHub with made-up files; not on the test site. The text and slide editors do not get the change and were not tested with it.
+- **Where:** `integrations/onlyoffice/source/40-undo-own-step.patch`, `undo_trial.py`; guide `docs/guides/office-editor.md`; register OFFICE-24.
+
 ### A scheduled report's mail holds only the link (owner, 31 December 2026, P182)
 
 - **Decided (owner, 31 December 2026):** "build scheduled reports with only the link, table off by default".

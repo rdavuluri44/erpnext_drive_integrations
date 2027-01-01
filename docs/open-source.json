@@ -237,7 +237,19 @@
       "status": "adopted",
       "watch": [
         "onlyoffice/documentserver"
-      ]
+      ],
+      "note": "Changed by us (P61): the patches of its spreadsheet source, ONLYOFFICE/sdkjs, tag v10.0.0.169, in integrations/onlyoffice/source; ten files of the editors' start page, ONLYOFFICE/web-apps as in the image we pin, in integrations/onlyoffice/editor/start (names of parts added, register OFFICE-37); and about 30 lines copied from its cell/api.js in integrations/onlyoffice/model_trial/classes.js, for the checks only, not shipped. All stay under its AGPL-3.0, with its notice and the date of our change."
+    },
+    {
+      "name": "Closure Compiler",
+      "repo": "https://github.com/google/closure-compiler",
+      "licence": "Apache-2.0",
+      "used_in": [
+        "onlyoffice-editor"
+      ],
+      "status": "adopted",
+      "not_watched": "a build tool that must stay at the version ONLYOFFICE builds with, or the unchanged build is no longer their file; looked at again at every editor upgrade (register OFFICE-25)",
+      "note": "Not shipped: compiles ONLYOFFICE's spreadsheet script from its source with our patches (P61). v20240317 from the npm package google-closure-compiler-java, pinned with its checksum in integrations/onlyoffice/source/lock.json. Advisories (OSV, 31 December 2026): none. Alternative: esbuild (a larger script for each browser, and no proof that the build is the same)."
     },
     {
       "name": "Collabora Online",

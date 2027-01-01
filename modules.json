@@ -1789,6 +1789,7 @@
         "integrations/onlyoffice/**",
         "tests/test_editor_own_process.py",
         "tests/test_onlyoffice_editor.py",
+        "tests/test_editor_versions.py",
         "deployment/config/onlyoffice-local-production-linux.json",
         "tests/test_onlyoffice_private_views.py",
         "tests/test_onlyoffice_sheetview_filter.py",
@@ -1798,7 +1799,10 @@
         "tests/test_editor_safety.py",
         "tools/onlyoffice_filter_check.py",
         "tests/test_onlyoffice_sdk_correction.py",
+        "tests/test_onlyoffice_source_patches.py",
         "tests/test_onlyoffice_filter_check.py",
+        "tests/test_onlyoffice_built_script.py",
+        "tests/test_onlyoffice_faults.py",
         "tests/fixtures/onlyoffice/**",
         "tests/test_onlyoffice_visiblecells.py",
         "tests/onlyoffice_visiblecells.test.js"
@@ -1806,12 +1810,16 @@
       "tests": [
         "tests/test_editor_own_process.py",
         "tests/test_onlyoffice_editor.py",
+        "tests/test_editor_versions.py",
         "tests/test_onlyoffice_private_views.py",
         "tests/test_onlyoffice_sheetview_filter.py",
         "tests/test_editor_safety.py",
         "tests/test_refresh_editor_original.py",
         "tests/test_onlyoffice_filter_check.py",
+        "tests/test_onlyoffice_built_script.py",
+        "tests/test_onlyoffice_faults.py",
         "tests/test_onlyoffice_sdk_correction.py",
+        "tests/test_onlyoffice_source_patches.py",
         "tests/test_onlyoffice_visiblecells.py"
       ],
       "depends_on": [
@@ -1822,6 +1830,11 @@
           "name": "ONLYOFFICE Docs",
           "license": "AGPL-3.0-only with additional terms",
           "url": "https://github.com/ONLYOFFICE/DocumentServer"
+        },
+        {
+          "name": "Closure Compiler",
+          "license": "Apache-2.0",
+          "url": "https://github.com/google/closure-compiler"
         }
       ]
     },
