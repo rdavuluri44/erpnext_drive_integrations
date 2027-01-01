@@ -9,6 +9,8 @@
     undo_trial.py rule                  do the formulas of coloured rules go along when cells move: in the panel, in the saved file, in the file opened again
     undo_trial.py onto                  cells cut onto cells that have a coloured rule, on the same sheet and from the other one
     undo_trial.py sign                  a copied formula whose end without $ passes the one with $
+    undo_trial.py otherstyle            rows deleted, and brought back, while the page shows R1C1
+    undo_trial.py typed                 a coloured rule and a list that name a table, typed in the editor: does the workbook still open in Excel
     undo_trial.py rulespeed             1,000 coloured rules: how long a row put in, and 2,499 blocks of rows deleted, take. It tells, and is read by a person
     undo_trial.py speed                 2,499 blocks of rows, of the table and of the sheet, deleted in one step and taken back: how long A, B and the save are at it
     undo_trial.py open                  does a page always get ready: opened many times, with the service worker, without it, and blocked by the browser
@@ -156,7 +158,8 @@ def book(kind='address', table=False, rules=False):
                 for r, n in ((30, 'No'), (31, 1), (32, 2)):
                     a['H%d' % r] = n
                 a.add_table(Table(displayName='Data', ref='H30:H32'))
-                a.conditional_formatting.add('F27', FormulaRule(formula=['SUM(Data[No])>1'], fill=blue))
+                b.defined_names['Numbers'] = DefinedName('Numbers', attr_text='Data[No]')        # a rule or a list that names the table itself: Excel refuses the workbook
+                a.conditional_formatting.add('F27', FormulaRule(formula=['SUM(Numbers)>1'], fill=blue))
         if kind.startswith('one '):                        # one rule: 'one A2:A100 | A2=A3'
             where, formula = kind[4:].split(' | ')
             b.active.conditional_formatting.add(where, FormulaRule(formula=[formula], fill=PatternFill(bgColor='99CCFF', fill_type='solid')))
@@ -820,7 +823,7 @@ def rule():
             if callable(steps):
                 steps(both, last, wait, ask)
             else:
-                extra = ['SUM(Data[No])>1'] if table else []
+                extra = ['SUM(Numbers)>1'] if table else []
                 start = moved()
                 ask('before', [p.js(ALL, 2) for p in both], [[sorted(start[0] + extra), start[1]]] * people)
                 for n, (act, want) in enumerate(steps):
@@ -900,6 +903,15 @@ def rule():
     def undo(p):
         p.undo()
 
+    def no_undo(p):
+        """The cell is a part of what SUM($C$5:$C$8) looks at: with two people the undo of its cut is refused, with its notice (OFFICE-24)."""
+        p.told()
+        p.undo()
+        p.p.wait_for_timeout(1500)
+        told = p.told()
+        if told != [PLAIN]:
+            raise RuntimeError('the notice was %r, and %r was sent' % (told, p.said))
+
     def redo(p):
         p.js('()=>{Asc.editor.asc_Redo()}')
 
@@ -923,7 +935,7 @@ def rule():
         case('the cell it looks at is deleted, and undone', people, cell_gone)
         case('the first row of a rule is deleted, and undone', people, [(do('15:15', delete('delrow')), first), (undo, moved())])
         case('a rule goes with its row, and undone', people, [(do('12:12', delete('delrow')), moved(lambda r: r - (r > 12), but={**gone, "Sheet1!$C$12=\"go\"": '#REF!="go"'})), (undo, moved())])
-        case('the cell is cut and pasted, undone, done again', people, [(cut, cutaway), (undo, moved()), (cut, cutaway)])
+        case('the cell is cut and pasted, undone' + (', done again' if people == 1 else ': refused'), people, [(cut, cutaway), (undo, moved()), (cut, cutaway)] if people == 1 else [(cut, cutaway), (no_undo, cutaway)])
         case('the sheet it looks at is renamed, undone, renamed again', people,
              [(do('A1', "asc_renameWorksheet('My data')"), moved(sheet="'My data'")), (undo, moved()), (do('A1', "asc_renameWorksheet('My data')"), moved(sheet="'My data'"))])
     def one(kind, where, act, want):
@@ -1001,7 +1013,7 @@ def rule():
             case('as Excel, %d: %s' % (n, kind.replace(' | ', ' looks with ')), people, one(kind, where, act, want), 'one ' + kind)
     case('columns put in and deleted', 1, [(do('A:A', insert('inscol')), moved(col='D')), (do('A:A', delete('delcol')), moved()), (do('A:A', delete('delcol')), moved(col='B'))])
     case('a name it uses is renamed', 1, [(lambda p: p.js("()=>{Asc.editor.asc_editDefinedNames(new Asc.asc_CDefName('Limit','Sheet1!$C$5',null),new Asc.asc_CDefName('Floor','Sheet1!$C$5',null))}"), named)])
-    case('a table it uses is renamed', 1, [(do('H31', "asc_changeDisplayNameTable('Data','Fruit')"), [sorted(fruit[0] + ['SUM(Fruit[No])>1']), fruit[1]])], table=True)
+    case('a table it uses by a name is renamed', 1, [(do('H31', "asc_changeDisplayNameTable('Data','Fruit')"), [sorted(fruit[0] + ['SUM(Numbers)>1']), fruit[1]])], table=True)
     case('the cells it looks at are sorted', 1, [(do('C5:C8', SORT), moved())])
     def other_writing(p):
         """R1C1 is only a way of showing: the text of a rule stays as it is written in the file."""
@@ -1122,34 +1134,146 @@ def onto():
     return bad
 
 
+EDITED = """()=>({edited:!!Asc.editor.asc_getCellEditMode(),box:document.getElementById('ce-cell-name').disabled,cell:document.getElementById('ce-cell-name').value,
+    text:(document.getElementById('ce-cell-content')||{}).value||'',focus:document.activeElement.id,windows:[...document.querySelectorAll('.asc-window')].filter(w=>w.offsetParent).map(w=>w.innerText.slice(0,200))})"""
+
+
 def sign():
     """A formula is copied so far that the end without $ passes the one with $ (OFFICE-34). What Excel 2021 writes is right."""
+    os.makedirs('out', exist_ok=True)
     bad = []
     for name, cells, text, there in (('a row passes the row with $', ('L10', 'L6'), '=SUM(A$5:A7)', '=SUM(A3:A$5)'), ('a column passes the column with $', ('L12', 'I12'), '=SUM($B2:D2)', '=SUM(A2:$B2)')):
         book()
-        a, wrong = page('A'), []
+        try:
+            a, wrong = page('A'), []
+        except Stopped as e:
+            UNKNOWN.append(name)
+            print('NOT KNOWN %s: %s' % (name, e), flush=True)
+            continue
 
         def ask(what, right):
             got = a.js('(c)=>c.map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetFormula())', list(cells))
             if got != right:
                 wrong.append({'at': what, 'got': got, 'right': right})
+        steps = (a.type, cells[0], text), (a.clip, cells[0], 'copy'), (a.clip, cells[1], 'paste'), ('copied',), (a.type, cells[0], '0'), (a.clip, cells[1], 'copy'), (a.clip, cells[0], 'paste'), ('copied back',)
         try:
-            a.type(cells[0], text)
-            a.clip(cells[0], 'copy')
-            a.clip(cells[1], 'paste')
-            ask('copied', [text, there])
-            a.type(cells[0], '0')
-            a.clip(cells[1], 'copy')
-            a.clip(cells[0], 'paste')
-            ask('copied back', [text, there])
+            for n, (step, *with_what) in enumerate(steps, 1):
+                if not with_what:
+                    ask(step, [text, there])
+                    continue
+                step(*with_what)
+                state = a.js(EDITED)
+                if state['edited'] or state['box']:            # a cell is still being edited: the name box is closed then, and the next step would wait for it in vain
+                    print('      step %d, %s %s, left a cell being edited: %s' % (n, step.__name__, with_what, json.dumps(state)), flush=True)
+                    a.p.screenshot(path='out/sign-%d.png' % n)
+                    a.p.keyboard.press('Escape')
+                    a.p.wait_for_timeout(500)
+                    print('      after Escape: %s' % json.dumps(a.js(EDITED)), flush=True)
             if a.errors:
                 wrong.append({'errors': a.errors})
+        except Exception as e:
+            wrong.append({'the trial broke': ('%s: %s' % (type(e).__name__, e))[:600]})
         finally:
             a.close()
         print('%-5s %s' % ('WRONG' if wrong else 'ok', name), flush=True)
         for one in wrong:
             print('      %s' % json.dumps(one), flush=True)
         bad += [name] if wrong else []
+    return bad
+
+
+def typed():
+    """Excel refuses a workbook whose coloured rule or list names a table, such as SUM(Data[No])>1 or Data[Town]; through a name it takes them. What does the editor do when
+    a person types one? The window asks asc_isValidDataRefCf (rule) before it takes the formula, and the list's the same by asc_checkDataRange. It tells; `out` keeps the workbooks."""
+    rule = """(text)=>{const e=Asc.editor.asc_isValidDataRefCf(Asc.c_oAscCFType.expression,[['='+text]]);if(e)return 'refused: '+JSON.stringify(e);
+        const r=new Asc.asc_CConditionalFormattingRule();r.asc_setType(Asc.c_oAscCFType.expression);r.asc_setLocation('F10');r.asc_setValue1('='+text);Asc.editor.asc_setCF([[r]],[]);return 'taken'}"""
+    choice = """(text)=>{const e=Asc.editor.asc_checkDataRange(Asc.c_oAscSelectionDialogType.DataValidation,'='+text,true,undefined,Asc.c_oAscEDataValidationType.List);if(e)return 'refused: '+JSON.stringify(e);
+        const v=Asc.editor.asc_getDataValidationProps();v.asc_setType(Asc.c_oAscEDataValidationType.List);v.asc_setFormula1(new Asc.CDataFormula('='+text));Asc.editor.asc_setDataValidation(v);return 'taken'}"""
+    os.makedirs('out', exist_ok=True)
+    bad = []
+    for n, (what, code, text) in enumerate((('a rule', rule, 'SUM(Data[No])>1'), ('a list', choice, 'Data[Town]'), ('a rule with addresses', rule, 'SUM($A$2:$A$5)>1'), ('a list with addresses', choice, '$C$2:$C$5')), 1):
+        book(kind='small', table=True)
+        a, name = page('A'), '%s: %s' % (what, text)
+        try:
+            a.p.wait_for_timeout(3000)
+            a.go('F10')
+            said = a.js(code, text)
+            a.p.wait_for_timeout(4000)
+            a.type('H1', 'word')                               # without a change nothing would be saved
+            a.p.wait_for_timeout(2500)
+            a.p.screenshot(path='out/typed-%d.png' % n)
+            a.close()
+            for _ in range(90):
+                if FILE['saved']:
+                    break
+                time.sleep(1)
+            open('out/typed-%d.xlsx' % n, 'wb').write(FILE['saved'])
+            with zipfile.ZipFile(io.BytesIO(FILE['saved'])) as z:
+                sheet = z.read('xl/worksheets/sheet1.xml').decode()
+            kept = re.findall(r'<(?:x14:)?formula1?>(.*?)</(?:x14:)?formula1?>|<xm:f>(.*?)</xm:f>', sheet, re.S)
+            kept = [re.sub('<[^>]+>', '', x or y) for x, y in kept]
+            refused = any('[' in x for x in kept)
+            print('      %s -> the editor: %s; in the saved file: %s%s' % (name, said, kept, '; EXCEL REFUSES SUCH A FILE' if refused else ''), flush=True)
+            if refused or (not kept and said == 'taken'):
+                bad.append(name)
+            print('%-5s %s' % ('WRONG' if name in bad else 'ok', name), flush=True)
+        except Exception as e:
+            bad.append(name)
+            print('WRONG %s\n      the trial broke: %s' % (name, ('%s: %s' % (type(e).__name__, e))[:600]), flush=True)
+            a.close()
+    return bad
+
+
+def otherstyle():
+    """Rows deleted and brought back while the page shows R1C1: the formulas and names of the saved file are as before (OFFICE-28). The untouched editor keeps them in R1C1."""
+    bad, mode = [], '(on)=>{Asc.editor.asc_setR1C1Mode(on)}'
+    for name, undone, right in (('rows deleted in R1C1', False, ['SUM($C$3:$C$6)', 'C3*2', 'Sheet1!$C$3']), ('rows deleted in R1C1, undone', True, ['SUM($C$5:$C$8)', 'C5*2', 'Sheet1!$C$5'])):
+        book(kind='rules')
+        both, row = [], 20 if undone else 18
+        try:
+            b = openpyxl.load_workbook(io.BytesIO(FILE['data']))
+            b.worksheets[0]['H20'], b.worksheets[0]['H21'] = '=SUM($C$5:$C$8)', '=C5*2'
+            out = io.BytesIO()
+            b.save(out)
+            FILE['data'] = out.getvalue()
+            both += [page(who) for who in 'AB']
+            b = both[1]
+            b.p.wait_for_timeout(3000)
+            b.go('2:3')
+            b.js(mode, True)
+            b.js('()=>{Asc.editor.%s}' % delete('delrow'))
+            b.p.wait_for_timeout(4500)
+            if undone:
+                b.undo()
+                b.p.wait_for_timeout(4500)
+            b.js(mode, False)
+            b.p.wait_for_timeout(1000)
+            shown = [p.js('(c)=>c.map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetFormula())', ['H%d' % row, 'H%d' % (row + 1)]) for p in both]
+            for p in both:
+                p.close()
+            both = []
+            for _ in range(90):
+                if FILE['saved']:
+                    break
+                time.sleep(1)
+            else:
+                raise RuntimeError('nothing was saved')
+            s = openpyxl.load_workbook(io.BytesIO(FILE['saved']))
+            kept = [str(s.worksheets[0]['H%d' % r].value).lstrip('=') for r in (row, row + 1)] + [s.defined_names['Limit'].attr_text]
+            ok = kept == right and all([x.lstrip('=') for x in one] == right[:2] for one in shown)
+            print('%-5s %s' % ('ok' if ok else 'WRONG', name), flush=True)
+            print('      the pages of A and B: %s; the saved file: %s%s' % (shown, kept, '' if ok else '; right is %s' % right), flush=True)
+            if not ok:
+                bad.append(name)
+        except Stopped as e:
+            UNKNOWN.append(name)
+            print('NOT KNOWN %s: %s' % (name, e), flush=True)
+        except Exception as e:
+            bad.append(name)
+            print('WRONG %s\n      the trial broke: %s' % (name, ('%s: %s' % (type(e).__name__, e))[:600]), flush=True)
+        finally:
+            for p in both:
+                p.close()
     return bad
 
 
@@ -1904,7 +2028,7 @@ if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
     named = sys.argv[1] in ('cases', 'tables', 'attached', 'more', 'notes')
-    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else sign() if sys.argv[1] == 'sign' else onto() if sys.argv[1] == 'onto' else rulespeed() if sys.argv[1] == 'rulespeed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
+    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else sign() if sys.argv[1] == 'sign' else typed() if sys.argv[1] == 'typed' else otherstyle() if sys.argv[1] == 'otherstyle' else onto() if sys.argv[1] == 'onto' else rulespeed() if sys.argv[1] == 'rulespeed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout

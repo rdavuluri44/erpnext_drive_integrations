@@ -373,7 +373,8 @@ class VerdictTests(unittest.TestCase):
             elif script == faults.UNDO:
                 with mock.patch.object(u, 'page', closed), mock.patch.object(u, 'book'), mock.patch.object(u, 'UNKNOWN', []) as unknown, \
                         mock.patch.object(u, 'OLD', str(ROOT)), mock.patch('builtins.print'):
-                    self.assertEqual(u.cases(part), [], part)
+                    own = {'rule': u.rule, 'onto': u.onto, 'sign': u.sign, 'otherstyle': u.otherstyle}.get(part)        # not among the cases of cases()
+                    self.assertEqual(own() if own else u.cases(part), [], part)
                     self.assertEqual(len(set(unknown)), number, part)
 
     @unittest.skipUnless(shutil.which('node'), 'needs node')

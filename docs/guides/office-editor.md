@@ -195,6 +195,7 @@ saves and recovers stuck files.
 - **A coloured rule goes along with the cell it looks at** (P61, register OFFICE-28, 31 December 2026): rows, columns or cells put in or deleted, cells cut and pasted, a sheet renamed. When a row is put in or deleted in the middle of a rule that compares
   each row with another one (`=A2=A3`), the few rows at that spot can look at the wrong row: Excel cuts the rule in two there, we don't. Before, the colour could be
   wrong after the file was opened again. **A file already saved with a wrong rule can't be mended by us:** look at the rule once (Conditional formatting, Manage rules) and correct the cell in it.
+  It also holds when your page shows cells as R1C1. Don't name a table in a colour rule or a drop-down list (`Data[Town]`): Excel refuses the whole file. Give the column a name and use that.
   Cells that you cut and put on coloured cells no longer take the colour rule away there, as in Excel. Cells cut from another sheet that has colour rules still do, in Excel too.
 - **Sorting keeps a table's headings on top,** also in files other programs made (owner, 31 December 2026; P61, register OFFICE-20). A file sorted before that may have its headings
   among the records and miss one: take it from an earlier version in Drive.

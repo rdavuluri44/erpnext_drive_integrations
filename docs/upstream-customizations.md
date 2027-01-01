@@ -4263,9 +4263,13 @@ on the pinned image 26 November 2026).
   with what Excel LTSC 2021 saves, nine formulas. Where a formula names its own old sheet (`Sheet1!E9>1`), Excel looks at the new sheet afterwards; ours keeps the old name.
   **Left as ONLYOFFICE has it:** a rule whose cells have all gone stays on the old sheet as well; Excel takes it away there. Deleting it at the cut was tried: where the rule looks at the cells that are cut, the undo brought it
   back with `#REF!`.
+- **While the page shows R1C1** (1 January 2027): `parserFormula.notify` moves formulas in the A1 style now. ONLYOFFICE writes what moved in the style that is shown, so the page then kept `R6C3>0` as a rule's text; in the
+  untouched editor the same happens to a cell's formula and a name's address, and after an undo such a text also reaches the others (`SUM(R3C3:R6C3)`). Seen in node; `undo_trial.py otherstyle` asks it in the browser.
+- **A rule or a list that names a table** (`SUM(Data[No])>1`, `Data[Town]`): Excel LTSC 2021 refuses the whole workbook; through a name, or with `INDIRECT`, it takes it. By its code the editor lets a person type one.
+  Not repaired here. `undo_trial.py typed` shows what it does.
 - **A difference from Excel that stays:** a cell put in below a coloured one is coloured in Excel. In ONLYOFFICE it isn't, before and after this patch.
 - **Also put right on the way:** a copied sheet shared its rules with the first one, so a row put in on one moved the rules of both. Each has its own now.
-- **The change record keeps its bytes;** each person's editor shifts the formula by itself. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
+- **The change record keeps its bytes;** each person's editor shifts the formula by itself. Only a page that shows R1C1 sends other bytes than before: an undone formula in the A1 style, as every other page does. An own undo with two people sends a lost formula back in ONLYOFFICE's own record for "the formula of a rule is changed".
 - **Undo (OFFICE-24):** a deleted rule, or a rule's old formula, is no longer brought back when cells have moved since: it would point to the wrong cell. The undo is refused.
   With a colleague in the file, a step that reaches a rule with a formula is taken back only when nobody has put in, deleted, cut or moved cells since on a sheet of that rule: its own and those it looks at (`CUndoTrace.AreRulesSure`, asked
   before anything is worked out; a name, a table or `#REF!` in the formula counts as every sheet). Why so strict: the text depends on which cells the rule has at that moment. Counting it back exactly was tried and went wrong
