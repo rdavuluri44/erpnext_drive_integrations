@@ -11,7 +11,8 @@ Tried with stand-ins (`tests/test_outside_reader_signin.py`, `tests/test_outside
 |:--|:--|
 | group `Outside Readers` | who they are, together with the account's type `external` and its period (`unformat_outside`); the group alone gives nothing |
 | flow `outside-reader-passkey` | the link of the invitation: made when the ERP has seen the laptop's browser, lives a quarter of an hour, used up when it is opened; the passkey of the one place it is for (the laptop's own, or on our computers the phone's) is made and used once, and the ERP's sign-in goes on by itself |
-| flow `outside-reader-signin` | every later sign-in. It cannot be opened by its address: a step right after the name in the ordinary flow leads an outside reader there |
+| flow `outside-reader-signin` | every later sign-in, without a name ("Who types a name" below). It cannot be opened by its address: the page that asks for the passkey at once leads there (`../signin-page`, setting `outside_readers`), and so does a step right after the name in the ordinary flow |
+| rule `outside-reader-proven` | for that page: whether the passkey just proven there is an outside reader's |
 | in the same flow, on our own computers only (P415) | the passkey in the person's phone; before there is one, on to the ERP's page `/outside-office`; see below |
 | a plain group rule on every other application without a staff group, and a policy beside it that says why | refuses an outside reader also when our own check breaks |
 | a policy on every authorization flow | an outside reader opens the ERP and nothing else, in the period, with a sign-in not older than `hours` |
@@ -21,6 +22,18 @@ Tried with stand-ins (`tests/test_outside_reader_signin.py`, `tests/test_outside
 
 The ordinary flow, its key check and its list of passkeys are not changed. So Windows Hello, on the list `outside_readers` of
 `../passkey-providers.json` only, opens nothing for anybody else, neither when a key is made nor at a sign-in.
+
+## Who types a name
+
+| Where | What the person does |
+|:--|:--|
+| the first time on the own laptop | opens the link from the mail; no name |
+| later on the own laptop | the laptop's own passkey, asked for at once; no name. In a browser that has lost its cookies: "Use email instead", once |
+| the first time on our computers | the mail address, which leads to the page for the code from the mail: there is no passkey yet that could say who it is |
+| later on our computers | scans the QR of the sign-in page, like the staff; no name |
+
+**Nothing is easier to get into by this.** A mail address was never a proof. What lets in is asked after the passkey, in one place (`key`), and is the same with and without a name: the one passkey made for
+this person and this place, its kind, the gate, the period. The two lists stay apart: the page for everybody takes the staff's kinds only, the own flow the readers' only, and a key of the staff opens nothing there.
 
 ## On our own computers (P415)
 
@@ -77,8 +90,8 @@ github.com/passkeydeveloper/passkey-authenticator-aaguids, commit `d6ec190a6127a
    | `gate_addresses` | none | the gates of the thin clients and the Windows clients: not for outside readers | operator |
 
 2. In `ak shell`: load `outside_reader.py`, then `plan(profile)`, `apply(profile, '<receipt>')`, `check(profile)` (must be `[]`).
-3. The app-keys rule (P173): both flows into its `exempt_flows`, each with this reason: "outside readers; `outside-reader/` checks the key itself". Then apply it again. Without it, it refuses them
-   ("fails closed"); it does not know Windows Hello.
+3. The app-keys rule (P173): apply it again. It knows both flows by name (`outside-reader-signin`, `outside-reader-passkey`), looks for our own check in them, and leaves our passkey steps as they are. Nothing to list.
+   With another `name` in this profile it does not know them and refuses Windows Hello: keep the name.
 4. `browser-block/`: `"outside_readers": {"group": "Outside Readers", "staff": ["Workspace Users", "Apple Passwords Exception", "Mail Archive Readers"]}` into its profile, the same groups as here; then
    apply it again. Also apply `thinclient-only/` again where it is used: both put their check before every login step, also the two new ones.
 5. `invite-recovery/install_native.py` sets the list of passkeys of **every** step that makes one: after each run of it, `check(profile)` here says "renew the stage", and `apply` puts it right. Until then no
@@ -148,4 +161,4 @@ It holds also where no authorization flow runs, for example for a token. **An ap
 ## The way back
 
 `everybody_out(profile)`: nobody of the group can sign in any more, without the ERP. `rollback('<receipt>')` does this and takes everything out; the staff group stands on the ERP's applications again. An application that got more rules since keeps the mode "all", so that it does not open wider.
-Afterwards take the two flows out of `exempt_flows` and `outside_readers` out of the browser block's profile.
+Afterwards take `outside_readers` out of the browser block's profile.

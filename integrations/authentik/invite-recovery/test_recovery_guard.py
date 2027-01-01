@@ -10,7 +10,7 @@ class RecoveryDeletionTests(unittest.TestCase):
         self.now = datetime(2026, 11, 6, tzinfo=timezone.utc)
         self.proof = RecoveryProof(RECOVERY_FLOW, 7, "test@example.invalid",
                                    self.now + timedelta(hours=1), frozenset({"old-a", "old-b"}),
-                                   True, "new-key", True, "d548826e-79b4-db40-a3d8-11116f7e8349")
+                                   True, "new-key", True, "fbfc3007-154e-4ecc-8c0b-6e020557d7bd")
         self.args = dict(user_id=7, email=self.proof.email, active=True, approved=True,
                          confirmed_keys={"old-a", "old-b", "new-key"}, now=self.now)
 

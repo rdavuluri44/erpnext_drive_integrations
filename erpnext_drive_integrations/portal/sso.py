@@ -213,7 +213,7 @@ def callback(code, state):
     app = bool(native_app_authorize_target(redirect_to, native_client_id(), frappe.conf.get("host_name")))
     way = browser_block.way(claims, app)
     outside_signin.check(email, claims, way)
-    # An outside reader's browser starts at the name the next time.
+    # An outside reader's browser is asked for the laptop's own passkey at once the next time.
     if outside_signin.claimed(claims) and claims[outside_signin.MARK]["place"] == "laptop":       # on a computer of ours nothing of them stays, not even this
         cookie(BY_NAME_COOKIE, "1", max_age=90 * 86400)
     elif frappe.request.cookies.get(BY_NAME_COOKIE):
@@ -1286,7 +1286,7 @@ def after_request(response, request):
 
 def signin_way():
     """What the sign-in page is told in the address (integrations/authentik/signin-page): `anybody`: nobody is signed in here, so
-    anybody's key is taken, also while a login is still held there; `way`: an outside reader's browser goes straight to the page that asks for the name.
+    anybody's key is taken, also while a login is still held there; `way`: an outside reader's browser goes to their own passkey page.
     Neither lets anybody in: both ways have the same guards."""
     way = {}
     if frappe.session.user == "Guest":

@@ -23,6 +23,34 @@ discussion that led to a decision is not repeated here.
 - **State:** server side built, off by default, not on the test site.
 - **Where:** guide `docs/guides/phone-code-signin.md`; SOP `docs/sop/phone-code-misuse.md`; `erpnext_drive_integrations/private_network/phone_signin.py`; `integrations/authentik/phone-signin/`. AI-assisted by Claude Code.
 
+### The rules for the phones' keys come into the build (P82, P173; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** the rules built on 2 December 2026 (only our app's keys sign in; the device class, one second device, 4 hours, suspension, re-key) go into this build, the test
+  site first. Production is a decision of its own, later. They come with the kill switch's half (P183) and the change of 18 December 2026 (no user handle is accepted).
+- **Only the ERP's service account may call** (`app-keys-commands`): with its API token, in the callers' group, and no administrator. The same rule as for the browser block. An administrator, or a member of a
+  protected group, is never suspended by a call; an administrator does that in the sign-in service itself.
+- **App passwords and API tokens stay** at every apply. Their rule is P360's (21 December 2026). A suspension still ends the suspended person's own, as decided on 2 December 2026. **Replaces** "deleted" (2 December 2026).
+- **Outside readers keep their own laptop's key** (P414, P415): the tool knows their two flows by name, looks for their own guard, and leaves their passkey steps as they are.
+- **Unlocking a computer ends nothing.** A second device takes the person's one place when it opens its first application, not when it logs in. A computer's lock only hears who it is and opens none, so the
+  sign-in behind it stays. Whoever uses that login to open an application ends the other computer like any new sign-in, so nobody has two. Both marks in the session name the login they belong to, so a new login in a browser that is still signed in gets its own 4 hours. **Replaces** "at once, after the login" (2 December 2026).
+  Alternative: naming the lock's login; it uses today's ordinary sign-in, so there is nothing to tell it by that a browser could not say as well.
+- **An invitation made in an approved window of full rights counts,** also after that window has ended, so an administrator can get a new phone when nobody holds full rights in daily work.
+- **The phone's code on a computer (P422)** is known to the tool: `computer-signin` and `computer-unlock` by their own guard, `computer-proof` like every flow with a passkey.
+- **The list of passkeys for staff** is now our app and, for the Apple group, Apple Passwords (owner, 2 December 2026). On a sign-in service it holds only after this rule is applied there.
+- **Where:** `integrations/authentik/app-keys/` (README, CONTRACT.md), register AUTHENTIK-29 to AUTHENTIK-31, guide [sign-in](guides/sign-in.md), SOP [the phone's key](sop/phone-key.md). AI-assisted by Claude Code.
+
+### People from outside sign in without typing their mail address (P414, P198; owner, 1 January 2027)
+
+- **Decided (owner, 1 January 2027):** guests always use the QR, "but they dont have to enter their email by hand". **It replaces,** for outside readers, the page with the name from 28 December 2026. "Use email instead" stays.
+- **How (design):** on their own laptop the sign-in page asks for the laptop's own passkey at once; on our computers they scan the same QR as the staff, and a rule behind the key leads them into their own flow without a second scan.
+- **Why it is as safe:** the mail address was never a proof. The one passkey made for this person and this place, its kind, the gate and the period are asked after the passkey, in the same place as before. The staff's list of
+  passkeys is not widened: Windows Hello still opens nothing on the page for everybody.
+- **Alternatives:** one page that takes both lists of passkeys and sorts afterwards (then one mistake behind it opens Windows Hello for the staff); the business system handing the address over (a name in an address, and still a page with a name).
+- **The address is still typed** the first time on a computer of ours, where no passkey exists yet, and in a laptop's browser that lost its cookies.
+- **State:** built, on no site yet; no real phone, Windows Hello or Mac tried.
+- **Where:** guide `docs/guides/sign-in.md` (outside readers); `integrations/authentik/outside-reader/`, `integrations/authentik/signin-page/` (setting `outside_readers`); tests `tests/test_outside_reader_signin.py`,
+  `tests/test_signin_page.py`, `integrations/authentik/outside-reader/test_native.py`. AI-assisted by Claude Code.
+
 ### A Desk that hangs: after 6 seconds the client asks (P198; owner, 1 January 2027)
 
 - **Decided (owner, 1 January 2027):** when the Desk does not answer the key above Tab (with Ctrl) for 6 seconds, both clients show a box: "The Desk isn't answering.", "What isn't saved will be lost.", with "Wait" and "Load again".
@@ -7761,6 +7789,146 @@ office boot server": what runs there, how to stop it in one command, how a PC op
 *Where:* guide [thin clients](guides/thin-clients.md); SOP [thin-client image](sop/thin-client-image.md) (build,
 try, roll out, roll back, a PC that will not start); `integrations/thinclient/README.md`; register THINCLIENT-1 and
 THINCLIENT-2.
+
+### The sign-in service's device rules: device class, one second device, 4 hours, suspension, re-key (P173)
+
+- **Owner (2 December 2026, the go for P172's server build on the test site):** build the sign-in service's half of
+  the P172 rules ("Device and presence security"): verify, approve and pay only on the phone; laptops and thin clients
+  by QR, one second device at a time; a tablet key for executives only; idle 15 to 60 minutes and a 4-hour cap for a
+  second device; the optional network rule; a person absent or on leave who acts is suspended; a re-key only online,
+  after the face match and the project manager's confirmation.
+- **What (in `integrations/authentik/app-keys`, on the P82 module):**
+  - **device class:** the sign-in gate gives every sign-in one class, `phone`, `tablet`, `qr` or `apple`, and the
+    ERP's provider puts it in the ID token as `unformat_device`. The app tells its own sign-in from a QR sign-in in
+    the signature counter of the assertion (odd: its own; even: a computer), which the key signs, so a computer cannot
+    pass for the phone. The class is kept in the login event authentik stores in the sign-in session and the claim is
+    read from the token's session: nothing a client sends reaches it;
+  - **tablet:** a second enrollment flow `erp-tablet-enrollment` with the same steps and gates; an invitation from an
+    administrator or the tablet issuers' group (empty by default), with the reason; only for a person with a phone
+    key; the key is recorded as kind `tablet`, one per person, and never signs in a computer by QR;
+  - **one second device:** a new `qr` or `tablet` sign-in ends the person's other second-device sign-ins (changed on
+    1 January 2027: when it opens its first application, not at the login); the phone's sign-in is never ended by one;
+  - **4 hours:** the same gate gives a second device's sign-in session an absolute end 4 hours after the sign-in.
+    authentik 2026.8.7 has no idle timeout (only a session length per sign-in step), so **the ERP enforces the idle
+    timeout** (its owner-only setting, 15 to 60 minutes, default 30) and its own 4-hour cap, and calls
+    `end_second_device_sessions` when it times a second device out;
+  - **suspension:** the ERP calls `suspend` (keys refused at sign-in with `APP_KEY_SUSPENDED`, every session, token,
+    flow link and app password ended, no invitation accepted) and `lift_suspension`; a suspension gate after every
+    sign-in gate, and a policy on every authorization flow itself, also stop a session made in an exempt flow;
+  - **the ERP's calls** go through authentik's access check of one application, `app-keys-commands` (no provider,
+    in nobody's library), whose only policy (`app-keys-command`) does the work and checks the caller itself (only the
+    ERP's service account, 1 January 2027); the issuing account gains no right;
+  - **re-key:** the phone's enrollment flow with a re-key invitation (`rekey: true`); the new key replaces the old
+    phone key, signs out its sessions and keeps a tablet key;
+  - the enrolled key's record now carries its public key (SPKI and COSE) for the ERP, outside the signed fields, so
+    P82's records stay valid; a session's refresh tokens are deleted with it (authentik keeps them otherwise).
+- **Why this way:** authentik never tells a QR sign-in from the app's own (no `authenticatorAttachment` reaches it)
+  and keeps only the signature counter of an assertion, so the counter is the one signed value the app can mark the
+  route with. An application's access check is the one authentik endpoint that runs a policy for a
+  non-administrator, synchronously, without a further right; the alternative (rights to delete any session and change
+  any person) is broader. The policy test API was planned first and dropped on test: authentik 2026.8.7 answers every
+  non-administrator with an error for an expression policy ("WrongAppError").
+- **On test (2 December 2026, the coordinator's go):** the first apply made every app's sign-in hang and was rolled
+  back at once (back to P82's state, exactly). Cause: authentik sends a policy's result, with the whole policy text,
+  through a pipe before it reads it, and the module's text had grown past the pipe's 64 KiB buffer (proved on test: a
+  40 kB policy finishes, a 70 kB one blocks; register AUTHENTIK-31). Each policy now holds only what its gate uses
+  (the largest 36 kB; rendering refuses over 48 KiB), every policy is run through that pipe in the native test, and
+  the authorization check is a policy on the flow itself, so an app's sign-in still redirects straight back to the
+  app.
+- **After the independent review (same day):** the class is taken from the counter of the assertion itself (a later
+  sign-in of the same key could otherwise relabel a QR sign-in as the phone); the session gate runs again at every
+  app's sign-in, so a browser that skips the request after the sign-in step is still limited, and an unlimited second
+  device or a suspended person gets no claim; a replaced key's sessions are signed out; an administrator is never
+  suspended or lifted by a call; the command policy exists only in the full phase; an authorization flow can
+  never be exempt; a first-enrolment invitation for a person who has a phone key is refused (a re-key is needed);
+  until the app's developer confirms the counter rule (setting `counter_route`, default `off`) no sign-in counts as
+  the phone. The ERP side asked for the re-key form `{username, email, erp_signup_request, rekey: true}`; accepted,
+  refused for a person with no earlier key. Left to the owner: refresh tokens that apps on a computer were given
+  outlive its 4 hours when the session ends by itself (CONTRACT.md 8.4).
+- **Hardening of P82 found on the way:** the setup gate deleted a person's unused refused keys when run through the
+  policy test API (an administrator's tool) with a context of the caller's own; every flow gate now acts only inside a flow. The rollback now
+  writes back the parent rows of authentik's multi-table objects, so a rollback over an earlier apply restores it
+  exactly (rehearsed in a rolled-back transaction on test: the dump after rollback equals the dump before apply).
+- **Considered and set aside:** a separate small service with an administrator's token (a new component holding a
+  strong credential); marking the route in an extension of the authenticator data (authentik does not keep it); a
+  second key on the phone for QR sign-ins (more work for the app than the counter).
+- **userHandle (the developer's K16c, same day):** an ERP Mobile key's assertion must carry the `user.id` it was
+  given at enrolment; authentik does not compare it, so a policy on each passkey sign-in step reads the app's answer
+  first and leaves the step out when the handle is missing or different (the sign-in gate then refuses). The steps'
+  bindings get re-evaluation on and mode `all` (authentik's default MFA step keeps its own skip rule unchanged). The
+  handle is not signed: a consistency check, not a proof. Apple keys are not checked. On test since 11:54 UTC (at
+  `ff09350`): the smoke showed the step's policy refusing on the answer's POST.
+  - **Changed 18 December 2026 (owner, option A): no handle is accepted.** A missing, null or empty `userHandle` now
+    passes; a present but different one (or a non-string) is still refused as `user-handle`; `user-handle-missing` is
+    no longer used. Why: authentik 2026.8.7's flow page (its web bundle) posts every WebAuthn assertion with
+    `userHandle: null` hard-coded, so every browser and QR sign-in was refused (`user-handle-missing`, then
+    `no-passkey`); the phone-only route posts its own handle and passed. The signature, checked by authentik against
+    the stored key of the device found by its credential id, already proves the key. Replaces "required" above.
+- **On test since 2 December 2026, 11:04 UTC** (at `16f0edd`): recovery link, every client's sign-in page, the ERP's
+  authorization and login link, and the end-to-end smoke (with the ERP's calls) passed.
+- **Not yet:** the app's counter rule (the app's developer; until then `counter_route` stays `off`); the ERP half
+  (claim checks, idle, heartbeat, calls); production with P82's production step.
+
+*Where:* SOPs [second devices](sop/second-devices.md), [enrolment and re-keying](sop/app-key-enrolment-and-rekey.md)
+(both from P172, pull request #252) and [device and session review](sop/device-and-session-review.md); the guide
+[sign-in](guides/sign-in.md); `integrations/authentik/app-keys/` (README, CONTRACT.md sections 3, 8 and 9),
+`tests/test_app_keys.py`, `integrations/authentik/app-keys/test_native.py`; register AUTHENTIK-29, AUTHENTIK-30 and
+AUTHENTIK-31. AI-assisted by Claude Code.
+
+### Only our app's keys sign in: the app-keys rule on the sign-in service (P82)
+
+- **Owner (2 December 2026):** Android keys are made only by our app ERP Mobile (`in.unformat.erp`), in the phone's
+  secure hardware, never synced; Google Password Manager, Samsung Pass, Bitwarden, Chrome on Mac, security keys and
+  codes (TOTP, static, mail, SMS) are refused; Apple Passwords only for the Apple exception group until the Apple app
+  exists; "no short cuts, let's take the full app to the trials". ERP Mobile's AAGUID is
+  `3afe8bda-553a-4a9d-bf07-f7a98be90bd6`.
+- **What:** a module of four authentik expression policies, each bound negated to a deny step (an error refuses),
+  and an invitation-only enrollment flow `erp-mobile-enrollment` (`integrations/authentik/app-keys`):
+  - after every passkey **sign-in** step: every passkey used must be (a) an app key enrolled through the app's flow,
+    with its signed record and a certificate that still meets the settings, or (b) Apple Passwords of a member of the
+    Apple group; a sign-in without a passkey is refused;
+  - after every other passkey **setup** step: a new key the rule does not accept is deleted at once;
+  - in the app's flow: the **invitation** must be ours, single use, at most 24 hours, from an administrator or the
+    issuers' group, with exactly `username`, `email` and `erp_signup_request`, for an existing active person in an
+    approved group; then the **enrolled** gate checks the key's Android attestation in full (format `android-key`,
+    chain to Google's hardware roots that authentik ships, Google's revocation list, our package, an allowed signing
+    digest, TEE or StrongBox, generated not imported, a locked bootloader and verified boot, a strong biometric at every
+    use, BE and BS off, UV on, this flow's challenge and host), writes a signed record on the person and removes their
+    previous phone key;
+  - every passkey step admits only "Unknown devices" and the two Apple types, with user verification required.
+  Recovery flows and the administrators' recovery link stay outside the rule (the backup door), and so do flows a
+  profile lists as exempt with a reason (on test: the federated staff sign-in, whose upstream applies its own rule).
+- **Why this way:** authentik 2026.8.7 cannot add our AAGUID to its read-only device-type list, keeps only the first
+  attestation certificate and not the format, and its own check of a "packed" attestation accepts any chain. So the
+  stored key cannot prove its origin: a self-made "packed" attestation can carry a copy of an Android certificate,
+  and our AAGUID alone proves nothing. The app sends the same attestation once more to a prompt step, the gate checks
+  all of it against the key authentik just stored, and sign-ins rely on the record that check wrote (signed with a key
+  derived from authentik's secret key). No change to authentik's code. The signing digests are a setting per tier:
+  the developer's debug key on test, the owner's release key on production (W2).
+- **Provider list:** `passkey-providers.json` now lists the accepted providers with their kind (ERP Mobile `app`,
+  the two Apple Passwords `apple-group`) and keeps Google, Bitwarden, Chrome on Mac and Samsung Pass under `refused`;
+  the copies follow (`tools/sync_passkey_providers.py`) and name Apple Passwords' device types only. Only the app-keys
+  rule adds "Unknown devices" to a passkey step, and only where it puts a gate.
+- **After the independent review (same day):** a person's app passwords and API tokens are deleted (replaced: they stay,
+  P360, 21 December 2026 and 1 January 2027) and no proxy
+  reads the Authorization header any more (they signed in without any flow); an administrator gets an app key only
+  through an administrator's invitation; every sign-in step must have a passkey sign-in step before it (a recovery
+  flow is no longer outside the rule by its designation); passkey steps no gate follows admit Apple only; the
+  recorded chain is checked against Google's revocation list at every sign-in; the revocation list falls back to
+  the last good copy for 24 hours and says so, then refuses; a profile cannot switch the revocation check off or name
+  its own roots. Sign-ins made before the rule end at a full apply (on test only once the coordinator agrees, because
+  the test site is shared).
+- **On test (2 December 2026):** applied to the test sign-in service with a full dump and a before-state kept
+  root-only; rollback rehearsed and re-applied; the gates tested inside authentik (27 checks, rolled back) and end to
+  end through the flow API (an invitation through the API by an issuing account, a self-made key refused and deleted,
+  sign-ins with an unenrolled app-AAGUID key and with a Google key refused); every test client's sign-in page loads.
+- **Not yet:** production (prepared in the private records, not run: it needs the owner's go, the release key and
+  the moving of existing users, whose invitation mails still name the old providers); a real ERP Mobile key, which
+  the developer's build makes next.
+
+*Where:* `docs/sop/phone-key.md`, `docs/sop/passkey-providers-change.md`, `docs/sop/onboarding-identity-and-biometrics.md`,
+`docs/guides/sign-in.md`; `integrations/authentik/app-keys/` (README, CONTRACT.md), `tests/test_app_keys.py`;
+register AUTHENTIK-29 and AUTHENTIK-30. AI-assisted by Claude Code.
 
 ### Thin clients run Debian 13, cut down and built by us, with one full-screen Chromium (P166)
 

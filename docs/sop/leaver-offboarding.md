@@ -60,7 +60,9 @@ told where that is possible; steps 2 and 3 first.
    - **day 90:** the admin deletes the personal files and ticks the activity. Until P160 is built this is done by
      hand; afterwards the system does it, and the 90 days become an admin setting.
 7. **Phone and computers:** ask the person to remove UNformat ERP; when P82 is built, removing the key in the sign-in
-   service makes the app purge itself. Remove their computers from the allowed list when computer binding exists.
+   service makes the app purge itself. **If they were an administrator** of the sign-in service, another administrator switches
+   the account off there by hand and ends its sessions: the business system can't suspend an administrator's key
+   ([the phone's key](phone-key.md)). Remove their computers from the allowed list when computer binding exists.
    Where phones join the private network (P241, once switched on): open **Devices** and check that no phone node
    names the person (the server removes them when the user is disabled; remove any that is left).
    **Windows clients (P198, when in use):** remove each of the person's devices (`wc-...`, from the approval record) as in

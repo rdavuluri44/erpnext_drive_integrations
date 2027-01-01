@@ -14,6 +14,7 @@ from playwright.sync_api import sync_playwright
 
 HERE = 'http://localhost:9000'
 START = HERE + '/application/o/authorize/?' + urlencode({'client_id': 'page-erp', 'response_type': 'code', 'scope': 'openid', 'redirect_uri': 'https://x.example.com/back', 'state': 's'})
+START_OF_A_READER = START + '&way=email'
 KEY = json.loads(next(line for line in Path(sys.argv[1]).read_text(encoding='utf-8').splitlines() if line.startswith('FOR_THE_PAGE '))[13:])
 PICTURES = Path(sys.argv[2])
 STUB = '''(() => {
@@ -109,7 +110,36 @@ with sync_playwright() as play:
         page.screenshot(path=PICTURES / f'{kind}-name-closed.png')
         check(drawn(page, 'button.pf-m-primary', '::before') == 'none' and shows(page, 'Retry authentication') and shows(page, 'ann@staff.example'),
               f'{kind}: behind the name the passkey step is as before')
+        # A browser the business system knows as an outside reader's (P414): their own page, the laptop first, and the same way out.
+        page = fresh(browser, 99)
+        page.goto(START_OF_A_READER)
+        closed(page)
+        asked = page.evaluate('window.asked')
+        page.wait_for_timeout(500)
+        page.screenshot(path=PICTURES / f'{kind}-reader-closed.png')
+        check('/outside-reader-signin/' in page.url and len(asked) == 1 and asked[0]['hints'] == ['client-device'] and asked[0]['allow'] == 0 and asked[0]['verify'] == 'required',
+              f'{kind}: an outside reader\'s browser asks at once for the laptop\'s own passkey, without a name {asked}')
+        check(shows(page, 'Use email instead') and not shows(page, 'Powered by') and page.locator('ak-locale-select').locator('visible=true').count() == 0,
+              f'{kind}: "Use email instead" is there too, the other two lines are not')
+        page.get_by_text('Use email instead').click()
+        page.locator('input[name=uidField]').wait_for(timeout=60000)
+        check(True, f'{kind}: and it opens the page with the name')
         if kind == 'chromium':
+            reader = fresh(browser, 0)
+            key_for(reader, KEY['reader'])
+            reader.goto(START_OF_A_READER)
+            check('code=' in came_back(reader), 'chromium: with the laptop\'s passkey the outside reader is in without any click')
+            staff = fresh(browser, 1)
+            key_for(staff, KEY)
+            staff.goto(START_OF_A_READER)
+            closed(staff)
+            staff.get_by_text('Use email instead').click()
+            staff.locator('input[name=uidField]').fill('ann@staff.example', timeout=60000)
+            staff.locator('button[type=submit]').click()
+            closed(staff)                   # the stand-in shuts the window once on every page, so here again
+            staff.locator('button.pf-m-primary').click()
+            check('code=' in came_back(staff), 'chromium: one of the staff at that browser gets in with "Use email instead"')
+
             german = fresh(browser, 99, 'de-DE')
             german.goto(START)
             closed(german)

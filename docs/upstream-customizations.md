@@ -3207,6 +3207,7 @@ every authentik upgrade.**
   authentik's list of kinds (`mds/aaguid.json`) knowing Windows Hello; an external account not opening the user pages; policy results not kept (`AUTHENTIK_CACHE__TIMEOUT_POLICIES=0`);
   for our own computers (P415): the WebAuthn user id made from the account (`User.uid`), so a second account keeps the two passkeys apart; an account that is off refused at the login step; the redirect stage's mode
   `static` leading to the ERP's page for the first time there; a policy's `redirect` in the plan's context as the address after the last step (`flows/views/executor.py`, `_flow_done`);
+  without a name (1 January 2027): what AUTHENTIK-27 says of a validate stage without a person, and a redirect stage handing on `auth_method_args` and `pending_user` of a key proven in the flow before;
   a negated group binding answered by the engine itself (`policies/engine.py`, `compute_static_bindings`), while a policy that raises an error gives the binding's `failure_result` (`policies/process.py`).
 - **Upgrade:** **re-check:** "Real authentik" (`.github/workflows/full-rights-real.yml`) passes with the new version, `check(profile)` is `[]`, then step 6 of the tool's README. **Loud** if a name changes (nobody from outside gets in); a login event without its
   path refuses too.
@@ -3216,7 +3217,7 @@ every authentik upgrade.**
 ### AUTHENTIK-27 The passkey at once, without a name; two lines less on every page of the sign-in
 
 - **What and why:** the owner (28 December 2026) did away with typing a mail address before the passkey, and with the lines "Powered by authentik" and the language choice. `integrations/authentik/signin-page/signin_page.py`
-  makes two flows, a passkey stage, a redirect stage, a deny stage and four policies, one link in the footer (tenant `footer_links`) and one marked block in the brand's style sheet. Live objects, with a receipt, `switch_off` and `rollback`.
+  makes two flows, a passkey stage, a redirect stage, a deny stage and four policies (a fifth, and two steps into the outside readers' own flow, with the setting `outside_readers`), one link in the footer (tenant `footer_links`) and one marked block in the brand's style sheet. Live objects, with a receipt, `switch_off` and `rollback`.
 - **Relies on (2026.8.7):** a validate stage without a person asking for any passkey and setting `pending_user`, `auth_method_args.device` and `mfa_devices`; a held login narrowing it to that person, read from the request's user, which a policy may set for that one request; a policy that ends a login just before the login step and keeps the plan, after it asked `PolicyEngine` about the login step the way `flows/markers.py` does (`plan.bindings`, the context of the plan); every policy of a step run in the web process itself (`policies/engine.py`, `task.run()`); `SESSION_KEY_IMPERSONATE_USER`; user switching off in the brand (`flow_user_switch` empty: with it, "add a user" would end the first login); a policy changing `flow_plan.context["redirect"]`
   and the session; the plan's `.../device_challenges`; the executor choosing its method after the policies ran (a forgotten page); `last_login_uid` in the session of the authorization page (`prompt=login` asked twice without it); the redirect stage's mode `flow`.
   On the page: the brand's style sheet written into the page with `>` escaped (so our block has none); `ak-brand-links` with the line as its last `li`, `[part="locale-select"]` in `ak-flow-executor`, its `slug` attribute, and in `ak-stage-authenticator-validate-webauthn` the parts `ak-form-static`, `ak-empty-state` and `button.pf-m-primary`.
@@ -3237,6 +3238,114 @@ every authentik upgrade.**
   `check(profile)` is `[]`. **Loud** if a column is renamed: authentik starts, storing a new token fails, and the daily check alerts. Look for new kinds of token that work like an app password: that would be **silent**.
 - **Workaround to retire:** when authentik can forbid app passwords for people.
 - **Tests:** `tests/test_app_passwords.py`; `test_native.py`, `test_copy.sql` and `test_business_system.py` in the tool's folder.
+
+### AUTHENTIK-29 App-keys gates and the app's enrollment flow (P82)
+
+- **What:** objects made in authentik by `integrations/authentik/app-keys/configure_app_keys.py` (made against
+  2026.8.7): four expression policies (`app-keys-signin`, `-setup`, `-invitation`, `-enrolled`), each bound negated
+  with failure result true to a deny stage placed right after every passkey setup and sign-in stage of every flow
+  except recovery and exempt flows; the flow `erp-mobile-enrollment` (invitation, invitation gate, a WebAuthn setup
+  stage, a prompt stage with the fields `app_key_attestation_object` and `app_key_client_data`, enrolled gate); every
+  WebAuthn setup and validate stage set to "authentik: Unknown devices" plus the two Apple types, user verification
+  required, `last_auth_threshold` 0 (steps that no gate follows: Apple types only); every proxy provider's
+  `intercept_header_auth` off (also in `configuration.json`); people's app passwords and API tokens stay (AUTHENTIK-28
+  has their rule); the groups for Apple users and for invitation issuers; and, per person, the attribute `app_keys` (signed records of
+  enrolled app keys, with their chain's serials). **P173 adds:** the policies `app-keys-suspended`, `-session` and
+  `-command`; the deny stages `app-keys-deny-suspended` (after every sign-in gate, after the setup gate of a
+  setup-and-sign-in flow, and first in every authorization-designation flow) and `app-keys-deny-session` (after every
+  sign-in step of a gated flow, and second in every authorization flow); in the session the mark
+  `app_keys_second_device_limited` and, once the sign-in opened its first application, `app_keys_slot_taken`; the flow
+  `erp-tablet-enrollment` (the phone flow's stages, shared); the scope mapping `app-keys-device-claim` (scope `openid`)
+  on the providers the profile names; the policy `app-keys-authorize` bound to every authorization-designation flow
+  itself; the application `app-keys-commands` (no provider) with `app-keys-command` bound to it; the group `Tablet Key Invitation Issuers`; per person the attribute
+  `app_keys_suspension`; per record the kind `tablet` and the unsigned fields `purpose`, `reason`, `public_key_cose`,
+  `public_key_spki`.
+- **How:** objects and settings made by a script in `ak shell` (`configure_app_keys.sh check | apply | rollback`),
+  with a full dump and the before-state saved root-only before each apply. A rebuilt sign-in service gets them by
+  running it again; the private companion names the profile and where the files are kept.
+- **Upgrade:** **re-check**: `configure_app_keys.sh ... check` (every gate "gated", no ungated sign-in path, no
+  proxy reading the Authorization header, the suspension gate first in every authorization flow,
+  the device claim present on the named providers), also after any new flow or provider, and after any tool that
+  sets a provider's property mappings (it can drop the device claim: run `apply` again), `native-test` and
+  `smoke.sh` on the test service. **Silent** if a new flow or stage type signs people in (the check
+  lists it as ungated) or if authentik starts honouring device-type restrictions differently.
+- **Known by name:** the flows of two other tools, whose own guard is looked for instead of ours: `outside-reader-signin` and
+  `outside-reader-passkey` (AUTHENTIK-26; their passkey steps are left as they are), `computer-signin` and `computer-unlock`
+  (the phone's code on a computer). A tool that renames its flow or guard changes `OWN_RULES` in `configure_app_keys.py` too.
+- **Tests:** `tests/test_app_keys.py`, `integrations/authentik/app-keys/test_native.py` and `test_apply.py` (both on a real
+  authentik in `.github/workflows/full-rights-real.yml`), `smoke.sh`.
+- **Workaround to retire:** partly. If authentik lets us add our AAGUID to its device-type list and keeps the whole
+  attestation (format and chain), the prompt step and the "Unknown devices" restriction can go (authentik #16049 asks
+  for AAGUID management; not yet posted by us).
+
+### AUTHENTIK-30 authentik internals the app-keys gates read (P82)
+
+- **What:** the gates rely on, at 2026.8.7:
+  - `WebAuthnDevice` fields `aaguid`, `credential_id`, `public_key` (base64url COSE), `attestation_certificate_pem`
+    (the first `x5c` certificate only), `last_used` (empty until the first sign-in), `user`, `confirmed`; no format,
+    chain or backup flags are stored;
+  - the setup stage stores a key of any unknown AAGUID when "Unknown devices" is allowed, and its "packed" check
+    passes any chain (py_webauthn without roots);
+  - the validate stage checks device types only for keys that have one, and puts verified keys in
+    `auth_method_args` (`mfa_devices`, or `device` for a sign-in without a user first);
+  - the flow plan context keys `pending_user`, `prompt_data`, `invitation`, `invitation_in_effect` and
+    `goauthentik.io/stages/authenticator_webauthn/challenge` (still present after the setup stage);
+  - stage policies re-evaluated before the next stage with `flow_plan` in the request context, and a negated
+    binding's failure result not negated (an error keeps the deny step); the invitation stage leaves out expired
+    invitations through its model's manager, and the gate checks the expiry again;
+  - py_webauthn's `known_root_certs` names `google_hardware_attestation_root_*` (2 to 5 at 3.0.0), and
+    `salted_hmac` with authentik's secret key.
+- **Upgrade:** **re-check.** Read the WebAuthn setup and validate stage code, the device model and the invitation
+  stage on the new version, then run `native-test` and `smoke.sh`. **Silent** if a field changes meaning (for example
+  if the stored certificate became the root) or Google's roots are renamed: the gates would refuse everyone, which
+  is visible but not an error in the logs.
+- **Tests:** as AUTHENTIK-29.
+
+### AUTHENTIK-31 authentik internals the device rules rely on (P173)
+
+- **What:** at 2026.8.7, the device rules (`integrations/authentik/app-keys`, P173) rely on:
+  - the validate stage saving the assertion's signature counter on the device (`set_sign_count`) before the next
+    stage, and refusing a counter that does not grow (py_webauthn); the route is read from it;
+  - `auth_method_args` of the flow plan being copied into the login event (`on_user_logged_in`), which is kept inside
+    the session (`SESSION_LOGIN_EVENT`) and read back by `get_login_event(token.session)`; event context keys with
+    "key", "token", "pass" or "secret" are masked, so ours avoid them;
+  - scope mappings evaluated with `token` (whose `session` is the sign-in session) for the ID token and userinfo,
+    merged in scope-name order;
+  - stage policies run in the same process (not a subprocess) when the worker is not a daemon, so a gate can change
+    the plan context and the session; `ReevaluateMarker` without the policy cache;
+  - the session's `expires` from `set_expiry` checked on every load and expired sessions removed every 5 minutes
+    (`clean_expired_models`), with back-channel logout through `AuthenticatedSession` deletion;
+  - deleting an `AuthenticatedSession` sending back-channel logout and deleting its access tokens, while refresh and
+    device tokens only lose their session (`SET_DEFAULT`), so the module deletes them itself;
+  - a stage policy run in the same process (`PolicyProcess.run`) sending its result, with the binding and the whole
+    policy text, through a pipe before the engine reads it: a result over the pipe's buffer (64 KiB on Linux) blocks
+    the request for ever (seen on test 2 December 2026; added to authentik #20120), so each rendered policy stays under
+    48 KiB;
+  - a flow's own policy bindings checked when an app's sign-in is planned, with the flow as the request's object, an
+    authorization flow without steps redirecting straight back to the app (`requires_flow_executor`);
+  - a `GET` with an `Authorization` header being the caller's own doing: a browser sends its cookie by itself, never this
+    header. authentik answers a wrong token with 403 and takes an empty one for none, so the command policy reads the
+    header itself;
+  - an application's access check (`GET /api/v3/core/applications/<slug>/check_access/`): no permission needed, the
+    caller as the policy's user, the API request as its HTTP request, `passing` only for non-administrators; the
+    policy test API, by contrast, answers non-administrators with `WrongAppError` for an expression policy;
+  - a stage binding with `re_evaluate_policies` evaluated again on every request of that stage, the answer's POST
+    included, before the stage reads it, with the DRF request (`data`) as the policy's HTTP request; a failing
+    binding policy leaving the stage out (the userHandle check, K16c, on the passkey sign-in steps, whose bindings
+    get `re_evaluate_policies` on and mode `all`); the WebAuthn `user.id` being the person's `uid`;
+  - guardian roles attached to groups (`Role.groups`).
+- **How:** no patch; objects made by `configure_app_keys.sh apply`, as AUTHENTIK-29.
+- **Upgrade:** **re-check**: read the validate stage, the login signal, `IDToken.new` and `UserInfoView.get_claims`,
+  the session store, the OAuth token models' `session` links, `PolicyProcess.run` and the pipe, the flow planner's
+  `requires_flow_executor` and the applications' `check_access` on the new version, then
+  `native-test` (it builds the ERP's ID token through `IDToken.new`) and `smoke.sh` (it calls the access check with
+  an issuing account's token). **Silent** if the counter stopped being saved (every sign-in would become `qr`: no
+  approvals on the phone, visible to people) or if the test API began running policies in a subprocess or with a
+  context of its own (the calls would fail: visible to the ERP).
+- **Workaround to retire:** partly. If authentik exposes the authenticator's attachment or transports to policies,
+  or offers per-user session limits and an idle timeout (discussions #10104, #14304; not posted by us), the counter
+  rule and parts of the session gate can go.
+- **Tests:** `tests/test_app_keys.py` (Devices), `test_native.py` (P173 block), `smoke.sh` (command).
 
 ### AUTHENTIK-32 Sign-in with two characters from the phone app
 
@@ -4358,7 +4467,7 @@ on the pinned image 26 November 2026).
   undo is refused. Until then nothing compared formulas: the last check on a copy looks at merged cells, links and coloured rules. In a step with more than 2,000,000 (formulas times blocks) only the texts that were led to another one
   are checked. **An array formula** moves without a note too, so its area is led back like its cell; a colleague's step since then, or deleted rows that take only a part of the array or all of it, refuse the undo. **A formula that the same step
   has written** (a macro) is left to the opposite of that write; its note is not of what stood there before. **Left as it is:** the total formula that a table keeps for itself stays `#REF!` when its cell comes back; its cell in the sheet is
-  right. The untouched editor does that with one person alone too. (`model_trial/arrays.js`.) It all counts within the 3 seconds; only cells of a shared formula or an array are led back block by block, a formula of its own has its first note from the start: 2,000 blocks with 4,000 formulas that each point to the next row were taken back; at 2,500 blocks with 5,000 a busy computer refused some of them. (`model_trial/formulas.js`: 24 of its 228 rounds were wrong before.)
+  right. The untouched editor does that with one person alone too: https://github.com/ONLYOFFICE/DocumentServer/issues/4077. (`model_trial/arrays.js`.) It all counts within the 3 seconds; only cells of a shared formula or an array are led back block by block, a formula of its own has its first note from the start: 2,000 blocks with 4,000 formulas that each point to the next row were taken back; at 2,500 blocks with 5,000 a busy computer refused some of them. (`model_trial/formulas.js`: 24 of its 228 rounds were wrong before.)
 - **More than 25 blocks of whole rows or columns in one step ask for one frame** from the first block to the last, as more than 50 blocks of cells do. The editor asks for each block by itself, and the page of each colleague draws
   everything again for every single lock, about 25 ms each: 2,499 blocks that come back were 4,998 locks, and the colleague's page stood still for two minutes. **The price:** while a colleague works in a row between the first and the
   last block, the undo is refused with the notice; with 25 blocks or fewer only a block's own rows count. (`model_trial/frames.js`: the number of locks, and that they cover each place the undo writes.)
@@ -4807,10 +4916,11 @@ on the pinned image 26 November 2026).
 | A renamed or new heading is tried on a copy of the workbook (`autofilters._getColumnName`): the copy takes its own language's word for "Column", not the one in the record. Only the copy's own headings differ | only read in the code |
 | One person types a formula while another deletes a row above the cells it names: the other person's page keeps the old references, and the saved file too when the deletion reached the server first | seen with two people on the untouched image; https://github.com/ONLYOFFICE/DocumentServer/issues/4063 |
 | A whole formula arrives as typed text in one go, without time between the keys: the list of function names opens late, is still open behind the finished formula, and Enter adds a name from it, for example `=DATE()` | seen on the untouched image (run 53114989642, 1 January 2027): 0 of 12 right without a pause, 12 of 12 from 20 ms a key. Nobody types that fast; a trial does, and has to leave time between the keys. Not reported |
-| A table heading with a line break (Alt+Enter) loses it when the file is opened. After a save the column has another name, while formulas still name the old one: Excel opens the file and shows `#REF!` | seen on 1 January 2027, the same in the untouched image and in our build, and in Excel LTSC 2021. Their converter takes the break out of the column's name since 10.0 (`Tables.cpp`, commit db9b1004f of 21 May 2026); the script can't see it any more. Not reported yet |
+| A table heading with a line break (Alt+Enter) loses it when the file is opened. After a save the column has another name, while formulas still name the old one: Excel opens the file and shows `#REF!` | seen on 1 January 2027, the same in the untouched image and in our build, and in Excel LTSC 2021. Their converter takes the break out of the column's name since 10.0 (`Tables.cpp`, commit db9b1004f of 21 May 2026); the script can't see it any more. https://github.com/ONLYOFFICE/DocumentServer/issues/4076 |
 | Every save of a sheet with a filter writes the hidden name `_xlnm._FilterDatabase` a second time, after a moved filter with the old place | seen on 1 January 2027, the same in both; harmless in Excel LTSC 2021: no repair note, the right filter. Not reported yet |
+| An undo brings back rows that were deleted across a filter: in an array formula that read them, only the first cell gets its value again, the others stay blank on the page until something they read changes | seen on 1 January 2027, the same in the untouched editor and with ours; the saved files had the right values; https://github.com/ONLYOFFICE/DocumentServer/issues/4078 |
 
-Only the formula typed while a row above is deleted is reported to ONLYOFFICE.
+Reported to ONLYOFFICE: those with a link.
 
 ### OFFICE-41 Each lock of a colleague draws the whole selection again (1 January 2027; not repaired)
 
@@ -4855,6 +4965,9 @@ Only the formula typed while a row above is deleted is reported to ONLYOFFICE.
   Together with the count above: 16 of 3,328 openings just after the trial emptied Chrome's own cache, 0 of 1,533 without that. So it goes with an empty Chrome cache while the worker's is full; waiting five seconds does not help.
   In the recorded ones nothing left or reloaded the editor's page, no `window.stop` and no new worker came. ONLYOFFICE's loader (RequireJS) does not ask for a script again. **A person can meet it** in that state of the two caches; how often is not known.
   So the round's `start` tells such an opening, demands that the next one works and that the same case then works too, and is red from the third one in a run, at a second one in the same case, and always when nothing was cleared.
+- **And once without emptying Chrome's cache just before** (GitHub run 53129476240, 1 January 2027, with ours): 1 of 153 openings. `Toolbar.js`, `DocumentHolder.js` and `Viewport.js` of the text editor, all at 0.9 seconds, `net::ERR_ABORTED`;
+  the file stayed grey, and the next opening worked. So "0 of 1,533 without that" above no longer means never. The opening before it had started with an emptied cache; whether that still counted is not known. The cause is still not known. The untouched editor has the
+  same fault (the table above), and none of the three is one of our ten files. By the rule set down before the count, a failure without clearing means that a repair is due: the trial stays red for it.
 - **What a person sees after a broken-off start, and what to do:** the editor stays empty. It did not open by itself within 40 more seconds in any of the 15. **Open the file again:** in the round before (GitHub run 53055201612) the next
   opening worked each time; in this count it was not written down. Nothing was typed yet, so nothing is lost.
 - **Not built:** our page does not try again by itself. That would be a repair of its own, for both faults of this entry; it is not decided.
