@@ -5,7 +5,7 @@ refused above is known to be refused by it. Written with AI assistance (Claude).
 from makers import SITE
 
 LOOK = '''
-import datetime, json, frappe
+import atexit, datetime, json, sys, traceback, frappe
 frappe.init(site=SITE); frappe.connect()
 from frappe.utils import add_days, nowdate
 from erpnext_drive_integrations.day_closing import rules, service, setup
@@ -13,6 +13,10 @@ TODAY, began = nowdate(), str(frappe.utils.now())
 company, results = frappe.get_all("Company", pluck="name")[0], []
 def good(what, fine, seen=""):
     results.append([what, bool(fine), str(seen)[-600:]])
+def stopped(kind, wrong, where):
+    good("the trial went to its end", False, "".join(traceback.format_exception(kind, wrong, where))[-600:])
+sys.excepthook = stopped
+atexit.register(lambda: print("LOOK" + json.dumps(results)))     # a step that stops still shows what was seen before it
 def make(**values):
     doc = frappe.get_doc(values); doc.insert(ignore_permissions=True); return doc
 def day(back): return str(add_days(TODAY, -back))
@@ -220,11 +224,14 @@ def sees(name):
     return sorted(r.paper for r in frappe.get_list(rules.PAPER, fields=["paper"], filters={"paper": ["in", ours]}, limit=0))
 job(next_day + " 08:59:00")
 good("nothing of today before the morning hour", not state(), state())
-job(next_day + " 09:00:00")
+job(next_day + " 09:29:00")
+nights = [str(frappe.db.get_value("Shift Type", s, "end_time")) for s in frappe.get_all("Field Site", filters={"enabled": 1, "night_shift": ["is", "set"]}, pluck="night_shift")]
+good("nothing at 9:29 while a site has a night shift that ended at 7:30: the phones have two hours", not state() and "7:30:00" in nights, (state(), nights))
+job(next_day + " 09:30:00")
 listed = state()
 good("in the morning: what is not finished, the receipt as waiting, nothing of tomorrow",
      listed == {open_pay.name: "Open", gone_pay.name: "Open", done_pay.name: "Open", open_sale.name: "Open", open_receipt.name: "Waiting"}, listed)
-job(next_day + " 09:15:00")
+job(next_day + " 09:45:00")
 good("the next run lists nothing twice", frappe.db.count(rules.PAPER, {"paper": ["in", ours]}) == 5)
 good("nothing from before the list was switched on", not frappe.db.exists(rules.PAPER, {"paper_date": ["<", day(1)]}))
 good("nobody has decided who sees it: nobody is told", told() == [], told())
@@ -314,7 +321,6 @@ frappe.get_doc("User", P["start"]).remove_roles("System Manager")
 errors = frappe.get_all("Error Log", filters={"creation": [">", began]}, fields=["method", "error"], limit=0)
 good("the day closing wrote no error into the log", not [e for e in errors if "ay closing" in str(e.method) or "day_closing" in str(e.error)], [str(e.error)[-500:] for e in errors])
 frappe.db.commit()
-print("LOOK" + json.dumps(results))
 '''
 
 
