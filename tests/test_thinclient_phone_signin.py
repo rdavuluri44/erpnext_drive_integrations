@@ -454,6 +454,119 @@ class DeskSide(unittest.TestCase):
         self.assertFalse(phone.window()['show'])
         self.assertEqual(phone.typed('AB', F), {'result': 'too_late'})
 
+    # -- the QR step (phone-qr) --
+    def test_while_the_qr_runs_no_field_and_no_number(self):
+        phone = self.make()
+        phone.number(N1, -50)
+        self.assertTrue(phone.window()['show'])
+        self.assertEqual(phone.request('phone-qr', {'on': True}, False), {})     # the page's or the lock's, not root
+        self.assertFalse(phone.window()['show'])
+        self.assertFalse(phone.wants_numbers())          # our own listener closes: the Bluetooth is Chromium's
+        phone.number(N2, -50)
+        self.assertEqual([c[1] for c in self.asker.of('heard')], [R1])
+        phone.request('phone-qr', {'on': False}, False)
+        self.assertTrue(phone.wants_numbers())
+        phone.number(N2, -50)
+        self.assertEqual([c[1] for c in self.asker.of('heard')], [R1, R2])
+        phone.request('phone-qr', {'on': True}, False)
+        self.clock.now += tcphone.QR_MOST_SECONDS        # an end never told: over after its time
+        self.assertTrue(phone.wants_numbers())
+        phone.request('phone-qr', {'on': True}, False)
+        phone.page_opens()                               # the kiosk starts again: over too
+        self.assertTrue(phone.wants_numbers())
+
+    # -- quiet after three windows with nothing typed (contract draft 6, change 6) --
+    def test_three_windows_with_nothing_typed_make_it_quiet_for_five_minutes(self):
+        phone = self.make()
+        numbers = [bytes([i]) * 8 for i in range(1, 6)]
+        for n in numbers[:3]:
+            phone.number(n, -50)
+            self.assertTrue(phone.window()['show'])
+            self.clock.now += tcphone.CODE_SECONDS + tcphone.LATE_SECONDS
+            phone.poll_once()                            # the time is over, nothing typed
+        self.assertTrue(phone.quiet())
+        heard = len(self.asker.of('heard'))
+        phone.number(numbers[3], -50)
+        self.assertEqual(len(self.asker.of('heard')), heard)     # not asked: no window opens by itself
+        self.assertFalse(phone.window()['show'])
+        self.clock.now += tcphone.QUIET_SECONDS
+        self.assertFalse(phone.quiet())
+        phone.number(numbers[3], -50)                    # not remembered while quiet: asked now
+        self.assertEqual(len(self.asker.of('heard')), heard + 1)
+        self.assertEqual((tcphone.QUIET_WINDOWS, tcphone.QUIET_WITHIN, tcphone.QUIET_SECONDS), (3, 300, 300))
+        self.assertNotIn('quiet', json.dumps(tcsettings.DEFAULTS['phone_signin']))   # fixed, not a setting
+
+    def test_a_code_typed_at_another_pc_does_not_count_for_the_quiet(self):
+        phone = self.make()
+        self.asker.state_answer = {'result': 'typed', 'note': None}
+        for i in range(1, 6):
+            phone.number(bytes([i]) * 8, -50)
+            phone.poll_once()
+        self.assertFalse(phone.quiet())
+
+    def test_the_phone_stopping_counts_and_windows_older_than_five_minutes_fall_out(self):
+        phone = self.make()
+        self.asker.state_answer = {'result': 'ended', 'note': None}
+        for i in (1, 2):
+            phone.number(bytes([i]) * 8, -50)
+            phone.poll_once()
+        self.clock.now += tcphone.QUIET_WITHIN
+        for i in (3, 4):
+            phone.number(bytes([i]) * 8, -50)
+            phone.poll_once()
+        self.assertFalse(phone.quiet())                  # the first two are older than 5 minutes
+        phone.number(bytes([5]) * 8, -50)
+        phone.poll_once()
+        self.assertTrue(phone.quiet())
+
+    def test_a_wrong_code_typed_here_does_not_count_for_the_quiet(self):
+        phone = self.make()
+        for i in range(1, 5):
+            phone.number(bytes([i]) * 8, -50)
+            self.assertEqual(phone.typed('AB', F), {'result': 'wrong_code'})
+        self.assertFalse(phone.quiet())
+
+    # -- how it ended: sent again until answered (contract draft 6, change 7) --
+    def signed_in_here(self):
+        phone = self.make()
+        phone.number(N1, -50)
+        self.asker.typed_answer = lambda secret: {'result': 'note', 'number_hash': R1, 'note': 'a-note'}
+        phone.typed('AB', F)
+        return phone
+
+    def answers(self, phone, answers):
+        slept, seq = [], iter(answers)
+
+        def state(secret, end=''):
+            self.asker.calls.append(('state', secret, end))
+            return next(seq, answers[-1])
+        self.asker.state = state
+        phone.sleep = lambda seconds: (slept.append(seconds), setattr(self.clock, 'now', self.clock.now + seconds))
+        return slept
+
+    def test_end_is_sent_again_once_a_second_until_answered(self):
+        phone = self.signed_in_here()
+        slept = self.answers(phone, [{'result': 'none'}] * 3 + [{'result': 'ended', 'note': None}])
+        phone.end('signed_in')
+        ends = [c for c in self.asker.of('state') if c[2] == 'signed_in']
+        self.assertEqual(len(ends), 4)
+        self.assertEqual(slept, [tcphone.STATE_EVERY] * 3)       # never more often than once a second
+
+    def test_a_refusal_answers_the_end_too(self):
+        phone = self.signed_in_here()
+        self.answers(phone, [{'result': 'not_yours'}])
+        phone.end('failed')
+        self.assertEqual(len([c for c in self.asker.of('state') if c[2] == 'failed']), 1)
+
+    def test_end_is_never_sent_more_than_end_tries(self):
+        phone = self.signed_in_here()
+        slept = self.answers(phone, [{'result': 'none'}])
+        phone.end('failed')
+        self.assertEqual(len([c for c in self.asker.of('state') if c[2] == 'failed']), tcphone.END_TRIES)
+        self.assertEqual(len(slept), tcphone.END_TRIES - 1)
+        self.assertEqual(tcphone.END_TRIES, tcphone.REMEMBER_SECONDS // tcphone.STATE_EVERY)
+        self.assertIn('how the sign-in ended was never answered', self.logs)
+
     def test_the_characters_and_the_browser_in_their_forms(self):
         phone = self.make()
         phone.number(N1, -50)
@@ -689,6 +802,16 @@ class ConsentHelper(unittest.TestCase):
         got = self.helper.phone_answer({'type': 'phone-typed', 'characters': 'AB', 'browser': F, 'extra': 1}, call)
         self.assertEqual(seen, [('phone-typed', {'characters': 'AB', 'browser': F})])
         self.assertEqual(got, {'type': 'phone-typed', 'result': 'note', 'note': 'n', 'number': N1.hex()})
+
+    def test_the_qr_message_carries_its_switch_only(self):
+        seen = []
+
+        def call(verb, args):
+            seen.append((verb, args))
+            return {'other': 'x'}
+        got = self.helper.phone_answer({'type': 'phone-qr', 'on': True, 'extra': 1}, call)
+        self.assertEqual(seen, [('phone-qr', {'on': True})])
+        self.assertEqual(got, {'type': 'phone-qr'})
 
     def test_no_answer(self):
         def call(verb, args):

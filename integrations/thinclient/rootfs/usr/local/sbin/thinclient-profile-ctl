@@ -67,8 +67,9 @@ it restarted for this less than a minute ago.
 P422 (owner, 1 January 2027: signing in on a computer with a two-character code from the phone): the desk's side runs
 here (tcphone.Phone, root): the phones' numbers this PC or desk hears (its own listener beside bluetoothd, or the
 host's through thinclient-desk), the ERP's `offered`, `heard`, `typed` and `state`, signed with this start's session
-key, and the requests of the page part: phone-offered, phone-window, phone-typed, phone-result, phone-end (the consent
-helper carries them for our extension; the lock asks them itself), and, root only, phone-listen, phone-number and
+key, and the requests of the page part: phone-offered, phone-window, phone-typed, phone-result, phone-end, phone-qr (the
+consent helper carries them for our extension; thinclient-lock, root, asks the same ones on this socket for the locked
+desk, so one Phone holds every start of this desk), and, root only, phone-listen, phone-number and
 phone-host (thinclient-desk). "seat active" (a touch after the screen went dark) asks for the numbers still heard. Nothing of a
 number, a secret, the characters or a note is logged.
 

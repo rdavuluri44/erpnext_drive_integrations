@@ -41,6 +41,12 @@ What the desk does with a number (Phone; in thinclient-profile-ctl, root):
 - `typed` carries the newest live start's secret; the answer names in `number_hash` which start matched, and from
   then on `state` is asked with that start's secret. A `typed` that left before the 15 seconds ended is answered
   whenever its answer comes.
+- How the sign-in ended (`state` with `end`) is sent again, once a second, until the ERP answers it (contract draft
+  6, change 7), at most END_TRIES times: after REMEMBER_SECONDS the ERP knows the secret no more anyway.
+- Quiet (contract draft 6, change 6: kept by the PC itself, fixed, no setting): after QUIET_WINDOWS windows within
+  QUIET_WITHIN seconds that closed with nothing typed anywhere (the time ran out, or the start ended or was refused
+  without a code typed; a code typed at another PC does not count), no window opens by itself for QUIET_SECONDS: the
+  numbers heard meanwhile are not asked about and not remembered.
 
 Is the way on? `offered` (GET, unsigned, no cookie) is asked by this root helper only, never by the page: when the
 sign-in page or the lock opens and every OFFERED_EVERY seconds while one stands there; its last answer is kept in
@@ -70,12 +76,19 @@ lock calls them itself). Every answer is an object:
                                    for "note".
   phone-end {end}               -> {}: how the browser's sign-in ended (signed_in, unlocked, other_way, failed); sent
                                    to the ERP with the last `state`, and N is forgotten.
+  phone-qr {on}                 -> {}: today's QR passkey step runs (on: true) or is over (false), on the sign-in page
+                                   or the lock. Meanwhile no field opens here, no number is taken and our own listener
+                                   closes (wants_numbers is false), so the Bluetooth is Chromium's alone; a PC with
+                                   several desks stops the host's scan anyway while the QR's desk has borrowed the
+                                   controller. A QR whose end is never told counts as over after QR_MOST_SECONDS, and
+                                   when the kiosk starts again.
 Root only: phone-listen {} -> {listen} (thinclient-desk: whether to ask the host for numbers), phone-number
 {n, rssi} (thinclient-desk: a number the host heard) and phone-host {listening} (thinclient-desk: whether the host
 scans now).
 
-The ERP's addresses, fields and answers are in the contract (draft 5); the browser's own steps at the sign-in service are
-the page part's (they may still change with the trial). Written with AI assistance (Claude).
+The ERP's addresses, fields, signed lines and answers are in the contract (draft 5, with draft 6's changes) and were
+checked against the ERP's own calls (erpnext_drive_integrations/private_network/phone_signin.py, 1 January 2027); the
+browser's own steps at the sign-in service are the page part's and the lock's. Written with AI assistance (Claude).
 """
 import hashlib
 import json
@@ -111,18 +124,23 @@ ASK_SECONDS = 5                     # one signed question waits at most this lon
 STATE_EVERY = 1                     # `state` once a second
 SIGNIN_SECONDS = 60                 # a sign-in whose page never says how it ended: "failed" after this (the ERP's
                                     # "from the typing to the end" is 10 to 60 s)
-END_TRIES = 3
+END_TRIES = REMEMBER_SECONDS // STATE_EVERY   # `end` again until answered, once a second; after 15 minutes the ERP
+                                    # has forgotten the secret (its KEPT_SECONDS), so a later try could change nothing
+QUIET_WINDOWS = 3                   # windows with nothing typed ...
+QUIET_WITHIN = 300                  # ... within 5 minutes: ...
+QUIET_SECONDS = 300                 # ... then no window opens by itself for 5 minutes (draft 6: fixed, not a setting)
 LISTEN_FRESH = 30                   # the host listens while a desk asked within this
 LISTEN_EVERY = 10                   # a desk asks again this often
 FORWARD_EVERY = 0.5                 # the host passes one number to the desks at most this often (unless stronger)
 TICK = 1.0
+QR_MOST_SECONDS = 300               # a QR step whose end was never told (page gone) counts as over after this (the
+                                    # page's own longest hold of a passkey question is 5 minutes too)
 
 SETTINGS = os.environ.get('THINCLIENT_PHONE_SIGNIN', '/etc/thinclient/phone-signin.json')   # thinclient-settings
 DEFAULTS = {'sign_in': False, 'unlock': False, 'minimum_signal': -75}   # = tcsettings.DEFAULTS['phone_signin']
 MINIMUM_RANGE = (-90, -50)
 
-# TODO(P422): the addresses and answers as in contract draft 5 and the ERP's p422/server branch; checked again against
-# the ERP's code before the build.
+# The ERP's four calls (checked against its phone_signin.py, 1 January 2027: whitelisted there under these names)
 API = '/api/method/erpnext_drive_integrations.private_network.phone_signin.'
 OFFERED_PATH, HEARD_PATH, TYPED_PATH, STATE_PATH = API + 'offered', API + 'heard', API + 'typed', API + 'state'
 PLACES = ('out', 'locked')
@@ -782,6 +800,9 @@ class Phone:
         self.spawn = lambda call: threading.Thread(target=call, daemon=True).start()
         self.listeners = []         # callables: our own listener's listening()
         self.host_said = (False, -1e9)   # the host's last {"listening"}, and when
+        self.qr_until = 0.0         # phone-qr: today's QR step runs until then (0: none)
+        self.untyped = []           # when windows closed here with nothing typed (the last QUIET_WITHIN seconds)
+        self.quiet_until = 0.0      # no window opens by itself until then
 
     def listening(self):
         """Listening really runs for this desk now: our own listener, or the host's scan (told within LISTEN_FRESH)."""
@@ -835,10 +856,36 @@ class Phone:
     def _allowed(place, way):
         return way is not None and (place == 'out' or (place == 'locked' and way['unlock']))
 
+    def qr_running(self):
+        """phone-qr: today's QR passkey step runs on this desk now (told by the page or the lock)."""
+        return self.clock() < self.qr_until
+
+    def qr(self, on):
+        """phone-qr {on}: the QR step starts (the fields close, no number is taken) or is over."""
+        with self.lock:
+            self.qr_until = self.clock() + QR_MOST_SECONDS if on else 0.0
+            if on:
+                for start in [s for s in self.starts.values() if s.state in ('dark', 'open')]:
+                    self._forget(start, remember=start.state == 'open')
+        self.log('the QR step ' + ('runs: not listening' if on else 'is over'))
+
+    def quiet(self):
+        """After QUIET_WINDOWS windows with nothing typed within QUIET_WITHIN seconds: no window opens by itself."""
+        return self.clock() < self.quiet_until
+
+    def _untyped(self, start):
+        """An open window closed with nothing typed (the lock is held): counted, and quiet after the third."""
+        now = self.clock()
+        self._forget(start)
+        self.untyped = [t for t in self.untyped if now - t < QUIET_WITHIN] + [now]
+        if len(self.untyped) >= QUIET_WINDOWS:
+            self.untyped, self.quiet_until = [], now + QUIET_SECONDS
+            self.log(f'{QUIET_WINDOWS} windows with nothing typed: none opens by itself for {QUIET_SECONDS} s')
+
     def wants_numbers(self):
-        """phone-listen: whether this desk takes numbers now (the way is on, and nobody signed in or locked with
-        unlocking on)."""
-        return self._allowed(self.place(), self.way())
+        """phone-listen: whether this desk takes numbers now (the way is on, no QR step runs, and nobody signed in or
+        locked with unlocking on)."""
+        return not self.qr_running() and self._allowed(self.place(), self.way())
 
     # -- a number heard --
     def _forget(self, start, remember=True):
@@ -853,7 +900,7 @@ class Phone:
         if not isinstance(n, bytes) or len(n) != N_BYTES or not isinstance(rssi, int):
             return
         way = self.way()
-        if way is None or rssi < way['minimum']:
+        if way is None or rssi < way['minimum'] or self.qr_running() or self.quiet():
             return
         r = hashlib.sha256(n).hexdigest()
         now = self.clock()
@@ -887,8 +934,9 @@ class Phone:
             due = [s for s in self.starts.values() if s.state == 'dark' and now - s.heard_at <= DARK_HEARD_SECONDS]
             for start in due:
                 start.state, start.place = 'asking', place
+        quiet = self.quiet()
         for start in due:
-            if self._allowed(place, way):
+            if self._allowed(place, way) and not quiet:
                 self.spawn(lambda start=start: self._heard(start))
             else:
                 with self.lock:
@@ -923,7 +971,7 @@ class Phone:
         now = self.clock()
         with self.lock:
             open_ = self._open(now)
-            if not open_ or self.signin is not None:
+            if not open_ or self.signin is not None or self.qr_running():
                 return {'show': False, 'seconds_left': 0, 'place': ''}
             newest = max(open_, key=lambda s: s.opened_at)
             left = max(s.ends_at for s in open_) - now
@@ -1002,10 +1050,16 @@ class Phone:
         return {}
 
     def _tell_end(self, secret, how):
-        for _ in range(END_TRIES):
+        """`state` with `end` until the ERP answers it (any answer, a refusal too: the first end counts, a later one
+        changes nothing), once a second at most, END_TRIES times at most (draft 6, change 7)."""
+        for attempt in range(END_TRIES):
+            started = self.clock()
             if self.asker.state(secret, how).get('result') != NONE:
                 return
-            self.sleep(1)
+            if attempt == END_TRIES - 1:
+                break
+            self.sleep(max(0.0, STATE_EVERY - (self.clock() - started)))
+        self.log('how the sign-in ended was never answered')
 
     # -- once a second while a field is open or a sign-in runs --
     def _poll_on(self):
@@ -1023,7 +1077,7 @@ class Phone:
                         self._forget(start)
             if not self.typing:
                 for start in [s for s in self.starts.values() if s.state == 'open' and now >= s.ends_at + LATE_SECONDS]:
-                    self._forget(start)          # the time is over
+                    self._untyped(start)         # the time is over, nothing typed
             asks = [(s, s.secret) for s in self.starts.values() if s.state == 'open']
             si = self.signin
             if si is not None:
@@ -1052,8 +1106,10 @@ class Phone:
                     continue
                 if start.state != 'open':
                     continue
-                if result == 'ended' or result in CODES or (result == 'typed' and not self.typing):
-                    self._forget(start)          # over, or typed at another PC
+                if result == 'ended' or result in CODES:
+                    self._untyped(start)         # over with nothing typed (the phone stopped, or the time ran out)
+                elif result == 'typed' and not self.typing:
+                    self._forget(start)          # typed at another PC: not counted for the quiet
         return True
 
     def _poll(self):
@@ -1083,6 +1139,7 @@ class Phone:
         """The kiosk starts (its sign-in page follows): `offered` at once."""
         with self.lock:
             self.offer_asked = None
+            self.qr_until = 0.0
 
     def run(self):
         while True:
@@ -1109,6 +1166,9 @@ class Phone:
             return self.result()
         if verb == 'phone-end':
             return self.end(args.get('end'))
+        if verb == 'phone-qr':
+            self.qr(args.get('on') is True)
+            return {}
         if verb in ROOT_VERBS and not root:
             raise PermissionError(verb)
         if verb == 'phone-listen':
@@ -1127,6 +1187,6 @@ class Phone:
         raise KeyError(verb)
 
 
-VERBS = ('phone-offered', 'phone-window', 'phone-typed', 'phone-result', 'phone-end', 'phone-listen', 'phone-number',
-         'phone-host')
+VERBS = ('phone-offered', 'phone-window', 'phone-typed', 'phone-result', 'phone-end', 'phone-qr', 'phone-listen',
+         'phone-number', 'phone-host')
 ROOT_VERBS = ('phone-listen', 'phone-number', 'phone-host')
