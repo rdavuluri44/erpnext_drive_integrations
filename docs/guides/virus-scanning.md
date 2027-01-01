@@ -90,6 +90,8 @@ unlocked and sent again.
 - A file counts as locked only when it says so itself.
 - An Excel file that was locked with Excel's own built-in password opens without a question. It is still a locked file and is refused.
 - A PDF that opens without a password but forbids printing or copying counts as a locked PDF.
+- Documents keeps a PDF that needs a password to open, but its words are found only after "Remove password" there. Until
+  then it is found by its title.
 - An encrypted mail (PGP, S/MIME) is no locked file; it passes as before. An encrypted file attached to an ordinary mail is one.
 - Forwarding an old mail that has a locked file is sending it: refused.
 - **Files that are in Drive, chat, documents or a mailbox already stay as they are,** and open as before. They cannot be sent again by mail or chat.
