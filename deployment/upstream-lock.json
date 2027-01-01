@@ -36,7 +36,7 @@
   },
   "india_payroll": {
     "url": "https://github.com/frappe/india-payroll.git",
-    "ref": "v16.3.0",
-    "commit": "6af2054e6daaa0d469b04dada4f6894379aef95a"
+    "ref": "v16.3.1",
+    "commit": "c2839f34c746d723a310331e98a9d9d2e7d507ec"
   }
 }
