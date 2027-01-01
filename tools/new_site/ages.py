@@ -33,6 +33,8 @@ from frappe.utils.password import update_password
 for user, roles in {HR: ["HR Manager", "HR User"], SUP: ["Field Supervisor"], PM: ["Field Attendance Approver"]}.items():
     make(doctype="User", email=user, first_name=user.split(".")[0], send_welcome_email=0, roles=[{"role": r} for r in roles])
     update_password(user, PASSWORD)
+    # Frappe refuses new accounts after 60 in an hour; these do not count for the checks after this one.
+    frappe.db.set_value("User", user, "creation", frappe.utils.add_to_date(None, hours=-2), update_modified=False)
 shifts = [make(doctype="Shift Type", name="Age " + name, start_time=start, end_time=end, enable_auto_attendance=0).name for name, start, end in (("day", "08:00:00", "16:00:00"), ("night", "20:00:00", "04:00:00"))]
 project = make(doctype="Project", project_name="Age", company=company, status="Open").name
 site = make(doctype="Field Site", site_name="Age", company=company, project=project, day_shift=shifts[0], night_shift=shifts[1], enabled=1, maximum_accuracy_m=200, approval_required=1,
