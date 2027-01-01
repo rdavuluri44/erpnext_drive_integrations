@@ -4,8 +4,7 @@
 GitHub runs it (`.github/workflows/editor-source-trial.yml`); nothing of ours is reached. A small file host stands in for
 Drive, a headless browser for the people.
 
-    filter_trial.py clean | view | made | excel | several    the editor with every correction of patch_sdkjs.py: each case must filter and save;
-                             `clean` needs PUBLISHED_SCRIPT, a folder with the image's own script, for the tab that is older (faults.py gives it)
+    filter_trial.py clean | view | made | excel | several    the editor with every correction of patch_sdkjs.py: each case must filter and save
     filter_trial.py fault    the same page, the corrections of the views (OFFICE-15 to 17) taken out again (`uncorrect`): the
                              editor stops, the person must see it, cannot type on, and the server's log has the error
     filter_trial.py uncorrect <sdk-all.js>    inside the container, before the start: puts ONLYOFFICE's own code back
@@ -1037,7 +1036,8 @@ def khaki():
 def older_tab(browser, name):
     """A file that holds the private views of two people. One of them works in a tab from before the editor was changed: there the stored view is still in use, and the filter is
     recorded in it, by its number. Everybody else has the new script, where that view is set aside: a colleague in a view of their own, the same person in a second tab, whose new
-    view has the very name of the stored one, and somebody who joins later without a view. Nobody's rows may move, nothing may land in Default, in the page or in the file."""
+    view has the very name of the stored one, and somebody who joins later without a view. Nobody's rows may move, nothing may land in Default, in the page or in the file.
+    PUBLISHED_SCRIPT: a folder with the image's own script for that tab; faults.py gives it."""
     stored_views = view_xml('', OWN, 'Private - Second', 'View1')
     for who in (OWN, 'Private - Second'):
         stored_views = re.sub(r'(<namedSheetView name="%s" id="[^"]*">)' % re.escape(who), lambda m: m[1] + entry(1, khaki()), stored_views)
