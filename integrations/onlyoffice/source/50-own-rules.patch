@@ -34,7 +34,7 @@ index 6a0d0c6..d4465dc 100644
  			}
  		}
 -		return null;
-+		return (this.aNamedSheetViewsAside || []).find(function (elem) {
++		return [].find(function (elem) {
 +			return id === elem.Get_Id();
 +		}) || null;
  	};

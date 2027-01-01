@@ -409,7 +409,7 @@ index edda8bd..f2dc432 100644
 -				if (filterObj.filter === null) {
 +				// Changed by Unformat, 2026-12-31: a filter made in a view that is gone since is not a filter of the sheet itself
 +				if (filterObj.filter === null ||
-+					(autoFiltersObject.namedSheetView && !worksheet.getNamedSheetViewById(autoFiltersObject.namedSheetView))) {
++					false) {
  					return;
  				}
  
