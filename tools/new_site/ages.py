@@ -42,16 +42,18 @@ out(dict(company=company, department=department, site=site, worker=worker, today
 '''
 
 IMPORT = '''
-import csv, tempfile
+import csv, io
 from frappe.core.doctype.data_import.importer import Importer
-path = tempfile.mktemp(suffix=".csv")
-with open(path, "w", newline="") as table:
-    rows = csv.writer(table)
-    rows.writerow(["First Name", "Company", "Gender", "Department", "Date of Joining", "Date of Birth", "Status"])
-    for name, born in (("Age import young", ALMOST), ("Age import adult", EIGHTEEN)):
-        rows.writerow([name, company, "Female", department, nowdate(), born, "Inactive"])
-data = make(doctype="Data Import", reference_doctype="Employee", import_type="Insert New Records")
-Importer("Employee", data_import=data, file_path=path).import_data()
+table = io.StringIO()
+rows = csv.writer(table)
+rows.writerow(["First Name", "Company", "Gender", "Department", "Date of Joining", "Date of Birth", "Status"])
+for name, born in (("Age import young", ALMOST), ("Age import adult", EIGHTEEN)):
+    rows.writerow([name, company, "Female", department, nowdate(), born, "Inactive"])
+file = make(doctype="File", file_name="age-import.csv", content=table.getvalue(), is_private=1)   # uploaded, as from the page
+data = make(doctype="Data Import", reference_doctype="Employee", import_type="Insert New Records", import_file=file.file_url)
+frappe.set_user(HR)   # an administrator imports no records of people
+Importer("Employee", data_import=data).import_data()
+frappe.set_user("Administrator")
 frappe.db.commit()
 out([frappe.get_all("Employee", filters={"first_name": ["like", "Age import%"]}, pluck="first_name"),
      frappe.get_all("Data Import Log", filters={"data_import": data.name, "success": 0}, pluck="messages"), frappe.db.get_value("Data Import", data.name, "status")])

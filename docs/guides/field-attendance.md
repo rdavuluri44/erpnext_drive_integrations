@@ -88,7 +88,7 @@ Follow [field project setup](../sop/field-project-setup.md) in order. In short:
 
 ### Nobody under 18 (P421)
 
-Owner, 31 December 2026: "go, block anyone under 18". SOP: [nobody under 18](../sop/nobody-under-18.md).
+Decided by the owner on 31 December 2026: nobody under 18 is registered, gets a face or is approved. SOP: [nobody under 18](../sop/nobody-under-18.md).
 
 | Where | Under 18 (`under_18`) | No date of birth (`birth_date_missing`) |
 |:--|:--|:--|
@@ -102,7 +102,7 @@ Owner, 31 December 2026: "go, block anyone under 18". SOP: [nobody under 18](../
 - **People already on record:** nothing is switched off. Their record can still be saved for other things, and set to Left. Their attendance goes on, so neither
   code ever answers a check-in, a check-out or a mark (a test holds that). Moving to another supervisor of the same site and a new phone for somebody who had one go on too.
 - **The list** of people on record (every status but Left) who are under 18 or have no date of birth is made once a day, without the date. The **HR Head** sees the
-  names. An administrator never does ("he doesn't have any business to look at personal records", owner, 27 December 2026); while there is no HR Head they get the
+  names. An administrator never does, because administrators do not see personnel records (owner, 27 December 2026); while there is no HR Head they get the
   number only. Nobody is alerted. There is a call, no page yet.
 - **A first team for several people:** the whole selection is refused, and the message names everybody it is about whose record the asker may open, and counts the rest. The others
   are not let through by themselves, because the answer has no place for a refused person and the phone would show all as asked for.

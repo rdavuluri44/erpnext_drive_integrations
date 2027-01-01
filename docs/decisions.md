@@ -6,14 +6,14 @@ discussion that led to a decision is not repeated here.
 
 ### Nobody under 18 (owner, 31 December 2026, P421)
 
-- **Decided (owner, 31 December 2026):** "go, block anyone under 18"; built on the owner's word of 1 January 2027: "build and let them in the current build". Who is under 18 by the
+- **Decided (owner, 31 December 2026; build ordered on 1 January 2027):** who is under 18 by the
   date of birth on the employee record is not registered, gets no face and is not approved, in the ERP and for the phone. Without a date of birth the same is refused.
 - **The server alone decides, on the day of the action.** Alternative: the joining date; then somebody who is 17 today could be registered for later.
 - **18 is fixed in the code.** Alternative: a setting with 18 as its lowest value; nobody asked for more than 18.
 - **People already on record: only a list, nothing is switched off,** and their record can still be saved, above all to set them to Left. Their attendance goes on: their worked
   days are to be paid. Alternative: switch them off; then nobody could settle the case, and the days would be missing.
-- **The HR Head sees the list, an administrator at most the number** (and only while there is no HR Head), by the owner's rule of 27 December 2026: "admin takes care of technical aspects. he
-  doesn't have any business to look at personal records". Alternative, as first designed: a call for administrators with the names.
+- **The HR Head sees the list, an administrator at most the number** (and only while there is no HR Head), by the owner's rule of 27 December 2026 that
+  administrators look after the system and not after people's records. Alternative, as first designed: a call for administrators with the names.
 - **Nothing about a refusal is stored by us,** not even the code in the phone's request list; whether a note may be kept is open. Frappe's Data Import keeps the message of a refused row: it has no name and no date.
 - **A selection with one refused person is refused as a whole, by name.** Alternative: let the others through; the answer of `team_request` has no place for a refused person, and a new field
   would change what the phone app reads.

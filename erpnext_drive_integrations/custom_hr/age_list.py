@@ -1,6 +1,6 @@
 """The people already on record who are under 18 or have no date of birth (P421): a list for a person to settle. Nothing is
 switched off by itself. The server makes it once a day, nobody is alerted, and it never shows a date of birth.
-The HR Head sees who they are. An administrator never does (owner, 27 December 2026: no business with people's records): while there is
+The HR Head sees who they are. An administrator never does, by the rule of 27 December 2026 about personnel records: while there is
 no HR Head they get the number only."""
 import frappe
 

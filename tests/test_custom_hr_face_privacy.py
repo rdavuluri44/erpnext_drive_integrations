@@ -31,6 +31,8 @@ def _stand_in_frappe():
     utils = sys.modules.setdefault('frappe.utils', types.ModuleType('frappe.utils'))
     if not hasattr(utils, 'now_datetime'):
         utils.now_datetime = lambda: None
+    if not hasattr(utils, 'nowdate'):
+        utils.nowdate = lambda: '2026-12-01'
     password = sys.modules.setdefault('frappe.utils.password', types.ModuleType('frappe.utils.password'))
     for name in ('encrypt', 'decrypt'):
         if not hasattr(password, name):
