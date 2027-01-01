@@ -675,6 +675,19 @@ class Queue(unittest.TestCase):
         self.assertEqual(waits, [60, 300, 900, 3600, 3600])
         self.assertEqual(r.state(RID), ('waiting', ''), 'never "sent" before the ERP said ok')
 
+    def test_every_case_is_opened_first_and_a_stuck_part_holds_up_no_other(self):
+        r = self.reports()
+        self.press(r, rid='a' * 32)
+        self.press(r, rid='b' * 32)
+        self.net.answers = [(200, {'ok': True, 'case': 'T-1'}), (200, {'ok': True, 'case': 'T-2'}),
+                            (503, {}), (200, {'ok': True})]
+        for _ in range(4):
+            r.send_one()
+            self.clock.now += 1
+        self.assertEqual([(n, json.loads(b['report'])['id'] if n == 'open' else b['id']) for _, n, b in self.net.calls],
+                         [('open', 'a' * 32), ('open', 'b' * 32), ('attach', 'a' * 32), ('attach', 'b' * 32)])
+        self.assertEqual(r.state('b' * 32), ('sent', 'T-2'))
+
     def test_a_part_the_erp_refuses_does_not_undo_the_case(self):
         r = self.reports()
         self.press(r)

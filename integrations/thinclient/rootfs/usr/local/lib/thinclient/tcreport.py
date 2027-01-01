@@ -760,7 +760,10 @@ class Reports:
             if not ready:
                 holds = [e['hold_until'] - now for e in self.queue if e['who'] == person and e.get('hold_until', 0) > now]
                 return max(1, min(holds)) if holds else HOUR
-            entry = ready[0]
+            # every case is opened first; then the parts, the one tried longest ago first, so a part that keeps
+            # failing does not hold up the others
+            entry = min(ready, key=lambda e: (bool(e.get('case')), e.get('tried', 0)))
+            entry['tried'] = now
             entry.pop('held_session', None)
         origin, name = self.origin(), str(work.get('device') or '')
         if not origin or not tcfaults.NAME.match(name):

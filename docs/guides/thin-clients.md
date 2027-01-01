@@ -7362,6 +7362,8 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   to Work at the press, beside the picture, and hands that answer on to the names, the owner binding and the sending;
   it is not asked again while the log is read (which can take 15 seconds). If somebody else is signed in by the time
   the picture is taken, nothing is kept and the Desk is told `failed`.
+- **Cases first.** The sender opens every waiting case of the person first, then sends the parts, the one tried
+  longest ago first, so a log or a picture that keeps failing holds up no other report.
 - **This PC's key** (`tcreport.report_key`): 32 random bytes, made once on the PC and kept root only (0600 in a 0700
   folder) in its vault, `/run/thinclient-vault/error-reports/key`, which only this PC opens (sealed to its TPM, or bound
   to its hardware), so a copy of the stick does not carry it. The key is in no report, no log and no queue; the queue
