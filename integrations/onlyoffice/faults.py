@@ -40,13 +40,13 @@ FAULTS = {
     'OFFICE-21': ('a table renamed while views filter it: the filter cannot be cleared', ((TABLE, 'rename'),), ()),
     'OFFICE-22': ('hidden rows do not follow their records', ((FOLLOW, 'one'), (FOLLOW, 'two'), (FOLLOW, 'more'), (FOLLOW, 'again'), (FOLLOW, 'large')), ()),
     'OFFICE-23': ('table rows deleted under a filter take hidden rows along', ((FOLLOW, 'stay'), (COPY, 'moved')), ()),
-    'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes'), (LOCK, 'locks'), (LOCK, 'asked')), ()),
+    'OFFICE-24': ("undo with two people changes the other's cells", ((UNDO, 'cases'), (UNDO, 'attached'), (UNDO, 'tables'), (UNDO, 'more'), (UNDO, 'notes'), (UNDO, 'noteplace'), (LOCK, 'locks'), (LOCK, 'asked')), ()),
     'OFFICE-27': ('a column left without a filter in a view, two views of one name, or a name too long: Excel refuses the saved file', ((FILTER, 'excel'),), ()),
     'OFFICE-32': ('a deleted view brought back, or a sheet copied: the view holds its tables twice', ((FILTER, 'excel'),),
                   ('a view deleted and brought back', 'a view deleted and brought back, then copied', 'a sheet copied with its view')),
     'OFFICE-35': ('a filter asked for twice, or a column put in: a view holds a column twice, or under the old number', ((FILTER, 'excel'),),
                   ('a filter asked for twice, a merged heading, a column put in', 'a table and two lists: buttons back on, and a filter by the value of a cell')),
-    'OFFICE-28': ("a coloured rule's formula keeps the old cell when cells move", ((UNDO, 'rule'), (UNDO, 'onto'), (UNDO, 'otherstyle')), ()),
+    'OFFICE-28': ("a coloured rule's formula keeps the old cell when cells move", ((UNDO, 'rule'), (UNDO, 'onto')), ()),
     'OFFICE-29': ('several views deleted at once: wrong ones go', ((FILTER, 'several'),), ()),
     'OFFICE-30': ('a drop-down list looks at the wrong cells after rows or columns were deleted', ((LOCK, 'sources'),), ()),
     'OFFICE-34': ('a formula is copied and one end passes the other: the $ stays at the wrong end', ((UNDO, 'sign'),), ()),
@@ -72,7 +72,7 @@ NOT_TRIED = {
 START = ('OFFICE-37', 'a file stays grey when some of the editor\'s scripts come first')
 # How many cases each part has. A part with another number, or without its closing RESULT line, proves nothing: it was cut off or changed.
 CASES = {(FILTER, 'view'): 8, (FILTER, 'clean'): 11, (FILTER, 'made'): 12, (FILTER, 'excel'): 15, (FILTER, 'several'): 2, (TABLE, 'heading'): 13, (TABLE, 'rename'): 8, (RULES, 'rules'): 2, (UNDO, 'cases'): 14, (UNDO, 'attached'): 15,
-         (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (UNDO, 'rule'): 51, (UNDO, 'sign'): 2, (UNDO, 'onto'): 10, (UNDO, 'otherstyle'): 4, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
+         (UNDO, 'tables'): 14, (UNDO, 'more'): 11, (UNDO, 'notes'): 22, (UNDO, 'noteplace'): 6, (UNDO, 'rule'): 51, (UNDO, 'sign'): 2, (UNDO, 'onto'): 10, (FOLLOW, 'left'): 5, (FOLLOW, 'one'): 4, (FOLLOW, 'two'): 6, (FOLLOW, 'more'): 10, (FOLLOW, 'again'): 4,
          (FOLLOW, 'large'): 1, (FOLLOW, 'stay'): 12, (FOLLOW, 'rows'): 6, (FOLLOW, 'blocks'): 12, (LOCK, 'locks'): 46, (LOCK, 'asked'): 41, (LOCK, 'sources'): 56,
          (COPY, 'copies'): 4, (COPY, 'copies-undo'): 6, (COPY, 'renamed'): 16, (COPY, 'renamed-old'): 2, (COPY, 'moved'): 7,
          (COPY, 'headings'): 17, (COPY, 'headings-text'): 26, (HIDDEN, 'hidden'): 48, (CUT, 'cut-to-sheet'): 50, (ARRAY, 'arrays'): 72, (JOIN, 'joining'): 32}

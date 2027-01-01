@@ -51,6 +51,7 @@ Account: `rdavuluri44`.
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4072](https://github.com/ONLYOFFICE/DocumentServer/issues/4072) | An array formula with rows that a filter hides is cut when the visible rows are deleted, cleared, merged or filled, and two people then see different numbers (our correction OFFICE-42) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 with one and two people; Excel 2021 refuses it |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4074](https://github.com/ONLYOFFICE/DocumentServer/issues/4074) | Cells cut onto a part of a coloured rule are taken out of it; a rule cut to another sheet keeps its old formula there, and stays on the old sheet too (our correction OFFICE-28; the rule that stays on the old sheet isn't corrected) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 with one and two people; compared with Excel LTSC 2021 |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4071](https://github.com/ONLYOFFICE/DocumentServer/issues/4071) | Cells are cut to another sheet, and formulas, names and charts that look at them keep the old sheet's name and show 0 (our correction OFFICE-40) | P61 | waiting | 2027-01-01: posted |
+| 2027-01-01 | [ONLYOFFICE/DocumentServer#4075](https://github.com/ONLYOFFICE/DocumentServer/issues/4075) | A drop-down list whose source is a table column (=Data[Town]) is taken and saved as typed, and Excel can't open the workbook (not corrected by us) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169; Excel LTSC 2021 refuses the file that the editor saved |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4073](https://github.com/ONLYOFFICE/DocumentServer/issues/4073) | Who opens a spreadsheet while somebody else edits a cell, a coloured rule, a protected range or the list of views stays locked out of it, although it is free (our correction OFFICE-44) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 only |
 | 2027-01-01 | [ONLYOFFICE/DocumentServer#4070](https://github.com/ONLYOFFICE/DocumentServer/issues/4070) | A list whose headings are dates or formatted numbers is made a table, and the headings become bare numbers: Jan-26 becomes 46023 (no correction of ours yet) | P61 | waiting | 2027-01-01: posted; seen on 10.0.0 build 169 only; Excel 2021 keeps the headings as they are written |
 
@@ -318,6 +319,12 @@ Register: OFFICE-28.
 Register: OFFICE-40.
 
 - 2027-01-01: posted
+
+### ONLYOFFICE/DocumentServer#4075: A drop-down list whose source is a table column (=Data[Town]) is taken and saved as typed, and Excel can't open the workbook (not corrected by us)
+
+Register: OFFICE-28.
+
+- 2027-01-01: posted; seen on 10.0.0 build 169; Excel LTSC 2021 refuses the file that the editor saved
 
 ### ONLYOFFICE/DocumentServer#4073: Who opens a spreadsheet while somebody else edits a cell, a coloured rule, a protected range or the list of views stays locked out of it, although it is free (our correction OFFICE-44)
 

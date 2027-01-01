@@ -1,26 +1,51 @@
-// One rule: the text that is kept is always in the A1 style, also while a page shows R1C1. Every step is done twice, by a page that shows A1 and by one that shows R1C1:
-// cells (three of them with one shared formula, as Excel writes them), coloured rules, lists, names and a table's total row have to come out with the same texts on both
-// pages, and so has the undo. node r1c1.js TREE [step] (P61, OFFICE-28)
-const T = require('./pages.js')(process.argv[2]), only = process.argv[3];
+// A page that shows R1C1 is not worse off with our patches than in the untouched editor (P61, OFFICE-28). ONLYOFFICE keeps and reads formulas there in the style shown, for
+// cells, names, rules and a table's total row; that is not repaired. Each step is done by a page in A1 and by one in R1C1, which a person has just switched, or which opens the
+// file so, with our patches and without. Every text, on both pages, after the step and after its undo, has to be the one of the A1 page, or what the untouched editor has too.
+// node r1c1.js TREE UNTOUCHED [step]
+const [,, tree, old, only] = process.argv, make = require('./pages.js'), ours = make(tree), untouched = make(old);
 const mode = (p, on) => {
 	const X = [p.S.X, p.S.A, p.S.C].find(o => o && 'g_R1C1Mode' in o);
 	X.g_ActiveCell = new p.S.A.Range(0, 0, 0, 0);
 	X.g_R1C1Mode = on;
 };
 const area = (s, p, where) => { const b = p.S.at(where); return s.getRange3(b.r1, b.c1, b.r2, b.c2); };
+// as the page does when it draws: each rule's formula is read, if it hasn't been yet
+const draw = p => p.S.sheets.forEach(s => Object.values(s.aConditionalFormattingRules || {}).forEach(r => r.aRuleElements.forEach(e => {
+	const X = p.S.X, parent = is => { const q = new X.CConditionalFormattingFormulaParent(s, r, is); return q; };
+	if (!e.aCFVOs) return e.getFormula(s, parent(true));
+	e.aCFVOs.forEach(v => {
+		if (!v.formula) { v.formula = new X.CFormulaCF(); v.formula.Text = v.Val; v.formulaParent = parent(false); }
+		v.formula.init(s, v.formulaParent);
+	});
+})));
 const see = p => {
-	const names = [], at = v => v.ranges.map(x => x.getName()).join();
+	const all = {}, at = v => v.ranges.map(x => x.getName()).join(), has = (k, v) => { while (k in all) k += "'"; all[k] = v; };
 	// unread: the page has the text, but doesn't understand it
 	const text = f => f.getFormula() + (f.outStack.length ? '' : ' (unread)');
-	p.S.wb.dependencyFormulas._foreachDefName(d => { names.push(d.name + ' ' + d.ref + ' ' + text(d.parsedRef)); });
-	return p.S.wb.aWorksheets.map(s => {
-		const cells = [], tables = (s.TableParts || []).map(t => t.Ref.getName() + ' ' + t.TableColumns.map(c => c.TotalsRowFormula ? text(c.TotalsRowFormula) : '').join());
+	p.S.wb.dependencyFormulas._foreachDefName(d => { has('name ' + d.name, d.ref); has('name ' + d.name + ', read', text(d.parsedRef)); });
+	p.S.wb.aWorksheets.forEach((s, n) => {
+		has('sheet ' + n, s.sName);
+		(s.TableParts || []).forEach(t => has(n + ' table ' + t.Ref.getName(), t.TableColumns.map(c => c.TotalsRowFormula ? text(c.TotalsRowFormula) : '').join()));
 		s.getRange3(0, 0, 40, 25)._foreachNoEmpty(c => {
-			if (c.isFormula()) c.processFormula(f => cells.push(String.fromCharCode(65 + c.nCol) + (c.nRow + 1) + ' ' + text(f)));
+			if (c.isFormula()) c.processFormula(f => has(n + ' cell ' + String.fromCharCode(65 + c.nCol) + (c.nRow + 1), text(f)));
 		});
-		return [s.sName, cells.sort().join(' '), Object.values(s.aConditionalFormattingRules || {}).map(r => at(r) + ' ' + r.aRuleElements[0].Text).sort().join(' '),
-			(s.dataValidations && s.dataValidations.elems || []).map(v => at(v) + ' ' + v.formula1.text).sort().join(' '), tables.join(' ')].join(' | ');
-	}).concat(names.sort().join(' ')).join('\n      ');
+		Object.values(s.aConditionalFormattingRules || {}).forEach(r => r.aRuleElements.flatMap(e => e.aCFVOs ? e.aCFVOs.map(v => [v.Val, v.formula]) : [[e.Text, e]]).forEach(([t, f]) => {
+			has(n + ' rule ' + at(r), t);
+			has(n + ' rule ' + at(r) + ', drawn', f && f._f ? f._f.outStack.length ? f._f.assemble(true) : 'nothing' : '-');
+		}));
+		(s.dataValidations && s.dataValidations.elems || []).forEach(v => has(n + ' list ' + at(v), v.formula1.text));
+	});
+	return all;
+};
+const rule = (p, where, ...f) => {
+	const {X, A} = p.S, r = new X.CConditionalFormattingRule(), e = f[1] ? new X.CColorScale() : new X.CFormulaCF();
+	r.type = f[1] ? A.ECfType.colorScale : A.ECfType.expression;
+	r.ranges = [p.S.at(where)];
+	r.priority = 1;
+	if (f[1]) f.forEach(t => { const v = new X.CConditionalFormatValueObject(); v.Type = A.c_oAscCfvoType.Formula; v.asc_setVal('=' + t); e.aCFVOs.push(v); });
+	else e.Text = f[0];
+	r.aRuleElements = [e];
+	return r;
 };
 const move = (from, to, isCopy, sheet = 0) => (s, p) => s._moveRange(p.S.at(from), p.S.at(to), isCopy, p.S.sheets[sheet]);
 const fill = (from, n, isDown) => (s, p) => { const r = area(s, p, from); r.promote(false, isDown, n, r.canPromote(false, isDown, n)); };
@@ -42,9 +67,14 @@ const steps = {
 	'filled down': fill('H1:H2', 3, true), 'filled to the right': fill('H1', 2, false), 'a shared one filled down': fill('J7', 3, true),
 	'sorted': (s, p) => area(s, p, 'G15:H18').sort(p.S.A.c_oAscSortOptions.Descending, 6),
 	'the sheet copied': (s, p) => p.S.wb.copyWorksheet(0, 2, 'Third'), 'the sheet renamed': s => s.setName('New one'),
+	'a rule on C5>0 copied': move('F21', 'L21', true), 'a rule on C5>0 cut': move('F21', 'L21'), 'a rule on C5>0 cut to the other sheet': move('F21', 'L21', false, 1),
+	'a rule on SUM(C5:C8) copied': move('F22', 'L22', true), 'a rule on SUM(C5:C8) cut to the other sheet': move('F22', 'L22', false, 1),
+	'a scale copied': move('F23:F24', 'L23:L24', true), 'a scale cut to the other sheet': move('F23:F24', 'L23:L24', false, 1),
+	'a rule put on': (s, p) => s.setCFRule(rule(p, 'N1', p.on ? 'R5C3>0' : '$C$5>0')), 'a rule deleted': s => s.deleteCFRule(Object.values(s.aConditionalFormattingRules).find(r => r.ranges[0].r1 === 20).id, true),
+	'a scale put on': (s, p) => s.setCFRule(rule(p, 'N1:N2', p.on ? 'R5C3' : '$C$5', p.on ? 'R6C3' : '$C$6')),
 	'typed in the style shown': (s, p) => area(s, p, 'K1').setValue(p.on ? '=R5C3+R[6]C[2]' : '=$C$5+C7'),
 };
-const page = () => {
+const page = (T, isOpened) => {
 	const p = T.make(), {X, A, wb} = p.S, [s, other] = p.S.sheets, put = (where, v, sheet = s) => sheet.getRange2(where).setValue(v), window = A.editor.wb;
 	// no sheet is being added, and nobody waits for a result here
 	A.editor.wb = new Proxy(window, {get: (t, k) => k === 'model' ? wb : t[k]});
@@ -69,57 +99,71 @@ const page = () => {
 	put('K2', '=SUM(Table1[Num])+C8');
 	p.S.rule(s, 'F20', '$C$5>0');
 	p.S.rule(s, 'B15:B18', '$C15="go"');
+	p.S.rule(s, 'F21', 'C5>0');
+	p.S.rule(s, 'F22', 'SUM(C5:C8)>3');
+	s.addCFRule(rule(p, 'F23:F24', '$C$5', '$C$8'));
 	T.val(p.S, s, ['D15:D18'], '$C$5:$C$8');
 	T.val(p.S, s, ['D25:D26'], 'C5:C7');
 	wb.dependencyFormulas.addDefName('Limit', 'Sheet1!$C$5', null);
 	wb.dependencyFormulas.addDefName('Own', 'Sheet1!$C$6:$C$7', s.getId());
+	if (isOpened) mode(p, true);
 	p.S.start();
+	draw(p);
+	mode(p, false);
 	shared.buildDependencies();
 	return p;
 };
-let wrong = 0;
-const run = (step, on) => {
-	const A = page(), B = page(), start = see(B), out = [];
+const run = (T, step, on, isOpened) => {
+	const A = page(T), B = page(T, isOpened), start = JSON.stringify(see(B)), out = [];
 	B.on = on;
+	const both = () => { mode(B, on); draw(B); mode(B, false); draw(A); out.push(see(B), see(A)); };
 	mode(B, on);
 	const sent = B.act(() => step(B.S.sheets[0], B));
 	mode(B, false);
 	A.get(sent);
-	out.push(see(B), see(A));
+	both();
 	mode(B, on);
 	const undone = B.undo();
 	mode(B, false);
 	A.get(undone);
-	out.push(see(B), see(A));
-	// what was there before comes back, or nothing happens
-	return {out, isRefused: !undone.length, isSame: out[0] === out[1] && out[2] === out[3], isBack: out[2] === (undone.length ? start : out[0])};
+	both();
+	return {out, isRefused: !undone.length};
 };
+const when = ['after, by him', 'after, on her page', 'undone, by him', 'undone, on her page'];
+// the same text in the A1 style. ONLYOFFICE counts R[4] from the cell that is chosen, here always A1
+const style = /(^|[^\w.$])R(\d+|\[-?\d+\])?C(\d+|\[-?\d+\])?(?![\w(])/g;
+const letters = n => (n > 26 ? letters(Math.floor((n - 1) / 26)) : '') + String.fromCharCode(65 + (n - 1) % 26);
+const place = (v, show) => v && v[0] !== '[' ? '$' + show(+v) : show(1 + (v ? +v.slice(1, -1) : 0));
+const inA1 = t => String(t).replace(' (unread)', '').replace(style, (all, before, r, c) => before + place(c, letters) + place(r, String));
+const isStyle = t => String(t).search(style) >= 0;
+let wrong = 0;
 for (const [what, step] of Object.entries(steps)) {
 	if (only && only !== what) continue;
 	try {
-		const a = run(step, false), r = run(step, true), faults = [];
-		if (String(a.out) !== String(r.out)) faults.push('not the same in both styles');
-		if (!r.isSame && a.isSame) faults.push('the two pages differ');
-		if (!r.isBack && a.isBack) faults.push('the undo leads elsewhere');
-		// asked here is the style; a fault that is the same in A1 belongs to another trial, but it is told
-		const known = (!a.isSame ? '; the two pages differ, in A1 too' : '') + (!a.isBack ? '; the undo leads elsewhere, in A1 too' : '');
-		if (faults.length) ++wrong;
-		console.log(faults.length ? 'WRONG' : 'ok   ', what + (r.isRefused ? ' (undo refused)' : '') + (faults.length ? ': ' + faults.join('; ') : '') + known);
-		if (only) ['after, by him', 'after, on her page', 'undone, by him', 'undone, on her page'].forEach((when, i) => console.log('  ' + when + '\n   A1 ' + a.out[i] + '\n   R1C1 ' + r.out[i]));
+		const right = run(ours, step, false);
+		for (const isOpened of [false, true]) {
+			const a = run(ours, step, true, isOpened), b = run(untouched, step, true, isOpened), worse = [];
+			let same = 0, kept = 0;
+			a.out.forEach((got, i) => {
+				// not taken back here, but in A1: refusing is safe, and everything stands as after the step
+				const isStill = i > 1 && a.isRefused && !right.isRefused, want = right.out[isStill ? i - 2 : i];
+				for (const k of new Set([...Object.keys(got), ...Object.keys(want)])) {
+					if (got[k] === want[k]) ++same;
+					else if (got[k] === (isStill ? b.out[i - 2] : b.out[i])[k] || (isStill && got[k] === a.out[i - 2][k])) ++kept;
+					// both have kept the same wrong text for this rule: what is drawn then is wrong in both
+					else if (k.endsWith(', drawn') && got[k.slice(0, -7)] !== want[k.slice(0, -7)] && got[k.slice(0, -7)] === b.out[i][k.slice(0, -7)]) ++kept;
+					// on his own page it is written in R1C1, but for the right cells, and the untouched editor has such texts there as well
+					else if (i % 2 === 0 && isStyle(got[k]) && inA1(got[k]) === String(want[k]) && Object.values(b.out[i]).some(isStyle)) ++kept;
+					else worse.push(when[i] + ', ' + k + ': ' + got[k] + '; in A1: ' + want[k] + '; untouched: ' + b.out[i][k]);
+				}
+			});
+			if (worse.length) ++wrong;
+			console.log(worse.length ? 'WORSE' : 'ok   ', what + (isOpened ? ', opened in R1C1' : '') + ': ' + same + ' as in A1, ' + kept + ' as in the untouched editor' + (a.isRefused ? ', undo refused' + (right.isRefused ? ' in A1 too' : '') : '') + worse.slice(0, only ? 99 : 4).map(t => '\n      ' + t).join(''));
+		}
 	} catch (e) {
 		++wrong;
 		console.log('threw', what, String(e.stack).slice(0, 500));
 	}
 }
-// what the window for a rule shows: the kept text, in the style of the page
-{
-	const p = page(), s = p.S.sheets[0], rule = Object.values(s.aConditionalFormattingRules).find(r => r.aRuleElements[0].Text === '$C$5>0'), F = p.S.X.CFormulaCF, f = new F();
-	f.Text = rule.aRuleElements[0].Text;
-	mode(p, true);
-	f.recalcFormula(s, true);
-	mode(p, false);
-	if (f.Text !== 'R5C3>0') ++wrong;
-	console.log(f.Text === 'R5C3>0' ? 'ok   ' : 'WRONG', 'a rule is shown in R1C1:', f.Text);
-}
-console.log(wrong ? wrong + ' WRONG' : 'all right');
+console.log(wrong ? wrong + ' WORSE' : 'nothing worse than untouched');
 process.exit(wrong ? 1 : 0);

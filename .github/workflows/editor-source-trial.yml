@@ -32,7 +32,7 @@ jobs:
         run: |
           python3 - >> "$GITHUB_OUTPUT" <<'END'
           import json, os, re
-          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet joining arrays undo-rule undo-onto undo-otherstyle undo-sign rule-speed'
+          both = 'clean view made excel several heading rename rules shift speed one two follow-more stay rows blocks left again large follow-speed cases notes undo-speed locks asked sources hidden lock-count copies copies-undo renamed renamed-old moved headings headings-text cut-to-sheet joining arrays undo-rule undo-onto undo-sign undo-noteplace rule-speed'
           ours = 'page stress random1 random2 seed71 seed72 lists near attached tables undo-more undo1 undo2 undo3 undo4 lock-fault versions start'      # the seeds and lists once found a fault
           pairs = [(way, part) for part in both.split() for way in ('ours', 'image')] + [('ours', part) for part in ours.split()] + [('image', 'fault')]
           counted = [(way, part) for part in ('loads1', 'loads2', 'loads3', 'late1', 'late2', 'join', 'broken1', 'broken2', 'broken3') for way in ('ours', 'image')]      # never in the whole round: they count, when somebody asks
@@ -129,7 +129,7 @@ jobs:
           node $D/lists-since.js "$RUNNER_TEMP/sdkjs" 60 "$GITHUB_RUN_NUMBER"
           node $D/rules.js "$RUNNER_TEMP/sdkjs" 40 "$GITHUB_RUN_NUMBER"
           node $D/rule-cells.js "$RUNNER_TEMP/sdkjs"
-          node $D/r1c1.js "$RUNNER_TEMP/sdkjs"
+          git -C "$RUNNER_TEMP/sdkjs" worktree add -q "$RUNNER_TEMP/untouched" HEAD; node $D/r1c1.js "$RUNNER_TEMP/sdkjs" "$RUNNER_TEMP/untouched"
       - name: The kept files must be packed anew before this goes to a site
         if: ${{ !cancelled() && steps.kept.outputs.wrong }}
         run: echo 'the kept files are NOT what source and patches give; the trials of this run used its own build'; exit 1

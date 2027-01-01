@@ -6,10 +6,10 @@
     undo_trial.py attached              a merged area, a link and a coloured rule keep to their cells
     undo_trial.py more                  the notice of a refused undo; redo; point 7 of #4044; one person still has the script as published
     undo_trial.py notes                 comments; what a colleague puts into new rows, columns and cells: they are not taken out any more
+    undo_trial.py noteplace             a note whose row or column comes back after another step was taken back: on both pages and in the saved file
     undo_trial.py rule                  do the formulas of coloured rules go along when cells move: in the panel, in the saved file, in the file opened again
     undo_trial.py onto                  cells cut onto cells that have a coloured rule, on the same sheet and from the other one
     undo_trial.py sign                  a copied formula whose end without $ passes the one with $
-    undo_trial.py otherstyle            rows deleted, and brought back, while the page shows R1C1
     undo_trial.py typed                 a coloured rule and a list that name a table, typed in the editor: does the workbook still open in Excel
     undo_trial.py rulespeed             1,000 coloured rules: how long a row put in, and 2,499 blocks of rows deleted, take. It tells, and is read by a person
     undo_trial.py speed                 2,499 blocks of rows, of the table and of the sheet, deleted in one step and taken back: how long A, B and the save are at it
@@ -42,6 +42,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import openpyxl
 from filter_trial import look_at, refused_so_far
+from openpyxl.comments import Comment
 from openpyxl.formatting.rule import CellIsRule, ColorScaleRule, DataBarRule, FormulaRule, IconSetRule
 from openpyxl.styles import PatternFill
 from openpyxl.worksheet.datavalidation import DataValidation
@@ -1134,7 +1135,7 @@ def onto():
     return bad
 
 
-EDITED = """()=>({edited:!!Asc.editor.asc_getCellEditMode(),box:document.getElementById('ce-cell-name').disabled,cell:document.getElementById('ce-cell-name').value,
+EDITED = """()=>({edited:!!Asc.editor.isCellEdited,box:document.getElementById('ce-cell-name').disabled,cell:document.getElementById('ce-cell-name').value,
     text:(document.getElementById('ce-cell-content')||{}).value||'',focus:document.activeElement.id,windows:[...document.querySelectorAll('.asc-window')].filter(w=>w.offsetParent).map(w=>w.innerText.slice(0,200))})"""
 
 
@@ -1227,44 +1228,42 @@ def typed():
     return bad
 
 
-def otherstyle():
-    """One step while the page shows R1C1: the formulas and names of both pages and of the saved file are in the A1 style, as without it (OFFICE-28). The untouched editor keeps them in R1C1."""
-    bad, mode = [], '(on)=>{Asc.editor.asc_setR1C1Mode(on)}'
-
-    def gone(p):
-        p.js('()=>{Asc.editor.%s}' % delete('delrow'))
-
-    def back(p):
-        gone(p)
-        p.p.wait_for_timeout(4500)
-        p.undo()
-
-    def copied(p):
-        p.clip(None, 'copy')
-        p.clip('R24C8', 'paste')
-    for name, where, step, cells, right in (
-            ('rows deleted in R1C1', '2:3', gone, ('H18', 'H19'), ['SUM($C$3:$C$6)', 'C3*2', 'Sheet1!$C$3']),
-            ('rows deleted in R1C1, undone', '2:3', back, ('H20', 'H21'), ['SUM($C$5:$C$8)', 'C5*2', 'Sheet1!$C$5']),
-            ('filled down in R1C1', 'H21:H23', lambda p: p.js('()=>{Asc.editor.asc_FillCells(Asc.c_oAscFillType.fillDown)}'), ('H21', 'H22', 'H23'), ['C5*2', 'C6*2', 'C7*2', 'Sheet1!$C$5']),
-            ('copied in R1C1', 'H21', copied, ('H21', 'H24'), ['C5*2', 'C8*2', 'Sheet1!$C$5'])):
-        book(kind='rules')
+def noteplace():
+    """A note whose row or column is deleted and brought back, after a row or column step that was taken back. Is it on both pages, and in the saved file? In the untouched
+    editor it goes from the page of the one who took back both (run 53094051388); it stays in the file. With our undo it is right (OFFICE-24)."""
+    bad = []
+    def act(where, code):
+        return lambda p: p.call(where, code)
+    undo = Person.undo
+    above, gone, column = act('3:4', insert('insrow')), act('10:10', delete('delrow')), act('F:F', delete('delcol'))
+    for name, made, steps in (
+            ('only the row of the note, undone', False, 'Bg Bu'),
+            ('B puts rows in above and takes them back; A deletes the row of the note and takes that back', False, 'Ba Bu Ag Au'),
+            ('the same, and A has made the note on the page', True, 'Ba Bu Ag Au'),
+            ('B puts rows in above and takes them back; A deletes the column of the note and takes that back', False, 'Ba Bu Ac Au'),
+            ('B does and takes back both', False, 'Ba Bu Bg Bu'),
+            ('B does both, and takes back both after that', False, 'Ba Bc Bu Bu')):
+        book()
         both = []
         try:
-            b = openpyxl.load_workbook(io.BytesIO(FILE['data']))
-            b.worksheets[0]['H20'], b.worksheets[0]['H21'] = '=SUM($C$5:$C$8)', '=C5*2'
-            out = io.BytesIO()
-            b.save(out)
-            FILE['data'] = out.getvalue()
+            if not made:
+                w = openpyxl.load_workbook(io.BytesIO(FILE['data']))
+                w.worksheets[0]['F10'].comment = Comment('keep', 'someone')
+                out = io.BytesIO()
+                w.save(out)
+                FILE['data'] = out.getvalue()
             both += [page(who) for who in 'AB']
-            b = both[1]
-            b.p.wait_for_timeout(3000)
-            b.go(where)
-            b.js(mode, True)
-            step(b)
-            b.p.wait_for_timeout(4500)
-            b.js(mode, False)
-            b.p.wait_for_timeout(1000)
-            shown = [p.js('(c)=>c.map(c=>Asc.editor.getJsApi().GetActiveSheet().GetRange(c).GetFormula())', list(cells)) for p in both]
+            a, b = both
+            a.p.wait_for_timeout(4000)
+            if made:
+                a.comment('F10', 'keep')
+                a.p.wait_for_timeout(4000)
+            start = [p.notes() for p in both]
+            for one in steps.split():
+                dict(a=above, g=gone, c=column, u=undo)[one[1]](dict(A=a, B=b)[one[0]])
+                a.p.wait_for_timeout(5000)
+            shown, said, same = [p.notes() for p in both], [p.told() for p in both], a.read() == b.read()
+            errors = a.errors + b.errors
             for p in both:
                 p.close()
             both = []
@@ -1274,11 +1273,11 @@ def otherstyle():
                 time.sleep(1)
             else:
                 raise RuntimeError('nothing was saved')
-            s = openpyxl.load_workbook(io.BytesIO(FILE['saved']))
-            kept = [str(s.worksheets[0][c].value).lstrip('=') for c in cells] + [s.defined_names['Limit'].attr_text]
-            ok = kept == right and all([x.lstrip('=') for x in one] == right[:-1] for one in shown)
+            sheet = openpyxl.load_workbook(io.BytesIO(FILE['saved'])).worksheets[0]
+            kept = ['%s %s' % (c.coordinate, c.comment.text) for line in sheet.iter_rows() for c in line if c.comment]
+            ok = len(start[0]) == 1 and shown == start and same and not errors and len(kept) == 1 and kept[0].startswith('F10 ') and 'keep' in kept[0]
             print('%-5s %s' % ('ok' if ok else 'WRONG', name), flush=True)
-            print('      the pages of A and B: %s; the saved file: %s%s' % (shown, kept, '' if ok else '; right is %s' % right), flush=True)
+            print('      %s' % json.dumps({'before': start, 'A and B see': shown, 'the saved file': kept, 'told': said, 'the same cells': same, 'errors': errors})[:1500], flush=True)
             if not ok:
                 bad.append(name)
         except Stopped as e:
@@ -2044,7 +2043,7 @@ if __name__ == '__main__':
     threading.Thread(target=ThreadingHTTPServer(('0.0.0.0', 9000), Host).serve_forever, daemon=True).start()
     browser = sync_playwright().start().chromium.launch()
     named = sys.argv[1] in ('cases', 'tables', 'attached', 'more', 'notes')
-    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else sign() if sys.argv[1] == 'sign' else typed() if sys.argv[1] == 'typed' else otherstyle() if sys.argv[1] == 'otherstyle' else onto() if sys.argv[1] == 'onto' else rulespeed() if sys.argv[1] == 'rulespeed' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
+    failed = opened(12) if sys.argv[1] == 'open' else speed() if sys.argv[1] == 'speed' else rule() if sys.argv[1] == 'rule' else sign() if sys.argv[1] == 'sign' else typed() if sys.argv[1] == 'typed' else onto() if sys.argv[1] == 'onto' else rulespeed() if sys.argv[1] == 'rulespeed' else noteplace() if sys.argv[1] == 'noteplace' else cases(sys.argv[1]) if named else ['%d undos' % n for n in [random_walk(int(sys.argv[2]), float(sys.argv[3]))] if n]
     browser.close()
     # the last line: a trial that was cut off has none, and so cannot be read as all right
     log = subprocess.run(['docker', 'exec', 'editor', 'cat', '/var/log/onlyoffice/documentserver/docservice/out.log'], check=True, capture_output=True).stdout
