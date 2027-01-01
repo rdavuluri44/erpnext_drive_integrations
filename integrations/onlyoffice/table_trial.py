@@ -2,16 +2,13 @@
 """Tables in the real editor we pin, with made-up workbooks (P61): the heading row a file spells out (register OFFICE-20) and a table renamed
 while sheet views filter it (OFFICE-21). GitHub runs it with filter_trial.py (`.github/workflows/editor-source-trial.yml`); nothing of ours is reached.
 
-    table_trial.py heading | rename               the editor with every correction
-    table_trial.py heading-fault | rename-fault   the same with these two taken out again: the faults must show, and only where expected
-    table_trial.py uncorrect <sdk-all.js>         inside the container, before the start: takes OFFICE-20 and OFFICE-21 out
+    table_trial.py heading | rename    judged by what is right; the untouched image must go wrong (faults.py runs both)
 """
 import io
 import json
 import re
 import sys
 import zipfile
-from pathlib import Path
 
 import filter_trial as t
 
@@ -244,7 +241,6 @@ def whole(seen):
 
 
 GOOD = lambda s: whole(s['left out']) and s['left out'] == s['spelled out'] and s['spelled out'].get('file says') is None
-SHOWS = lambda s: whole(s['left out']) and s['left out'] != s['spelled out']
 
 
 def no_heading(browser, name):
@@ -568,32 +564,7 @@ CASES = {
         'other changes with filters on': (others, lambda s: all(x[:2] == [True, True] and x[2][0] == 1 for x in s.values())),
     },
 }
-CASES['heading-fault'] = {
-    **{name: (heading(name), SHOWS) for name in BOTH if name != 'the table copied beside itself'},      # a copy was right before too
-    'a total row': (heading('', total=True), SHOWS),
-    'a table without a heading row': CASES['heading']['a table without a heading row'],
-    'a file damaged twice': (damaged(2), lambda s: True), 'a file damaged once': (damaged(1), lambda s: True)}
-STUCK = lambda x: x[1] == [2, False]                         # only the words still shown, "Clear" grey
-CASES['rename-fault'] = {
-    'two people': (two_people(0, only_look=True), lambda s: all(STUCK(x) for x in s['renamed'])),
-    'one person, undo and redo': (one_person, lambda s: STUCK(s['renamed'])),
-    'a kept view, saved and opened again': (kept, lambda s: s['Tester'] == [t.ALL, [6, False]])}
-
-
-def uncorrect(path):
-    import patch_sdkjs
-    script = Path(path)
-    text = script.read_text(encoding='utf-8', errors='surrogateescape')
-    for old, new in patch_sdkjs.HEADING_CHANGES + patch_sdkjs.RENAME_CHANGES:
-        assert text.count(new) == 1, 'the correction is not in the script'
-        text = text.replace(new, old)
-    script.chmod(0o644)
-    script.write_text(text, encoding='utf-8', errors='surrogateescape')
-    patch_sdkjs.refresh_gzip(script, script.read_bytes())
-    for suffix in ('.bin', '.cache'):
-        script.with_suffix(suffix).unlink(missing_ok=True)
-    print('OFFICE-20 and 21 taken out again')
 
 
 if __name__ == '__main__':
-    uncorrect(sys.argv[2]) if sys.argv[1] == 'uncorrect' else sys.exit(t.main(sys.argv[1], CASES[sys.argv[1]]))
+    sys.exit(t.main(sys.argv[1], CASES[sys.argv[1]]))
