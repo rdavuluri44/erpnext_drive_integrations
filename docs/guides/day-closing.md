@@ -72,7 +72,7 @@ and Time", set today, submit. The vendor's own date (`bill_date`) stays. A goods
 | A corrected copy that keeps its day and its customer or supplier | it is no first entry; the server looks the cancelled paper up; marked | yes, saved and then submitted; with another old day or another party it is refused |
 | A wrong arrival date that is put right | `allow_old_day`, called after the role and the reason are checked | yes, and that it is refused without |
 | A return | it carries its own day, today | yes; typed with an old day it is refused like any paper |
-| Data import and opening entries by an administrator | the start of the books. An accounts manager who uses ERPNext's Opening Invoice Creation Tool is refused: an administrator does it | yes, and that others keep the limit |
+| Data import and opening bills by an administrator | the start of the books. ERPNext keeps "Is Opening" on bills only, never on an ordinary payment: old payments come by Data Import. An accounts manager who uses ERPNext's Opening Invoice Creation Tool is refused: an administrator does it | yes, and that others keep the limit |
 | A till's bills put together by ERPNext | they carry the till's day; known by a mark only the server gives | not tried; that a request which sends `is_consolidated` is refused, is |
 
 **Known limits.** A paper nobody has started is not seen; the goods that came and that nobody entered join when the gate keeps arrivals. Journal Entry, POS Invoice, Subcontracting Receipt and Stock Reconciliation can carry any day. A draft that is deleted and entered again is a new first entry. A payment
