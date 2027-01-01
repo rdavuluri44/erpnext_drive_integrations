@@ -9,10 +9,10 @@ const HARMLESS = {
 	changeDocument: 'the search and the arrows to the cells of a formula', toggleAutoCorrectOptions: 'a button', cleanCutData: 'the frame round copied cells', cleanCopyData: 'the frame round copied cells',
 	updateCellWatches: 'the watch window', changeCellWatches: 'the watch window', asc_onUpdateCellWatches: 'the watch window', asc_onFilterInfo: 'the filter shown in the ribbon',
 	asc_onChangeActiveNamedSheetView: 'the list of the sheet views',
-	asc_onLockDefNameManager: 'the window of the names', asc_onEditDefName: 'the window of the names', asc_onDelDefName: 'the window of the names',
+	asc_onLockDefNameManager: 'the window of the names, and whether a name may be made there', asc_onEditDefName: 'the window of the names', asc_onDelDefName: 'the window of the names',
 	addComment: 'the list of comments beside the sheet', removeComment: 'the list of comments beside the sheet', asc_onHideComment: 'the balloon of a comment', asc_onChangeComments: 'the list of comments beside the sheet',
 	asc_onRemoveComments: 'the list of comments beside the sheet',
-	asc_onError: 'a message to the person; the step itself is refused beside it', setCanUndo: 'a button', setCanRedo: 'a button', setDocumentModified: 'the save mark', EndTransactionCheckSize: 'a message',
+	asc_onError: 'a message to the person; the step itself is refused beside it', setCanUndo: 'a button', setCanRedo: 'a button', setDocumentModified: 'the save mark', EndTransactionCheckSize: 'stops a step that is too large to be sent; no limit is set here',
 };
 // what the editor asks of its window, and a page without one answers with nothing
 const WINDOW = {
@@ -24,7 +24,7 @@ const WINDOW = {
 	'view._cleanCache': 'draws', 'view._cleanCellsTextMetricsCache': 'draws', 'view._cleanPagesModeData': 'draws', 'view._initCellsArea': 'draws', 'view._onUpdateFormatTable': 'draws',
 	'view._prepareCellTextMetricsCache': 'draws', 'view._updateDrawingArea': 'draws', 'view._updateGroups': 'draws', 'view._updateRange': 'draws', 'view._updateSlicers': 'slicers: no case here has one',
 	'view.cleanSelection': 'the marked cells', 'view.draw': 'draws', 'view.getSelectionMathInfo': 'the sum shown at the bottom', 'view.getSelectionName': 'the marked cells',
-	'view.getStartActionForSelectionInfo': 'the name of a step', 'view.scrollType': 'draws', 'view.shiftCellWatches': 'the watch window',
+	'view.getStartActionForSelectionInfo': 'the name of a step', 'view.scrollType': 'draws', 'view.shiftCellWatches': 'the watched cells: no case here has one',
 };
 const unheard = {};
 process.on('exit', () => {

@@ -110,8 +110,8 @@ run('Delete rows: all rows of a table, an array beside it', {arrays: F, cells: a
 run('Delete rows: all rows of a table, an array beside it from the second on', {arrays: [['F6:F8', '=A14:A16*2']], cells: at, table: 'C4:D8'}, 'A5:T8', rows, 'done', {C5: '', F6: ''});
 // only cells of column A chosen, none of the table: then all four rows go, and the whole array with them
 run('Delete rows: beside all rows of a table, which are not chosen themselves', {arrays: F, cells: at, table: 'C4:D8'}, 'A5:A8', rows, 'done', {F5: ''});
-// the filter goes only when its whole heading row is chosen
-run('Delete rows: a part of the heading row of the filter chosen', {arrays: F, filter: 'A2:C12', hidden: [6]}, 'A2:A12', rows, 'refused');
+// the filter goes also when only a part of its heading row is chosen: the editor widens the choice to whole rows
+run('Delete rows: a part of the heading row of the filter chosen', {arrays: F, filter: 'A2:C12', hidden: [6]}, 'A2:A12', rows, 'done', {F5: ''});
 run('Delete rows: the filter goes, the active cell in a table that is not filtered', {arrays: F, filter: 'A2:C12', hidden: [6], table: 'L1:M30', active: 'L3'}, 'A2:T12', rows, 'done', {F5: ''});
 run('Shift cells up: a hidden row in the array', {arrays: F, hidden: [6]}, 'F5:F8', up, 'done', {F5: ''});
 run('Insert rows: in the array', {arrays: F, hidden: [6]}, 'A7:T8', addRows, 'refused');

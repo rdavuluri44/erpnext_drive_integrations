@@ -59,7 +59,7 @@ index 4ca25f6..8bee6ce 100644
  				var result = false;
  
 diff --git a/cell/view/WorksheetView.js b/cell/view/WorksheetView.js
-index cb7cd3d..d9320e6 100644
+index cb7cd3d..ea40ef0 100644
 --- a/cell/view/WorksheetView.js
 +++ b/cell/view/WorksheetView.js
 @@ -16209,7 +16209,9 @@ function isAllowPasteLink(pastedWb) {
@@ -101,7 +101,7 @@ index cb7cd3d..d9320e6 100644
 +							var goneRange = new asc_Range(0, t.model.autoFilters.checkDeleteAllRowsFormatTable(updateRange.clone()).r1, gc_nMaxCol0, updateRange.r2);
 +							if (!t.model.checkShiftArrayFormulas(lockRange, new AscCommon.CellBase(-count, 0)) ||
 +								(goneRange.r1 !== lockRange.r1 && goneRange.r1 <= goneRange.r2 && !t.model.checkShiftArrayFormulas(goneRange, new AscCommon.CellBase(goneRange.r1 - goneRange.r2 - 1, 0))) ||
-+								(t.model.autoFilters.isHiddenRowsStay(updateRange, t.model.selectionRange.activeCell) && t.model.isArrayFormulaPartlyHidden(goneRange))) {
++								(t.model.autoFilters.isHiddenRowsStay(goneRange, t.model.selectionRange.activeCell) && t.model.isArrayFormulaPartlyHidden(goneRange))) {
  								t.model.workbook.handlers.trigger("asc_onError", c_oAscError.ID.CannotChangeFormulaArray, c_oAscError.Level.NoCritical);
  								isError = true;
  								return;

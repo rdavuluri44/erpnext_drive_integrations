@@ -4500,7 +4500,7 @@ Only the last one is reported to ONLYOFFICE.
 - **How:** `integrations/onlyoffice/source/51-arrays-stay-whole.patch`: `Worksheet.isArrayFormulaPartlyHidden` looks once over what is chosen; an array of which some rows show and some don't is refused with the editor's message. Rows and columns of a table ask `checkShiftArrayFormulas`, as all others do.
   Once over, and not once for each visible block: 50,000 rows in 10,000 blocks take about 50 ms.
 - **Left as it is:** macros don't come through the window and are not asked (by the code, not tried); a file that was damaged before is not repaired; the "Series" window does not ask about arrays at all (by the code, not tried); dynamic arrays follow the editor's own rules when they are cleared or filled.
-- **Tests:** `array_trial.py arrays` in the editor (`editor-source-trial.yml`): eight steps, one and two people, both pages, the message, the saved file, and that file opened again. `array-rows.js` in the build: 41 cases, 22 of them right without the patch.
+- **Tests:** `array_trial.py arrays` in the editor (`editor-source-trial.yml`): eight steps, one and two people, both pages, the message, the saved file, and that file opened again. `array-rows.js` in the build: 41 cases, 23 of them right without the patch.
 - **Upgrade:** **re-apply**; first run `arrays` on the untouched new version. **To retire:** when `arrays` is right untouched. **Upstream:** reported by us on 1 January 2027, [DocumentServer #4072](https://github.com/ONLYOFFICE/DocumentServer/issues/4072); no earlier report found.
 
 ## Stalwart mail
