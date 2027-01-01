@@ -79,6 +79,8 @@ discussion that led to a decision is not repeated here.
 - **Undo with others in the file is strict here:** a step that reaches a rule with a formula goes back only when nobody has moved cells since on that rule's sheets. **Alternative, tried and dropped:** counting back exactly what the text
   would be; it went wrong without a word in three cases of random trials, and a refused undo is safe while a wrong one isn't.
 - **Not repaired:** files already saved with a wrong rule; nothing in them says which cell was meant.
+- **Cells cut onto or with a rule (1 January 2027):** as Excel LTSC 2021. A rule keeps the cells that others are cut onto, unless they come from another sheet that has a rule; a rule cut to another sheet looks along with its
+  cells. What stays different from Excel is in the register, OFFICE-28.
 - **On a site:** with the rest of the script: no file open, every tab loaded anew. **Way back:** the script of before.
 - **Where:** `integrations/onlyoffice/source/45-rules-follow.patch`, `undo_trial.py rule`; guide `docs/guides/office-editor.md`; register OFFICE-28.
 
