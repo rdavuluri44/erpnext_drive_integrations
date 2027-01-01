@@ -1056,7 +1056,7 @@ class HostRules(unittest.TestCase):
     def test_the_host_passes_new_numbers_a_burst_then_one_every_second(self):
         clock = Clock()
         forward = tcphone.Forward(clock)
-        burst = tcphone.FORWARD_NEW_BURST
+        burst = min(tcphone.FORWARD_NEW_BURST, tcphone.FORWARD_ALL_BURST)
         passed = sum(forward.due(struct.pack('>Q', 0x3000 + i), -60) for i in range(1000))
         self.assertEqual(passed, burst)
         self.assertEqual(len(forward.sent), burst)         # the dropped ones are not kept
@@ -1070,6 +1070,25 @@ class HostRules(unittest.TestCase):
         clock.now += 60
         forward.due(N2, -60)
         self.assertEqual(len(forward.sent), 1)             # a minute without passing them on: forgotten
+
+    def test_one_cap_on_all_numbers_the_host_passes(self):
+        clock = Clock()
+        forward = tcphone.Forward(clock)
+        known = [struct.pack('>Q', 0x6000 + i) for i in range(40)]
+        for n in known:                                    # 40 numbers become known, one every FORWARD_NEW_EVERY
+            clock.now += tcphone.FORWARD_NEW_EVERY
+            self.assertTrue(forward.due(n, -60))
+        clock.now += 1                                     # the room in all is full again
+        self.assertEqual(sum(forward.due(n, -60) for n in known), tcphone.FORWARD_ALL_BURST)
+        self.assertFalse(forward.due(N1, -60))             # a new number with no room in all: dropped, not kept
+        self.assertNotIn(N1, forward.sent)
+        per_step = round(tcphone.FORWARD_EVERY / tcphone.FORWARD_ALL_EVERY)
+        for _ in range(10):                                # known ones each every FORWARD_EVERY: 20 a second in all
+            clock.now += tcphone.FORWARD_EVERY
+            self.assertEqual(sum(forward.due(n, -60) for n in known), per_step)
+        self.assertEqual(round(1 / tcphone.FORWARD_ALL_EVERY), 20)
+        clock.now += tcphone.FORWARD_ALL_EVERY
+        self.assertTrue(forward.due(N1, -60))              # heard again with room: passed on
 
     def test_the_desks_are_told_whether_the_host_scans(self):
         clock = Clock()

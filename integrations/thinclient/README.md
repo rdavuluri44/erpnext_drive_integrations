@@ -1301,9 +1301,10 @@ ERP), the sign-in page's part (the consent extension) and the lock (`thinclient-
   one more every 3 s (`tcphone.ASKING_MOST`, `STARTS_MOST`, `NEW_BURST`, `NEW_EVERY`: room comes back steadily, so a
   real phone heard again is taken within seconds, during a flood too); the rest are dropped and not remembered. R is
   kept for 400 numbers at most. The host passes new numbers to its desks the same way, 20 at once and then one every
-  second (`FORWARD_NEW_BURST`, `FORWARD_NEW_EVERY`: it also passes numbers its desks drop). Fixed, no setting. An
-  error while passing a number on closes the listener's socket (no line
-  meanwhile) and it opens again after 5 seconds.
+  second (`FORWARD_NEW_BURST`, `FORWARD_NEW_EVERY`: it also passes numbers its desks drop), and all numbers together,
+  new and known, 20 at once and then 20 a second (`FORWARD_ALL_BURST`, `FORWARD_ALL_EVERY`: known numbers, each passed
+  every 0.5 s, cannot fill the desks' channels). Fixed, no setting. An error while passing a number on closes the
+  listener's socket (no line meanwhile) and it opens again after 5 seconds.
 - **A dark screen has not heard the phone** (every monitor off, sway's outputs): it keeps the number and asks nothing.
   A touch of its mouse or keys (swayidle's resume, `thinclient-profile-ctl seat active`) while the number was heard at
   most 3 s ago asks the ERP then; so does hearing the number again once the screen is lit (the screen looked at once

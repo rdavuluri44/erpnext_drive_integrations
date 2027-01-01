@@ -33,8 +33,9 @@ What the desk does with a number (Phone; in thinclient-profile-ctl, root):
   NEW_BURST at once, then one more every NEW_EVERY seconds); the rest are dropped and not remembered, so a real phone
   heard again during or after the flood is taken as soon as room comes back. R is kept for REMEMBERED_MOST numbers at
   most. The host passes new numbers to its desks the same way (FORWARD_NEW_BURST, then one every FORWARD_NEW_EVERY
-  seconds). No thread to be had: that start goes, not remembered; an error while passing a number on closes our
-  listener's socket (listening is false) and it opens again;
+  seconds), and all its numbers together, new and known, at most FORWARD_ALL_BURST at once and then one every
+  FORWARD_ALL_EVERY seconds. No thread to be had: that start goes, not remembered; an error while passing a number on
+  closes our listener's socket (listening is false) and it opens again;
 - each number once: R = SHA-256(N) is remembered for REMEMBER_SECONDS (the contract: a used number cannot be used again
   for 15 minutes); N itself is kept only while its start is live, in memory. N is never logged, never written to disk,
   never sent to a server: only R goes to the ERP;
@@ -181,6 +182,9 @@ REMEMBERED_MOST = 400               # R kept at most (20, then 20 a minute for 1
 FORWARD_NEW_BURST = 20              # the host passes this many new numbers to its desks at once ...
 FORWARD_NEW_EVERY = 1               # ... then one more every second (3 times a desk's pace: the host also passes
                                     # numbers its desks drop, too weak or already used)
+FORWARD_ALL_BURST = 20              # the host passes this many numbers in all, new and known, at once ...
+FORWARD_ALL_EVERY = 0.05            # ... then one more every 0.05 s (20 a second: known numbers come every
+                                    # FORWARD_EVERY each, so a flood of them cannot fill the desks' channels)
 TICK = 1.0
 QR_MOST_SECONDS = 300               # a QR step whose end was never told (page gone) counts as over after this (the
                                     # page's own longest hold of a passkey question is 5 minutes too)
@@ -387,8 +391,8 @@ class HostScan:
 
 class Forward:
     """The host's rules for passing numbers to its desks: only to desks that asked within LISTEN_FRESH and run; one
-    number at most every FORWARD_EVERY seconds unless it came stronger; new numbers with their own Room. What it keeps
-    of a number is in memory and goes after a minute without hearing it."""
+    number at most every FORWARD_EVERY seconds unless it came stronger; new numbers and all numbers each with their own
+    Room. What it keeps of a number is in memory and goes after a minute without hearing it."""
 
     def __init__(self, clock=time.monotonic):
         self.clock = clock
@@ -396,6 +400,7 @@ class Forward:
         self.sent = {}          # number -> (when, rssi) last passed on
         self.told = {}          # desk -> whether it was last told the host scans
         self.new = Room(FORWARD_NEW_BURST, FORWARD_NEW_EVERY, clock())    # for numbers not passed on lately
+        self.all = Room(FORWARD_ALL_BURST, FORWARD_ALL_EVERY, clock())    # for every number passed on
         self.pruned_at = -1e9
 
     def asked(self, desk):
@@ -417,8 +422,9 @@ class Forward:
 
     def due(self, number, rssi):
         """Whether to pass this number on now. A number not passed on within the last minute is new and needs room
-        for a new one (FORWARD_NEW_BURST, then one every FORWARD_NEW_EVERY s). Without room it is dropped and not
-        kept, and passed on when heard again with room."""
+        for a new one (FORWARD_NEW_BURST, then one every FORWARD_NEW_EVERY s); every number passed on needs room in
+        all (FORWARD_ALL_BURST, then one every FORWARD_ALL_EVERY s). Without room it is dropped and not kept, and
+        passed on when heard again with room."""
         now = self.clock()
         if now - self.pruned_at >= 1:
             self.pruned_at = now
@@ -426,8 +432,9 @@ class Forward:
         last = self.sent.get(number)
         if last is not None and now - last[0] < FORWARD_EVERY and rssi <= last[1]:
             return False
-        if last is None and not self.new.take(now):
+        if not self.all.has(now) or (last is None and not self.new.take(now)):
             return False
+        self.all.take(now)
         self.sent[number] = (now, rssi)
         return True
 
