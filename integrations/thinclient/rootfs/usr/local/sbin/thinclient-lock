@@ -83,6 +83,7 @@ import time
 sys.path.insert(0, os.environ.get('THINCLIENT_LIB', '/usr/local/lib/thinclient'))
 sys.dont_write_bytecode = True
 import tclock  # noqa: E402
+import tcpower  # noqa: E402
 import tcweb  # noqa: E402
 import tcwindow  # noqa: E402
 from tcweb import CtlError  # noqa: E402
@@ -128,6 +129,8 @@ KIOSK_CGROUP = '/system.slice/' + KIOSK_UNIT     # the unit's cgroup when system
 SWAY = '/usr/bin/sway'
 PROFILE_ASK_SECONDS = 10    # presence and status asked of thinclient-profile-ctl (under the lock's own lock): at most
 KIOSK_START_AGAIN_SECONDS = 2   # a kiosk start that was refused is asked once more after this
+WRITE_WAIT_SECONDS = 600    # a write with no second copy (tcpower.no_second_copy) is waited for this long, at most,
+WRITE_LOOK_SECONDS = 5      # looked at this often, before anything is forced (the cover stays on)
 SCOPE_KILL_SECONDS = 5     # the old kiosk's session scope emptied (cgroup.kill) before the cover goes off, at most
 LEFT_NAMES_MOST = 10       # names of programs still in that scope, logged, at most
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
@@ -620,15 +623,17 @@ class System:
         if not isinstance(state, str) or state.strip() != 'stopping':
             return None
         try:
-            jobs = subprocess.run(['systemctl', 'list-jobs', '--no-legend', '--plain'], capture_output=True, text=True,
-                                  timeout=10).stdout
+            done = subprocess.run(['systemctl', 'list-jobs', '--no-legend', '--plain'], capture_output=True, text=True,
+                                  timeout=10)
         except (OSError, subprocess.SubprocessError):
-            jobs = ''
-        jobs = jobs if isinstance(jobs, str) else ''
+            return 'unknown'
+        jobs = done.stdout if done.returncode == 0 and isinstance(done.stdout, str) else ''
         units = {line.split()[1] for line in jobs.splitlines() if len(line.split()) > 1}
-        if 'reboot.target' in units and not units & {'poweroff.target', 'halt.target'}:
+        if units & {'poweroff.target', 'halt.target'}:
+            return 'poweroff'
+        if 'reboot.target' in units:
             return 'reboot'
-        return 'poweroff'
+        return 'unknown'                            # list-jobs failed or names neither: the caller decides
 
     def restart_pc(self, wait=RESTART_FORCE_SECONDS, again=FORCE_AGAIN_SECONDS):
         """The PC restarts. The shutdown stops this service on its way; if it is still running `wait` seconds later
@@ -649,11 +654,19 @@ class System:
                 tclock.log(f'lock: the PC has not restarted in {wait} s; forced')
             else:
                 tclock.log('lock: the restart was refused; forced')
-            kind = self.going_down() or 'reboot'    # still going down: ours, or a Switch off asked meanwhile
+            kind = self.going_down()
+            if kind is None or (asked and kind == 'unknown'):
+                kind = 'reboot'                     # running still, or our own accepted restart under way
+            elif kind == 'unknown':                 # refused while going down, for a reason not known: look again
+                time.sleep(wait)
+                kind = 'reboot' if self.going_down() == 'reboot' else 'poweroff'
         else:
-            doing = 'switching off' if kind == 'poweroff' else 'restarting'
+            doing = {'poweroff': 'switching off', 'reboot': 'restarting'}.get(kind, 'going down')
             tclock.log(f'lock: the PC is {doing} already; nothing more unless it has not in {wait} s')
             time.sleep(wait)
+            if kind == 'unknown':                   # asked once more; still not known: the power off
+                kind = 'reboot' if self.going_down() == 'reboot' else 'poweroff'
+        self.hold_for_writes()
         word = 'switched off' if kind == 'poweroff' else 'restarted'
         if kind == 'poweroff':
             tclock.log('lock: the PC has not switched off; the power is forced off')
@@ -666,10 +679,44 @@ class System:
             tclock.log(f'lock: the PC has not {word} {again} s after the forced step; at once')
         else:
             tclock.log(f'lock: systemd did not take the forced step ({kind}); at once')
+        self.hold_for_writes()
         try:
             subprocess.run(['systemctl', kind, '--force', '--force'], capture_output=True, timeout=30)
         except (OSError, subprocess.SubprocessError):
             tclock.log('lock: the step at once was refused too; the screens stay covered')
+
+    def unrepeatable_write(self):
+        """tcpower.busy_reason says 'busy' and the write is one with no second copy (the stick's install drive, an
+        install onto this PC's disk): a forced step now would leave it broken."""
+        def active(units):
+            try:
+                return subprocess.run(['systemctl', 'is-active', '--quiet', *units], capture_output=True,
+                                      timeout=10).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                return True                         # not known: waited for
+        try:
+            return tcpower.busy_reason(active) == 'busy' and tcpower.no_second_copy(active)
+        except Exception:                           # noqa: BLE001 - not known: waited for (up to its limit)
+            return True
+
+    def hold_for_writes(self, most=WRITE_WAIT_SECONDS):
+        """Before anything is forced: a write with no second copy is waited for, at most `most` seconds in all for
+        this restart (the cover stays on), then the restart goes on."""
+        left = getattr(self, 'write_wait_left', None)
+        left = most if left is None else left
+        if left <= 0 or not self.unrepeatable_write():
+            self.write_wait_left = left
+            return
+        tclock.log(f'lock: an install is being written; the forced step waits for it, at most {left} s')
+        until = time.monotonic() + left
+        while time.monotonic() < until:
+            time.sleep(WRITE_LOOK_SECONDS)
+            if not self.unrepeatable_write():
+                self.write_wait_left = max(0, int(until - time.monotonic()))
+                tclock.log('lock: the install was written; the forced step goes on')
+                return
+        self.write_wait_left = 0
+        tclock.log(f'lock: the install is still being written after {left} s; the forced step goes on')
 
     def kiosk_state(self):
         """The kiosk unit's ActiveState and MainPID (0 when it has none); ('', 0) when systemd does not answer."""

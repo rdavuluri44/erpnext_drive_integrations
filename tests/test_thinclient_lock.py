@@ -1850,6 +1850,7 @@ class LockerTest(unittest.TestCase):
 
     def test_the_restart_is_asked_then_forced_if_this_service_still_runs(self):
         system = object.__new__(lockd.System)
+        system.unrepeatable_write = lambda: False
         for code, want in ((0, [('systemctl', '--no-block', 'reboot'), ('sleep', 180),
                                 ('systemctl', 'reboot', '--force'), ('sleep', 60),
                                 ('systemctl', 'reboot', '--force', '--force')]),
@@ -1886,6 +1887,7 @@ class LockerTest(unittest.TestCase):
         # second reading, 1 January 2027: while the PC goes down, no restart is asked; a kiosk that holds a Switch off
         # up gets the power forced off after the wait, never a reboot
         system = object.__new__(lockd.System)
+        system.unrepeatable_write = lambda: False
         power_off = [('sleep', 180), ('systemctl', 'poweroff', '--force'), ('sleep', 60),
                      ('systemctl', 'poweroff', '--force', '--force')]
         for jobs, want in (('7 poweroff.target start running\n12 thinclient-kiosk.service stop running\n', power_off),
@@ -1918,6 +1920,120 @@ class LockerTest(unittest.TestCase):
             system.restart_pc()
         self.assertEqual(calls[:3], [('systemctl', '--no-block', 'reboot'), ('sleep', 180),
                                      ('systemctl', 'reboot', '--force')])
+
+    def test_what_the_pc_is_going_down_for(self):
+        system = object.__new__(lockd.System)
+        for jobs, code, want in (('7 poweroff.target start running\n', 0, 'poweroff'),
+                                 ('7 halt.target start running\n', 0, 'poweroff'),
+                                 ('7 reboot.target start running\n', 0, 'reboot'),
+                                 ('7 reboot.target start running\n8 poweroff.target start waiting\n', 0, 'poweroff'),
+                                 ('12 thinclient-kiosk.service stop running\n', 0, 'unknown'),
+                                 ('', 0, 'unknown'), ('7 reboot.target start running\n', 1, 'unknown')):
+            def run(command, **kw):
+                if command[:2] == ['systemctl', 'is-system-running']:
+                    return mock.Mock(returncode=0, stdout='stopping\n')
+                return mock.Mock(returncode=code, stdout=jobs)
+            with mock.patch.object(lockd.subprocess, 'run', run):
+                self.assertEqual(system.going_down(), want, jobs)
+
+        def broken(command, **kw):
+            if command[:2] == ['systemctl', 'is-system-running']:
+                return mock.Mock(returncode=0, stdout='stopping\n')
+            raise OSError('no answer')
+        with mock.patch.object(lockd.subprocess, 'run', broken):
+            self.assertEqual(system.going_down(), 'unknown')
+
+    def restart_with(self, answers):
+        """restart_pc with going_down answering `answers` in turn (the last one stays) and systemctl `0` otherwise;
+        the commands and sleeps."""
+        system = object.__new__(lockd.System)
+        system.unrepeatable_write = lambda: False
+        answers, calls = list(answers), []
+        system.going_down = lambda: answers.pop(0) if len(answers) > 1 else answers[0]
+
+        def run(command, **kw):
+            calls.append(tuple(command))
+            return mock.Mock(returncode=0 if command[:3] != ['systemctl', '--no-block', 'reboot'] else self.ask_code)
+        with mock.patch.object(lockd.subprocess, 'run', run), \
+                mock.patch.object(lockd.time, 'sleep', lambda s: calls.append(('sleep', s))), \
+                mock.patch.object(lockd.tclock, 'log'):
+            system.restart_pc()
+        return [c for c in calls if c[0] == 'sleep' or '--force' in c or 'reboot' in c]
+
+    def test_a_reason_not_known_while_going_down(self):
+        # second reading, 1 January 2027: an update's restart hanging while list-jobs says nothing must not end as a
+        # PC switched off; our own accepted restart is a restart; else list-jobs once more after the wait, then off
+        self.ask_code = 0
+        self.assertEqual(self.restart_with([None, 'unknown'])[:3], [('systemctl', '--no-block', 'reboot'),
+                                                                   ('sleep', 180), ('systemctl', 'reboot', '--force')])
+        # already going down, not known: after the wait asked again
+        self.assertEqual(self.restart_with(['unknown', 'reboot'])[:2],
+                         [('sleep', 180), ('systemctl', 'reboot', '--force')])
+        self.assertEqual(self.restart_with(['unknown', 'unknown'])[:2],
+                         [('sleep', 180), ('systemctl', 'poweroff', '--force')])
+        # our restart refused while going down for a reason not known: the wait, asked again
+        self.ask_code = 1
+        self.assertEqual(self.restart_with([None, 'unknown', 'reboot'])[:3],
+                         [('systemctl', '--no-block', 'reboot'), ('sleep', 180), ('systemctl', 'reboot', '--force')])
+        self.assertEqual(self.restart_with([None, 'unknown', 'unknown'])[:3],
+                         [('systemctl', '--no-block', 'reboot'), ('sleep', 180), ('systemctl', 'poweroff', '--force')])
+
+    def test_an_install_being_written_is_waited_for_before_anything_is_forced(self):
+        system = object.__new__(lockd.System)
+        looks, now, logged = [True, True, False], [0.0], []
+        system.unrepeatable_write = lambda: looks.pop(0) if len(looks) > 1 else looks[0]
+
+        def sleep(seconds):
+            now[0] += seconds
+        with mock.patch.object(lockd.time, 'sleep', sleep), \
+                mock.patch.object(lockd.time, 'monotonic', lambda: now[0]), \
+                mock.patch.object(lockd.tclock, 'log', logged.append):
+            system.hold_for_writes()
+            self.assertEqual(now[0], 10, 'looked at every 5 s until it was written')
+            self.assertEqual(logged, ['lock: an install is being written; the forced step waits for it, at most 600 s',
+                                      'lock: the install was written; the forced step goes on'])
+            self.assertEqual(system.write_wait_left, 590)
+            # one that never ends: the rest of the 10 minutes, then the forced step goes on; then no more waiting
+            looks[:] = [True]
+            system.hold_for_writes()
+            self.assertEqual(now[0], 600)
+            self.assertEqual(logged[-1],
+                             'lock: the install is still being written after 590 s; the forced step goes on')
+            system.hold_for_writes()
+            self.assertEqual(now[0], 600, 'the 10 minutes are for the whole restart')
+        # the order: the wait comes before the forced steps
+        system = object.__new__(lockd.System)
+        order = []
+        system.going_down = lambda: 'poweroff'
+        system.hold_for_writes = lambda: order.append('hold')
+
+        def run(command, **kw):
+            order.append(tuple(command))
+            return mock.Mock(returncode=0)
+        with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep'), \
+                mock.patch.object(lockd.tclock, 'log'):
+            system.restart_pc()
+        self.assertEqual(order, ['hold', ('systemctl', 'poweroff', '--force'), 'hold',
+                                 ('systemctl', 'poweroff', '--force', '--force')])
+
+    def test_only_a_write_with_no_second_copy_holds_the_forced_step(self):
+        system = object.__new__(lockd.System)
+        for reason, unrepeatable, want in (('busy', True, True), ('busy', False, False), ('kept-on', True, False),
+                                           (None, True, False)):
+            with mock.patch.object(lockd.tcpower, 'busy_reason', return_value=reason), \
+                    mock.patch.object(lockd.tcpower, 'no_second_copy', return_value=unrepeatable):
+                self.assertEqual(system.unrepeatable_write(), want, (reason, unrepeatable))
+        with mock.patch.object(lockd.tcpower, 'busy_reason', side_effect=RuntimeError('broken')):
+            self.assertTrue(system.unrepeatable_write(), 'not known: waited for')
+        self.assertEqual(lockd.tcpower.NO_SECOND_COPY_UNITS,
+                         ('thinclient-stick-install.service', 'thinclient-install.service'))
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, '9'))
+            Path(tmp, '9', 'cmdline').write_bytes(b'/usr/local/sbin/thinclient-stick\0update\0')
+            self.assertFalse(lockd.tcpower.no_second_copy(lambda units: False, tmp), 'an update has its second copy')
+            self.assertTrue(lockd.tcpower.no_second_copy(lambda units: 'thinclient-install.service' in units, tmp))
+            Path(tmp, '9', 'cmdline').write_bytes(b'python3\0/usr/local/sbin/thinclient-erase-install\0')
+            self.assertTrue(lockd.tcpower.no_second_copy(lambda units: False, tmp))
 
     def test_no_second_kiosk_start_while_the_pc_goes_down(self):
         system = object.__new__(lockd.System)

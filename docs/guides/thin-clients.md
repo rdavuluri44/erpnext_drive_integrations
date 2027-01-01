@@ -5869,7 +5869,9 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   more; refused twice (and again at the last look), the old session is gone and the screen would stay empty, so it is
   reported (`kiosk_not_started`) and the PC restarts. While the PC is switching off, nothing is started again and
   no restart is asked; a kiosk that holds the switch-off up gets the power forced off after 3 minutes, never a
-  restart. A failure in any step of the end or the restart is logged and the
+  restart (a restart only when the PC is restarting, or it is the lock's own restart). Nothing is forced while the
+  stick's install drive or an install onto this PC's disk is being written: that is waited for, at most 10 minutes.
+  A failure in any step of the end or the restart is logged and the
   rest goes on. A kiosk
   that has not stopped after two minutes is killed;
   if it still does not end in 30 seconds, the screens stay covered and its end is still looked for, every 0.2 seconds,

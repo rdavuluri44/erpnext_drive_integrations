@@ -38,6 +38,10 @@ NOTICE_FILE = os.environ.get('THINCLIENT_POWER_NOTICE', '/run/thinclient/power-n
 BUSY_UNITS = ('thinclient-stick-update.service', 'thinclient-stick-boot.service', 'thinclient-stick-install.service',
               'thinclient-stick-good.service', 'thinclient-install.service', 'thinclient-buildvm.service')
 BUSY_PROGRAMS = ('thinclient-stick', 'thinclient-install', 'thinclient-erase-install', 'thinclient-make-stick')
+# Of those, the writes with no second copy (second reading of the lock, 1 January 2027): the stick's install drive and
+# an install onto this PC's disk. An update goes into the idle slot and new boot files fall back by themselves.
+NO_SECOND_COPY_UNITS = ('thinclient-stick-install.service', 'thinclient-install.service')
+NO_SECOND_COPY_PROGRAMS = ('thinclient-install', 'thinclient-erase-install')
 # P279 and P251 (owner, 21 December 2026: "suspend is set to off on systems with buildvm enabled. only screen off."):
 # while the build VM is offered on this PC (thinclient-buildvm check writes this mark when every condition but the
 # VM's own system holds, and deletes it otherwise), the PC never powers itself off, so the admin can reach it at any
@@ -120,8 +124,8 @@ def busy(systemctl, proc='/proc', buildvm_on=None):
     return writing_program(proc)
 
 
-def writing_program(proc='/proc'):
-    """True while one of BUSY_PROGRAMS runs (or the process list cannot be read: keep the PC on)."""
+def writing_program(proc='/proc', programs=BUSY_PROGRAMS):
+    """True while one of `programs` (BUSY_PROGRAMS) runs (or the process list cannot be read: keep the PC on)."""
     try:
         pids = [p for p in os.listdir(proc) if p.isdigit()]
     except OSError:
@@ -133,7 +137,7 @@ def writing_program(proc='/proc'):
         except OSError:
             continue
         for arg in args:
-            if os.path.basename(arg.decode('utf-8', 'replace')) in BUSY_PROGRAMS:
+            if os.path.basename(arg.decode('utf-8', 'replace')) in programs:
                 return True
     return False
 
@@ -148,6 +152,12 @@ def busy_reason(systemctl, proc='/proc', buildvm_on=None):
     if systemctl(writing) or writing_program(proc):
         return 'busy'
     return None
+
+
+def no_second_copy(systemctl, proc='/proc'):
+    """While busy_reason says 'busy': whether the write is one with no second copy (NO_SECOND_COPY_UNITS or
+    _PROGRAMS), which a forced restart or power-off would leave broken. Not known counts as yes."""
+    return bool(systemctl(NO_SECOND_COPY_UNITS)) or writing_program(proc, NO_SECOND_COPY_PROGRAMS)
 
 
 class SwitchOff:

@@ -16568,6 +16568,12 @@ check themselves in keep their existing workflows.
   that holds the switch-off up gets the power forced off after the wait (`poweroff --force`, then `--force --force`),
   a forced restart only when systemd runs a restart (a `reboot.target` job). LocalSend's work ticket is `{}` again on a
   timeout (only the signed-in person's lookup lets it go up), so a transfer is never recorded under the person before.
+- **Ninth reading, 1 January 2027:** what the PC is going down for can be "unknown" (list-jobs fails or names neither):
+  after the lock's own accepted restart that is a restart; otherwise list-jobs is asked once more after the wait, then
+  the power goes off (an update's restart that hangs just then is not left switched off when it says so). Before
+  anything is forced, a write with no second copy (the stick's install drive, an install onto this PC's disk:
+  `tcpower.no_second_copy`, asked only when `busy_reason` says `busy`) is waited for, up to 10 minutes in all, the
+  cover on. An update's write is not waited for: its idle slot is a second copy.
 - **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
   what the person would have to do. A report not yet sent goes after the restart from the queue, once.
 - **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",
