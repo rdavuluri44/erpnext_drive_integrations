@@ -16516,3 +16516,28 @@ check themselves in keep their existing workflows.
   (`REFUSED_CODES`, `refused_at`, `Faults.refused`), `rootfs/usr/local/sbin/thinclient-faults` (`Service.refused`);
   tests `tests/test_thinclient_verify.py`, `tests/test_thinclient_stick.py`, `tests/test_thinclient_faults.py`, the
   copy `tests/fixtures/fault_logs_events.json`. AI-assisted by Claude Code.
+
+### Thin clients: a PC whose kiosk does not end behind the lock's cover restarts by itself and says why (1 January 2027)
+
+- **Decided:** the owner, 1 January 2027: "yes, restart it by itself and report why". **Replaces** "a kiosk that does
+  not end even when killed keeps the screens covered until the PC is switched off or restarted" (only a log line).
+- **What:** at a session's end the kiosk is stopped (2 minutes) and killed (30 seconds) as before. If it still runs,
+  the cover stays and its end is still looked for, every 0.2 seconds, for `lock.stuck_restart_seconds` (default 300;
+  60 to 3600, our own numbers: a slow PC gets at least a minute, nobody waits more than an hour behind a grey screen).
+  One that ends meanwhile ends the session as usual, with no report and no restart. Then `thinclient-lock` says
+  `stuck` to `thinclient-faults` (root only), which queues one report `screen_frozen`, part `screen`, with the new
+  event code `kiosk_not_ended` at s 0 after what came in the ten minutes before, and answers once the queue on TC_DATA
+  is written and synced (up to 10 seconds). Then the PC restarts (`systemctl reboot`; forced when this service still
+  runs 3 minutes later). Nothing of the session is shown: the cover is on until the restart.
+- **Best effort:** without TC_DATA, or when the queue cannot be written, the PC restarts all the same: a restart is
+  what the person would have to do. A report not yet sent goes after the restart from the queue, once.
+- **The code:** `kiosk_not_ended`, "The screen program did not end, even when stopped by force; the PC was restarted",
+  not a "just before" event; the ERP's side adds it to its `events.json` (agreed 1 January 2027), our copy is
+  `tests/fixtures/fault_logs_events.json`. No new kind: the ERP's twelve stay. **Alternative:** a new kind (set aside:
+  it would change the ERP's form for one case the kind `screen_frozen` already names).
+- **Where:** guide `docs/guides/thin-clients.md` (section 25, "Never unlocked by a failure"; the settings; the fault
+  kinds table), `docs/guides/fault-logs.md`; code `integrations/thinclient/rootfs/usr/local/sbin/thinclient-lock`
+  (`System.end_session`, `report_stuck`, `restart_pc`, `Locker._restart_stuck`), `rootfs/usr/local/lib/thinclient/tclock.py`
+  and `tcsettings.py` (`stuck_restart_seconds`), `tcfaults.py` (`STUCK_CODE`, `Faults.stuck`),
+  `rootfs/usr/local/sbin/thinclient-faults` (`Service.stuck`); tests `tests/test_thinclient_lock.py`,
+  `tests/test_thinclient_faults.py`. AI-assisted by Claude Code.

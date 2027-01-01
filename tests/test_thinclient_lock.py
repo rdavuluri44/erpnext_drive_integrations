@@ -435,8 +435,9 @@ class FakeSystem:
 
     on_end = None                   # a test's look at the moment the session ends (before the kiosk restarts)
 
-    def end_session(self, reason, before_restart=None):
+    def end_session(self, reason, before_restart=None, stuck_seconds=None):
         self.ended.append(reason)
+        self.stuck_seconds = stuck_seconds
         self.cur, self.signed_in = None, False
         if self.on_end:
             self.on_end()
@@ -475,6 +476,18 @@ class FakeSystem:
 
     def stop_browser(self, proc, cdp):
         self.stopped += 1
+
+    reports, restarts = 0, 0        # the stuck kiosk's fault report and the PC's restart (order in `order`)
+    order = ()
+
+    def report_stuck(self):
+        self.reports += 1
+        self.order = tuple(self.order) + ('report',)
+        return True
+
+    def restart_pc(self):
+        self.restarts += 1
+        self.order = tuple(self.order) + ('restart',)
 
     end_gone = True                 # what end_away answers
     ends_away = 0
@@ -1252,8 +1265,10 @@ class LockerTest(unittest.TestCase):
         self.assertFalse(ended)
         self.assertNotIn('cover off', calls)
         self.assertNotIn(self.START, calls)
+        wait = tclock.DEFAULTS['stuck_restart_seconds']
         self.assertEqual(logged, [f'lock: the kiosk did not stop in {lockd.KIOSK_STOP_SECONDS} s; it is killed',
-                                  'lock: the kiosk did not end even when killed; the screens stay covered'])
+                                  'lock: the kiosk did not end even when killed; the screens stay covered',
+                                  f'lock: the kiosk has not ended {wait} s later either'])
 
     def test_a_main_process_not_known_before_the_stop_is_never_taken_for_a_new_one(self):
         # review of the join, 31 December 2026: systemd silent before the stop (old_pid 0), then the old process seen
@@ -1272,11 +1287,13 @@ class LockerTest(unittest.TestCase):
         self.assertNotIn('cover off', calls)
         self.assertNotIn(self.START, calls)
         self.assertNotIn(('kill', 0, lockd.signal.SIGKILL), calls)        # no main process known: nothing killed blind
-        self.assertEqual(logged[-1], 'lock: the kiosk did not end even when killed; the screens stay covered')
+        self.assertIn('lock: the kiosk did not end even when killed; the screens stay covered', logged)
+        self.assertEqual(logged[-1], f"lock: the kiosk has not ended {tclock.DEFAULTS['stuck_restart_seconds']} s "
+                                     'later either')
 
     def test_after_a_stuck_end_the_lock_does_nothing_more_and_stays_covered(self):
         ends = []
-        self.system.end_session = lambda reason, before_restart=None: ends.append(reason) and False
+        self.system.end_session = lambda reason, before_restart=None, **kw: ends.append(reason) and False
         self.system.idle = 60 * 60 + 60
         for _ in range(3):
             self.locker.tick()
@@ -1285,6 +1302,118 @@ class LockerTest(unittest.TestCase):
         self.assertTrue(self.locker.stuck)
         self.assertTrue(self.locker.covering)
         self.assertTrue(self.locker.locked)
+
+    def stuck_end(self, late=None, wait=300):
+        """end_session with a kiosk that does not stop and does not end when killed; it ends `late` seconds after the
+        log says it did not end even when killed (None: never). (calls, logged, answer, state reads after that log)"""
+        now, mark, calls, logged, reads = [0.0], [None], [], [], [0]
+
+        def log(text):
+            logged.append(text)
+            if 'even when killed' in text:
+                mark[0] = now[0]
+
+        def state():
+            if mark[0] is not None:
+                reads[0] += 1
+                if late is not None and now[0] >= mark[0] + late:
+                    return 'inactive', 0
+            return 'deactivating', 41
+
+        def run(command, **kw):
+            calls.append(tuple(command))
+            return mock.Mock(returncode=0)
+
+        def sleep(seconds):
+            now[0] += seconds
+        system = object.__new__(lockd.System)
+        system.profile = mock.Mock()
+        system.profile.call.return_value = ({}, None)
+        system.kiosk_state = state
+        with mock.patch.object(lockd.subprocess, 'run', run), mock.patch.object(lockd.time, 'sleep', sleep), \
+                mock.patch.object(lockd.time, 'monotonic', lambda: now[0]), \
+                mock.patch.object(lockd.tclock, 'log', log):
+            answer = system.end_session('idle', before_restart=lambda: calls.append('cover off'), stuck_seconds=wait)
+        return calls, logged, answer, reads[0]
+
+    def test_a_kiosk_that_ends_just_before_the_restart_ends_the_session_as_usual(self):
+        # owner, 1 January 2027 (the server side's request): no restart and no report when it ends inside the wait
+        wait = tclock.DEFAULTS['stuck_restart_seconds']
+        calls, logged, ended, _reads = self.stuck_end(late=wait - 1, wait=wait)
+        self.assertTrue(ended)
+        self.assertEqual(calls[-2:], ['cover off', self.START])
+        self.assertEqual(logged[-1], 'lock: the kiosk ended late; the session ends as usual')
+        self.assertNotIn(f'lock: the kiosk has not ended {wait} s later either', logged)
+
+    def test_the_kiosk_is_looked_at_all_through_the_wait_then_it_is_given_up(self):
+        calls, logged, ended, reads = self.stuck_end(late=None, wait=300)
+        self.assertFalse(ended)
+        self.assertNotIn('cover off', calls)
+        self.assertNotIn(self.START, calls)
+        self.assertGreaterEqual(reads, 300 / lockd.KIOSK_POLL_SECONDS - 2, 'its end is read all through the wait')
+        self.assertEqual(logged[-1], 'lock: the kiosk has not ended 300 s later either')
+
+    def test_a_stuck_end_is_reported_then_the_pc_restarts_with_the_cover_on(self):
+        self.system.end_session = lambda reason, before_restart=None, stuck_seconds=None: (
+            self.system.ended.append(stuck_seconds) and False)
+        self.system.order = ()
+        self.system.idle = 60 * 60 + 60
+        self.locker.tick()
+        self.assertEqual(self.system.ended, [300], 'lock.stuck_restart_seconds is handed to the end')
+        self.assertEqual(self.system.order, ('report', 'restart'), 'the report first, then the restart')
+        self.assertTrue(self.locker.stuck)
+        self.assertTrue(self.locker.covering, 'covered until the restart')
+        self.locker.tick()
+        self.assertEqual(self.system.order, ('report', 'restart'), 'once')
+
+    def test_a_late_end_gets_no_report_and_no_restart(self):
+        self.system.idle = 60 * 60 + 60
+        self.locker.tick()
+        self.assertEqual(self.system.ended, ['idle'])
+        self.assertEqual((self.system.reports, self.system.restarts), (0, 0))
+        self.assertFalse(self.locker.stuck)
+
+    def test_the_restart_is_asked_then_forced_if_this_service_still_runs(self):
+        system = object.__new__(lockd.System)
+        for code, want in ((0, [('systemctl', '--no-block', 'reboot'), ('sleep', 180),
+                                ('systemctl', 'reboot', '--force')]),
+                           (1, [('systemctl', '--no-block', 'reboot'), ('systemctl', 'reboot', '--force')])):
+            calls = []
+
+            def run(command, **kw):
+                calls.append(tuple(command))
+                return mock.Mock(returncode=code)
+            with mock.patch.object(lockd.subprocess, 'run', run), \
+                    mock.patch.object(lockd.time, 'sleep', lambda s: calls.append(('sleep', s))), \
+                    mock.patch.object(lockd.tclock, 'log'):
+                system.restart_pc()
+            self.assertEqual(calls, want, code)
+
+    @unittest.skipIf(os.name == 'nt', 'a Unix socket')
+    def test_the_report_asks_thinclient_faults_and_reads_its_one_byte(self):
+        import socket
+        system = object.__new__(lockd.System)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'faults.sock')
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            server.bind(path)
+            server.listen(2)
+            heard = []
+
+            def serve(answers):
+                for answer in answers:
+                    conn, _ = server.accept()
+                    with conn:
+                        heard.append(conn.recv(100))
+                        conn.sendall(answer)
+            worker = threading.Thread(target=serve, args=([b'1', b'0'],), daemon=True)
+            worker.start()
+            self.assertTrue(system.report_stuck(path, seconds=5))
+            self.assertFalse(system.report_stuck(path, seconds=5))
+            worker.join(5)
+            server.close()
+            self.assertEqual(heard, [b'{"what": "stuck"}\n'] * 2)
+            self.assertFalse(system.report_stuck(path, seconds=1), 'nobody there: no, and no wait')
 
     def test_no_answer_from_systemd_reads_as_unknown(self):
         system = object.__new__(lockd.System)
@@ -1456,10 +1585,10 @@ class EndingTest(unittest.TestCase):
         self.release, self.inside = threading.Event(), threading.Event()
         plain = self.system.end_session
 
-        def slow_end(reason, before_restart=None):      # the kiosk's stop takes its time
+        def slow_end(reason, before_restart=None, **kw):      # the kiosk's stop takes its time
             self.inside.set()
             self.release.wait(10)
-            return plain(reason, before_restart)
+            return plain(reason, before_restart, **kw)
         self.system.end_session = slow_end
         self.threads = []
 
@@ -1523,7 +1652,7 @@ class EndingTest(unittest.TestCase):
         self.assertFalse(self.locker.locked)
 
     def test_an_end_that_finds_the_kiosk_still_running_keeps_it_covered(self):
-        self.system.end_session = lambda reason, before_restart=None: False
+        self.system.end_session = lambda reason, before_restart=None, **kw: False
         self.system.idle = 60 * 60 + 60
         self.locker.tick()
         for t in self.threads:
@@ -1587,11 +1716,15 @@ class ConsentHostTest(unittest.TestCase):
 class SettingsTest(unittest.TestCase):
     def test_defaults_and_ranges(self):
         s = tcsettings.check({})
-        self.assertEqual(s['lock'], {'idle_minutes': 15, 'unlock_seconds': 120, 'phone_unlock': False})
+        self.assertEqual(s['lock'], {'idle_minutes': 15, 'unlock_seconds': 120, 'phone_unlock': False,
+                                     'stuck_restart_seconds': 300})
+        self.assertEqual(tcsettings.LIMITS['lock.stuck_restart_seconds'], (60, 3600))
+        self.assertEqual(tclock.LIMITS['stuck_restart_seconds'], (60, 3600))
         self.assertEqual(s['web']['idle_minutes'], 60)
         self.assertEqual(tcsettings.LIMITS['web.idle_minutes'], (5, 240))
         for bad in ({'idle_minutes': 0}, {'idle_minutes': 121}, {'unlock_seconds': 29}, {'unlock_seconds': 601},
-                    {'phone_unlock': 'yes'}, {'idle_minutes': True}):
+                    {'phone_unlock': 'yes'}, {'idle_minutes': True}, {'stuck_restart_seconds': 59},
+                    {'stuck_restart_seconds': 3601}, {'stuck_restart_seconds': 300.0}):
             with self.assertRaises(tcsettings.SettingsError):
                 tcsettings.check({'lock': bad})
         with self.assertRaises(tcsettings.SettingsError):
@@ -1603,7 +1736,7 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(group, 'lock')
         data = json.loads(text)
         self.assertEqual(data, {'idle_minutes': 10, 'unlock_seconds': 120, 'phone_unlock': False,
-                                'session_minutes': 90, 'save_seconds': 60})
+                                'stuck_restart_seconds': 300, 'session_minutes': 90, 'save_seconds': 60})
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, 'lock.json')
             Path(path).write_text(text, encoding='utf-8')

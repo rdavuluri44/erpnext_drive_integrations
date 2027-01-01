@@ -5855,7 +5855,15 @@ screens and option a"), with the first name shown and no sign-out button. Decisi
   the session: the kiosk starts again on the sign-in page. Until then the empty lock workspace stays, with no binding,
   and every monitor stays covered until the kiosk (with its sway) has stopped, also when a restart of the kiosk asked
   for meanwhile cuts the stop short; then it starts again. A kiosk that has not stopped after two minutes is killed;
-  if it still does not end, the screens stay covered until the PC is switched off or restarted (in the log). While the
+  if it still does not end in 30 seconds, the screens stay covered and its end is still looked for, every 0.2 seconds,
+  for `lock.stuck_restart_seconds` (5 minutes): one that ends meanwhile ends the session as usual (the cover off, the
+  sign-in page). After that the PC restarts by itself and reports why (owner, 1 January 2027: "yes, restart it by
+  itself and report why"; before, the screens stayed grey until somebody switched the PC off): first a fault report,
+  `screen_frozen`, part `screen`, with the code `kiosk_not_ended` in its log, written and synced on TC_DATA (see "Fault
+  reports to the ERP"); then `systemctl reboot`, forced if this service still runs 3 minutes later. The report is best
+  effort: without TC_DATA, or when it cannot be written, the PC restarts all the same (a restart is what the person
+  would have to do) and the report goes out only if it could be sent before. The cover stays on until the restart;
+  nothing of the session is shown. While the
   session ends, the lock still answers at once: asked whether it is locked, it says so and that the session is ending;
   Lock in the menu then answers "locked" and is kept for nothing, so the next person's session never starts locked. The
   lock is let go once the end is over and the session open then is not the one that ended. The lock service
@@ -5918,6 +5926,7 @@ Settings (in the signed file; who changes them: the company's administrator):
 | `lock.idle_minutes` | 15 | 1 to 120 |
 | `lock.unlock_seconds` | 120 | 30 to 600 |
 | `lock.phone_unlock` | false | true or false (keep false until the phone app exists) |
+| `lock.stuck_restart_seconds` | 300 | 60 to 3600: a kiosk that did not end at the session's end even when killed is waited for this long more, the screens covered; then a fault report and the PC restarts (owner, 1 January 2027; the numbers are ours) |
 | `web.idle_minutes` (the session's end) | 60 | 5 to 240 |
 
 Tests: `tests/test_thinclient_lock.py`; `tests/test_thinclient_sway.py` (the bindings); `tests/test_thinclient_web.py`.
@@ -7222,6 +7231,7 @@ to the ERP by itself; the administrators find it in their alerts as the fault-lo
 | `graphics_crashed` | Chromium's GPU process exited or hung (its own line), the kernel's GPU hang or reset lines, sway's renderer lost | `graphics` |
 | `helper_crashed` | Chromium's network service crashed or a child process did not start; one of our services that run all the time failed, unasked (`tcfaults.HELPERS`) | `program`; `node` for the private network's |
 | `out_of_memory` | the kernel's out-of-memory killer took a process of the Desk's or the Web app's unit (its line names the unit) | `desk`; `browser`; `program` for another unit |
+| `screen_frozen`, `kiosk_not_ended` | at a session's end the kiosk did not end even when killed, nor `lock.stuck_restart_seconds` (5 minutes) later: `thinclient-lock` says `stuck` (root only) on the service's socket just before it restarts the PC (owner, 1 January 2027); always a report of its own, its log what came before and `kiosk_not_ended` at s 0; the answer `1` once it is written and synced on TC_DATA, `0` when not (the PC restarts either way; a report still waiting goes after the restart, once) | `screen` |
 | `start_failed` | "did not start": the start before never showed the kiosk (no beat; not a PC that only hosts desks) within 3 minutes; or a start before this one was refused by the image check (31 December 2026; see "A refused start"): one report at this start's good mark, its log only the code `refused_start_line` or `refused_check` | `start` |
 | `sign_in_failed` | a sign-in came back to the sign-in gateway's empty 400 more than three times in a minute in one tab, so the restart of P252 gave up | `sign_in` |
 | `update_failed` | the start before had written a new version for this start, and this start runs another one; once for each version | `update` |

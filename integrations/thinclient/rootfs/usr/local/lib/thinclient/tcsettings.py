@@ -197,6 +197,10 @@ DEFAULTS = {
         # company phone app. Off until the phone app and its server part exist; its texts are not agreed yet
         # (tclock.TEXT_PENDING_OWNER).
         'phone_unlock': False,
+        # owner, 1 January 2027: "yes, restart it by itself and report why": a kiosk that did not end at the session's
+        # end even when killed is waited for this many seconds more (the screens covered), then a fault report
+        # (kiosk_not_ended) and the PC restarts
+        'stuck_restart_seconds': 300,
     },
     # P258 (owner, 15 December 2026: "when a delta is installed, can we give a small popup asking them to reboot to get
     # new updates?"). Once an update is written into the spare slot, the kiosk shows "An update is ready. Restart to
@@ -377,7 +381,7 @@ LIMITS = {
     'update.phone_approval.phones': (1, 20),   # tcphoneupdate.PHONES_MAX: the first list of phones
     'clock.server_wait_seconds': (5, 600),
     'media.hosts': (0, 10),
-    'lock.idle_minutes': (1, 120), 'lock.unlock_seconds': (30, 600),
+    'lock.idle_minutes': (1, 120), 'lock.unlock_seconds': (30, 600), 'lock.stuck_restart_seconds': (60, 3600),
     'builds.machines': (0, 500), 'builds.skip_machines': (0, 500), 'builds.memory_percent': (25, 75),
     'builds.cpu_percent': (10, 90), 'builds.disk_gb': (30, 200), 'builds.idle_stop_minutes': (5, 120),
     'builds.host_reserve_mb': (1024, 16384), 'builds.give_back_minutes': (1, 15),
@@ -737,6 +741,7 @@ def check(raw, ignored=None):
     _int(errors, 'clock.server_wait_seconds', s['clock']['server_wait_seconds'])     # the clock
     _int(errors, 'lock.idle_minutes', s['lock']['idle_minutes'])     # the session lock
     _int(errors, 'lock.unlock_seconds', s['lock']['unlock_seconds'])
+    _int(errors, 'lock.stuck_restart_seconds', s['lock']['stuck_restart_seconds'])
     if not isinstance(s['lock']['phone_unlock'], bool):
         errors.append('lock.phone_unlock must be true or false')
     errors.extend(builds_errors(s))     # P279

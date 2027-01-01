@@ -45,7 +45,9 @@ unlocking by the passkey again"; screens agreed 22 December 2026, Table 6).
   before, no answer was read as "no session" and dropped the lock). The lock is only ever let go in two ways: the
   unlock (sway back to its default mode and the person's workspace) or, after the session's end, once the kiosk has
   started again and no session (or a new one) is open (sway back to its default mode; the workspace is left to the new
-  kiosk).
+  kiosk). A kiosk that does not end at the session's end, even when killed, keeps the screens covered; its end is still
+  waited for during lock.stuck_restart_seconds (300), then a fault report (kiosk_not_ended, thinclient-faults) is
+  written and synced and the PC restarts (owner, 1 January 2027: "yes, restart it by itself and report why").
 - Keys that would close the lock window (Ctrl+W, Ctrl+Shift+W, Ctrl+F4, Ctrl+Q, Ctrl+Shift+Q, Alt+F4) do nothing: the
   lock's sway mode binds each to "nop", so sway takes them before Chromium sees them (a page cannot cancel Chromium's
   own close keys, and Chromium has no policy for them; the lock browser's control channel is browser level only, so it
@@ -111,6 +113,12 @@ RESTART_SECONDS = 45    # the lock page not there yet: its browser is started on
 KIOSK_STOP_SECONDS = 120   # at the session's end: the longest wait for the kiosk (and its sway) to stop
 KIOSK_POLL_SECONDS = 0.2   # how often the kiosk's state is read while waiting for it to stop
 KIOSK_KILL_SECONDS = 30   # after KIOSK_STOP_SECONDS the kiosk is killed: the longest wait for it to end then
+# A kiosk that has not ended even then: the cover stays, its end is still waited for during lock.stuck_restart_seconds
+# (default 300), then a fault report (kiosk_not_ended) and the PC restarts (owner, 1 January 2027: "yes, restart it by
+# itself and report why").
+FAULTS_SOCK = os.environ.get('THINCLIENT_FAULTS_SOCK', os.path.join(tcweb.RUN, 'faults.sock'))
+STUCK_REPORT_SECONDS = 10   # the longest wait for thinclient-faults to say the report is written and synced
+RESTART_FORCE_SECONDS = 180     # the restart asked and this service still running this long after: a forced restart
 EVENTS_MAX = 50         # sway events read at once by the cover before it looks at the monitors
 END_PROGRAM = '/usr/local/lib/thinclient/tcpersonal-end'    # Personal's red End, as sway's loop starts it
 END_GONE_SECONDS = 1.0  # at the lock: the longest wait for End to be gone after it was killed
@@ -282,7 +290,7 @@ class System:
                     pass
             time.sleep(0.05)
 
-    def end_session(self, reason, before_restart=None):
+    def end_session(self, reason, before_restart=None, stuck_seconds=None):
         try:
             self.profile.call('end', {'reason': reason})
         except CtlError:
@@ -294,8 +302,10 @@ class System:
         # with Guest offered), that restart replaces the stop job and `systemctl stop` returns while the old sway may
         # still run. So the cover stays until the kiosk is inactive or failed, or runs a new main process.
         # A kiosk still there after KIOSK_STOP_SECONDS is killed and waited for again; one that does not end even then,
-        # or a systemd that does not answer, keeps the cover on for good (never uncovered while the old sway may run).
-        # Returns whether the kiosk ended (and was started again).
+        # or a systemd that does not answer, keeps the cover on (never uncovered while the old sway may run), and its
+        # end is still waited for, all through stuck_seconds (lock.stuck_restart_seconds): one that ends meanwhile ends
+        # the session as usual. Returns whether the kiosk ended (and was started again); False: the caller reports it
+        # and restarts the PC (Locker._restart_stuck).
         started = time.monotonic()
         old_pid = self.kiosk_state()[1]
         try:
@@ -307,7 +317,11 @@ class System:
             self._kill_kiosk(old_pid)
             if not self._kiosk_ended(old_pid, time.monotonic(), KIOSK_KILL_SECONDS):
                 tclock.log('lock: the kiosk did not end even when killed; the screens stay covered')
-                return False
+                wait = tclock.DEFAULTS['stuck_restart_seconds'] if stuck_seconds is None else stuck_seconds
+                if not self._kiosk_ended(old_pid, time.monotonic(), wait):
+                    tclock.log(f'lock: the kiosk has not ended {wait} s later either')
+                    return False
+                tclock.log('lock: the kiosk ended late; the session ends as usual')
         if before_restart:
             before_restart()
         subprocess.run(['systemctl', 'start', '--no-block', KIOSK_UNIT], capture_output=True)
@@ -338,6 +352,41 @@ class System:
                 os.kill(old_pid, signal.SIGKILL)
             except OSError:
                 pass
+
+    def report_stuck(self, path=None, seconds=STUCK_REPORT_SECONDS):
+        """The fault report of a kiosk that did not end (thinclient-faults, root only, the word "stuck" on its socket):
+        True once it answers that the report is in its queue on TC_DATA, written and synced; False when it did not
+        (no TC_DATA: kept in memory only; not running; no answer within `seconds`). Best effort: the PC restarts
+        either way."""
+        conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.settimeout(seconds)
+        try:
+            conn.connect(path or FAULTS_SOCK)
+            conn.sendall(json.dumps({'what': 'stuck'}).encode() + b'\n')
+            return conn.recv(1) == b'1'
+        except OSError:
+            return False
+        finally:
+            conn.close()
+
+    def restart_pc(self, wait=RESTART_FORCE_SECONDS):
+        """The PC restarts. The shutdown stops this service on its way; if it is still running `wait` seconds later
+        (the stuck kiosk holds the shutdown up), or the restart was refused, a forced one (every process killed, the
+        disks unmounted)."""
+        try:
+            asked = subprocess.run(['systemctl', '--no-block', 'reboot'], capture_output=True,
+                                   timeout=30).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            asked = False
+        if asked:
+            time.sleep(wait)
+            tclock.log(f'lock: the PC has not restarted in {wait} s; forced')
+        else:
+            tclock.log('lock: the restart was refused; forced')
+        try:
+            subprocess.run(['systemctl', 'reboot', '--force'], capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            tclock.log('lock: the forced restart was refused too; the screens stay covered')
 
     def kiosk_state(self):
         """The kiosk unit's ActiveState and MainPID (0 when it has none); ('', 0) when systemd does not answer."""
@@ -484,7 +533,8 @@ def lock_flags(words):
 
 
 class Locker:
-    stuck = False           # the session's end found the old kiosk still running even when killed: covered for good
+    stuck = False           # the session's end found the old kiosk still running even when killed and
+    # lock.stuck_restart_seconds later: covered until the PC restarts (reported first)
 
     def __init__(self, system, clock=time.monotonic, settings=tclock.settings, state=tclock.STATE, spawn=None):
         self.system, self.clock, self.settings, self.state = system, clock, settings, state
@@ -698,17 +748,31 @@ class Locker:
         self.system.stop_browser(self.proc, self.cdp)       # the cover stays on meanwhile
         self.proc = self.cdp = None
         reason = 'idle' if why == 'idle' else 'unknown'
+        stuck_seconds = self.settings()['stuck_restart_seconds']
 
         def end():
             ended = False
             try:
-                ended = self.system.end_session(reason, before_restart=self._cover_stop)
+                ended = self.system.end_session(reason, before_restart=self._cover_stop, stuck_seconds=stuck_seconds)
             finally:
                 with self.lock:
                     if not ended:
-                        self.stuck = True   # the old kiosk may still run: covered for good, nothing more is done
+                        self.stuck = True   # the old kiosk may still run: covered until the restart, nothing more
                     self.end_done = self.clock()
+            if not ended:
+                self._restart_stuck()
         self.spawn(end)
+
+    def _restart_stuck(self):
+        """The kiosk did not end even when killed, and not in lock.stuck_restart_seconds after: the fault report first
+        (written and synced on TC_DATA, best effort), then the PC restarts. The cover stays on until then; nothing of
+        the session is shown."""
+        tclock.log('lock: the PC restarts: the kiosk did not end even when killed')
+        if self.system.report_stuck():
+            tclock.log('lock: the fault report is kept on this PC')
+        else:
+            tclock.log('lock: the fault report could not be kept on this PC; the PC restarts all the same')
+        self.system.restart_pc()
 
     def _unlock(self):
         tclock.log('lock: the signed-in person passed; unlocking')
