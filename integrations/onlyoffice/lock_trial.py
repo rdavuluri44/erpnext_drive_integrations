@@ -780,6 +780,11 @@ def cut_between(where, to, gone, back):
     return steps
 
 
+# the sheets and the names of the workbook
+NAMES = """()=>[[...Array(Asc.editor.asc_getWorksheetsCount()).keys()].map(i=>Asc.editor.asc_getWorksheetName(i)),
+    Asc.editor.asc_getDefinedNames(Asc.c_oAscGetDefinedNamesList.All).map(n=>n.asc_getName()+' '+n.asc_getRef())]"""
+
+
 def meanwhile(step, other, back, source='$C$5:$C$8'):
     """A list in F10:F14; `step`: what B does; `other`: what A does then; B undoes. `back`: does the undo happen? No cell may ever have two lists."""
     def steps(people, ask, tell):
@@ -796,7 +801,7 @@ def meanwhile(step, other, back, source='$C$5:$C$8'):
         first, second = both = [people(), people('B')]
 
         def state():
-            return [(p.read()[0], p.js(SOURCES)) for p in both]
+            return [(p.read()[0], p.js(SOURCES), p.js(NAMES)) for p in both]
         before = state()
         ask('at first', before[0][1], ['F%d %s' % (r, source) for r in range(10, 15)])
         second.call(*step)
@@ -804,9 +809,11 @@ def meanwhile(step, other, back, source='$C$5:$C$8'):
         after = state()
         ask('something has changed', after != before, True)
         if other:
+            mine = after
             first.call(*other)
             first.p.wait_for_timeout(4000)
             after = state()
+            ask('the other has changed something, too', after != mine, True)
         ask('both see the same', after[0], after[1])
         second.told()
         second.undo()
@@ -890,8 +897,8 @@ def the_sources():
     yield 'a list cleared, the other puts his own there, undo', meanwhile(('F10:F14', clear), ('F10:F14', theirs), False)
     yield 'a list made shorter, the other puts his own on the rest, undo', meanwhile(('F12:F14', clear), ('F12:F14', theirs), False)
     # a sort moves what the cells hold, and neither the list nor what it looks at
-    yield 'a list cleared, the other renames the sheet it looks at, undo', meanwhile(('F10:F14', clear), ('A1', "()=>{Asc.editor.asc_renameWorksheet('Other')}"), False, 'Sheet1!$C$5:$C$8')
-    rename = "()=>{Asc.editor.asc_editDefinedNames(new Asc.asc_CDefName('Places','Sheet1!$C$5:$C$8',null),new Asc.asc_CDefName('Towns','Sheet1!$C$5:$C$8',null))}"
+    yield 'a list cleared, the other renames the sheet it looks at, undo', meanwhile(('F10:F14', clear), ('A1', "asc_renameWorksheet('Other')"), False, 'Sheet1!$C$5:$C$8')
+    rename = "asc_editDefinedNames(new Asc.asc_CDefName('Places','Sheet1!$C$5:$C$8',null),new Asc.asc_CDefName('Towns','Sheet1!$C$5:$C$8',null))"
     yield 'a list cleared, the other renames the name it looks at, undo', meanwhile(('F10:F14', clear), ('A1', rename), False, 'Places')
     yield 'a list in a block that is sorted, two people, undo', meanwhile(('A1:F20', U.SORT), None, True)
     # the first and the last cell keep theirs: they don't speak for the ones between them
