@@ -26,7 +26,8 @@ Every morning the papers of the day before that are not finished are listed, to 
 3. **At noon** the same people are told once what is still open. The row stays until the paper is settled.
 4. **A goods receipt** that waits for its inspection is listed as **Waiting**. Nobody is told of it again at noon.
 5. **A paper of yesterday entered after noon** is marked **Entered late**; a paper of a closed day that is cancelled or corrected is marked **Changed late**. Both can be filtered in the lists of ERPNext.
-6. **After 5 days** a paper is refused: "This date is more than 5 days ago. Set the posting date to today."
+6. **After 5 days** a paper is refused: "Posting Date is more than 5 days ago. Use today's date." The sentence names the date as the form does. A goods receipt that was
+   taken in at the gate (P418) says "Arrival Date is more than 5 days ago. Ask the person who may correct it.", so that nobody writes a false arrival.
 
 **Drafts from before the update.** A draft that is older than 5 days on the day of the update can be opened, changed and saved as before. When it is submitted, the sentence above says what to do: tick "Edit Posting Date
 and Time", set today, submit. The vendor's own date (`bill_date`) stays. A goods receipt is submitted with its arrival date, however long ago.
@@ -37,10 +38,10 @@ and Time", set today, submit. The vendor's own date (`bill_date`) stays. A goods
 |:--|:--|
 | Each department has a list in the morning of what is not finished for yesterday, settled by noon | owner, 30 December 2026 |
 | A late paper is taken for 5 days and shown as late; the limit is a setting | owner, 30 December 2026 |
-| Production reports are not in this version ("this is not the time") | owner |
+| Production reports are not in this version | owner |
 | A goods receipt may wait for its inspection: its age counts at its first entry only | owner, 30 December 2026 |
 | The limit is for what a person types, not for what the system makes | chosen with the build |
-| A day is settled by noon of the next day | owner, 30 December 2026 ("day need to be closed by noon of next day") |
+| A day is settled by noon of the next day | owner, 30 December 2026 |
 | A wrong arrival date is put right also after 5 days, by the role that may, with a reason that is logged | asked for with the build (P418) |
 | Goods that come into a receipt which had only a service count as entered on that day | settled with the build (P418) |
 | A person sees only papers they may open, also when their role is chosen | chosen with the build |

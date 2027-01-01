@@ -64,8 +64,11 @@ def still_open(paper, last):
     return bool(paper) and paper['docstatus'] == 0 and bool(paper['day']) and paper['day'] <= last and paper.get('status') in (None, 'Open')
 
 
-def too_old_text(limit):
-    return f'This date is more than {limit} {"day" if limit == 1 else "days"} ago. Set the posting date to today.'
+def too_old_text(label, limit, arrival=False):
+    """`label`: the field's own name on that form. `arrival`: goods that were taken in at the gate (P418); their day is corrected by the one who may,
+    never made today's just to get past this."""
+    then = 'Ask the person who may correct it.' if arrival else "Use today's date."
+    return f'{label} is more than {limit} {"day" if limit == 1 else "days"} ago. {then}'
 
 
 def list_text(count):

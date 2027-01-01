@@ -98,7 +98,7 @@ def check(doc, method=None):
     from erpnext_drive_integrations.custom_hr import late_save, service
     limit = int(setting(late_save.SETTING))
     if rules.too_old(day, now.date(), limit) and not _start_of_the_books(doc):
-        service.stop(rules.too_old_text(limit), rules.TOO_OLD)
+        service.stop(rules.too_old_text(doc.meta.get_label(kind.day), limit, bool(doc.get('purchase_stage'))), rules.TOO_OLD)
 
 
 def cancelled(doc, method=None):

@@ -88,8 +88,8 @@ class List(unittest.TestCase):
     def test_the_texts_name_no_person_and_no_amount(self):
         self.assertEqual([r.list_text(1), r.list_text(3), r.noon_text(1), r.noon_text(3)], [
             'A paper is not finished.', '3 papers are not finished.', 'A paper is still not finished.', '3 papers are still not finished.'])
-        self.assertEqual(r.too_old_text(5), 'This date is more than 5 days ago. Set the posting date to today.')
-        self.assertIn('1 day ago', r.too_old_text(1))
+        self.assertEqual(r.too_old_text('Posting Date', 5), "Posting Date is more than 5 days ago. Use today's date.")
+        self.assertEqual(r.too_old_text('Arrival Date', 1, True), 'Arrival Date is more than 1 day ago. Ask the person who may correct it.')
 
     def test_hr_until_payroll_or_the_limit(self):
         missing = dict(state=closing_rules.MISSING, settled_by=None)

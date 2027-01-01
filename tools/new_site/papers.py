@@ -67,7 +67,7 @@ clock(TODAY + " 11:59:59")
 said = tries(lambda: pay(day(5)))
 good("a payment of 5 days ago is taken, and marked late", done(said) and mark(said) == 1, said)
 said = tries(lambda: pay(day(6)))
-good("of 6 days ago: refused, with what to do", refused(said) and "Set the posting date to today." in said, said)
+good("of 6 days ago: refused, with what to do", refused(said) and frappe.get_meta("Payment Entry").get_label("posting_date") + " is more than" in said and "Use today's date." in said, said)
 for kind in ("Purchase Receipt", "Purchase Invoice", "Sales Invoice"):
     said = tries(lambda: paper(kind, day(6)))
     good(f"{kind} of 6 days ago: refused", refused(said), said)

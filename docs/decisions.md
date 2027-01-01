@@ -7,7 +7,7 @@ discussion that led to a decision is not repeated here.
 ### The day closing of papers, first version (P417; owner, 30 December 2026 and 1 January 2027)
 
 - **Decided (owner, 30 December 2026):** each department has a list in the morning of what is not finished for yesterday, settled by noon; a late paper is taken for 5 days and shown as late.
-  Built into the current build (owner, 1 January 2027). Production reports are left out (owner: "this is not the time").
+  Built into the current build (owner, 1 January 2027). Production reports are left out.
 - **What is listed:** unfinished leaves, goods receipts, purchase and sales invoices and payments. A receipt is listed as waiting, for its inspection, and nobody is told of it again at noon.
 - **One limit for everything that comes late:** the setting `late_save_max_days`. Alternative: a second setting for papers; then two numbers would say how long "late" is.
 - **The limit is for what a person types.** The system's own work, cancelling, matching payments and a corrected copy that keeps its day and its party pass it. Each is known by what the server looks up or marks, never by a field a request can send. A goods receipt counts at its first entry only.
@@ -16,7 +16,7 @@ discussion that led to a decision is not repeated here.
   they may open.
 - **Not decided, each one setting or one place, with a proposal as its default:** HR's own entry (until payroll), how a late bill counts (its posting date: the day it
   is entered), month end and payroll (Journal Entry has no limit), a leave of a day long ago (no limit), and a paper entered in time but approved after day 5 (refused until its posting date is today).
-- **Noon of the next day stands** (owner, 30 December 2026: "day need to be closed by noon of next day"). A noon that waits for the next working day is a setting, off.
+- **Noon of the next day stands** (owner, 30 December 2026). A noon that waits for the next working day is a setting, off.
 - **Left out of this version:** production reports; papers nobody started; confirming a day by hand.
 - **Why a list of its own** and not a report: it keeps when a paper was listed and settled, and who was told. Alternative: a saved filter on each paper; it says nothing at noon.
 - **State:** built, not on the test site yet.
