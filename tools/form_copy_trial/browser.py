@@ -138,8 +138,17 @@ SEEN = '''() => {
     taxes: (d.taxes || []).map(r => pick(r, ['name', 'idx', 'account_head', 'rate', 'tax_amount', 'total'])) };
 }'''
 FILL = '''async tax => {
-  const f = cur_frm;
+  const f = cur_frm, seen = window.trial_tax = [], began = Date.now(), original = frappe.model.set_value;
+  const told = what => seen.push([Date.now() - began, what, f.doc.taxes_and_charges || '', (f.doc.taxes || []).length, f.doc.__details_party || '', !!f.updating_party_details]);
+  frappe.model.set_value = function (dt, dn, field, value) {      // who changes the tax, for a run that fails
+    if (field === 'taxes_and_charges' || field === 'taxes') told(`${field} = ${value}`);
+    return original.apply(this, arguments);
+  };
   await f.set_value('supplier', 'Example Supplier');
+  // ERPNext fills in what it knows of a new supplier, the tax too: a person sees that come before they choose another tax.
+  for (let n = 0; n < 300 && (f.doc.__details_party !== 'Example Supplier' || f.updating_party_details); n++) await new Promise(next => setTimeout(next, 100));
+  await frappe.after_ajax();
+  told('the supplier is filled in');
   await f.set_value('schedule_date', '2030-01-01');
   await f.set_value('trial_note', 'half typed');
   const put = async (row, values) => { for (const [k, v] of Object.entries(values)) await frappe.model.set_value(row.doctype, row.name, k, v); await frappe.after_ajax(); };
@@ -153,6 +162,8 @@ FILL = '''async tax => {
   await f.set_value('additional_discount_percentage', 5);
   await frappe.after_ajax();
   f.refresh_fields();
+  told('typed');
+  frappe.model.set_value = original;
 }'''
 CHANGE = '''async note => {
   const row = cur_frm.doc.items[1];
@@ -362,6 +373,7 @@ def lose_and_come_back(me):
     before = me.type_order(me.new_order())
     print('   ', json.dumps(before['values']), json.dumps(before['items'])[:700], flush=True)
     items, values = before['items'], before['values']
+    print('    the tax:', json.dumps(me.frame_of(before['name']).evaluate('window.trial_tax')), flush=True)
     check('there is a price rule, a price of their own, a discount and a tax in it',
           items[0]['rate'] == 90 and items[1]['rate'] == 37 and values['total_taxes_and_charges'] and values['discount_amount'], before)
     me.shot('typed')
