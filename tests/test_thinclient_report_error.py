@@ -72,7 +72,7 @@ class FromDesk(unittest.TestCase):
         got = tcreport.from_desk(desk(extra='x'))
         self.assertEqual(got, {'id': RID, 'kind': 'page_not_open', 'page': 'hr.leave', 'code': 'PAGE_TIMEOUT',
                                'message': 'The page did not open.', 'all': False, 'boxes': [(10, 20, 40, 60)],
-                               'labels': [], 'message_box': None})
+                               'labels': [], 'message_box': None, 'names': []})
 
     def test_no_report_without_an_id_or_a_known_kind(self):
         for bad in (desk(id='A' * 32), desk(id='a' * 31), desk(id=None), desk(kind='crash'), desk(kind=None), [], None):
@@ -116,6 +116,59 @@ class FromDesk(unittest.TestCase):
         self.assertEqual(tcreport.from_desk(desk(labels=[{'text': 'A', 'box': [0, 0, 1, 1]}] * 33))['labels'], [],
                          'more than 32 labels: none is drawn')
         self.assertIsNone(tcreport.from_desk(desk(message_box=[1, 2]))['message_box'])
+
+    def test_the_desks_names(self):
+        got = tcreport.from_desk(desk(names=['Jane Example', ' Sam Sample ', 'J', 'x' * 81, 7, None]))
+        self.assertEqual(got['names'], ['Jane Example', 'Sam Sample'])
+        self.assertEqual(len(tcreport.from_desk(desk(names=['Name %d' % i for i in range(250)]))['names']),
+                         tcreport.NAMES_MOST, 'more than 200: the first ones')
+        self.assertEqual(tcreport.from_desk(desk(names='Jane Example'))['names'], [])
+
+
+class Names(unittest.TestCase):
+    """The Desk's error sentence greyed again on the thin client, and the names in the log (contract version 4)."""
+
+    def test_the_names_this_pc_knows(self):
+        self.assertEqual(tcreport.known_names(WORK, ['Jane Example', 'PERSON@example.org']),
+                         ['person@example.org', 'person', 'Jane Example'])
+        self.assertEqual(tcreport.known_names(None, ['Jane Example']), ['Jane Example'])
+        self.assertEqual(tcreport.known_names({'user': 'a'}, []), [], 'too short to look for')
+
+    def test_only_the_names_that_stand_in_it(self):
+        self.assertEqual(tcreport.names_in('Leave for JANE EXAMPLE refused', ['Jane Example', 'Sam Sample']),
+                         ['JANE EXAMPLE'])
+        self.assertEqual(tcreport.names_in('personal data', ['person']), [], 'not inside a longer word')
+
+    def test_a_name_the_desk_missed_is_greyed_here(self):
+        names = tcreport.known_names(WORK, [])
+        got = tcreport.grey_message(safe(), 'Leave of person@example.org refused, password=hunter2-password', names)
+        self.assertEqual(got, 'Leave of ' + tcreport.GREY_MARK + ' refused, password=[removed]')
+        self.assertEqual(tcreport.grey_message(safe(), 'The page did not open.', names), 'The page did not open.',
+                         'no name in it: stays readable')
+        self.assertEqual(len(tcreport.grey_message(safe(), 'x ' * 400, names)), tcreport.MESSAGE_MOST)
+        self.assertEqual(tcreport.grey_message(safe(), '', names), '')
+
+    def test_with_a_reader_only_the_names_in_the_sentence_are_given(self):
+        folder = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / 'grey.json').write_text('{}', encoding='utf-8')
+        (folder / 'grey.py').write_text(
+            'def sentence(text, private):\n'
+            '    if any(w not in text for w in private):\n        return "GREY"\n'
+            '    for w in private:\n        text = text.replace(w, "#")\n    return text\n'
+            'def log(text, names):\n    return "L:" + text\n'
+            'def private_page(code):\n    return True\n'
+            'def label(text):\n    return False\n', encoding='utf-8')
+        grey = tcreport.Grey(str(folder / 'grey.json'))
+        self.assertTrue(grey.log_names)
+        names = ['Sam Sample', 'Jane Example']
+        self.assertEqual(tcreport.grey_message(grey, 'Leave for Jane Example refused', names), 'Leave for # refused')
+        self.assertEqual(grey.log('x Jane Example', names), 'L:x ' + tcreport.GREY_MARK)
+
+    def test_names_in_the_log(self):
+        text = tcreport.log_text([(1_800_000_000.0, 'desk', 'no leave for Jane Example today')], safe(),
+                                 names=['Jane Example'])
+        self.assertEqual(text, '2027-01-15 08:00:00 desk: no leave for ' + tcreport.GREY_MARK + ' today\n')
 
 
 class Secrets(unittest.TestCase):
@@ -426,6 +479,7 @@ class Queue(unittest.TestCase):
         self.assertEqual(data, b'2027-01-15 08:00:00 unit: line\n')
         self.assertEqual(parts['log']['sha256'], hashlib.sha256(data).hexdigest())
         self.assertEqual(parts['log']['ticket'], WORK['ticket'])
+        self.assertEqual((parts['log']['client'], parts['log']['name']), ('thin', NAME), 'a ticket counts with them')
         self.assertEqual(r.send_one(), 0)
         self.assertEqual(r.waiting, 0)
         self.assertEqual(sorted(p.name for p in self.dir.iterdir()), ['error-reports.json'], 'a sent one is deleted')
@@ -558,6 +612,13 @@ class FaultsService(unittest.TestCase):
         self.assertNotIn(b'wifi-passphrase-42', kept)
         self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'waiting'}], 'the same press: nothing new')
 
+    def test_the_message_and_the_log_lose_the_names(self):
+        self.press(desk(message='No leave for person@example.org', names=['Jane Example']))
+        kept = (self.dir / 'error-reports.json').read_text(encoding='utf-8')
+        self.assertIn('No leave for ' + tcreport.GREY_MARK, json.loads(kept)['queue'][0]['message'])
+        self.assertNotIn('person@example.org', kept)
+        self.assertNotIn('Jane Example', kept, 'the names are never kept')
+
     def test_not_while_personal_runs_and_not_a_report(self):
         self.svc.faults.quiet = 'personal'
         self.assertEqual(self.press(desk()), [{'taken': True}, {'state': 'failed'}])
@@ -572,12 +633,18 @@ class FaultsService(unittest.TestCase):
         self.assertIn('self.reports.soon()', text)
         self.assertGreater(self.script.WORD_MOST, len(json.dumps(
             {'what': 'report', 'report': desk(labels=[{'text': 'x' * 40, 'box': [1000.5, 1000.5, 1000.5, 1000.5]}] * 32,
-                                               boxes=[[1000.5] * 4] * 32, message='x' * 300)})))
+                                               boxes=[[1000.5] * 4] * 32, message='x' * 300,
+                                               names=['\u0c30' * 80] * 200)})))
 
 
 class ConsentHost(unittest.TestCase):
     def setUp(self):
         self.host = load('thinclient_consent_host_report', SBIN / 'thinclient-consent-host')
+
+    def test_a_report_with_200_names_is_read(self):
+        msg = json.dumps(desk(labels=[{'text': 'x' * 40, 'box': [1000.5] * 4}] * 32, boxes=[[1000.5] * 4] * 32,
+                              message='x' * 300, names=['\u0c30' * 80] * 200), ensure_ascii=False).encode('utf-8')
+        self.assertGreater(self.host.IN_MOST, len(msg))
 
     def test_report_is_in_can(self):
         self.assertIn('report', self.host.CAN)

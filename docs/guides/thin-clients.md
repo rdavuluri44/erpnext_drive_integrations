@@ -7350,8 +7350,9 @@ The thin client draws nothing of its own in this step: its own pages get no butt
 - **What goes, and how.** The thin client opens the case (`error_reports.api.open`) with the report's fields (client
   `thin`, this PC's name, the version, the kind, the page's code, the error code, the sentence the person read, the
   seconds since the press, counted again at every try, and the id of the automatic fault report of the last two
-  minutes, if any), then sends the log and the picture (`attach`, one call each, with their SHA-256). The proof is the
-  open Work session's ticket, as for fault reports; the ERP takes the person from it, never from the report. Nothing
+  minutes, if any), then sends the log and the picture (`attach`, one call each, with their SHA-256, and with the
+  client and the PC's name beside the ticket, contract version 5). The proof is the open Work session's ticket, as for
+  fault reports; the ERP takes the person from it, never from the report. Nothing
   is sent while nobody is signed in to Work, or while Guest runs.
 - **Kept, and for whom.** In `TC_DATA/faults/error-reports.json` (in memory without a TC_DATA, lost with a restart),
   root only: 5 at most (a sixth drops the oldest), 7 days. Each belongs to the person who pressed, kept as a SHA-256 of
@@ -7366,7 +7367,15 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   at most 256 KB (the older lines are cut). First our own scrub, always: named passwords, passphrases (Wi-Fi too),
   tokens, tickets, keys, signatures and cookies (their value), Bearer and Basic credentials, private key blocks, signed
   web tokens, the private network's keys, runs of 40 or more hex digits, and runs of 40 or more letters and digits that
-  mix capitals, small letters and digits. Then the grey rule's `log`.
+  mix capitals, small letters and digits. Then the grey rule's `log`, with the names this PC knows (below), and every
+  one of those names still in a line is grey.
+- **The names, and the error sentence greyed again** (the server side, 1 January 2027; contract version 4). The names
+  this PC knows are the signed-in person's sign-in name and the part before its `@` (from the Work ticket), and the
+  Desk's `names` (at most 200, of 2 to 80 characters). They are used only for cleaning, in memory, and are never kept
+  or sent. The sentence the Desk sends (`message`) is greyed again here: our scrub first, then the grey rule's
+  `sentence` with those of the names that stand in it (any case, never inside a longer word; the rule makes a whole
+  sentence grey for a listed word it does not find), then cut at 300 characters. So one name the Desk missed is not
+  enough to let it through. The same greyed sentence is kept, sent and drawn on the picture.
 - **The grey rule** is the server side's `grey.json` with its reader `grey.py`, carried unchanged in
   `integrations/thinclient/rootfs/usr/local/lib/thinclient/grey/` (on the PC `/usr/local/lib/thinclient/grey/`,
   `tcreport.GREY_FILE`); `tcreport.Grey` loads the reader from there and calls its `sentence`, `log`, `private_page`
@@ -7381,23 +7390,23 @@ The thin client draws nothing of its own in this step: its own pages get no butt
   at the box, never drawn outside it; a box not wholly in the picture is left out. The picture goes as PNG, at most
   2 MB and 8192 pixels a side, or not at all; the case goes either way. **This image takes no picture yet** (below).
 - **The road.** The Desk's page posts `{source: 'desk', type: 'report', ...}` on its own window; `desk-support.js` (top
-  frame) and the background take it only from the Desk's own address and top frame, rebuild it with its own fields,
-  and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's
+  frame) and the background take it only from the Desk's own address and top frame, rebuild it with its own fields
+  (`names` too), and hand it to `thinclient-consent-host`, which passes it to `thinclient-faults` on `faults.sock`. Back to the Desk's
   page only: `report-taken` (the picture is taken; the Desk paints nothing new until then, 2 seconds at most) and
   `report-state` (`waiting`, `sent` with the case, or `failed`); a waiting report is asked again every 5 seconds for a
   minute, then every minute for an hour, and the Desk is told when it changes. `tc-info`'s `can` has `report`; without
   it the Desk sends the case itself, without a picture or a log.
 
 **Code.** `integrations/thinclient/rootfs/usr/local/lib/thinclient/tcreport.py`: `from_desk` (the Desk's message),
-`scrub` (the secrets), `Grey` (the grey rule), `journal_rows`, `fault_rows`, `log_text` (the log), `cover`,
+`scrub` (the secrets), `Grey` (the grey rule), `known_names`, `names_in`, `grey_message` (the names), `journal_rows`, `fault_rows`, `log_text` (the log), `cover`,
 `words_in_box`, `png`, `covered_picture` and `capture` (the picture), `call`, `read_offer`, `button_shown`, `who`,
 `Reports` (the queue and the ERP's answers). `thinclient-faults`: `work`, `journal_units`, `journal_lines`,
 `Service.report` (a press, on its own thread), `last_fault`, `report_log`, the words `report` and `report_state` on its
-socket (at most `WORD_MOST` bytes), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:
-`REPORT_CAPABILITY`, `report_word`, `report_tell`, `report_state`. `consent-extension/background.js` (`reportShape`,
+socket (at most `WORD_MOST` bytes, 128 KB, for 200 names), the sender thread, and a sign-in that wakes it. `thinclient-consent-host`:
+`REPORT_CAPABILITY`, `report_word`, `report_tell`, `report_state`, `IN_MOST` (one message from the extension, 128 KB). `consent-extension/background.js` (`reportShape`,
 `DESK_ONLY`) and `desk-support.js` (`reportShape`, `toDesk`). Limits, as constants in `tcreport` from the server side's
 contract: `KEPT` 5, `KEPT_SECONDS` 7 days, `LOG_MOST` 256 KB, `PICTURE_MOST` 2 MB, `SIDE_MOST` 8192, `BOXES_MOST` and
-`LABELS_MOST` 32, `MESSAGE_MOST` 300; our own: `JOURNAL_LINES` 3000, `LINE_MOST` 1000 characters. Tests:
+`LABELS_MOST` 32, `MESSAGE_MOST` 300, `NAMES_MOST` 200, `NAME_MOST` 80; our own: `NAME_LEAST` 2, `JOURNAL_LINES` 3000, `LINE_MOST` 1000 characters. Tests:
 `tests/test_thinclient_report_error.py` (also every example of the carried `grey.json`).
 
 **Not built in this step, and why.**

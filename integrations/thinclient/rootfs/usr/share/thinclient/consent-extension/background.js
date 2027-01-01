@@ -240,6 +240,8 @@ function reportShape(m) {
       l.text.length <= 40 && box(l.box)).map((l) => ({text: l.text, box: box(l.box)}));
   }
   if (m.message_box !== undefined && m.message_box !== null) out.message_box = box(m.message_box);
+  // the names the Desk knows (contract version 4): for cleaning only (the log, the error sentence), never kept or sent
+  if (Array.isArray(m.names)) out.names = m.names.slice(0, 200).filter((n) => typeof n === 'string' && n.length >= 1 && n.length <= 80);
   return out;
 }
 // A gate message for the Desk's page: to the top frame of every tab that shows the Desk's address.

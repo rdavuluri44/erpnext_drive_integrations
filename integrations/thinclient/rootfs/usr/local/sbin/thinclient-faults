@@ -91,7 +91,7 @@ WEB_RUN = os.environ.get('THINCLIENT_WEB_RUN', '/run/thinclient-web/session/run'
 FOLDER = 'faults'
 QUEUE, MARK = 'reports.json', 'start.json'
 BOOT_ID = os.environ.get('THINCLIENT_BOOT_ID', '/proc/sys/kernel/random/boot_id')
-WORD_MOST = 16384         # one word on the socket at most (P107: a report with its labels and boxes)
+WORD_MOST = 128 * 1024   # one word on the socket at most (P107: a report with its labels, boxes and up to 200 names)
 LINES_PER_SECOND = 50     # journal lines read in one second at most (a storm of lines is not a storm of work)
 STOPPING_SECONDS = 5      # how long one answer of "is the PC shutting down" is used
 KIOSK_USER = 'kiosk'
@@ -539,13 +539,13 @@ class Service:
             recent = [v for v in self.faults.last.values() if 0 <= now - v['mono'] <= within]
         return max(recent, key=lambda v: v['mono'])['id'] if recent else None
 
-    def report_log(self):
+    def report_log(self, names=()):
         if self.units is None:
             self.units = journal_units()
         with self.faults.lock:
             waiting = list(self.faults.queue)
         rows = tcreport.journal_rows(journal_lines(self.units)) + tcreport.fault_rows(waiting)
-        return tcreport.log_text(rows, self.grey)
+        return tcreport.log_text(rows, self.grey, names=names)
 
     def report(self, conn, msg):
         """One press of "Report error" on its own connection (the kiosk's helper): the picture first, then the line
@@ -561,6 +561,10 @@ class Service:
                 return
             taken = tcreport.capture()
             conn.sendall(b'{"taken": true}\n')
+            # the names this PC knows (the person signed in, the Desk's): for cleaning only, never kept or sent
+            names = tcreport.known_names(self.reports.work(), request['names'])
+            if request.get('message'):
+                request['message'] = tcreport.grey_message(self.grey, request['message'], names)
             picture = None
             if taken:
                 if self.font is None:
@@ -571,7 +575,8 @@ class Service:
                         self.font = False
                 picture = tcreport.covered_picture(taken, request, self.grey, self.font or None)
                 taken = None                              # the uncovered picture is not kept
-            state = self.reports.take(request, self.report_log(), picture, self.last_fault())
+            state = self.reports.take(request, self.report_log(names), picture, self.last_fault())
+            names = None
             log(f'a report was pressed: {state}')
             conn.sendall(json.dumps({'state': state}).encode() + b'\n')
         except OSError:

@@ -58,6 +58,8 @@
         l.text.length <= 40 && box(l.box)).map((l) => ({text: l.text, box: box(l.box)}));
     }
     if (d.message_box !== undefined && d.message_box !== null) out.message_box = box(d.message_box);
+    // the names the Desk knows (contract version 4): for cleaning only (the log, the error sentence), never kept or sent
+    if (Array.isArray(d.names)) out.names = d.names.slice(0, 200).filter((n) => typeof n === 'string' && n.length >= 1 && n.length <= 80);
     return out;
   }
 

@@ -5,9 +5,9 @@ A person who is stopped and can't go on (a page does not open, no sign-in) press
 knows the page; the thin client keeps the report, its log and a covered picture (once it can take one), and sends them
 to the ERP by itself, from the system side (thinclient-faults, root), as it sends its own fault reports (tcfaults).
 
-- **The calls** (the server side's contract, version 3): `POST <site>/api/method/erpnext_drive_integrations.
-  error_reports.api.open` with {report, ticket}, then `attach` with {id, part, sha256, data, ticket} for the log and
-  the picture. The ticket is the open Work session's, as for fault reports; the ERP takes the person from it, never
+- **The calls** (the server side's contract, version 5): `POST <site>/api/method/erpnext_drive_integrations.
+  error_reports.api.open` with {report, ticket}, then `attach` with {id, part, sha256, data, ticket, client, name}
+  for the log and the picture (contract version 5: a ticket counts only with the client and the name). The ticket is the open Work session's, as for fault reports; the ERP takes the person from it, never
   from the report. Nobody signed in: nothing is sent (the SMS way waits until the ERP's `offer` says `sms` true).
 - **One report is one case:** its `id` is made once, when the person presses, and is the same at every try; the same
   `id` again sends nothing new.
@@ -16,8 +16,11 @@ to the ERP by itself, from the system side (thinclient-faults, root), as it send
   ticket. A sent one is deleted at once.
 - **The log** (log_text): lines `YYYY-MM-DD HH:MM:SS place: text` in UTC, the newest last, at most LOG_MOST bytes (the
   older lines are cut). Passwords, keys, tokens and Wi-Fi passphrases are removed from every line (scrub), then the
-  grey rule's `log`.
-- **The grey rule** is the server side's `grey.json` with its reader `grey.py`, carried unchanged in grey/ (GREY_FILE).
+  grey rule's `log`; the names this thin client knows (the signed-in person's, the Desk's `names`) are grey in it.
+- **The error sentence** the Desk sends is greyed again here with those names (grey_message), so one miss is not
+  enough; its secrets out, cut at 300 characters.
+- **The grey rule** is the server side's `grey.json` with its reader `grey.py`, carried unchanged in grey/ (GREY_FILE)
+  and swapped whole when the server side makes a new one.
   Without them, Grey takes the safe side: every page is private, a sentence without a list is all grey, no label is
   drawn.
 - **The picture** (cover): everything that is to be grey is painted first; only then the buttons (`labels`, only those
@@ -30,6 +33,7 @@ import base64
 import hashlib
 import importlib.machinery
 import importlib.util
+import inspect
 import json
 import math
 import os
@@ -63,6 +67,9 @@ ATTACH_SECONDS = 86400               # the ERP takes a part until 24 hours after
 BOXES_MOST = 32                      # as "Get help" (tccover.BOXES_MAX); more: everything is grey
 LABELS_MOST = 32                     # more: none is drawn
 LABEL_MOST = 40
+NAMES_MOST = 200                     # the Desk's `names`: at most so many (contract version 4); more: the first ones
+NAME_MOST = 80                       # characters of one name
+NAME_LEAST = 2                       # a shorter name is not looked for (it would grey parts of other words)
 LINE_MOST = 1000                     # one log line at most (characters)
 JOURNAL_LINES = 3000                 # this start's journal lines read at most for one report
 TRIES = tcfaults.TRIES               # 1, 5, 15, then every 60 minutes
@@ -104,15 +111,17 @@ def from_desk(msg):
     """The Desk's `report` message, checked and rebuilt, or None when it can't be a report (no id of its form, a kind
     not in KINDS). Everything is grey (`all` True) unless `all` is exactly False, there are at most BOXES_MOST boxes and
     every one is of its form. A page of another form is `unknown`; a code of another form is left out; the message
-    loses its secrets (scrub) and is cut at MESSAGE_MOST. A label or a message box not of its form is left out;
-    more than LABELS_MOST labels: none. Whether a label may be drawn is Grey.label's."""
+    loses its secrets (scrub) and is cut at MESSAGE_MOST (greyed again with the names by grey_message, before it is
+    kept). A label or a message box not of its form is left out; more than LABELS_MOST labels: none. Whether a label
+    may be drawn is Grey.label's. `names` (the names the Desk knows, contract version 4): texts of NAME_LEAST to
+    NAME_MOST characters, the first NAMES_MOST; only for cleaning, never kept or sent."""
     if not isinstance(msg, dict) or not (isinstance(msg.get('id'), str) and ID.match(msg['id'])):
         return None
     if msg.get('kind') not in KINDS:
         return None
     page = msg['page'] if isinstance(msg.get('page'), str) and PAGE.match(msg['page']) else 'unknown'
     out = {'id': msg['id'], 'kind': msg['kind'], 'page': page, 'all': True, 'boxes': [], 'labels': [],
-           'message_box': None}
+           'message_box': None, 'names': []}
     if isinstance(msg.get('code'), str) and CODE.match(msg['code']):
         out['code'] = msg['code']
     if isinstance(msg.get('message'), str) and msg['message'].strip():
@@ -130,7 +139,54 @@ def from_desk(msg):
                 out['labels'].append((label['text'], _box(label['box'])))
     if msg.get('message_box') is not None:
         out['message_box'] = _box(msg['message_box'])
+    if isinstance(msg.get('names'), list):
+        out['names'] = [n.strip() for n in msg['names'][:NAMES_MOST]
+                        if isinstance(n, str) and NAME_LEAST <= len(n.strip()) <= NAME_MOST]
     return out
+
+
+def known_names(work, desk_names=()):
+    """The names this thin client knows for a report: the signed-in person's sign-in name and the part before its @
+    (from the Work ticket), and the Desk's `names`. For cleaning only."""
+    names = []
+    user = (work or {}).get('user') if isinstance(work, dict) else None
+    if isinstance(user, str) and user.strip():
+        names.append(user.strip())
+        if '@' in user:
+            names.append(user.split('@', 1)[0].strip())
+    names += [n.strip() for n in desk_names if isinstance(n, str)]
+    seen, out = set(), []
+    for name in names:
+        if NAME_LEAST <= len(name) <= NAME_MOST and name.casefold() not in seen:
+            seen.add(name.casefold())
+            out.append(name)
+    return out
+
+
+def _name_form(name):
+    """A name as it is looked for: any case, and not as a part of a longer word."""
+    return re.compile(r'(?<!\w)' + re.escape(name) + r'(?!\w)', re.I)
+
+
+def names_in(text, names):
+    """The names that stand in `text`, each as it is written there (the grey rule's `sentence` takes only words that
+    are in the sentence: one that is not makes all of it grey)."""
+    found = []
+    for name in sorted(names, key=len, reverse=True):
+        for m in _name_form(name).finditer(text):
+            if m[0] not in found:
+                found.append(m[0])
+    return found
+
+
+def grey_message(grey, message, names):
+    """The Desk's error sentence as it may be kept and sent: greyed again here, with the names this thin client knows
+    (known_names), so a name the Desk missed is not enough to let it through; its secrets out first (Grey.sentence),
+    cut at MESSAGE_MOST. '' stays ''."""
+    if not message:
+        return ''
+    text = scrub(message)
+    return ' '.join(grey.sentence(text, names_in(text, names)).split())[:MESSAGE_MOST]
 
 
 # ---------- secrets, and the grey rule ----------
@@ -168,13 +224,14 @@ _QUOTED = re.compile(r'"[^"]*"|\u201c[^\u201d]*\u201d|\'[^\'\s][^\']*\'')
 
 class Grey:
     """The server side's grey rule: grey.json at `path` and its reader grey.py beside it (it reads grey.json from its
-    own folder), both carried unchanged in grey/ (grey.py: sentence(text, private), log(text), private_page(page),
-    label(text)). Our own scrub runs first, always. Without them, or with a file that can't be read, the safe side:
+    own folder), both carried unchanged in grey/ and swapped whole when the server side makes a new one (grey.py:
+    sentence(text, private), log(text) or log(text, names), private_page(page), label(text)). Our own scrub runs first,
+    always; the names are taken out of a log line here as well, whichever reader it is. Without them, or with a file that can't be read, the safe side:
     every page is private, a sentence without a list is all grey, a log line loses what stands in quotation marks, no
     label is drawn."""
 
     def __init__(self, path=GREY_FILE):
-        self.path, self.reader = path, None
+        self.path, self.reader, self.log_names = path, None, False
         try:
             with open(path, encoding='utf-8') as handle:
                 json.load(handle)
@@ -187,6 +244,10 @@ class Grey:
             return
         if all(callable(getattr(module, name, None)) for name in ('sentence', 'log', 'private_page', 'label')):
             self.reader = module
+            try:
+                self.log_names = len(inspect.signature(module.log).parameters) >= 2
+            except (TypeError, ValueError):
+                self.log_names = False
 
     def sentence(self, text, private):
         """`text` with its private words grey: `private` a list (empty: nothing is private), None: all of it grey."""
@@ -199,12 +260,20 @@ class Grey:
             text = text.replace(word, GREY_MARK)
         return text
 
-    def log(self, text):
-        """One log line as it may leave: its secrets out, then the grey rule's `log`."""
+    def log(self, text, names=()):
+        """One log line as it may leave: its secrets out, then the grey rule's `log` (with the names, when the reader
+        takes them), then every name still in it grey."""
         text = scrub(text)
-        if self.reader is not None:
-            return self.reader.log(text)
-        return _QUOTED.sub(GREY_MARK, text)
+        names = [n for n in names if isinstance(n, str) and NAME_LEAST <= len(n) <= NAME_MOST]
+        if self.reader is None:
+            text = _QUOTED.sub(GREY_MARK, text)
+        elif self.log_names:
+            text = self.reader.log(text, list(names))
+        else:
+            text = self.reader.log(text)
+        for name in sorted(names, key=len, reverse=True):
+            text = _name_form(name).sub(GREY_MARK, text)
+        return text
 
     def private_page(self, code):
         if self.reader is not None:
@@ -251,16 +320,16 @@ def fault_rows(queue):
 _CONTROL = re.compile(r'[\x00-\x08\x0b-\x1f\x7f]')
 
 
-def log_text(rows, grey, most=LOG_MOST):
+def log_text(rows, grey, most=LOG_MOST, names=()):
     """The report's log: each row (wall seconds, place, text) as `YYYY-MM-DD HH:MM:SS place: text` in UTC, one line
-    each, cleaned by Grey.log (the whole line: the reader keeps its time), the newest last; the oldest lines go first
-    when the whole would be over `most` bytes."""
+    each, cleaned by Grey.log with `names` (the whole line: the reader keeps its time), the newest last; the oldest
+    lines go first when the whole would be over `most` bytes."""
     lines = []
     for at, place, text in sorted(rows, key=lambda r: r[0]):
         text = _CONTROL.sub(' ', text.replace('\n', ' '))[:LINE_MOST]
         place = _CONTROL.sub(' ', place)[:80]
         line = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(at)) + f' {place}: {text}'
-        lines.append(' '.join(grey.log(line).splitlines()))
+        lines.append(' '.join(grey.log(line, names).splitlines()))
     kept, size = [], 0
     for line in reversed(lines):
         size += len(line.encode('utf-8')) + 1
@@ -620,7 +689,7 @@ class Reports:
                 self._keep()
             return 0
         body = {'id': entry['id'], 'part': part, 'sha256': hashlib.sha256(data).hexdigest(),
-                'data': base64.b64encode(data).decode('ascii'), 'ticket': work['ticket']}
+                'data': base64.b64encode(data).decode('ascii'), 'ticket': work['ticket'], 'client': CLIENT, 'name': name}
         status, said = tcfaults.within(lambda: self.call(origin, 'attach', body), POST_SECONDS + 5, (0, {}))
         return self._answer(entry, status, said, session, part=part)
 

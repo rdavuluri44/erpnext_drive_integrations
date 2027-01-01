@@ -181,7 +181,8 @@ CAN = CAN + (KEYS_1229,)
 # thinclient-faults'); without this word the Desk sends the case itself, without a picture or a log
 REPORT_CAPABILITY = 'report'
 CAN = CAN + (REPORT_CAPABILITY,)
-REPORT_FIELDS = ('id', 'kind', 'page', 'code', 'message', 'all', 'boxes', 'message_box', 'labels')
+REPORT_FIELDS = ('id', 'kind', 'page', 'code', 'message', 'all', 'boxes', 'message_box', 'labels', 'names')
+IN_MOST = 128 * 1024           # one message from the extension at most (P107: a report with up to 200 names of 80)
 REPORT_TAKEN_SECONDS = 5       # the picture: the Desk paints nothing new for 2 seconds at most
 REPORT_KEPT_SECONDS = 30       # the log read and the report kept
 REPORT_ASK = ((5, 12), (60, 60))   # a waiting report asked again: every 5 s for a minute, then every minute for an hour
@@ -587,7 +588,7 @@ def read_native(stream):
     if len(head) < 4:
         return None
     size = struct.unpack('=I', head)[0]
-    if size > 65536:
+    if size > IN_MOST:
         return None
     return json.loads(stream.read(size).decode('utf-8'))
 
