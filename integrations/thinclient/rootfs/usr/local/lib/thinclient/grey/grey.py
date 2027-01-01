@@ -11,6 +11,10 @@ with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'grey.json'),
     RULES = json.load(_file)
 
 
+NAMES_MOST = 200
+BEFORE, AFTER = '(?<![0-9A-Za-z])', '(?![0-9A-Za-z])'
+
+
 class Grey:
     def __init__(self, rules):
         log = rules['log']
@@ -34,8 +38,9 @@ class Grey:
             text = find.sub(put, text)
         return text
 
-    def sentence(self, text, private):
-        """The sentence with its private words grey. `private`: the words; [] for none; anything else, or a word that is not in the sentence: all grey."""
+    def sentence(self, text, private, names=()):
+        """The sentence with its private words grey. `private`: the words; [] for none; anything else, or a word that is not in the sentence: all grey.
+        `names`: those the caller knows, in the sentence or not, as in `log`. So whoever gets a grey sentence runs it again with [] and its own names."""
         if not isinstance(text, str) or not isinstance(private, list):
             return self.grey
         covered = [False] * len(text)
@@ -53,12 +58,13 @@ class Grey:
             elif not before:
                 out.append(self.grey)
             before = hidden
-        return self._all(self.personal, self._all(self.secrets, ''.join(out)))
+        return self._all(self.personal, self._known(self._all(self.secrets, ''.join(out)), names))
 
-    def log(self, text):
-        """Every line stays, with its time and place; secrets, quoted texts, and the whole text of a fault from reading data go."""
+    def log(self, text, names=()):
+        """Every line stays, with its time and place; secrets, quoted texts, and the whole text of a fault from reading data go. `names`: those the client knows
+        at that moment (the person signed in, names on the page); each goes, and each of its words of three letters or more."""
         out, unfinished = [], False
-        for line in re.split(r'\r\n|\r|\n', self._all(self.secrets, text)):
+        for line in re.split(r'\r\n|\r|\n', self._known(self._all(self.secrets, text), names)):
             time = self.time.match(line)
             if time:
                 head, line, unfinished = time.group(), line[time.end():], False
@@ -80,6 +86,17 @@ class Grey:
                 line, unfinished = self._words(line)
                 out.append(head + line)
         return '\n'.join(out)
+
+    def _known(self, text, names):
+        # Of a mail address only what stands before the @: its other words are the site's.
+        words = {w for name in list(names)[:NAMES_MOST] if isinstance(name, str) for w in (name.strip(), *re.split(r'[ .,_-]+', name.split('@')[0])) if len(w) >= 3}
+        if not words:
+            return text
+        # One search for all of them, the longest first, by their first letter: a long log with many names takes no time.
+        starts = {}
+        for word in sorted(words, key=lambda w: (-len(w), w)):
+            starts.setdefault(word[0].lower(), []).append(re.escape(word[1:]))
+        return re.sub(f"{BEFORE}(?:{'|'.join(f'{re.escape(first)}(?:{chr(124).join(rest)})' for first, rest in starts.items())}){AFTER}", self.grey, text, flags=re.I)
 
     def _words(self, line):
         """(the line, whether a quotation in it has no end: then the next line is still part of it)"""
